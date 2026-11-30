@@ -509,6 +509,10 @@ function bakery_agent_work_map_core(): array
                 'includes/agent_homebase_seed.php',
                 'includes/agent_craft.php',
                 'scripts/agent_homebase.php',
+                'scripts/agent_lane.php',
+                'includes/agent_lanes.php',
+                'docs/agent_lanes.json',
+                'docs/AGENT_LANES_V3.md',
                 'agent_homebase.php',
                 'css/agent_homebase.css',
                 'docs/AGENT_DEVELOPMENT_MANUAL.md',
@@ -527,6 +531,7 @@ function bakery_agent_work_map_core(): array
             ],
             'tests' => [
                 'tests/run_agent_homebase_tests.php',
+                'tests/run_agent_lane_tests.php',
                 'tests/run_agent_work_map_tests.php',
                 'tests/run_ox_controller_tests.php',
                 'tests/run_i18n_tests.php',

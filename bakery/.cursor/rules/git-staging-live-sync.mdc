@@ -19,7 +19,7 @@ Databases, `.env*`, uploads, and SFTP passwords are **not** in Git.
 
 ## Three writers
 
-Grok, Codex, and Claude Code follow the "Three agents" section in `AGENTS.md`. Separate checkouts and branch prefixes (`grok/`, `cursor/`, `codex/`, `claude/`). One Staging writer: this laptop's auto-push, unless the owner names another for the day. The others push Git only. Claim the next schema id from `php scripts/next_schema_migration.php --name=slug` before writing SQL. Do not share this working folder.
+Grok, Codex, and Claude Code follow the "Three agents" section in `AGENTS.md` and `docs/AGENT_LANES_V3.md`. Claim the lane with `php scripts/agent_lane.php claim` and commit `docs/agent_lanes.json`. Separate checkouts and branch prefixes (`grok/`, `cursor/`, `codex/`, `claude/`). One Staging writer: this laptop's auto-push, unless a claim sets `--staging`. The others push Git only. Do not share this working folder.
 
 ## Surface-specific duties
 

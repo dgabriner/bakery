@@ -42,13 +42,13 @@ Always-on rule: `.cursor/rules/git-staging-live-sync.mdc`.
 
 ## Three agents (Grok, Codex, Claude Code)
 
-Grok (Cursor), Codex, and Claude Code share `dgabriner/bakery`. They do not share one working folder, one Staging upload, or one schema number. Do not give all three the same loop. Claim the loop in a GitHub issue or draft PR before editing. Homebase on the laptop is not visible to the other two.
+Grok (Cursor), Codex, and Claude Code share `dgabriner/bakery`. They do not share one working folder, one Staging upload, or one schema number. Do not give all three the same loop. Claim the loop with `php scripts/agent_lane.php claim` before editing, and commit `docs/agent_lanes.json` with the branch. Spec: `docs/AGENT_LANES_V3.md`. A GitHub issue does not reserve the lane. Homebase on the laptop is not visible to the other two.
 
 - **Checkout.** Cursor stays in this folder. Claude Code on this laptop uses a worktree: `git worktree add ..\bakery-claude -b claude/the-loop`. Codex stays in its cloud VM. Pull `main` before starting. Never force-push a shared branch.
 - **Branch prefix.** `grok/…`, `cursor/…`, `codex/…`, or `claude/…`. One loop per branch. Do not use `SheepMiner/Bakery`.
 - **Who writes Staging.** One Staging writer. Desktop auto-push stays that writer unless the owner names someone else for the day. The other two push Git only. Do not run `scripts/push_sftp_stage.ps1` or `scripts/cloud_agent_stage.py` unless you are the named writer. Never SFTP `bakery.sourflour.org/bake`. Live is owner Staging Manager → **Next**, or an explicit queue of the hosted workers.
 - **Tests.** Only one local test gate at a time. Worktrees share MariaDB, and the gate wipes `bakerysf_test`. A Codex VM database can run in parallel.
-- **Schema.** Run `php scripts/next_schema_migration.php --name=slug` and claim that full id in the issue before writing the file. Two branches that both see the same latest file will both take the same next number. Ignore a frozen number in a doc. `docs/AGENT_DEVELOPMENT_MANUAL.md` used to say the next file was `068`; that sentence is retired, and the script is the authority. Do not reuse 062, 114, or 115. 116 is the floor, not a reservation. Do not rename applied migrations. Do not change a user's role in SQL.
+- **Schema.** Reserve it on the claim: `php scripts/agent_lane.php claim ... --schema --schema-slug=slug`. `php scripts/next_schema_migration.php` skips open lane claims as well as files on disk. Ignore a frozen number in a doc. Do not reuse 062, 114, or 115. 116 is the floor, not a reservation. Do not rename applied migrations. Do not change a user's role in SQL.
 - **Hot files, one writer.** `lang/en.php`, `lang/es.php`, `includes/agent_work_map.php`, `includes/nav.php`, `includes/navigation_catalog.php`, `includes/auth.php`, `scripts/deploy_manifest.ps1`, `includes/header.php`, `includes/config.php`. Language edits stay append-only. If two loops need strings, the integrator adds the keys at merge.
 - **No second path.** Edit the canonical file named in the task. Do not add a root page or a `*_v2` helper. A new root PHP page must be listed in `scripts/deploy_manifest.ps1`.
 
