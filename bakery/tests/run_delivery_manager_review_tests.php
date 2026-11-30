@@ -306,6 +306,27 @@ foreach ($prefixes as $prefix) {
         $assert($left === $right, $key . ' placeholders match');
     }
 }
+$referenced = [];
+foreach ([$pageSrc, $includeSrc] as $src) {
+    if (preg_match_all("/'delivery_review\\.([a-z0-9_]+)'/", $src, $found)) {
+        foreach ($found[1] as $name) {
+            $referenced['delivery_review.' . $name] = true;
+        }
+    }
+    if (preg_match_all("/\\\$t\\(\\s*'([a-z0-9_]+)'\\s*[,)]/", $src, $found)) {
+        foreach ($found[1] as $name) {
+            $referenced['delivery_review.' . $name] = true;
+        }
+    }
+    if (preg_match_all("/'(wall_key_[a-z0-9_]+)'/", $src, $found)) {
+        foreach ($found[1] as $name) {
+            $referenced['delivery_review.' . $name] = true;
+        }
+    }
+}
+foreach (array_keys($referenced) as $key) {
+    $assert(isset($en[$key], $es[$key]), $key . ' is written in English and Spanish');
+}
 
 echo "\n=== Database load on bakerysf_test ===\n";
 $assert(strtolower((string)$db->query('SELECT DATABASE()')->fetchColumn()) === 'bakerysf_test', 'queries stay on bakerysf_test');
