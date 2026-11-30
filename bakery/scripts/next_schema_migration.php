@@ -12,6 +12,7 @@ if (PHP_SAPI !== 'cli') {
 
 define('ACCESS_ALLOWED', true);
 require_once dirname(__DIR__) . '/includes/schema_migration_numbers.php';
+require_once dirname(__DIR__) . '/includes/agent_lanes.php';
 
 $slug = 'new_change';
 $asJson = false;
@@ -25,12 +26,16 @@ foreach (array_slice($argv, 1) as $arg) {
     }
 }
 
-$number = bakery_schema_next_migration_number();
-$id = bakery_schema_next_migration_id($slug);
+$diskIds = bakery_schema_migration_ids_from_dir();
+$claimedIds = bakery_agent_lanes_open_schema_ids(bakery_agent_lanes_read());
+$ids = array_merge($diskIds, $claimedIds);
+$number = bakery_schema_next_migration_number($ids);
+$id = bakery_schema_next_migration_id($slug, $ids);
 $payload = [
     'number' => $number,
     'id' => $id,
     'file' => 'database/schema/' . $id . '.sql',
+    'open_lane_schema_ids' => $claimedIds,
     'live_only_ledger_numbers' => bakery_schema_live_only_ledger_numbers(),
     'historical_duplicate_prefixes' => array_keys(bakery_schema_historical_duplicate_prefixes()),
     'unexpected_duplicates' => bakery_schema_unexpected_duplicate_prefixes(),
@@ -46,7 +51,7 @@ if ($asJson) {
 echo $id . PHP_EOL;
 echo 'Write ' . $payload['file'] . PHP_EOL;
 echo 'Do not reuse Live-only ledger numbers: ' . implode(', ', $payload['live_only_ledger_numbers']) . PHP_EOL;
-echo '114 and 115 are Live-only ledger rows with no git file. 116_production_day_crew is already in git and on Live. The next schema file starts at 117.' . PHP_EOL;
+echo '116 is the floor, not a reservation. Open lane claims are included. This id is the next unused.' . PHP_EOL;
 if ($payload['live_ledger_reuse'] !== []) {
     fwrite(STDERR, "Schema files reuse Live-only ledger numbers 114 or 115: " . implode(', ', $payload['live_ledger_reuse']) . "\n");
     exit(1);

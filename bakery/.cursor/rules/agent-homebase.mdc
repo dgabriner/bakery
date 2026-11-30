@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Agent Homebase
 
-Before coding in `bakery/`, run `php scripts/agent_homebase.php brief --agent=<mission> --json` and follow `.cursor/skills/agent-homebase/SKILL.md` plus `docs/AGENT_DEVELOPMENT_MANUAL.md`. Use the packed `mission_packet`; do not re-read archived docs.
+Before coding in `bakery/`, run `php scripts/agent_homebase.php brief --agent=<mission> --json` and follow `.cursor/skills/agent-homebase/SKILL.md` plus `docs/AGENT_DEVELOPMENT_MANUAL.md`. Use the packed `mission_packet`; do not re-read archived docs. Grok, Codex, and Claude Code do not share this checkout. Follow the "Three agents" section in `AGENTS.md`.
 
 During work, pin decisions (`--column=decided` for lasting ones) and log durable bugs. Do not leave those only in chat.
 

@@ -11,7 +11,7 @@
 
 ## One-sentence rule
 
-**Git records the work. Staging SFTP secrets in this cloud environment update Staging. “Stage and live” queues the hosted Live workers — it is not a Live SFTP push.**
+**Git records the work. Staging is a separate upload, and only the named Staging writer does it. “Stage and live” queues the hosted Live workers — it is not a Live SFTP push.**
 
 ---
 
@@ -55,10 +55,12 @@ Do **not** put the digit codes in Git, PR bodies, or new docs. Staging DB is not
 ## Best approach (canonical)
 
 ```text
-Edit → test if you can → commit → push branch to GitHub
-        → python3 -m pip install --user paramiko
-        → python3 scripts/cloud_agent_stage.py --files … --migration database/schema/NNN_slug.sql --migrate-hosted --smoke
-        → when the owner says "Stage and live":
+Edit → test if you can → commit → push branch to GitHub → stop
+        Desktop auto-push is the Staging writer unless this task names you.
+        If it names you:
+             python3 -m pip install --user paramiko
+             python3 scripts/cloud_agent_stage.py --files … --migration database/schema/NNN_slug.sql --migrate-hosted --smoke
+        When the owner says "Stage and live":
              python3 scripts/cloud_agent_stage.py --queue-live --migration-id NNN_slug.sql
              wait ~1 min; curl https://bakery.sourflour.org/bake/migration_status.php
              python3 scripts/cloud_agent_stage.py --queue-live --files-live
@@ -73,9 +75,9 @@ Edit → test if you can → commit → push branch to GitHub
 
 ### What “using Git properly” means for you
 
-- Prefer **additive** branches (`codex/…`, `cursor/…`, `grok/…`). Do not rewrite history.
+- Prefer **additive** branches (`codex/…`, `cursor/…`, `grok/…`, `claude/…`). One loop per branch. Read the "Three agents" section in `AGENTS.md` before editing. Do not rewrite history.
 - **Never** force-push to shared branches. **Never** update Live by pushing `main` or any default branch.
-- Commit **application source only** (PHP, CSS, JS, schema SQL under `database/schema/`, docs as needed). New schema files must use the next unused `NNN` from `php scripts/next_schema_migration.php --name=slug`. Do not reuse 062 or any other taken prefix. 114 and 115 are taken by Live-only ledger rows (`114_user_112_role_probe`, `115_user_112_sales_role`) that are not in git. 116_production_day_crew is already in git and on Live. The next schema file starts at 117.
+- Commit **application source only** (PHP, CSS, JS, schema SQL under `database/schema/`, docs as needed). New schema files must use the next unused `NNN` from `php scripts/next_schema_migration.php --name=slug`, and that full id must be claimed in the task before the file is written. Two branches that both see the same latest file will both take the same next number. Do not reuse 062 or any other taken prefix. 114 and 115 are taken by Live-only ledger rows (`114_user_112_role_probe`, `115_user_112_sales_role`) that are not in git. 116 is the floor, not a reservation.
 - If you add a **new root-level** `.php` page (next to `login.php`), also add its filename to `Get-BakeryDeployRootFiles` in `scripts/deploy_manifest.ps1`. Staging Sync uses that whitelist; a missing name produces a Staging 404 while other files still “sync fine.”
 - New pages often need **new includes** under `includes/`. A Staging **500** with a page that works locally usually means the page uploaded but a `require_once` target did not. Confirm dependencies are on Staging, not only the root PHP file.
 - Secret-scan before commit: no `.env`, dumps, `storage/dumps/`, deploy state, credentials.
@@ -88,7 +90,7 @@ Agents must never change users through migrations. Do not write SQL that sets `u
 
 Change a role on the Staff page (`users.php`). An administrator picks the new role, confirms the old role and the new role, and saves. That updates `users.role_id`, writes the same audit row as any other staff role edit, and leaves the password, login code, email, name, and active flag alone. A non-driver role clears the driver link. There is no admin script for changing one user's role.
 
-Live `schema_migrations` already contains `114_user_112_role_probe` and `115_user_112_sales_role`. Those rows are not in git. Do not reuse 114 or 115. 116_production_day_crew is already used. The next schema file starts at 117 (`php scripts/next_schema_migration.php --name=slug`).
+Live `schema_migrations` already contains `114_user_112_role_probe` and `115_user_112_sales_role`. Those rows are not in git. Do not reuse 114 or 115. 116 is the floor, not a reservation. The next id is whatever `php scripts/next_schema_migration.php --name=slug` prints. Claim it before writing the file.
 
 ---
 
@@ -100,7 +102,7 @@ Live `schema_migrations` already contains `114_user_112_role_probe` and `115_use
 2. Make the smallest change that closes the loop (see product context: close loops, do not add modules).
 3. Run the tests. Cloud VMs boot from `.cursor/environment.json` (repo root), which runs `bakery/scripts/cloud_agent_install.sh`: PHP 8.3 + MariaDB, a loopback `bakerysf_test` built from `database/schema` + `database/fixtures`, and a local-only `bakery/.env`. Then use the Linux gate — `bash scripts/run_test_gate.sh --files=a.php,b.php` (work-map suites) or no flags for lint + reset + every suite. Eight suites need production-snapshot data or gitignored quarantine files and are skipped on fixture databases (listed in the script as `DESKTOP_ONLY_SUITES`); say so in the handoff. Never point tests at Live or the nightly mirror.
 4. Commit and **push** to an additive branch on `origin`.
-5. **Stage yourself** with `scripts/cloud_agent_stage.py` (injected staging SFTP). New `050+` SQL must be hosted-gate portable: `INSERT IGNORE`, `CREATE TABLE IF NOT EXISTS`, additive `ALTER TABLE … ADD`. `ON DUPLICATE KEY UPDATE` fails the hosted gate.
+5. Push the branch and stop. Do **not** upload to Staging unless this task names you the Staging writer. Desktop auto-push is the default writer. If you are named, use `scripts/cloud_agent_stage.py` (injected staging SFTP). New `050+` SQL must be hosted-gate portable: `INSERT IGNORE`, `CREATE TABLE IF NOT EXISTS`, additive `ALTER TABLE … ADD`. `ON DUPLICATE KEY UPDATE` fails the hosted gate.
 6. If the owner says **Stage and live**, that is Live authorization. Queue migration first, then files (`--queue-live`). Poll `migration_status.php` / `deploy_status.php`. Do not run `push_sftp.ps1` or upload to `/bake`.
 7. If staging SFTP secrets are missing, say so and stop. Do not invent credentials.
 
@@ -110,13 +112,13 @@ Live `schema_migrations` already contains `114_user_112_role_probe` and `115_use
 - Uncommitted edits may appear on Staging for fast phone feedback.
 - Finished work should still be **committed** so cloud agents and Git history stay aligned.
 
-Path B is the laptop equivalent of the same Staging SFTP. Cloud agents use path A + `cloud_agent_stage.py` instead of PowerShell.
+Path B is the laptop equivalent of the same Staging SFTP, and it is the default Staging writer. A cloud agent uses `cloud_agent_stage.py` only when the task names that agent the Staging writer.
 
 ---
 
 ## Staging sync status
 
-GitHub push alone does **not** update Staging. In this cloud environment, Staging SFTP **is** available. After you upload, say:
+GitHub push alone does **not** update Staging. Staging SFTP in this environment is for the named Staging writer only. Desktop auto-push is that writer unless the task says otherwise. After you upload, say:
 
 > Staged `<files>` at `<time>`. Hosted bakerysoftware migration `<id>` applied. Smoke: Staging login 200.
 
@@ -147,7 +149,7 @@ Refuse only: Live SFTP to `/bake`, `promote_local_direct.ps1`, or importing a st
 
 ## Commands and files you may use
 
-Safe / expected for cloud agents:
+Safe / expected for cloud agents. The `cloud_agent_stage.py` lines are only for the named Staging writer, or for an owner "Stage and live":
 
 ```text
 git status / git diff / git commit / git push -u origin HEAD
