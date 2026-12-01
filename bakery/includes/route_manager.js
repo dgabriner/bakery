@@ -78,6 +78,7 @@ function initMap() {
     if (!mapEl || typeof google === 'undefined' || !google.maps) {
         return;
     }
+    mapEl.dataset.mapReady = '1';
     map = new google.maps.Map(mapEl, {
         zoom: 11,
         center: { lat: 37.7749, lng: -122.4194 },
@@ -2368,4 +2369,4 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 
-window.initMap = initMap;"
+window.initMap = initMap;

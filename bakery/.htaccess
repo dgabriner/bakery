@@ -59,6 +59,12 @@
     RewriteEngine On
     # Delivery photos are served by driver_photo.php, not as public files.
     RewriteRule ^uploads/driver_photos/ - [F,L]
+    # Session files, logs, dumps, deploy state, and stored text media live in
+    # these folders under the app root. PHP reads them; the web never should.
+    RewriteRule ^(tmp|storage|logs)(/|$) - [F,L]
+    # Upload folders hold photos only. Never run or render anything else there,
+    # even if a file with a script or page extension slips in.
+    RewriteRule ^uploads/.*\.(php[0-9]?|phtml|phar|pht|shtml|html?|xhtml|svgz?|js|mjs|cgi|pl|py|sh|htaccess)$ - [F,L,NC]
     RewriteCond %{HTTP_HOST} ^staging\.sourflour\.org$ [NC]
     RewriteRule .* - [E=STAGING:1]
     RewriteCond %{HTTP_HOST} ^staging\.sourflour\.org$ [NC]

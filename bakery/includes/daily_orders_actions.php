@@ -236,14 +236,33 @@ function bakery_daily_orders_action_update_quantity(PDO $db, array $input, ?arra
     return ['success' => true];
 }
 
+/** Order statuses staff may set by hand on Daily Orders. */
+function bakery_daily_orders_manual_statuses(): array
+{
+    return ['pending', 'confirmed', 'in_production', 'ready'];
+}
+
+function bakery_daily_orders_status_text(string $key, string $fallback, array $params = []): string
+{
+    if (!function_exists('bakery_t')) {
+        return $fallback;
+    }
+    $text = bakery_t($key, $params);
+    return ($text === '' || $text === $key) ? $fallback : $text;
+}
+
 function bakery_daily_orders_action_update_status(PDO $db, array $input, ?array $user = null): array
 {
     $orderId = (int)($input['order_id'] ?? 0);
     $status = (string)($input['status'] ?? '');
 
-    $allowedStatuses = ['pending', 'confirmed', 'in_production', 'ready', 'out_for_delivery', 'delivered', 'invoiced'];
-    if (!in_array($status, $allowedStatuses, true)) {
-        throw new Exception('Invalid status');
+    // Only the kitchen-side steps are set by hand. Out for delivery comes from
+    // the driver load, delivered from the driver confirm (which also writes
+    // the assignment, the billing snapshot, and stock), and invoiced from
+    // Billing Center. Setting those here would skip that work.
+    if (!in_array($status, bakery_daily_orders_manual_statuses(), true)) {
+        throw new Exception(bakery_daily_orders_status_text('daily_orders.status_manual_error',
+            'Out for delivery, delivered, and invoiced come from the driver load, the driver confirm, and Billing Center.'));
     }
 
     $prevStmt = $db->prepare(
@@ -252,8 +271,18 @@ function bakery_daily_orders_action_update_status(PDO $db, array $input, ?array 
     );
     $prevStmt->execute([$orderId]);
     $prev = $prevStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$prev) {
+        throw new Exception('Order not found');
+    }
+    if (!in_array((string)$prev['status'], bakery_daily_orders_manual_statuses(), true)) {
+        throw new Exception(bakery_daily_orders_status_text('daily_orders.status_locked_hint',
+            'This order is on the route or billed. Its status now follows loading, the driver confirm, and Billing Center.'));
+    }
 
-    $stmt = $db->prepare('UPDATE daily_orders SET status = ? WHERE id = ?');
+    $stmt = $db->prepare(
+        "UPDATE daily_orders SET status = ?
+         WHERE id = ? AND status IN ('pending', 'confirmed', 'in_production', 'ready')"
+    );
     $stmt->execute([$status, $orderId]);
 
     if ($prev && (string)$prev['status'] !== $status) {

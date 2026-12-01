@@ -125,6 +125,34 @@ if (PHP_SAPI !== 'cli') {
     ini_set('display_errors', 0);
 }
 
+function bakery_delivery_already_invoiced_message(): string
+{
+    $fallback = 'This delivery is already invoiced. Ask the office to change it in Billing Center.';
+    if (!function_exists('bakery_t')) {
+        return $fallback;
+    }
+    $text = bakery_t('driver.delivery_already_invoiced');
+    if ($text === '' || $text === 'driver.delivery_already_invoiced') {
+        return $fallback;
+    }
+    return $text;
+}
+
+/**
+ * An invoiced delivery is the billing record the customer already received.
+ * Re-confirming would rewrite its frozen totals and drop it back to
+ * "delivered", so it is refused. Pass $lock inside a transaction to hold the
+ * order row until commit.
+ */
+function bakery_delivery_assert_not_invoiced(PDO $db, int $dailyOrderId, bool $lock = false): void
+{
+    $stmt = $db->prepare('SELECT status FROM daily_orders WHERE id = ?' . ($lock ? ' FOR UPDATE' : ''));
+    $stmt->execute([$dailyOrderId]);
+    if ((string)$stmt->fetchColumn() === 'invoiced') {
+        throw new Exception(bakery_delivery_already_invoiced_message());
+    }
+}
+
 /**
  * Mark assignment and parent daily_order as delivered in one transaction.
  * Safe to call when caller already holds an open transaction.
@@ -143,8 +171,9 @@ function bakery_mark_delivery_delivered(PDO $db, int $dailyOrderId, array $lineQ
         );
         $assignmentStmt->execute([$dailyOrderId]);
 
+        // Never pull an invoiced order back to delivered.
         $orderStmt = $db->prepare(
-            "UPDATE daily_orders SET status = 'delivered' WHERE id = ?"
+            "UPDATE daily_orders SET status = 'delivered' WHERE id = ? AND status <> 'invoiced'"
         );
         $orderStmt->execute([$dailyOrderId]);
 
@@ -1157,6 +1186,8 @@ function bakery_confirm_delivery(
         }
     }
 
+    bakery_delivery_assert_not_invoiced($db, $dailyOrderId);
+
     $invoice = bakery_delivery_invoice($db, $dailyOrderId);
     if (bakery_delivery_order_is_empty($invoice) && $deliveredPieces <= 0) {
         throw new Exception(bakery_delivery_empty_order_office_message());
@@ -1236,6 +1267,9 @@ function bakery_confirm_delivery(
         $db->beginTransaction();
     }
     try {
+        // Lock the order row so a concurrent billing mark or a replayed
+        // confirm cannot interleave with this one.
+        bakery_delivery_assert_not_invoiced($db, $dailyOrderId, true);
         if (bakery_delivery_order_is_empty($invoice) && $deliveredPieces > 0) {
             $pendingLines = [];
             if (isset($options['line_quantities']) && is_array($options['line_quantities'])) {

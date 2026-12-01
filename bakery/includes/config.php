@@ -368,6 +368,16 @@ if (PHP_SAPI !== 'cli') {
     if (!is_dir($sessionDir)) {
         @mkdir($sessionDir, 0700, true);
     }
+    // Session files are login tokens. The root .htaccess already forbids
+    // tmp/, and this keeps the folder closed if that rule is ever lost.
+    $sessionDeny = dirname($sessionDir) . '/.htaccess';
+    if (is_dir($sessionDir) && !is_file($sessionDeny) && is_writable(dirname($sessionDir))) {
+        @file_put_contents(
+            $sessionDeny,
+            "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n"
+            . "<IfModule !mod_authz_core.c>\n    Order Allow,Deny\n    Deny from all\n</IfModule>\n"
+        );
+    }
     if (is_dir($sessionDir) && is_writable($sessionDir)) {
         session_save_path($sessionDir);
     }

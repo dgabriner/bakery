@@ -9,8 +9,10 @@ require_once 'includes/exception_desk.php';
 require_once 'includes/operational_exceptions.php';
 require_once 'includes/product_pack_yields.php';
 require_once 'includes/pack_list.php';
+require_once 'includes/login_usage.php';
 require_once 'includes/production_plan.php';
 require_once 'includes/kitchen_segments.php';
+bakery_baker_redirect_to_day('pack');
 
 $page_title = bakery_t('page.pack_list');
 
@@ -32,8 +34,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'toggl
         $checked = ($_POST['checked'] ?? '0') === '1';
         $user = function_exists('bakery_current_user') ? bakery_current_user() : null;
         bakery_pack_set_checked($db, $checkDate, $lineKey, $checked, isset($user['id']) ? (int)$user['id'] : null);
+        bakery_login_usage_record_current($db, 'toggle_pack_check', [
+            'date' => $checkDate,
+            'status' => $checked ? 'checked' : 'unchecked',
+        ], 'finished');
         echo json_encode(['success' => true]);
     } catch (Exception $e) {
+        bakery_login_usage_record_current($db, 'toggle_pack_check', [
+            'date' => $checkDate ?? '',
+            'status' => 'failed',
+        ], 'errored');
         http_response_code(400);
         echo json_encode(['success' => false, 'error' => $e->getMessage()]);
     }
@@ -470,6 +480,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'pack_
     try {
         $user = function_exists('bakery_current_user') ? bakery_current_user() : null;
         bakery_pack_mark_keys($db, $packDate, $keys, isset($user['id']) ? (int)$user['id'] : null);
+        bakery_login_usage_record_current($db, 'pack_all', [
+            'date' => $packDate,
+            'view' => (string)$viewMode,
+        ], 'finished');
         $qs = bakery_ops_workflow_query([
             'date' => $packDate,
             'view' => $viewMode,
@@ -478,6 +492,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'pack_
         header('Location: pack_list.php?' . http_build_query($qs));
         exit;
     } catch (Throwable $e) {
+        bakery_login_usage_record_current($db, 'pack_all', [
+            'date' => $packDate,
+            'view' => (string)$viewMode,
+        ], 'errored');
         $packDeskError = $e->getMessage();
     }
 }
@@ -1554,10 +1572,10 @@ require_once 'includes/nav.php';
                         <?php echo bakery_csrf_field(); ?>
                         <input type="hidden" name="action" value="pack_all">
                         <input type="hidden" name="view" value="<?php echo htmlspecialchars($viewMode, ENT_QUOTES, 'UTF-8'); ?>">
-                        <button type="submit" class="pack-btn pack-btn--primary"><?php bakery_te('pack_list.pack_all'); ?></button>
+                        <button type="submit" class="pack-btn pack-btn--primary" data-usage-action="pack_all"><?php bakery_te('pack_list.pack_all'); ?></button>
                     </form>
                 <?php endif; ?>
-                <button type="button" class="pack-btn" onclick="window.print()"><?php bakery_te('pack_list.print'); ?></button>
+                <button type="button" class="pack-btn" data-usage-action="print" onclick="window.print()"><?php bakery_te('pack_list.print'); ?></button>
             </div>
         </div>
         <?php
@@ -2045,7 +2063,7 @@ require_once 'includes/nav.php';
                                     <input type="hidden" name="action" value="pack_all">
                                     <input type="hidden" name="view" value="route">
                                     <input type="hidden" name="driver_id" value="<?php echo (int)$route['driver_id']; ?>">
-                                    <button type="submit" class="pack-btn"><?php bakery_te('pack_list.pack_driver'); ?></button>
+                                    <button type="submit" class="pack-btn" data-usage-action="pack_all"><?php bakery_te('pack_list.pack_driver'); ?></button>
                                 </form>
                             <?php endif; ?>
                         </div>

@@ -15,10 +15,7 @@ if (function_exists('bakery_set_locale')) {
 }
 
 $error = '';
-$next = $_GET['next'] ?? (BASE_URL . 'customer_portal.php');
-if (strpos($next, '/') !== 0) {
-    $next = BASE_URL . 'customer_portal.php';
-}
+$next = bakery_portal_safe_next($_GET['next'] ?? '', BASE_URL . 'customer_portal.php');
 
 $nextPath = (string)(parse_url($next, PHP_URL_PATH) ?: '');
 $nextBase = basename($nextPath);
@@ -50,10 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         bakery_sfb_mark_invite_used($db, (int)$claimedInvite['id'], (int)$result['customer']['id']);
                     }
                 }
-                $dest = (string)($_POST['next'] ?? $next);
-                if (strpos($dest, '/') !== 0) {
-                    $dest = BASE_URL . 'sfb_batches.php?welcome=1';
-                }
+                $dest = bakery_portal_safe_next($_POST['next'] ?? $next, BASE_URL . 'sfb_batches.php?welcome=1');
                 // A new account starts at first batch unless returning to a
                 // paid funnel (starter jar / workshops) that already holds details.
                 if (!empty($result['first_batch'])) {

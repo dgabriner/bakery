@@ -125,32 +125,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
 
                 bakery_ensure_drivers_archived_column($db);
-                if ($driverId > 0) {
-                    $check = $db->prepare('SELECT archived FROM drivers WHERE id = ?');
-                    $check->execute([$driverId]);
-                    $driverRow = $check->fetch();
-                    if ($driverRow && (int)$driverRow['archived'] === 1) {
-                        throw new Exception('Cannot modify routes for an archived driver. Restore the driver first.');
-                    }
-                }
-
-                if ($dayOfWeek === 7) {
-                    // Remove both canonical Sunday=7 and legacy Sunday=0 rows.
-                    $stmt = $db->prepare('DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week IN (0, 7)');
-                    $stmt->execute([$customerId]);
-                } else {
-                    $stmt = $db->prepare('DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week = ?');
-                    $stmt->execute([$customerId, $dayOfWeek]);
-                }
-
-                if ($driverId > 0) {
-                    $maxDaySql = $dayOfWeek === 7 ? 'day_of_week IN (0, 7)' : 'day_of_week = ?';
-                    $maxOrder = $db->prepare("SELECT COALESCE(MAX(route_order), 0) FROM standing_routes WHERE driver_id = ? AND $maxDaySql");
-                    $maxOrder->execute($dayOfWeek === 7 ? [$driverId] : [$driverId, $dayOfWeek]);
-                    $routeOrder = (int)$maxOrder->fetchColumn() + 1;
-                    $stmt = $db->prepare('INSERT INTO standing_routes (driver_id, customer_id, day_of_week, route_order) VALUES (?, ?, ?, ?)');
-                    $stmt->execute([$driverId, $customerId, $dayOfWeek, $routeOrder]);
-                }
+                // One shared writer for a customer's standing driver per weekday
+                // (transactional, keeps or appends the stop position).
+                require_once __DIR__ . '/includes/standing_route_analysis.php';
+                bakery_standing_route_save($db, $customerId, $driverId, $dayOfWeek);
 
                 echo json_encode(['success' => true]);
                 exit;

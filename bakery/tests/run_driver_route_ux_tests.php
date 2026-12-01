@@ -182,6 +182,12 @@ driver_ux_assert(
         && strpos($routeJs, "window.addEventListener('popstate'") !== false
 );
 driver_ux_assert(
+    'tapping another store closes the stop already open',
+    strpos($routeJs, 'openId !== tappedId') !== false
+        && strpos($routeJs, 'delivery.closeModal()') !== false
+        && strpos($routeJs, 'now-lines-more-btn') !== false
+);
+driver_ux_assert(
     'Now keeps the coming stores beside the current stop',
     strpos($styles, '.driver-route[data-route-view="now"] .route-secondary-column {') !== false
         && strpos($styles, '.driver-route[data-route-view="now"] .route-secondary-column,') === false

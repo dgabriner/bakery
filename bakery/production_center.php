@@ -41,6 +41,9 @@ function production_center_row_statuses(array $row, bool $hasActualOrders, bool 
     if ($shortfall > 0) {
         $statuses[] = ['code' => 'fg_short', 'label' => $shortfall . ' short after delivery', 'tone' => 'danger'];
     }
+    if ($inventoryReady && $confirmed > 0 && $onHand < $demand) {
+        $statuses[] = ['code' => 'output_short', 'label' => ($demand - $onHand) . ' output short of orders', 'tone' => 'danger'];
+    }
     // Only trust "still to make" when on-hand for this delivery day is available.
     if ($inventoryReady && $makeNeed > 0 && ($demand > 0 || $hasPlan)) {
         $statuses[] = ['code' => 'incomplete', 'label' => $makeNeed . ' still to make', 'tone' => 'warn'];
@@ -309,7 +312,7 @@ $totals = [
     'shortfall' => 0,
     'attention' => 0,
 ];
-$attentionCodes = ['no_plan', 'plan_below', 'fg_short', 'incomplete', 'config'];
+$attentionCodes = ['no_plan', 'plan_below', 'fg_short', 'output_short', 'incomplete', 'config'];
 
 $operatingDemandByDate = [];
 foreach ($weekDates as $demandDate) {
@@ -566,8 +569,14 @@ if ($pageExceptionsDate !== '') {
 }
 
 $hubStages = [];
+$orderSummary = null;
 try {
-    $hubStages = bakery_production_workflow_kitchen_stages($db, $selectedDate);
+    $hubStages = function_exists('bakery_production_workflow_full_stages')
+        ? bakery_production_workflow_full_stages($db, $selectedDate)
+        : bakery_production_workflow_kitchen_stages($db, $selectedDate);
+    if (function_exists('bakery_production_order_changes_summary')) {
+        $orderSummary = bakery_production_order_changes_summary($db, $selectedDate, $productIds ?: null);
+    }
 } catch (Throwable $e) {
     error_log('production_center workflow strip: ' . $e->getMessage());
 }
@@ -722,6 +731,129 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
         <div class="<?php echo $totals['shortfall'] ? 'pc-short' : 'pc-covered'; ?>"><span>Delivery shortfall</span><strong><?php echo number_format($totals['shortfall']); ?></strong><small><?php echo $totals['shortfall'] ? 'plan/stock cannot cover' : 'demand covered'; ?></small></div>
         <div class="<?php echo $totals['attention'] ? 'pc-short' : 'pc-covered'; ?>"><span>Needs attention</span><strong><?php echo number_format($totals['attention']); ?></strong><small>product-day rows</small></div>
     </section>
+
+    <?php if (is_array($orderSummary)): ?>
+        <?php
+        $osDelta = (int)$orderSummary['order_delta'];
+        $osChanges = $orderSummary['product_order_changes'] ?? [];
+        $osShort = $orderSummary['short_products'] ?? [];
+        $osOutShort = $orderSummary['output']['output_short_products'] ?? [];
+        $osDrift = (int)($orderSummary['drift_count'] ?? 0);
+        $osCommitted = !empty($orderSummary['committed']);
+        $osOpenDetails = $osDrift > 0 || $osShort !== [] || $osOutShort !== [];
+        $osOut = $orderSummary['output'] ?? [];
+        ?>
+        <section class="pc-order-drive<?php echo ($osOpenDetails || !$osCommitted) ? ' is-attention' : ''; ?>" aria-label="<?php bakery_te('production_center.order_drive_aria'); ?>">
+            <div class="pc-order-drive__top">
+                <div>
+                    <h2 class="pc-order-drive__title"><?php bakery_te('production_center.order_drive_title'); ?></h2>
+                    <p class="pc-order-drive__lead">
+                        <?php echo htmlspecialchars(bakery_t('production_center.order_drive_flow', [
+                            'standing' => number_format((int)$orderSummary['standing_units']),
+                            'orders' => number_format((int)$orderSummary['demand_units']),
+                            'delta' => ($osDelta > 0 ? '+' : '') . number_format($osDelta),
+                            'made' => number_format((int)($osOut['made_units'] ?? 0)),
+                            'packed' => number_format((int)($osOut['pack_checked_lines'] ?? 0)) . '/' . number_format((int)($osOut['pack_total_lines'] ?? 0)),
+                        ]), ENT_QUOTES, 'UTF-8'); ?>
+                    </p>
+                </div>
+                <?php if ($commitsReady && $planTableReady): ?>
+                    <div class="pc-order-drive__actions">
+                        <?php if (!$osCommitted || $osDrift > 0): ?>
+                            <button type="submit" class="btn btn-primary" form="pc-commit-<?php echo htmlspecialchars($selectedDate); ?>">
+                                <?php bakery_te($osCommitted ? 'production_center.commit_again' : 'production_center.commit'); ?>
+                            </button>
+                        <?php endif; ?>
+                        <?php if ($osDrift > 0 || (int)$orderSummary['working_plan_units'] !== (int)$orderSummary['demand_units']): ?>
+                            <form method="post" action="production_center.php" class="pc-inline-action">
+                                <?php echo bakery_csrf_field(); ?>
+                                <input type="hidden" name="action" value="sync_plan_to_demand">
+                                <input type="hidden" name="week" value="<?php echo htmlspecialchars($weekStart); ?>">
+                                <input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>">
+                                <input type="hidden" name="delivery_date" value="<?php echo htmlspecialchars($selectedDate); ?>">
+                                <input type="hidden" name="commit_after" value="1">
+                                <button type="submit" class="btn <?php echo $osDrift > 0 ? 'btn-primary' : 'btn-outline'; ?>">
+                                    <?php bakery_te('production_center.sync_and_commit'); ?>
+                                </button>
+                            </form>
+                            <form method="post" action="production_center.php" class="pc-inline-action">
+                                <?php echo bakery_csrf_field(); ?>
+                                <input type="hidden" name="action" value="sync_plan_to_demand">
+                                <input type="hidden" name="week" value="<?php echo htmlspecialchars($weekStart); ?>">
+                                <input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>">
+                                <input type="hidden" name="delivery_date" value="<?php echo htmlspecialchars($selectedDate); ?>">
+                                <input type="hidden" name="commit_after" value="0">
+                                <button type="submit" class="btn btn-outline">
+                                    <?php bakery_te('production_center.sync_draft_only'); ?>
+                                </button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
+            </div>
+
+            <?php if ($osOutShort !== []): ?>
+                <div class="pc-output-alert">
+                    <strong><?php echo htmlspecialchars(bakery_t('production_center.output_short_banner', [
+                        'count' => count($osOutShort),
+                    ]), ENT_QUOTES, 'UTF-8'); ?></strong>
+                    <div class="pc-delta-chips">
+                        <?php foreach ($osOutShort as $outRow): ?>
+                            <a class="pc-delta-chip is-danger" href="#pc-<?php echo htmlspecialchars($selectedDate); ?>-<?php echo (int)$outRow['product_id']; ?>">
+                                <?php echo htmlspecialchars($outRow['product_name'] . ': ' . bakery_t('production_center.output_short_chip', [
+                                    'covered' => number_format((int)$outRow['covered_qty']),
+                                    'orders' => number_format((int)$outRow['demand_qty']),
+                                    'short' => number_format((int)$outRow['short_qty']),
+                                ]), ENT_QUOTES, 'UTF-8'); ?>
+                            </a>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            <?php endif; ?>
+
+            <details class="pc-order-deltas"<?php echo $osOpenDetails ? ' open' : ''; ?>>
+                <summary>
+                    <?php if ($osChanges === []): ?>
+                        <?php bakery_te('production_center.order_changes_none'); ?>
+                    <?php else: ?>
+                        <?php echo htmlspecialchars(bakery_t('production_center.order_changes_count', [
+                            'products' => count($osChanges),
+                            'delta' => ($osDelta > 0 ? '+' : '') . number_format($osDelta),
+                        ]), ENT_QUOTES, 'UTF-8'); ?>
+                    <?php endif; ?>
+                </summary>
+                <?php if ($osChanges !== []): ?>
+                    <ul class="pc-order-delta-list">
+                        <?php foreach ($osChanges as $chg): ?>
+                            <li>
+                                <div class="pc-order-delta-head">
+                                    <a href="#pc-<?php echo htmlspecialchars($selectedDate); ?>-<?php echo (int)$chg['product_id']; ?>">
+                                        <strong><?php echo htmlspecialchars((string)$chg['product_name'], ENT_QUOTES, 'UTF-8'); ?></strong>
+                                    </a>
+                                    <span class="<?php echo (int)$chg['delta'] > 0 ? 'pc-covered' : 'pc-short'; ?>">
+                                        <?php echo number_format((int)$chg['standing_qty']) . ' -> ' . number_format((int)$chg['demand_qty'])
+                                            . ' (' . ((int)$chg['delta'] > 0 ? '+' : '') . number_format((int)$chg['delta']) . ')'; ?>
+                                    </span>
+                                </div>
+                                <?php if (!empty($chg['reasons'])): ?>
+                                    <small>
+                                        <?php
+                                        $rBits = [];
+                                        foreach ($chg['reasons'] as $r) {
+                                            $sign = ((int)$r['delta'] > 0 ? '+' : '') . number_format((int)$r['delta']);
+                                            $rBits[] = $r['customer_name'] . ' (' . $sign . ')';
+                                        }
+                                        echo htmlspecialchars(implode(' · ', $rBits), ENT_QUOTES, 'UTF-8');
+                                        ?>
+                                    </small>
+                                <?php endif; ?>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php endif; ?>
+            </details>
+        </section>
+    <?php endif; ?>
 
     <div class="pc-explainer">
         <?php bakery_te('production_cadence.explainer_one_day'); ?>
@@ -1082,17 +1214,20 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
                                             ])) . '</small>';
                                         }
                                         $rowPlanBelow = false;
+                                        $rowOutputShort = false;
                                         foreach ($row['statuses'] as $st) {
                                             if (($st['code'] ?? '') === 'plan_below') {
                                                 $rowPlanBelow = true;
-                                                break;
+                                            }
+                                            if (($st['code'] ?? '') === 'output_short') {
+                                                $rowOutputShort = true;
                                             }
                                         }
                                         $assignPool = bakery_production_assign_pool_from_row($row);
                                         ?>
                                         <button
                                             type="button"
-                                            class="pc-assign-open<?php echo $rowPlanBelow ? ' pc-assign-open-needed' : ''; ?>"
+                                            class="pc-assign-open<?php echo ($rowPlanBelow || $rowOutputShort) ? ' pc-assign-open-needed' : ''; ?>"
                                             data-date="<?php echo htmlspecialchars($dayDate); ?>"
                                             data-product-id="<?php echo (int)$row['productId']; ?>"
                                             data-product-name="<?php echo htmlspecialchars($row['product']['name'], ENT_QUOTES, 'UTF-8'); ?>"
@@ -1101,8 +1236,8 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
                                             data-on-hand="<?php echo (int)$row['onHand']; ?>"
                                             data-confirmed="<?php echo (int)$row['confirmed']; ?>"
                                             data-pool-source="<?php echo htmlspecialchars($assignPool['source'], ENT_QUOTES, 'UTF-8'); ?>"
-                                        ><?php bakery_te($rowPlanBelow ? 'production_center.assign_short' : 'production_center.assign'); ?></button>
-                                        <?php if ($rowPlanBelow): ?>
+                                        ><?php bakery_te(($rowPlanBelow || $rowOutputShort) ? 'production_center.assign_short' : 'production_center.assign'); ?></button>
+                                        <?php if ($rowPlanBelow || $rowOutputShort): ?>
                                             <button
                                                 type="button"
                                                 class="pc-cut-open"
@@ -1113,8 +1248,9 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
                                                 data-demand="<?php echo (int)$row['demand']; ?>"
                                                 data-on-hand="<?php echo (int)$row['onHand']; ?>"
                                                 data-confirmed="<?php echo (int)$row['confirmed']; ?>"
-                                                data-pool-source="<?php echo htmlspecialchars($assignPool['source'], ENT_QUOTES, 'UTF-8'); ?>"
-                                            ><?php bakery_te('production_center.cut_open'); ?></button>
+                                                data-use-on-hand="<?php echo ($rowOutputShort && !$rowPlanBelow) ? '1' : '0'; ?>"
+                                                data-pool-source="<?php echo ($rowOutputShort && !$rowPlanBelow) ? 'on_hand' : htmlspecialchars($assignPool['source'], ENT_QUOTES, 'UTF-8'); ?>"
+                                            ><?php bakery_te($rowOutputShort && !$rowPlanBelow ? 'production_center.cut_to_output' : 'production_center.cut_open'); ?></button>
                                         <?php endif; ?>
                                     </td>
                                     <td title="<?php echo htmlspecialchars($demandTitle); ?>">
@@ -1180,7 +1316,12 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
  <span class="pc-muted">-</span>
                                         <?php else: ?>
                                             <?php echo number_format($row['confirmed']); ?>
-                                            <small>Daily Production</small>
+                                            <small>Daily Production<?php
+                                                $rowPackedUnits = (int)($orderSummary['output']['packed_by_product'][(int)$row['productId']] ?? 0);
+                                                if ($rowPackedUnits > 0) {
+                                                    echo ' · packed ' . number_format($rowPackedUnits);
+                                                }
+                                            ?></small>
                                         <?php endif; ?>
                                     </td>
                                     <td class="<?php echo $varianceClass; ?>">
@@ -1321,6 +1462,24 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
 .pc-summary>div{background:#fff;border:1px solid #dce8df;border-radius:9px;padding:14px;box-shadow:0 1px 2px rgba(21,48,33,.04)}
 .pc-summary span,.pc-summary small{display:block;color:#64756a;font-size:.8rem}
 .pc-summary strong{display:block;font-size:1.45rem;color:#1d3f2c;margin:3px 0}
+.pc-order-drive{background:#fff;border:1px solid #d4e3d8;border-left:4px solid #287449;border-radius:10px;padding:14px 16px;margin:14px 0 18px;box-shadow:0 1px 3px rgba(21,48,33,.05)}
+.pc-order-drive.is-attention{border-left-color:#c9861a;background:#fffdf8}
+.pc-order-drive__top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}
+.pc-order-drive__title{margin:0;font-size:1.05rem;color:#193b2a}
+.pc-order-drive__lead{margin:4px 0 0;color:#4f6356;font-size:.9rem}
+.pc-order-drive__actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pc-inline-action{display:inline-block;margin:0}
+.pc-output-alert{margin-top:10px;padding:10px 12px;border-radius:8px;background:#fdeaea;border:1px solid #efc2c2;color:#8e2222}
+.pc-delta-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.pc-delta-chip{display:inline-block;padding:4px 10px;border-radius:999px;background:#fff;border:1px solid #e3b2b2;color:#8e2222;font-size:.82rem;font-weight:700;text-decoration:none}
+.pc-order-deltas{margin-top:10px;padding-top:8px;border-top:1px solid #e6eee8}
+.pc-order-deltas summary{cursor:pointer;font-weight:700;color:#234c35;font-size:.9rem}
+.pc-order-delta-list{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px}
+.pc-order-delta-list li{background:#f7faf7;border:1px solid #e1e9e2;border-radius:8px;padding:8px 10px}
+.pc-order-delta-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.pc-order-delta-head a{color:#193b2a;text-decoration:none}
+.pc-order-delta-head a:hover{text-decoration:underline}
+.pc-order-delta-list small{display:block;margin-top:4px;color:#5a6d61;font-size:.78rem}
 .pc-explainer{background:#eef7ef;border-left:4px solid #398451;padding:13px 16px;color:#3f5948;margin:18px 0 22px;line-height:1.45}
 .pc-kitchen-form{background:#f7f4ee;border:1px solid #e2d9c8;border-radius:12px;padding:16px 18px;margin:0 0 22px}
 .pc-kitchen-form textarea{width:100%;max-width:720px;font:inherit;padding:10px 12px;border:1px solid #cfc4ae;border-radius:8px}
@@ -1761,6 +1920,9 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
     }
 
     function currentPool(btn) {
+        if (btn.getAttribute('data-use-on-hand') === '1') {
+            return parseInt(btn.getAttribute('data-on-hand'), 10) || 0;
+        }
         var row = btn.closest('tr');
         var input = row ? row.querySelector('.pc-plan-input') : null;
         if (input) {

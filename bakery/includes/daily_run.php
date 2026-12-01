@@ -172,13 +172,13 @@ function bakery_daily_run_counts_toward_progress(string $uiState): bool
  *
  * @return array{by_product: array<int,int>, has_daily: bool, required_units: int, product_count: int}
  */
-function bakery_daily_run_required_products(PDO $db, string $date, int $weekday): array
+function bakery_daily_run_required_products(PDO $db, string $date, int $weekday, ?array $review = null): array
 {
     if (!function_exists('bakery_operating_demand_by_product')) {
         require_once __DIR__ . '/demand_review.php';
     }
     if (function_exists('bakery_operating_demand_by_product')) {
-        $demand = bakery_operating_demand_by_product($db, $date);
+        $demand = bakery_operating_demand_by_product($db, $date, [], $review);
         return [
             'by_product' => $demand['by_product'],
             'has_daily' => $demand['has_daily'],
@@ -341,7 +341,12 @@ function bakery_daily_run_build(PDO $db, string $date): array
         $sectionErrors['demand'] = $demandError;
     }
 
-    $required = bakery_daily_run_required_products($db, $date, $weekday);
+    $required = bakery_daily_run_required_products(
+        $db,
+        $date,
+        $weekday,
+        is_array($demandReview) ? $demandReview : null
+    );
     $requiredByProduct = $required['by_product'];
     $requiredUnits = $required['required_units'];
     $productCount = $required['product_count'];

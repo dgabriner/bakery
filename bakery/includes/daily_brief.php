@@ -854,7 +854,7 @@ function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter)
         'unassigned' => $unassigned,
         'summary' => $summary,
         'href_assignment' => $links['driver_assignment'] ?? $base . 'driver_assignment.php?date=' . rawurlencode($date),
-        'href_route' => $links['daily_route'] ?? $base . 'daily_route.php?date=' . rawurlencode($date),
+        'href_route' => $links['daily_route'] ?? $base . 'driver_assignment.php?date=' . rawurlencode($date),
         'href_load' => $links['driver_load'] ?? $base . 'driver_load.php?date=' . rawurlencode($date),
     ];
 }

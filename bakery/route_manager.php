@@ -607,15 +607,15 @@ window.__ROUTE_MANAGER__ = {
     ], '{}'); ?>
 };
 </script>
-<script async defer
+<script src="<?php echo bakery_asset_href('includes/route_manager.js'); ?>" defer></script>
+<script defer
     src="<?php echo GOOGLE_MAPS_JS_API_URL; ?>?key=<?php echo htmlspecialchars(GOOGLE_MAPS_API_KEY); ?>&callback=initMap">
 </script>
-<script src="<?php echo bakery_asset_href('includes/route_manager.js'); ?>" defer></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const mapEl = document.getElementById('route-map');
-    if (!mapEl) return;
- mapEl.innerHTML = '<div class="map-fallback">Map unavailable. Cash and delivery totals still load from the selected routes. Enable maps (MAPS_ENABLED + API key) to show the map.</div>';
+    if (!mapEl || mapEl.dataset.mapReady === '1' || mapEl.querySelector('.gm-style')) return;
+    mapEl.innerHTML = '<div class="map-fallback">Map unavailable. Cash and delivery totals still load from the selected routes. Enable maps (MAPS_ENABLED + API key) to show the map.</div>';
 });
 </script>
 

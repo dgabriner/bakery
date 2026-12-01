@@ -86,6 +86,9 @@ if (defined('IS_STAGING') && IS_STAGING && (string)($_GET['live_status'] ?? '') 
         http_response_code(403);
         exit;
     }
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store, max-age=0');
     echo json_encode(bakery_staging_live_status(false, true) ?: ['status' => 'unavailable', 'message' => 'Live status is temporarily unavailable.']);
@@ -93,6 +96,9 @@ if (defined('IS_STAGING') && IS_STAGING && (string)($_GET['live_status'] ?? '') 
 }
 if (defined('IS_STAGING') && IS_STAGING && (string)($_GET['migration_status'] ?? '') === '1') {
     if (function_exists('bakery_user_has_role') && !bakery_user_has_role(['administrator'])) { http_response_code(403); exit; }
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
     header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store, max-age=0');
     echo json_encode(bakery_hosted_migration_status(false, true) ?: ['status' => 'unavailable', 'message' => 'Live migration status is temporarily unavailable.']); exit;
 }
@@ -152,6 +158,19 @@ $bakerAuditAvailable = false;
 $bakerActivityAvailable = false;
 $workflowEvents = [];
 
+$managerIsGet = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST';
+if ($managerIsGet) {
+    if (function_exists('bakery_csrf_token')) {
+        bakery_csrf_token();
+    }
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
+}
+if (function_exists('bakery_demand_review_memo_enable')) {
+    bakery_demand_review_memo_enable();
+}
+
 try {
     $commandCenter = bakery_dashboard_command_center($db, $selectedDate);
     foreach ($commandCenter['stages'] as $stage) {
@@ -171,13 +190,22 @@ try {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (function_exists('bakery_demand_review_memo_disable')) {
+        bakery_demand_review_memo_disable();
+    }
     try {
         bakery_require_csrf();
         $mutation = (string)($_POST['manager_mutation'] ?? '');
         $liveQueuedKind = '';
         if ($mutation === 'approve_live') {
-            bakery_staging_live_approval_submit();
-            $managerNotice = 'Live promotion queued. The Live worker usually picks it up within one minute.';
+            $liveFiles = bakery_staging_live_approval_submit();
+            if ((string)($liveFiles['status'] ?? '') === 'already_current') {
+                $managerNotice = 'Live already matches Staging. No files were sent.';
+            } elseif ((string)($liveFiles['export_mode'] ?? '') === 'diff') {
+                $managerNotice = 'Queued ' . (int)($liveFiles['changed_file_count'] ?? 0) . ' changed file(s) for Live. The worker usually picks this up within a minute.';
+            } else {
+                $managerNotice = 'Live promotion queued. Live copies only files that differ. The worker usually picks this up within a minute.';
+            }
             $liveQueuedKind = 'files';
         } elseif ($mutation === 'approve_migration_live') {
             $postedMigration = basename(trim((string)($_POST['migration_file'] ?? '')));
@@ -330,14 +358,18 @@ try {
     $productionSummary['plan_available'] = table_exists($db, 'production_plan_items');
     $productionSummary['inventory_available'] = table_exists($db, 'product_inventory_days');
 
+    // The bake target is the committed plan once the date is committed, and
+    // live demand before that. Saved Production Center drafts are not the
+    // baker's sheet (product context §3), so the Kitchen view and the phone's
+    // "bake" next step must not read them; Daily Run and Daily Production use
+    // the same rule through bakery_production_bake_list().
     $plannedByProduct = [];
-    if ($productionSummary['plan_available']) {
-        $planStmt = $db->prepare(
-            'SELECT product_id, planned_quantity FROM production_plan_items WHERE delivery_date = ?'
-        );
-        $planStmt->execute([$selectedDate]);
-        foreach ($planStmt->fetchAll(PDO::FETCH_ASSOC) as $plan) {
-            $plannedByProduct[(int)$plan['product_id']] = (int)$plan['planned_quantity'];
+    if ($productionSummary['plan_available'] && function_exists('bakery_production_plan_committed_quantities')) {
+        $committedMap = bakery_production_plan_committed_quantities($db, $selectedDate);
+        if (is_array($committedMap)) {
+            foreach ($committedMap as $plannedProductId => $plannedQty) {
+                $plannedByProduct[(int)$plannedProductId] = (int)$plannedQty;
+            }
         }
     }
 
@@ -639,10 +671,12 @@ require_once 'includes/nav.php';
 
   <?php if (bakery_staging_live_approval_available()):
     $liveQueued = (string)($_GET['live_queued'] ?? '');
+    $refreshLiveSchema = (string)($_GET['schema_compare'] ?? '') === '1';
     $liveBoard = bakery_staging_live_board(
         isset($db) && $db instanceof PDO ? $db : null,
-        (string)($_GET['schema_compare'] ?? '') === '1',
-        $liveQueued !== ''
+        $refreshLiveSchema,
+        $liveQueued !== '',
+        $refreshLiveSchema || $liveQueued !== ''
     );
     if (function_exists('bakery_staging_live_relax_067_kind_stop')) {
         $liveBoard = bakery_staging_live_relax_067_kind_stop($liveBoard);
@@ -1433,7 +1467,7 @@ require_once 'includes/nav.php';
           <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>delivery_manager_review.php"><?php echo htmlspecialchars(bakery_t('page.delivery_manager_review')); ?></a>
           <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_photo_journey.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('page.route_photo_journey')); ?></a>
           <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>driver_reports.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('page.driver_reports')); ?></a>
-          <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>daily_route.php?date=<?php echo urlencode($selectedDate); ?>">Daily route</a>
+          <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('nav.item.driver_assignment')); ?></a>
         </div>
       </div>
       <?php if ($driverRows): ?>

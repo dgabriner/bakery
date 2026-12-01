@@ -213,7 +213,7 @@ require_once 'includes/nav.php';
                 <?php if ($lastDoughType !== $type['dough_type_name']): $lastDoughType = $type['dough_type_name']; ?>
                     <tr class="dough-group-row"><th colspan="3"><?= htmlspecialchars($lastDoughType) ?></th></tr>
                 <?php endif; ?>
-                <tr>
+                <tr id="product-<?= (int)$type['product_id'] ?>">
                     <td class="dough-type-repeat"><?= htmlspecialchars($type['dough_type_name']) ?></td>
                     <td><strong><?= htmlspecialchars($type['product_name']) ?></strong></td>
                     <td><input class="standard-quantity-input" type="number" min="0" max="1000" step="1" inputmode="numeric" name="standard_quantity[<?= (int)$type['product_id'] ?>]" value="<?= (int)$type['standard_quantity'] ?>"></td>

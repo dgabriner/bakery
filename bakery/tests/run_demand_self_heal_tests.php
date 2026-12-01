@@ -73,7 +73,7 @@ echo "\n=== Beacon is a POST, not a GET write ===\n";
 $header = (string)file_get_contents($root . '/includes/header.php');
 $assert(strpos($header, 'bakery_demand_self_heal_render_beacon') !== false, 'staff header can fire the beacon');
 $assert(strpos($header, 'bakery_demand_self_heal_if_stale') === false, 'header render does not run the build');
-foreach (['daily_run.php', 'manager.php', 'driver.php', 'driver_assignment.php', 'index.php', 'sales_home.php', 'daily_route.php'] as $page) {
+foreach (['daily_run.php', 'manager.php', 'driver.php', 'driver_assignment.php', 'index.php', 'sales_home.php'] as $page) {
     $src = (string)file_get_contents($root . '/' . $page);
     $assert(strpos($src, 'includes/header.php') !== false, $page . ' uses the staff header');
     $assert(strpos($src, 'bakery_demand_self_heal_if_stale') === false, $page . ' GET does not call the build');

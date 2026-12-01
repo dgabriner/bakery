@@ -240,6 +240,55 @@ function bakery_schema_inventory_cache_write(array $inventory): void
     }
 }
 
+function bakery_schema_inventory_ledger_fingerprint(PDO $db): string
+{
+    $database = '';
+    try {
+        $database = (string)$db->query('SELECT DATABASE()')->fetchColumn();
+    } catch (Throwable $e) {
+        $database = '';
+    }
+    try {
+        $ids = $db->query('SELECT id FROM schema_migrations ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+    } catch (Throwable $e) {
+        $ids = [];
+    }
+    return $database . "\n" . implode("\n", array_map('strval', $ids ?: []));
+}
+
+function bakery_schema_inventory_ledger_cache_path(string $fingerprint): string
+{
+    return dirname(__DIR__) . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'deploy'
+        . DIRECTORY_SEPARATOR . 'schema-inventory' . DIRECTORY_SEPARATOR . hash('sha256', $fingerprint) . '.json';
+}
+
+/**
+ * information_schema on the shared host is the slow part of Staging Manager.
+ * The ledger is the schema version: reuse the inventory until a migration id changes.
+ * Pass $force after an explicit schema refresh.
+ */
+function bakery_schema_inventory_from_pdo_cached(PDO $db, bool $force = false): array
+{
+    $path = bakery_schema_inventory_ledger_cache_path(bakery_schema_inventory_ledger_fingerprint($db));
+    if (!$force && is_file($path)) {
+        $data = json_decode((string)@file_get_contents($path), true);
+        if (is_array($data) && (string)($data['hash'] ?? '') !== '' && isset($data['columns'], $data['indexes'])) {
+            return bakery_schema_inventory_public($data);
+        }
+    }
+    $inventory = bakery_schema_inventory_public(bakery_schema_inventory_from_pdo($db));
+    $dir = dirname($path);
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0755, true);
+    }
+    $tmp = $path . '.tmp.' . bin2hex(random_bytes(3));
+    if (@file_put_contents($tmp, json_encode($inventory, JSON_UNESCAPED_SLASHES) . "\n", LOCK_EX) !== false) {
+        @rename($tmp, $path);
+        @unlink($tmp);
+    }
+    return $inventory;
+}
+
 function bakery_schema_inventory_for_live_publish(PDO $db, bool $forceRefresh = false): array
 {
     if (!$forceRefresh) {

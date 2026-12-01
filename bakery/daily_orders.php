@@ -1119,15 +1119,18 @@ $summary = $demandSummaryAll['summary'];
                         <div class="order-controls">
                             <div class="control-group">
                                 <label>Status:</label>
+                                <?php if (in_array((string)$order['status'], bakery_daily_orders_manual_statuses(), true)): ?>
                                 <select class="status-select" onchange="updateStatus(<?= $order['id'] ?>, this.value)">
                                     <option value="pending" <?= $order['status'] === 'pending' ? 'selected' : '' ?>>Pending</option>
                                     <option value="confirmed" <?= $order['status'] === 'confirmed' ? 'selected' : '' ?>>Confirmed</option>
                                     <option value="in_production" <?= $order['status'] === 'in_production' ? 'selected' : '' ?>>In Production</option>
                                     <option value="ready" <?= $order['status'] === 'ready' ? 'selected' : '' ?>>Ready</option>
-                                    <option value="out_for_delivery" <?= $order['status'] === 'out_for_delivery' ? 'selected' : '' ?>>Out for Delivery</option>
-                                    <option value="delivered" <?= $order['status'] === 'delivered' ? 'selected' : '' ?>>Delivered</option>
-                                    <option value="invoiced" <?= $order['status'] === 'invoiced' ? 'selected' : '' ?>>Invoiced</option>
                                 </select>
+                                <?php else: ?>
+                                <span class="status-locked" title="<?= htmlspecialchars(bakery_t('daily_orders.status_locked_hint'), ENT_QUOTES) ?>">
+                                    <?= htmlspecialchars(bakery_t('daily_orders.status_' . (string)$order['status'])) ?>
+                                </span>
+                                <?php endif; ?>
                             </div>
                             <div class="control-group">
                                 <label>Add product to this date only:</label>

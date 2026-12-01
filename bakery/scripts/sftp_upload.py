@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -121,7 +122,10 @@ def main() -> int:
     parser.add_argument("--from-file", help="Upload one local file (relative or absolute)")
     parser.add_argument("--to-name", help="Remote filename under SFTP_REMOTE_ROOT (with --from-file)")
     parser.add_argument("--migration-file", help="Upload one approved schema SQL file to Staging's private migration vault")
+    parser.add_argument("--withdraw-migration-file", help="Remove one numbered SQL file from Staging's private migration vault (an uncommitted draft must not be applied)")
     parser.add_argument("--run-hosted-stage-migrations", action="store_true", help="Checkpoint and migrate bakerysoftware through the Staging SSH account")
+    parser.add_argument("--run-hosted-stage-tool-only", action="store_true",
+                        help="Upload --stage-tool scripts and run them on Staging. No checkpoint and no migrations.")
     parser.add_argument("--stage-tool", action="append", default=[], metavar="LOCAL_PHP",
                         help="Additional PHP script to upload into stage-tools and run between checkpoint and migrations")
     parser.add_argument("--bootstrap-live-migration-worker", action="store_true", help="Atomically install the owner-approved Live migration wrapper and runtime")
@@ -144,9 +148,11 @@ def main() -> int:
     single = None
     files: list[str] = []
 
-    if args.fetch and (args.from_file or args.migration_file or args.run_hosted_stage_migrations or args.bootstrap_live_migration_worker):
+    if args.fetch and (args.from_file or args.migration_file or args.run_hosted_stage_migrations or args.run_hosted_stage_tool_only or args.bootstrap_live_migration_worker):
         raise SystemExit("--fetch cannot be combined with --from-file")
-    if (args.run_hosted_stage_migrations or args.bootstrap_live_migration_worker) and (args.from_file or args.migration_file):
+    if args.run_hosted_stage_tool_only and args.run_hosted_stage_migrations:
+        raise SystemExit("A Staging tool-only run does not checkpoint or migrate")
+    if (args.run_hosted_stage_migrations or args.run_hosted_stage_tool_only or args.bootstrap_live_migration_worker) and (args.from_file or args.migration_file):
         raise SystemExit("Hosted worker operations cannot be combined with a single-file operation")
 
     if args.bootstrap_live_migration_worker:
@@ -194,6 +200,111 @@ def main() -> int:
         finally:
             sftp.close()
             client.close()
+
+    if args.run_hosted_stage_tool_only:
+        if target.strip().lower() != "dreamhost-stage" or user != "bakeryOS" or normalize_remote_root(remote_root) != "staging.sourflour.org":
+            raise SystemExit("Hosted Staging tools require bakeryOS at exactly staging.sourflour.org")
+        if not args.stage_tool:
+            raise SystemExit("--run-hosted-stage-tool-only needs at least one --stage-tool")
+        stage_tools_only = []
+        for raw in args.stage_tool:
+            path = Path(raw)
+            if not path.is_absolute():
+                path = local_root / path
+            if path.suffix.lower() != ".php" or not path.is_file():
+                raise SystemExit(f"--stage-tool must be an existing .php file: {raw}")
+            stage_tools_only.append(path)
+        code_exports = []
+        for name in ("JASMINE_CODE", "SANDBOX_SALES_CODE", "SANDBOX_DRIVER_CODE"):
+            value = (os.environ.get(name) or "").strip()
+            if value == "":
+                continue
+            if not re.fullmatch(r"\d{4}", value):
+                raise SystemExit(f"{name} must be four digits")
+            code_exports.append(f"export {name}={value}")
+        if args.dry_run:
+            for extra in stage_tools_only:
+                print(f"DRY-RUN  stage-tool-only {extra.name}")
+            print("DRY-RUN  no checkpoint and no migrations")
+            return 0
+        client = paramiko.SSHClient()
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        client.connect(
+            hostname=host,
+            username=user,
+            password=password,
+            timeout=45,
+            allow_agent=False,
+            look_for_keys=False,
+        )
+        sftp = client.open_sftp()
+        private_dir = f"{remote_root}/../.sourflour-stage-tools"
+        try:
+            ensure_remote_dir(sftp, private_dir)
+            for extra in stage_tools_only:
+                remote_extra = f"{private_dir}/{extra.name}"
+                sftp.put(str(extra), remote_extra)
+                sftp.chmod(remote_extra, 0o600)
+                print(f"  stage-tool OK  {extra.name}")
+            chain = [
+                "umask 077",
+                "export BAKERY_HOSTED_STAGE_ROOT=/home/bakeryOS/staging.sourflour.org",
+            ]
+            chain.extend(code_exports)
+            for extra in stage_tools_only:
+                command = f"php /home/bakeryOS/.sourflour-stage-tools/{extra.name}"
+                if extra.name == "seed_jasmine_sandbox.php":
+                    command += " --mode=hosted-stage"
+                chain.append(command)
+            _stdin, stdout, stderr = client.exec_command(" && ".join(chain), timeout=120)
+            stdout_text = stdout.read().decode("utf-8", errors="replace").strip()
+            stderr_text = stderr.read().decode("utf-8", errors="replace").strip()
+            exit_code = stdout.channel.recv_exit_status()
+            if stdout_text:
+                print(stdout_text)
+            if stderr_text:
+                print(stderr_text, file=sys.stderr)
+            if exit_code != 0:
+                print(f"Hosted Staging tool failed (exit {exit_code}); production bakerysf was not targeted.", file=sys.stderr)
+                return exit_code
+            print("Hosted Staging tool finished. bakerysoftware only; no migrations.")
+            return 0
+        finally:
+            sftp.close()
+            client.close()
+
+    if args.withdraw_migration_file:
+        # The hosted runner applies every file in the vault, so a draft that
+        # reached it must be taken back out until it is committed to git.
+        name = Path(args.withdraw_migration_file).name
+        if target.strip().lower() != "dreamhost-stage" or user != "bakeryOS" or normalize_remote_root(remote_root) != "staging.sourflour.org":
+            raise SystemExit("Migration vault changes are allowed only on DreamHost staging as bakeryOS")
+        if not __import__("re").match(r"^\d{3}_[A-Za-z0-9_]+\.sql$", name):
+            raise SystemExit("Withdraw needs a numbered SQL file name such as 050_example.sql")
+        remote_path = f"{remote_root}/../.sourflour-migration-source/{name}"
+        if args.dry_run:
+            print(f"DRY-RUN  withdraw {remote_path}")
+            return 0
+        client = paramiko.SSHClient()
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        client.connect(hostname=host, username=user, password=password, timeout=45,
+                       allow_agent=False, look_for_keys=False)
+        sftp = client.open_sftp()
+        try:
+            try:
+                sftp.remove(remote_path)
+                print(f"Withdrew uncommitted migration from the Staging vault: {name}")
+            except FileNotFoundError:
+                print(f"Not in the Staging vault (nothing to withdraw): {name}")
+            except IOError as exc:
+                if getattr(exc, "errno", None) == 2:
+                    print(f"Not in the Staging vault (nothing to withdraw): {name}")
+                else:
+                    raise
+        finally:
+            sftp.close()
+            client.close()
+        return 0
 
     if args.run_hosted_stage_migrations:
         if target.strip().lower() != "dreamhost-stage" or user != "bakeryOS" or normalize_remote_root(remote_root) != "staging.sourflour.org":

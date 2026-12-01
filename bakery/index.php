@@ -10,10 +10,15 @@ define('ACCESS_ALLOWED', true);
 
 require_once 'includes/config.php';
 require_once 'includes/database.php';
+if (defined('IS_STAGING') && IS_STAGING) {
+    require_once 'includes/staging_live_approval.php';
+    bakery_staging_live_files_home_request();
+}
 require_once 'includes/dashboard_command_center.php';
 require_once 'includes/daily_order_generation.php';
 require_once 'includes/demand_confirmation.php';
 require_once 'includes/operational_exceptions.php';
+require_once 'includes/demand_review.php';
 
 $user = bakery_current_user();
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && (string)($_POST['action'] ?? '') === 'dismiss_admin_signin_alert') {
@@ -59,6 +64,12 @@ $commandCenter = null;
 $chartData = [];
 $tomorrowDate = date('Y-m-d', strtotime($selectedDate . ' +1 day'));
 $tomorrowReadiness = null;
+
+// Everything below is a read. Build each date's demand review once per page
+// (dashboard, Tomorrow card, cadence strip) instead of three or more times.
+if (function_exists('bakery_demand_review_memo_enable')) {
+    bakery_demand_review_memo_enable();
+}
 
 try {
     if ($isBaker) {

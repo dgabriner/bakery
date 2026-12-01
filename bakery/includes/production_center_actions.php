@@ -494,12 +494,41 @@ function bakery_production_center_action_commit_plan(PDO $db, array $input, ?arr
         throw new InvalidArgumentException('Commit the day you are viewing.');
     }
 
-    $result = bakery_production_plan_commit($db, $commitDate, isset($user['id']) ? (int)$user['id'] : null);
+    $userId = isset($user['id']) ? (int)$user['id'] : null;
+    $result = bakery_production_plan_commit_working($db, $commitDate, $userId);
     $notice = bakery_t('production_center.commit_notice', [
         'date' => date('l, M j', strtotime($commitDate)),
         'products' => (int)$result['products_count'],
         'units' => number_format((int)$result['units_count']),
     ]);
+
+    return [
+        'response' => 'page',
+        'notice' => $notice,
+    ];
+}
+
+function bakery_production_center_action_sync_plan_to_demand(PDO $db, array $input, ?array $user, array $context): array
+{
+    $syncDate = trim((string)($input['delivery_date'] ?? $input['date'] ?? $context['selected_date']));
+    if ($syncDate !== $context['selected_date']) {
+        throw new InvalidArgumentException('Sync the day you are viewing.');
+    }
+    $commitAfter = ((string)($input['commit_after'] ?? '0')) === '1';
+    $userId = isset($user['id']) ? (int)$user['id'] : null;
+    $result = bakery_production_plan_sync_to_demand($db, $syncDate, $userId, $commitAfter);
+
+    $notice = $commitAfter
+        ? bakery_t('production_center.sync_committed_notice', [
+            'date' => date('l, M j', strtotime($syncDate)),
+            'products' => (int)$result['products_count'],
+            'units' => number_format((int)$result['units_count']),
+        ])
+        : bakery_t('production_center.sync_saved_notice', [
+            'date' => date('l, M j', strtotime($syncDate)),
+            'products' => (int)$result['products_count'],
+            'units' => number_format((int)$result['units_count']),
+        ]);
 
     return [
         'response' => 'page',
@@ -542,6 +571,8 @@ function bakery_production_center_dispatch(PDO $db, array $input, ?array $user =
             return bakery_production_center_action_cut_apply($db, $input, $user, $context);
         case 'commit_plan':
             return bakery_production_center_action_commit_plan($db, $input, $user, $context);
+        case 'sync_plan_to_demand':
+            return bakery_production_center_action_sync_plan_to_demand($db, $input, $user, $context);
         default:
             throw new InvalidArgumentException('Unknown action');
     }

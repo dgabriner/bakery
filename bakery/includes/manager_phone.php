@@ -648,6 +648,7 @@ function bakery_manager_phone_render(array $ctx): void
   <?php if ($view === 'missed') { bakery_manager_phone_render_missed($ctx); } ?>
 
   <nav class="manager-phone__adjust" aria-label="<?php bakery_te('manager_phone.adjust_aria'); ?>">
+    <button type="button" class="manager-phone__adjust-btn manager-phone__adjust-btn--photo" data-open-store-photo data-date="<?php echo $h($date); ?>">&#128247; <?php bakery_te('store_photo.fab'); ?></button>
     <a class="manager-phone__adjust-btn" data-sheet="move" href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'move'])); ?>"><?php bakery_te('manager_phone.move_stop'); ?></a>
     <a class="manager-phone__adjust-btn" data-sheet="qty" href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'qty'])); ?>"><?php bakery_te('manager_phone.change_qty'); ?></a>
     <a class="manager-phone__adjust-btn" data-sheet="skip" href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'skip'])); ?>"><?php bakery_te('manager_phone.skip_stop'); ?></a>

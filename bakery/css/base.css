@@ -714,6 +714,50 @@ th.num {
   border-bottom-color: #4a0e1e;
 }
 
+.staging-live-files {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem 0.5rem;
+}
+
+.staging-live-files__send,
+.staging-live-files__check {
+  appearance: none;
+  border: 2px solid #fff;
+  border-radius: var(--sf-radius-sm);
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.95rem;
+  line-height: 1.2;
+  min-height: 44px;
+  padding: 0.35rem 0.9rem;
+  cursor: pointer;
+}
+
+.staging-live-files__send {
+  background: #fff;
+  color: #4a0e1e;
+}
+
+.staging-live-files__check {
+  background: transparent;
+  color: #fff;
+}
+
+.staging-live-files__send:disabled,
+.staging-live-files__check:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.staging-live-files__note {
+  flex-basis: 100%;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
 .local-env-banner-row {
   display: flex;
   flex-wrap: wrap;

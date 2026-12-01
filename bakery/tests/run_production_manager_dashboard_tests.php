@@ -529,6 +529,7 @@ if (is_readable($envPath)) {
         $assert(is_array($conchaDough) && !empty($conchaDough['formula']['ingredients']), 'formula attaches when ingredients exist');
         $assert($destSum === 25, 'destinations name where the pan dulce goes');
         $assert(is_array($country) && (int)$country['bake_quantity'] === 30, 'committed cover date wins over standing');
+        $assert(isset($board['cover_cards'], $board['order_changes']) && count($board['cover_cards']) >= 3, 'Friday bake board includes cover_cards and order_changes for Sat/Sun/Mon');
         $saturdayBoard = bakery_pmd_bake_day($db, $sat->format('Y-m-d'), ['usual_weeks' => 0]);
         $assert($saturdayBoard['doughs'] === [], 'Saturday bake day does not mix the Friday run');
         $assert(empty($saturdayBoard['families'][1]['active']), 'Saturday family flag stays quiet for Sour Flour');

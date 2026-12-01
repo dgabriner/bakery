@@ -380,6 +380,51 @@ if ($diffProductB > 0) {
     $assert($removalRow !== null && (int)$removalRow['new_quantity'] === 0, 'removed product diffs down to zero');
 }
 
+// Working-plan 1-click commit + customer order change summary + sync-to-demand:
+$dateC = date('Y-m-d', strtotime('+42 days'));
+$cleanup($db, $dateC);
+if ($diffProductB > 0) {
+    $db->prepare(
+        "INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 25)"
+    )->execute([$customerId, $dateC]);
+    $orderIdC = (int)$db->lastInsertId();
+    $db->prepare(
+        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 15, 1.00, 15.00), (?, ?, 10, 1.00, 10.00)'
+    )->execute([$orderIdC, $diffProductA, $orderIdC, $diffProductB]);
+
+    // Customize ONLY product A (to 22), leaving product B unsaved (defaults to demand >= 10):
+    bakery_production_plan_save_targets($db, [$dateC => [$diffProductA => 22]], [$diffProductA => true], null);
+    $commitWorking = bakery_production_plan_commit_working($db, $dateC, null);
+    $committedC = bakery_production_plan_committed_quantities($db, $dateC);
+    $assert((int)($committedC[$diffProductA] ?? 0) === 22, 'commit_working preserves customized target on product A');
+    $assert((int)($committedC[$diffProductB] ?? 0) >= 10, 'commit_working materializes unedited demanded product B instead of zeroing it');
+
+    // Sync to customer orders + re-commit:
+    $syncedC = bakery_production_plan_sync_to_demand($db, $dateC, null, true);
+    $committedAfterSync = bakery_production_plan_committed_quantities($db, $dateC);
+    $demandMapC = bakery_operating_demand_by_product($db, $dateC)['by_product'];
+    $assert(!empty($syncedC['committed']), 'sync_to_demand commits when commitAfter=true');
+    $assert((int)($committedAfterSync[$diffProductA] ?? 0) === (int)($demandMapC[$diffProductA] ?? -1), 'sync_to_demand aligns product A back to operating demand');
+
+    // Record partial output below customer orders and verify output_short_products detection:
+    if (bakery_inventory_ready($db)) {
+        $shortMade = max(1, (int)($demandMapC[$diffProductA] ?? 15) - 3);
+        bakery_inventory_record_production($db, $dateC, $diffProductA, $shortMade, 'short bake test', 0);
+        $orderSummaryC = bakery_production_order_changes_summary($db, $dateC, [$diffProductA, $diffProductB]);
+        $foundOutputShort = false;
+        foreach ($orderSummaryC['output']['output_short_products'] ?? [] as $oshRow) {
+            if ((int)$oshRow['product_id'] === $diffProductA) {
+                $foundOutputShort = ((int)$oshRow['short_qty'] === 3);
+                break;
+            }
+        }
+        $assert($foundOutputShort, 'order_changes_summary flags product whose confirmed output is short of customer orders');
+        $db->prepare('DELETE FROM inventory_movements WHERE delivery_date=?')->execute([$dateC]);
+        $db->prepare('DELETE FROM product_inventory_days WHERE delivery_date=?')->execute([$dateC]);
+    }
+}
+
+$cleanup($db, $dateC);
 $cleanup($db, $dateB);
 $cleanup($db, $date);
 echo "\nPassed: $pass\nFailed: $fail\n";

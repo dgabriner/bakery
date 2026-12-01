@@ -27,6 +27,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 $coverDates = bakery_pmd_bake_cover_dates($selectedDate);
 $coverDate = bakery_pmd_resolve_cover((string)($_GET['cover'] ?? ''), $coverDates, $selectedDate);
 $leadError = (string)($_GET['lead_error'] ?? '');
+$pmdSaved = (string)($_GET['pmd_saved'] ?? '');
+$pmdErr = (string)($_GET['pmd_err'] ?? '');
 
 $board = null;
 $week = null;
@@ -91,7 +93,9 @@ $printLinks = bakery_pmd_print_links($selectedDate);
 
 $hubStages = [];
 try {
-    $hubStages = bakery_production_workflow_kitchen_stages($db, $coverDate);
+    $hubStages = function_exists('bakery_production_workflow_full_stages')
+        ? bakery_production_workflow_full_stages($db, $coverDate)
+        : bakery_production_workflow_kitchen_stages($db, $coverDate);
 } catch (Throwable $e) {
     error_log('production_manager workflow strip: ' . $e->getMessage());
 }
@@ -247,6 +251,13 @@ if (!$isPrint) {
         'lead' => bakery_t('production_manager.workflow_lead'),
     ]);
     ?>
+    <?php if ($pmdErr !== ''): ?>
+        <p class="pmd-note pmd-note--danger" role="alert"><?php echo htmlspecialchars($pmdErr, ENT_QUOTES, 'UTF-8'); ?></p>
+    <?php elseif ($pmdSaved === 'committed' || $pmdSaved === 'committed_all'): ?>
+        <p class="pmd-note pmd-note--ok" role="status"><?php bakery_te('production_manager.plan_released_notice'); ?></p>
+    <?php elseif ($pmdSaved === 'synced'): ?>
+        <p class="pmd-note pmd-note--ok" role="status"><?php bakery_te('production_manager.plan_synced_notice'); ?></p>
+    <?php endif; ?>
 
     <form method="get" class="pmd-filters" action="production_manager.php">
         <input type="hidden" name="view" value="<?php echo htmlspecialchars($view); ?>">
@@ -303,6 +314,179 @@ if (!$isPrint) {
         <?php if (!empty($familyRow['active'])) { continue; } ?>
         <p class="pmd-quiet"><?php bakery_te($familyRow['family'] === 'sour_flour' ? 'production_manager.family_quiet_sour_flour' : 'production_manager.family_quiet_daily'); ?></p>
     <?php endforeach; ?>
+
+    <?php
+    $coverCards = is_array($board['cover_cards'] ?? null) ? $board['cover_cards'] : [];
+    $orderChanges = is_array($board['order_changes'] ?? null) ? $board['order_changes'] : null;
+    $uncommittedCoversCount = 0;
+    foreach ($coverCards as $ccCheck) {
+        if ((empty($ccCheck['committed']) || (int)$ccCheck['drift_count'] > 0) && ((int)$ccCheck['demand_units'] > 0 || (int)$ccCheck['working_plan_units'] > 0)) {
+            $uncommittedCoversCount++;
+        }
+    }
+    ?>
+    <?php if ($coverCards !== []): ?>
+        <section class="pmd-cycle-section" aria-label="<?php bakery_te('production_manager.cycle_section_aria'); ?>">
+            <div class="pmd-cycle-section__head">
+                <div>
+                    <h2><?php bakery_te('production_manager.cycle_section_title'); ?></h2>
+                    <p class="pmd-muted"><?php bakery_te('production_manager.cycle_section_lead'); ?></p>
+                </div>
+                <?php if ($uncommittedCoversCount > 1): ?>
+                    <form method="post" action="production_manager.php">
+                        <?php echo bakery_csrf_field(); ?>
+                        <input type="hidden" name="action" value="commit_all_covers">
+                        <input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>">
+                        <input type="hidden" name="view" value="batches">
+                        <input type="hidden" name="expand" value="<?php echo $expandAll ? '1' : '0'; ?>">
+                        <button type="submit" class="btn btn-primary"><?php bakery_te('production_manager.release_all_covers'); ?></button>
+                    </form>
+                <?php endif; ?>
+            </div>
+            <div class="pmd-cycle-grid">
+                <?php foreach ($coverCards as $cc): ?>
+                    <?php
+                    $ccDelta = (int)$cc['order_delta'];
+                    $ccNeedsRelease = (empty($cc['committed']) || (int)$cc['drift_count'] > 0) && ((int)$cc['demand_units'] > 0 || (int)$cc['working_plan_units'] > 0);
+                    ?>
+                    <article class="pmd-cycle-card<?php echo $ccNeedsRelease ? ' is-attention' : ' is-ready'; ?>">
+                        <header class="pmd-cycle-card__head">
+                            <strong><?php echo htmlspecialchars((string)$cc['full_label'], ENT_QUOTES, 'UTF-8'); ?></strong>
+                            <?php if (!empty($cc['committed']) && (int)$cc['drift_count'] === 0): ?>
+                                <span class="pmd-pill pmd-pill--ok">✓ <?php bakery_te('production_manager.committed'); ?></span>
+                            <?php elseif (!empty($cc['committed']) && (int)$cc['drift_count'] > 0): ?>
+                                <span class="pmd-pill pmd-pill--danger"><?php echo htmlspecialchars(bakery_t('production_manager.drift', ['count' => (int)$cc['drift_count']]), ENT_QUOTES, 'UTF-8'); ?></span>
+                            <?php else: ?>
+                                <span class="pmd-pill pmd-pill--warn"><?php bakery_te('production_manager.not_committed'); ?></span>
+                            <?php endif; ?>
+                        </header>
+                        <p class="pmd-cycle-card__flow">
+                            <?php echo htmlspecialchars(bakery_t('production_manager.cycle_card_orders', [
+                                'standing' => number_format((int)$cc['standing_units']),
+                                'orders' => number_format((int)$cc['demand_units']),
+                                'delta' => ($ccDelta > 0 ? '+' : '') . number_format($ccDelta),
+                            ]), ENT_QUOTES, 'UTF-8'); ?>
+                        </p>
+                        <p class="pmd-cycle-card__flow pmd-muted">
+                            <?php echo htmlspecialchars(bakery_t('production_manager.cycle_card_output', [
+                                'made' => number_format((int)$cc['made_units']),
+                                'bake' => number_format((int)$cc['bake_units']),
+                                'packed' => number_format((int)$cc['pack_checked']) . '/' . number_format((int)$cc['pack_total']),
+                                'vans' => number_format((int)$cc['drivers_loaded']) . '/' . number_format((int)$cc['drivers_with_work']),
+                            ]), ENT_QUOTES, 'UTF-8'); ?>
+                        </p>
+                        <div class="pmd-cycle-card__actions">
+                            <?php if (empty($cc['committed']) && ((int)$cc['demand_units'] > 0 || (int)$cc['working_plan_units'] > 0)): ?>
+                                <form method="post" action="production_manager.php">
+                                    <?php echo bakery_csrf_field(); ?>
+                                    <input type="hidden" name="action" value="commit_cover_date">
+                                    <input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>">
+                                    <input type="hidden" name="delivery_date" value="<?php echo htmlspecialchars((string)$cc['date']); ?>">
+                                    <input type="hidden" name="view" value="batches">
+                                    <input type="hidden" name="expand" value="<?php echo $expandAll ? '1' : '0'; ?>">
+                                    <button type="submit" class="btn btn-primary btn-sm"><?php bakery_te('production_manager.release_plan_btn'); ?></button>
+                                </form>
+                            <?php endif; ?>
+                            <?php if ((int)$cc['drift_count'] > 0 || ((int)$cc['short_count'] > 0 && !empty($cc['committed']))): ?>
+                                <form method="post" action="production_manager.php">
+                                    <?php echo bakery_csrf_field(); ?>
+                                    <input type="hidden" name="action" value="sync_cover_to_demand">
+                                    <input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>">
+                                    <input type="hidden" name="delivery_date" value="<?php echo htmlspecialchars((string)$cc['date']); ?>">
+                                    <input type="hidden" name="view" value="batches">
+                                    <input type="hidden" name="expand" value="<?php echo $expandAll ? '1' : '0'; ?>">
+                                    <button type="submit" class="btn btn-primary btn-sm"><?php bakery_te('production_manager.sync_release_btn'); ?></button>
+                                </form>
+                            <?php endif; ?>
+                            <a class="btn btn-outline btn-sm" href="<?php echo htmlspecialchars((string)$cc['links']['production_center'], ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('production_manager.edit_plan'); ?></a>
+                            <a class="btn btn-outline btn-sm" href="<?php echo htmlspecialchars((string)$cc['links']['pack_list'], ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('production_manager.link_pack'); ?></a>
+                        </div>
+                    </article>
+                <?php endforeach; ?>
+            </div>
+        </section>
+    <?php endif; ?>
+
+    <?php if (is_array($orderChanges) && ($coverCards !== [])): ?>
+        <?php
+        $ocItems = $orderChanges['items'] ?? [];
+        $ocShorts = $orderChanges['short_items'] ?? [];
+        $ocOutShorts = $orderChanges['output_short_items'] ?? [];
+        $ocDelta = (int)($orderChanges['order_delta'] ?? 0);
+        $ocAutoOpen = $ocShorts !== [] || $ocOutShorts !== [] || (int)($board['changed_since']['count'] ?? 0) > 0;
+        ?>
+        <details class="pmd-order-changes<?php echo $ocAutoOpen ? ' is-attention' : ''; ?>"<?php echo $ocAutoOpen ? ' open' : ''; ?>>
+            <summary>
+                <strong><?php bakery_te('production_manager.order_changes_title'); ?></strong>
+                <span>
+                    <?php if ($ocItems === [] && $ocShorts === [] && $ocOutShorts === []): ?>
+                        <?php bakery_te('production_manager.order_changes_clean'); ?>
+                    <?php else: ?>
+                        <?php echo htmlspecialchars(bakery_t('production_manager.order_changes_summary', [
+                            'standing' => number_format((int)$orderChanges['standing_units']),
+                            'orders' => number_format((int)$orderChanges['demand_units']),
+                            'delta' => ($ocDelta > 0 ? '+' : '') . number_format($ocDelta),
+                            'items' => count($ocItems),
+                        ]), ENT_QUOTES, 'UTF-8'); ?>
+                    <?php endif; ?>
+                </span>
+            </summary>
+            <div class="pmd-order-changes__body">
+                <?php if ($ocOutShorts !== []): ?>
+                    <div class="pmd-order-alert">
+                        <strong><?php bakery_te('production_manager.output_short_heading'); ?></strong>
+                        <div class="pmd-order-chips">
+                            <?php foreach ($ocOutShorts as $osh): ?>
+                                <a class="pmd-order-chip is-danger" href="<?php echo htmlspecialchars((string)$osh['center_href'], ENT_QUOTES, 'UTF-8'); ?>">
+                                    <?php echo htmlspecialchars($osh['date_label'] . ' · ' . $osh['product_name'] . ' (-' . number_format((int)$osh['short_qty']) . ')', ENT_QUOTES, 'UTF-8'); ?>
+                                </a>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                <?php endif; ?>
+                <?php if ($ocShorts !== []): ?>
+                    <div class="pmd-order-alert is-warn">
+                        <strong><?php bakery_te('production_manager.plan_short_heading'); ?></strong>
+                        <div class="pmd-order-chips">
+                            <?php foreach ($ocShorts as $sh): ?>
+                                <a class="pmd-order-chip is-warn" href="<?php echo htmlspecialchars((string)$sh['center_href'], ENT_QUOTES, 'UTF-8'); ?>">
+                                    <?php echo htmlspecialchars($sh['date_label'] . ' · ' . $sh['product_name'] . ': ' . number_format((int)$sh['bake_qty']) . '/' . number_format((int)$sh['demand_qty']), ENT_QUOTES, 'UTF-8'); ?>
+                                </a>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                <?php endif; ?>
+                <?php if ($ocItems !== []): ?>
+                    <ul class="pmd-order-list">
+                        <?php foreach ($ocItems as $item): ?>
+                            <li>
+                                <div class="pmd-order-list__head">
+                                    <a href="<?php echo htmlspecialchars((string)$item['center_href'], ENT_QUOTES, 'UTF-8'); ?>">
+                                        <strong><?php echo htmlspecialchars((count($coverDates) > 1 ? ($item['date_label'] . ' · ') : '') . $item['product_name'], ENT_QUOTES, 'UTF-8'); ?></strong>
+                                    </a>
+                                    <span class="pmd-status pmd-status--<?php echo (int)$item['delta'] > 0 ? 'info' : 'warn'; ?>">
+                                        <?php echo number_format((int)$item['standing_qty']) . ' -> ' . number_format((int)$item['demand_qty'])
+                                            . ' (' . ((int)$item['delta'] > 0 ? '+' : '') . number_format((int)$item['delta']) . ')'; ?>
+                                    </span>
+                                </div>
+                                <?php if (!empty($item['reasons'])): ?>
+                                    <small class="pmd-muted">
+                                        <?php
+                                        $bits = [];
+                                        foreach ($item['reasons'] as $r) {
+                                            $bits[] = $r['customer_name'] . ' (' . (((int)$r['delta'] > 0 ? '+' : '') . number_format((int)$r['delta'])) . ')';
+                                        }
+                                        echo htmlspecialchars(implode(' · ', $bits), ENT_QUOTES, 'UTF-8');
+                                        ?>
+                                    </small>
+                                <?php endif; ?>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php endif; ?>
+            </div>
+        </details>
+    <?php endif; ?>
 
     <section class="pmd-crew" aria-label="<?php bakery_te('production_manager.crew_aria'); ?>">
         <div class="pmd-crew__head">
