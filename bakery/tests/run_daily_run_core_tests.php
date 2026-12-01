@@ -560,6 +560,144 @@ try {
     }
 }
 
+// One day-state per request: Daily Run carries its command center, an opt-in
+// memo reuses one build per date, and builds that gate a write skip the memo.
+$dsDate = dr_nth_sunday(7);
+$dsCustomerIds = [];
+try {
+    echo "Day-state date: {$dsDate}\n";
+    dr_wipe_date($db, $dsDate);
+    bakery_daily_run_memo_disable();
+    assert_true(!bakery_daily_run_memo_enabled(), 'day-state memo is off unless a page switches it on');
+    $dsBuilds = static function (): int {
+        return (int)bakery_daily_run_memo_stats()['command_center_builds'];
+    };
+    $dsOrders = static function (array $cc): int {
+        return (int)(dr_cc_stage($cc, 'demand')['metrics']['daily_orders']['value'] ?? -1);
+    };
+    $dsShape = static function (array $cc): string {
+        return (string)json_encode([
+            $cc['date'] ?? null,
+            $cc['stages'] ?? null,
+            $cc['exceptions'] ?? null,
+            $cc['links'] ?? null,
+            $cc['section_errors'] ?? null,
+            $cc['inventory_ready'] ?? null,
+        ]);
+    };
+
+    $dsRun = bakery_daily_run_build($db, $dsDate);
+    assert_true(is_array($dsRun['command_center'] ?? null), 'Daily Run carries the command center it used');
+    $dsDirect = bakery_dashboard_command_center($db, $dsDate);
+    $dsBefore = $dsBuilds();
+    $dsFromRun = bakery_daily_run_command_center($db, $dsDate, $dsRun);
+    assert_eq($dsBefore, $dsBuilds(), 'the accessor reuses the Daily Run command center instead of building it again');
+    assert_eq($dsShape($dsDirect), $dsShape($dsFromRun), 'the accessor command center equals a direct command-center call');
+    assert_eq($dsShape($dsDirect), $dsShape(bakery_daily_run_command_center($db, $dsDate, null)), 'when Daily Run failed, the accessor builds the command center directly');
+    assert_eq($dsBefore + 1, $dsBuilds(), 'the failed-run fallback counts as one command-center build');
+    $dsOtherDate = bakery_daily_run_command_center($db, dr_nth_sunday(8), $dsRun);
+    assert_eq(dr_nth_sunday(8), (string)($dsOtherDate['date'] ?? ''), 'the accessor never hands back another date');
+
+    $insertDsCustomer = $db->prepare(
+        'INSERT INTO customers (name, zone, email, payment_collection, is_active) VALUES (?, ?, ?, ?, 1)'
+    );
+    foreach (['a', 'b'] as $dsSuffix) {
+        $insertDsCustomer->execute(['__dr_day_state_' . $dsSuffix, 'North Zone', 'day-state-' . $dsSuffix . '@example.test', 'cod']);
+        $dsCustomerIds[] = (int)$db->lastInsertId();
+    }
+    $insertDsOrder = $db->prepare(
+        "INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 0)"
+    );
+
+    $dsStart = $dsOrders($dsRun['command_center']);
+    $insertDsOrder->execute([$dsCustomerIds[0], $dsDate]);
+    $dsAfter = bakery_daily_run_build($db, $dsDate);
+    assert_eq($dsStart + 1, $dsOrders($dsAfter['command_center']), 'memo off: a new dated order shows on the next build');
+
+    bakery_daily_run_memo_enable();
+    $dsBefore = $dsBuilds();
+    $dsFirst = bakery_daily_run_build($db, $dsDate);
+    $dsSecond = bakery_daily_run_build($db, $dsDate);
+    $dsCc = bakery_daily_run_command_center($db, $dsDate, $dsSecond);
+    assert_eq(1, $dsBuilds() - $dsBefore, 'memo on: two builds and the accessor run the command center once');
+    assert_true($dsFirst === $dsSecond, 'memo on: the second build returns the first day-state');
+    assert_eq($dsShape($dsFirst['command_center']), $dsShape($dsCc), 'memo on: the accessor returns the memoized command center');
+    $insertDsOrder->execute([$dsCustomerIds[1], $dsDate]);
+    assert_eq($dsStart + 1, $dsOrders(bakery_daily_run_build($db, $dsDate)['command_center']), 'memo on: the same request keeps one day-state');
+    bakery_daily_run_memo_clear();
+    assert_eq($dsStart + 2, $dsOrders(bakery_daily_run_build($db, $dsDate)['command_center']), 'clearing the memo shows the change');
+
+    $dsBefore = $dsBuilds();
+    $dsDates = (int)bakery_daily_run_memo_stats()['dates'];
+    $dsRefused = false;
+    try {
+        bakery_daily_run_close_day($db, $dsDate, null, 'day-state should refuse');
+    } catch (Throwable $e) {
+        $dsRefused = stripos($e->getMessage(), 'Cannot close') !== false;
+    }
+    assert_true($dsRefused, 'closeout still refuses an open day while the memo is on');
+    assert_eq(1, $dsBuilds() - $dsBefore, 'closeout ignores an enabled memo and rebuilds the day');
+    assert_eq($dsDates, (int)bakery_daily_run_memo_stats()['dates'], 'the closeout build does not fill the memo');
+} catch (Throwable $e) {
+    echo 'FAIL  day-state uncaught ' . $e->getMessage() . "\n";
+    echo $e->getTraceAsString() . "\n";
+    $GLOBALS['TEST_FAIL']++;
+} finally {
+    bakery_daily_run_memo_disable();
+    try {
+        dr_wipe_date($db, $dsDate);
+        foreach ($dsCustomerIds as $dsCustomerId) {
+            $db->prepare('DELETE FROM daily_orders WHERE customer_id = ?')->execute([$dsCustomerId]);
+            $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$dsCustomerId]);
+        }
+    } catch (Throwable $e) {
+        fwrite(STDERR, 'day-state cleanup failed: ' . $e->getMessage() . "\n");
+    }
+}
+
+// Pages read the command center through Daily Run, and the phone skips work it does not show.
+$dsManagerSrc = (string)file_get_contents($root . '/manager.php');
+$dsPhoneSrc = (string)file_get_contents($root . '/includes/manager_phone.php');
+$dsBriefSrc = (string)file_get_contents($root . '/includes/daily_brief.php');
+$dsRunSrc = (string)file_get_contents($root . '/includes/daily_run.php');
+assert_true(strpos($dsManagerSrc, 'bakery_dashboard_command_center(') === false, 'manager.php has no direct command-center build');
+assert_true(strpos($dsManagerSrc, 'bakery_daily_run_command_center(') !== false, 'manager.php reads the command center through Daily Run');
+assert_true(strpos($dsBriefSrc, 'bakery_dashboard_command_center(') === false, 'Daily Brief has no direct command-center build');
+assert_true(strpos($dsBriefSrc, 'bakery_daily_run_command_center(') !== false, 'Daily Brief reads the command center through Daily Run');
+assert_true(strpos($dsRunSrc, 'bakery_daily_run_build($db, $date, true)') !== false, 'closeout builds the day fresh');
+$dsPhoneBranch = strpos($dsManagerSrc, 'if (bakery_manager_is_phone_workspace()) {');
+$dsPostBlock = strpos($dsManagerSrc, "if (\$_SERVER['REQUEST_METHOD'] === 'POST') {");
+$dsMemoOff = strpos($dsManagerSrc, 'bakery_daily_run_memo_disable();');
+$dsCsrf = strpos($dsManagerSrc, 'bakery_require_csrf();');
+assert_true(
+    $dsPostBlock !== false && $dsMemoOff !== false && $dsCsrf !== false && $dsPostBlock < $dsMemoOff && $dsMemoOff < $dsCsrf,
+    'manager.php switches the memo off at the top of the POST block'
+);
+$dsMemoOn = strpos($dsManagerSrc, 'bakery_daily_run_memo_enable();');
+$dsFirstBuild = strpos($dsManagerSrc, 'bakery_daily_run_build(');
+assert_true(
+    $dsMemoOn !== false && $dsFirstBuild !== false && $dsMemoOn < $dsFirstBuild && $dsFirstBuild < (int)$dsPostBlock,
+    'manager.php switches the memo on before its read-model build'
+);
+$dsDriverQuery = strpos($dsManagerSrc, "error_log('manager driver board: '");
+assert_true(
+    $dsPhoneBranch !== false && $dsDriverQuery !== false && $dsDriverQuery < $dsPhoneBranch
+        && strpos($dsManagerSrc, "'driverRows' => \$driverRows") !== false,
+    'the phone ctx still carries driverRows from the per-driver query'
+);
+foreach (['bakery_manager_handoff_board(', 'bakery_operational_timeline_fetch('] as $dsAdminOnly) {
+    $dsPos = strpos($dsManagerSrc, $dsAdminOnly);
+    assert_true(
+        $dsPhoneBranch !== false && $dsPos !== false && $dsPos > $dsPhoneBranch,
+        $dsAdminOnly . ' runs only on the administrator desktop'
+    );
+}
+assert_true(
+    strpos($dsPhoneSrc, "\$sheet === 'move' ? bakery_manager_phone_movable_stops(") !== false
+        && strpos($dsPhoneSrc, "\$sheet === 'skip' ? bakery_manager_phone_skip_stops(") !== false,
+    'move and skip stop lists load only when their sheet is open'
+);
+
 // The progress hero (what to do next) comes before any conditional alert or route block.
 $drPageSrc = (string)file_get_contents($root . '/daily_run.php');
 $drHeroPos = strpos($drPageSrc, 'class="dr-hero"');
