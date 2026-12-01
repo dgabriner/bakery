@@ -409,5 +409,143 @@ manager_phone_assert(
     'date row puts Prev, Today, Next on one line and the date picker with Go on the next'
 );
 
+/*
+ * Living spec check (no DB). docs/MANAGER_MODE_DEEP_DIVE.md holds the Card
+ * registry between the cards:start and cards:end markers. Sources are checked
+ * by file text, never by require, so no DB-heavy include is loaded here.
+ * Lines are split with \R and stripped of \r because core.autocrlf=true
+ * checks the doc out with CRLF on Windows.
+ */
+const MANAGER_SPEC_COLUMNS = ['id', 'tab', 'question', 'source', 'rule', 'link', 'roles', 'default', 'critical', 'status'];
+
+/**
+ * @return array{header:list<string>,rows:list<array{line:string,cells:list<string>}>}|null
+ */
+function manager_phone_spec_table(string $spec): ?array
+{
+    if (preg_match('/<!-- cards:start -->(.*?)<!-- cards:end -->/s', $spec, $m) !== 1) {
+        return null;
+    }
+    $header = [];
+    $rows = [];
+    foreach (preg_split('/\R/', $m[1]) as $rawLine) {
+        $line = trim(rtrim((string)$rawLine, "\r\n"));
+        if ($line === '' || $line[0] !== '|') {
+            continue;
+        }
+        if (preg_match('/^\|\s*-/', $line) === 1) {
+            continue;
+        }
+        $cells = array_map('trim', explode('|', trim($line, " \t|")));
+        if ($header === []) {
+            $header = $cells;
+            continue;
+        }
+        $rows[] = ['line' => $line, 'cells' => $cells];
+    }
+    return ['header' => $header, 'rows' => $rows];
+}
+
+$specPath = $root . '/docs/MANAGER_MODE_DEEP_DIVE.md';
+$spec = is_file($specPath) ? (string)file_get_contents($specPath) : '';
+manager_phone_assert($spec !== '', 'living spec docs/MANAGER_MODE_DEEP_DIVE.md exists');
+$specTable = manager_phone_spec_table($spec);
+manager_phone_assert($specTable !== null, 'living spec has a card registry between the cards markers');
+$specTable = $specTable ?? ['header' => [], 'rows' => []];
+manager_phone_assert(
+    $specTable['header'] === ['id', 'tab', 'question it answers', 'source', 'not recorded rule', 'action link', 'roles', 'default', 'critical', 'status'],
+    'spec card registry header has the ten expected columns'
+);
+manager_phone_assert(count($specTable['rows']) > 0, 'spec card registry lists at least one card');
+
+$specCrlf = str_replace("\n", "\r\n", str_replace("\r\n", "\n", $spec));
+$specLf = str_replace("\r\n", "\n", $spec);
+$crlfTable = manager_phone_spec_table($specCrlf);
+$lfTable = manager_phone_spec_table($specLf);
+manager_phone_assert(
+    $crlfTable !== null && $lfTable !== null && $crlfTable === $lfTable,
+    'spec card registry parses the same with CRLF and LF line endings'
+);
+
+$specTabs = ['today', 'routes', 'kitchen', 'missed', 'sheet', 'my_route', 'admin'];
+$specStatusPattern = '/^(live|fix \((P[1-8]|next)\)|planned \((P[1-8]|next)\)|retire \(P[1-8]\))$/';
+$specSeen = [];
+$specCards = [];
+foreach ($specTable['rows'] as $specRow) {
+    $cells = $specRow['cells'];
+    $label = substr($specRow['line'], 0, 60);
+    if (count($cells) !== count(MANAGER_SPEC_COLUMNS)) {
+        manager_phone_assert(false, 'spec row has ten cells: ' . $label);
+        continue;
+    }
+    $card = array_combine(MANAGER_SPEC_COLUMNS, $cells);
+    $id = $card['id'];
+    if (preg_match('/^[a-z_]+$/', $id) !== 1) {
+        manager_phone_assert(false, 'spec card id is lower case with underscores: ' . $label);
+        continue;
+    }
+    if (isset($specSeen[$id])) {
+        manager_phone_assert(false, 'spec card id ' . $id . ' is unique');
+        continue;
+    }
+    $specSeen[$id] = true;
+    $specCards[$id] = $card;
+    $problems = [];
+    if (!in_array($card['tab'], $specTabs, true)) {
+        $problems[] = 'tab ' . $card['tab'] . ' is not in the vocabulary';
+    }
+    foreach (['question', 'rule', 'link', 'roles'] as $required) {
+        if ($card[$required] === '') {
+            $problems[] = 'empty ' . $required;
+        }
+    }
+    if (!in_array($card['default'], ['yes', 'no', 'collapsed'], true)) {
+        $problems[] = 'default ' . $card['default'] . ' is not yes, no or collapsed';
+    }
+    if (!in_array($card['critical'], ['yes', 'no'], true)) {
+        $problems[] = 'critical ' . $card['critical'] . ' is not yes or no';
+    }
+    if (preg_match($specStatusPattern, $card['status']) !== 1) {
+        $problems[] = 'status ' . $card['status'] . ' is not in the vocabulary';
+    }
+    $sourceParts = explode('::', $card['source']);
+    if (count($sourceParts) !== 2 || $sourceParts[0] === '' || $sourceParts[1] === '') {
+        $problems[] = 'source ' . $card['source'] . ' is not file::function or file::inline';
+    } elseif (preg_match('/^(live|fix )/', $card['status']) === 1) {
+        [$sourceFile, $sourceFn] = $sourceParts;
+        $sourcePath = $root . '/' . $sourceFile;
+        if (strpos($sourceFile, '..') !== false || !is_file($sourcePath)) {
+            $problems[] = 'source file ' . $sourceFile . ' is missing';
+        } elseif ($sourceFn !== 'inline') {
+            $sourceText = (string)file_get_contents($sourcePath);
+            if (preg_match('/function\s+' . preg_quote($sourceFn, '/') . '\s*\(/', $sourceText) !== 1) {
+                $problems[] = $sourceFile . ' does not declare function ' . $sourceFn;
+            }
+        }
+    }
+    manager_phone_assert($problems === [], 'spec card ' . $id . ' is complete and its source is real' . ($problems ? ' (' . implode('; ', $problems) . ')' : ''));
+}
+
+foreach ([
+    'next', 'pickups', 'scores', 'tomorrow', 'unassigned', 'driver_missions', 'driver_cash', 'driver_closeout',
+    'kitchen_plan', 'kitchen_bake', 'kitchen_pack', 'short_products', 'bakers', 'exception_desk', 'missed_buckets',
+    'sheet_move', 'sheet_qty', 'sheet_skip', 'sheet_close',
+] as $requiredCard) {
+    manager_phone_assert(isset($specCards[$requiredCard]), 'spec lists the current phone card ' . $requiredCard);
+}
+foreach (['next', 'exception_desk', 'missed_buckets'] as $criticalCard) {
+    manager_phone_assert(($specCards[$criticalCard]['critical'] ?? '') === 'yes', 'spec marks ' . $criticalCard . ' as critical');
+}
+for ($packet = 1; $packet <= 8; $packet++) {
+    manager_phone_assert(
+        preg_match('/^- \[( |x)\] P' . $packet . ' \S/m', $specLf) === 1,
+        'spec packet log lists P' . $packet
+    );
+}
+manager_phone_assert(
+    preg_match('/^- \[ \] P5 .*waiting for owner decision/m', $specLf) === 1,
+    'spec packet log marks P5 as waiting for owner decision'
+);
+
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);
