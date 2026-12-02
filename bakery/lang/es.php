@@ -6358,5 +6358,15 @@ return [
     'ux.manager.credits_taken_back' => 'Créditos devueltos: :n (solo paradas confirmadas)',
     'ux.manager.proof_count' => 'Foto de prueba (regla de confirmación): :with de :delivered paradas entregadas',
     'ux.manager.proof_unavailable' => 'Foto de prueba: no disponible',
+    'ux.manager.kitchen_header' => 'Entregas :delivery · horneado :bake',
+    'ux.manager.kitchen_covers' => 'Este horneado cubre :days',
+    'ux.manager.kitchen_cadence' => 'El plan, la producción y el empaque se llevan por fecha de entrega. Se hornea el día de horneado que aparece arriba.',
+    'ux.manager.plan_released_by' => 'Liberado :time por :name',
+    'ux.manager.plan_from_orders' => 'Horneando con pedidos',
+    'ux.manager.changes_vs_standing' => 'Cambios respecto al pedido fijo',
+    'ux.manager.cover_changes' => ':date: :count tiendas cambiaron',
+    'ux.manager.cover_no_daily' => ':date: todavía sin pedidos fechados',
+    'ux.manager.made_by' => 'Producción registrada :time por :name',
+    'ux.manager.packed_by' => 'Último empaque marcado :time por :name',
 
 ];

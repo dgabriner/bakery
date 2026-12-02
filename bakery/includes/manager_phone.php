@@ -16,6 +16,7 @@ require_once __DIR__ . '/product_inventory.php';
 require_once __DIR__ . '/route_manager_cash.php';
 require_once __DIR__ . '/cod_turnins.php';
 require_once __DIR__ . '/payment_terms.php';
+require_once __DIR__ . '/production_cadence.php';
 
 function bakery_manager_is_phone_workspace(): bool
 {
@@ -70,28 +71,6 @@ function bakery_manager_phone_date_label(string $date, bool $short = false): str
         }
     }
     return $dt->format('Y-m-d');
-}
-
-/**
- * Kitchen chip for a date whose plan is not committed. Names the delivery date
- * and what the bake sheet is actually following (dated orders, not saved targets).
- *
- * @param array<string,mixed>|null $bakeSource Result of bakery_production_produce_targets_by_product()
- */
-function bakery_manager_phone_uncommitted_chip(?array $bakeSource, string $date): string
-{
-    if ($bakeSource === null) {
-        return bakery_t('manager_phone.plan_not_committed');
-    }
-    $dateLabel = bakery_manager_phone_date_label($date, true);
-    $units = (int)($bakeSource['required_units'] ?? 0);
-    if ($units <= 0) {
-        return bakery_t('manager_phone.plan_not_committed_empty', ['date' => $dateLabel]);
-    }
-    return bakery_t('manager_phone.plan_not_committed_demand', [
-        'date' => $dateLabel,
-        'count' => number_format($units),
-    ]);
 }
 
 function bakery_manager_phone_tomorrow_needs_work(?array $tomorrow): bool
@@ -352,16 +331,28 @@ function bakery_manager_phone_build(PDO $db, array $base): array
     $ctx['plan_committed'] = $ctx['plan_committed'] ?? null;
     $ctx['plan_drift'] = (int)($ctx['plan_drift'] ?? 0);
     $ctx['plan_commits_ready'] = $ctx['plan_commits_ready'] ?? null;
+    $ctx['plan_commit'] = $ctx['plan_commit'] ?? null;
     if (function_exists('bakery_production_plan_state')) {
         try {
             $planState = bakery_production_plan_state($db, $date);
             $ctx['plan_commits_ready'] = !empty($planState['available']);
             $ctx['plan_committed'] = !empty($planState['commit']);
             $ctx['plan_drift'] = (int)($planState['changed_since']['count'] ?? 0);
+            $ctx['plan_commit'] = is_array($planState['commit'] ?? null)
+                ? [
+                    'committed_at' => (string)($planState['commit']['committed_at'] ?? ''),
+                    'committed_by' => bakery_manager_phone_user_name($db, (int)($planState['commit']['committed_by_user_id'] ?? 0)),
+                ]
+                : null;
         } catch (Throwable $e) {
             error_log('manager phone plan state: ' . $e->getMessage());
         }
     }
+    // Kitchen only: the bake that feeds this date and each covered day's changes from standing.
+    $ctx['kitchen_cadence'] = bakery_manager_phone_kitchen_cadence($date);
+    $ctx['cover_changes'] = $view === 'kitchen'
+        ? bakery_manager_phone_cover_changes($db, $ctx['kitchen_cadence']['cover_dates'])
+        : [];
     $ctx['counter_pending'] = bakery_manager_phone_counter_pending($db, $date);
     $ctx['next_action'] = bakery_manager_phone_next_action($ctx);
     if (!array_key_exists('own_driver_id', $ctx)) {
@@ -1705,6 +1696,106 @@ function bakery_manager_phone_render_routes(array $ctx): void
   <?php
 }
 
+
+/**
+ * Short weekday-and-day label for Kitchen ("mar 2 dic", "Tue Dec 2").
+ */
+function bakery_manager_phone_day_label(string $date): string
+{
+    $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+    if (!$dt) {
+        return $date;
+    }
+    $es = function_exists('bakery_locale') && bakery_locale() === 'es';
+    if (class_exists('IntlDateFormatter')) {
+        $fmt = new IntlDateFormatter($es ? 'es_MX' : 'en_US', IntlDateFormatter::NONE, IntlDateFormatter::NONE, null, null, $es ? 'EEE d MMM' : 'EEE MMM d');
+        $label = $fmt ? $fmt->format($dt) : false;
+        if (is_string($label) && $label !== '') {
+            return str_replace('.', '', $label);
+        }
+    }
+    if ($es) {
+        $days = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+        $months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+        return $days[(int)$dt->format('N') - 1] . ' ' . $dt->format('j') . ' ' . $months[(int)$dt->format('n') - 1];
+    }
+    return $dt->format('D M j');
+}
+
+/**
+ * Which bake feeds this delivery date, per product family, from the cadence
+ * helpers (bakery_production_cadence_delivery_legs). The first leg is Pan
+ * Dulce when it has one. Pure: no DB.
+ *
+ * @return array{bake_date:string,cover_dates:list<string>,legs:list<array{family:string,bake_date:string,cover_dates:list<string>}>}
+ */
+function bakery_manager_phone_kitchen_cadence(string $date): array
+{
+    $legs = function_exists('bakery_production_cadence_delivery_legs')
+        ? bakery_production_cadence_delivery_legs($date)
+        : [];
+    $coverDates = [];
+    foreach ($legs as $leg) {
+        foreach ($leg['cover_dates'] as $coverDate) {
+            $coverDates[$coverDate] = true;
+        }
+    }
+    $coverDates = array_keys($coverDates);
+    sort($coverDates);
+    return [
+        'bake_date' => (string)($legs[0]['bake_date'] ?? ''),
+        'cover_dates' => $coverDates !== [] ? $coverDates : [$date],
+        'legs' => $legs,
+    ];
+}
+
+/**
+ * Dated orders against standing for each delivery date the bake covers, from
+ * the demand review summary. A cover date with no dated order yet says so; it
+ * is never "0 changes".
+ *
+ * @param list<string> $coverDates
+ * @return list<array{date:string,has_daily:bool,changed:int,missing:int}>
+ */
+function bakery_manager_phone_cover_changes(PDO $db, array $coverDates): array
+{
+    $out = [];
+    if (!function_exists('bakery_demand_review_build')) {
+        return $out;
+    }
+    foreach (array_slice($coverDates, 0, 3) as $coverDate) {
+        try {
+            $summary = bakery_demand_review_build($db, $coverDate)['summary'] ?? [];
+        } catch (Throwable $e) {
+            error_log('manager phone cover changes: ' . $e->getMessage());
+            continue;
+        }
+        $out[] = [
+            'date' => $coverDate,
+            'has_daily' => (int)($summary['customers_with_daily'] ?? 0) > 0,
+            'changed' => (int)($summary['changed'] ?? 0) + (int)($summary['one_off'] ?? 0),
+            'missing' => (int)($summary['missing_daily'] ?? 0),
+        ];
+    }
+    return $out;
+}
+
+/** Display name for a user id, or '' when unknown. */
+function bakery_manager_phone_user_name(PDO $db, int $userId): string
+{
+    if ($userId <= 0) {
+        return '';
+    }
+    try {
+        $stmt = $db->prepare('SELECT display_name FROM users WHERE id = ? LIMIT 1');
+        $stmt->execute([$userId]);
+        return trim((string)($stmt->fetchColumn() ?: ''));
+    } catch (Throwable $e) {
+        error_log('manager phone user name: ' . $e->getMessage());
+        return '';
+    }
+}
+
 /**
  * Kitchen's primary button. It is the shared ladder filtered to the kitchen
  * steps (bakery_manager_phone_next_action), so Today and Kitchen pick the same
@@ -1765,42 +1856,51 @@ function bakery_manager_phone_render_kitchen(array $ctx): void
     $packKnown = !in_array($packState['state'], ['not_recorded', 'unavailable'], true);
     // Short products are built from recorded production only.
     $shorts = $bakeKnown ? bakery_manager_phone_short_products($ctx['productionRows'] ?? []) : [];
-    $db = $ctx['db'] ?? null;
-    $planStateAvailable = $db instanceof PDO
-        && function_exists('bakery_production_plan_commits_ready')
-        && bakery_production_plan_commits_ready($db);
+    $cadence = is_array($ctx['kitchen_cadence'] ?? null) ? $ctx['kitchen_cadence'] : bakery_manager_phone_kitchen_cadence($date);
+    $planCommitsReady = !empty($ctx['plan_commits_ready']);
+    $planCommit = is_array($ctx['plan_commit'] ?? null) ? $ctx['plan_commit'] : null;
+    $driftCount = $planCommit !== null ? (int)($ctx['plan_drift'] ?? 0) : 0;
     $committedAtLabel = '';
-    $driftCount = 0;
-    $bakeSource = null;
-    if ($planStateAvailable && function_exists('bakery_production_plan_state')) {
-        try {
-            $planState = bakery_production_plan_state($db, $date);
-            if ($planState['commit'] !== null) {
-                $committedTs = strtotime((string)($planState['commit']['committed_at'] ?? ''));
-                $committedAtLabel = bakery_t('manager_phone.plan_committed_at', [
-                    'time' => $committedTs
-                        ? bakery_locale_time($committedTs)
-                        : (string)($planState['commit']['committed_at'] ?? ''),
-                ]);
-                $driftCount = (int)($planState['changed_since']['count'] ?? 0);
-            }
-        } catch (Throwable $e) {
-            error_log('manager phone kitchen plan state: ' . $e->getMessage());
-        }
-        if ($committedAtLabel === '' && function_exists('bakery_production_produce_targets_by_product')) {
-            try {
-                $bakeSource = bakery_production_produce_targets_by_product($db, $date);
-            } catch (Throwable $e) {
-                error_log('manager phone kitchen bake source: ' . $e->getMessage());
-            }
-        }
+    if ($planCommit !== null) {
+        $committedTs = strtotime((string)($planCommit['committed_at'] ?? ''));
+        $committedTime = $committedTs ? bakery_locale_time($committedTs) : (string)($planCommit['committed_at'] ?? '');
+        $committedAtLabel = trim((string)($planCommit['committed_by'] ?? '')) !== ''
+            ? bakery_t('ux.manager.plan_released_by', ['time' => $committedTime, 'name' => (string)$planCommit['committed_by']])
+            : bakery_t('manager_phone.plan_committed_at', ['time' => $committedTime]);
     }
+    $coverChanges = is_array($ctx['cover_changes'] ?? null) ? $ctx['cover_changes'] : [];
     ?>
-  <p class="manager-phone__cadence"><?php bakery_te('manager_phone.cadence'); ?></p>
-  <?php if ($planStateAvailable): ?>
-    <div class="manager-phone__chips">
-      <?php if ($committedAtLabel === ''): ?>
-        <span class="manager-phone__chip manager-phone__chip--loud"><?php echo $h(bakery_manager_phone_uncommitted_chip($bakeSource, $date)); ?></span>
+  <section class="manager-phone__kitchen-head" data-kitchen-head data-bake-date="<?php echo $h($cadence['bake_date']); ?>">
+    <?php if ($cadence['bake_date'] !== ''): ?>
+      <p class="manager-phone__kitchen-title"><strong><?php echo $h(bakery_t('ux.manager.kitchen_header', [
+          'delivery' => bakery_manager_phone_day_label($date),
+          'bake' => bakery_manager_phone_day_label($cadence['bake_date']),
+      ])); ?></strong></p>
+    <?php endif; ?>
+    <?php
+      $distinctBakes = array_unique(array_map(static function (array $leg): string {
+          return (string)$leg['bake_date'];
+      }, $cadence['legs']));
+    ?>
+    <?php if (count($distinctBakes) > 1): ?>
+      <?php foreach ($cadence['legs'] as $leg): ?>
+        <p class="manager-phone__cadence" data-bake-leg="<?php echo $h($leg['family']); ?>"><?php echo $h(bakery_t('production_cadence.day_chip', [
+            'family' => bakery_t('production_cadence.family.' . $leg['family']),
+            'bake' => bakery_manager_phone_day_label((string)$leg['bake_date']),
+            'days' => implode(', ', array_map('bakery_manager_phone_day_label', $leg['cover_dates'])),
+        ])); ?></p>
+      <?php endforeach; ?>
+    <?php elseif (count($cadence['cover_dates']) > 1): ?>
+      <p class="manager-phone__cadence" data-covers><?php echo $h(bakery_t('ux.manager.kitchen_covers', [
+          'days' => implode(', ', array_map('bakery_manager_phone_day_label', $cadence['cover_dates'])),
+      ])); ?></p>
+    <?php endif; ?>
+    <p class="manager-phone__cadence"><?php bakery_te('ux.manager.kitchen_cadence'); ?></p>
+  </section>
+  <?php if ($planCommitsReady): ?>
+    <div class="manager-phone__chips" data-plan-source="<?php echo $planCommit !== null ? 'committed' : 'orders'; ?>">
+      <?php if ($planCommit === null): ?>
+        <span class="manager-phone__chip"><?php bakery_te('ux.manager.plan_from_orders'); ?></span>
       <?php else: ?>
         <span class="manager-phone__chip<?php echo $driftCount > 0 ? ' manager-phone__chip--loud' : ''; ?>"><?php echo $h($committedAtLabel); ?></span>
         <?php if ($driftCount > 0): ?>
@@ -1808,6 +1908,25 @@ function bakery_manager_phone_render_kitchen(array $ctx): void
         <?php endif; ?>
       <?php endif; ?>
     </div>
+  <?php endif; ?>
+  <?php if ($coverChanges !== []): ?>
+    <section class="manager-phone__panel" data-cover-changes>
+      <h2><?php bakery_te('ux.manager.changes_vs_standing'); ?></h2>
+      <ul class="manager-phone__list">
+        <?php foreach ($coverChanges as $cover): ?>
+          <li>
+            <?php if (!$cover['has_daily']): ?>
+              <span class="manager-phone__counts--muted"><?php echo $h(bakery_t('ux.manager.cover_no_daily', ['date' => bakery_manager_phone_day_label($cover['date'])])); ?></span>
+            <?php else: ?>
+              <strong><?php echo $h(bakery_t('ux.manager.cover_changes', ['date' => bakery_manager_phone_day_label($cover['date']), 'count' => number_format($cover['changed'])])); ?></strong>
+              <?php if ($cover['missing'] > 0): ?>
+                <small><?php echo $h(bakery_t('ux.manager.missing_daily_count', ['n' => number_format($cover['missing'])])); ?></small>
+              <?php endif; ?>
+            <?php endif; ?>
+          </li>
+        <?php endforeach; ?>
+      </ul>
+    </section>
   <?php endif; ?>
   <section class="manager-phone__panel" data-stage-state="<?php echo $h($bakeState['state']); ?>">
     <h2><?php bakery_te('manager_phone.bake'); ?></h2>
@@ -1831,6 +1950,13 @@ function bakery_manager_phone_render_kitchen(array $ctx): void
             bakery_te('manager_phone.bake_covered');
         }
       ?></p>
+      <?php if (!empty($summary['last_made_at'])): ?>
+        <?php $madeTs = strtotime((string)$summary['last_made_at']); ?>
+        <p class="manager-phone__cadence" data-made-by><?php echo $h(bakery_t('ux.manager.made_by', [
+            'time' => $madeTs ? bakery_manager_phone_format_clock_timestamp($madeTs) : (string)$summary['last_made_at'],
+            'name' => trim((string)($summary['last_made_by'] ?? '')) !== '' ? (string)$summary['last_made_by'] : '-',
+        ])); ?></p>
+      <?php endif; ?>
     <?php endif; ?>
     <?php
       // Same ladder as the Next card on Today, filtered to the kitchen steps.
@@ -1862,6 +1988,13 @@ function bakery_manager_phone_render_kitchen(array $ctx): void
       <p class="manager-phone__metric"><?php echo (int)($pack['percent'] ?? 0); ?>%</p>
       <div class="manager-phone__bar" aria-hidden="true"><span style="width:<?php echo (int)($pack['percent'] ?? 0); ?>%"></span></div>
       <p><?php echo number_format((int)($pack['checked_lines'] ?? 0)); ?> / <?php echo number_format((int)($pack['required_lines'] ?? 0)); ?> <?php bakery_te('manager_phone.pack_lines'); ?></p>
+      <?php if (!empty($pack['last_checked_at'])): ?>
+        <?php $packTs = strtotime((string)$pack['last_checked_at']); ?>
+        <p class="manager-phone__cadence" data-packed-by><?php echo $h(bakery_t('ux.manager.packed_by', [
+            'time' => $packTs ? bakery_manager_phone_format_clock_timestamp($packTs) : (string)$pack['last_checked_at'],
+            'name' => trim((string)($pack['last_checked_by'] ?? '')) !== '' ? (string)$pack['last_checked_by'] : '-',
+        ])); ?></p>
+      <?php endif; ?>
     <?php endif; ?>
     <a class="manager-phone__btn manager-phone__btn--primary" href="<?php echo $h(bakery_ops_link_pack_list($date, ['view' => 'product'], 'manager')); ?>"><?php bakery_te('manager_phone.open_pack'); ?></a>
   </section>

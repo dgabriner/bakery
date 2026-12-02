@@ -593,3 +593,14 @@ body.workspace-manager {
   max-width: 9rem;
   font-size: 1rem;
 }
+
+/* Kitchen bake-day header (P7): delivery date, bake date and the days the bake covers. */
+.manager-phone__kitchen-head {
+  margin: 0 0 0.75rem;
+}
+
+.manager-phone__kitchen-title {
+  margin: 0 0 0.25rem;
+  font-size: 1.05rem;
+  color: var(--sf-text, #1f2a24);
+}
