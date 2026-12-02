@@ -1058,6 +1058,25 @@ function bakery_agent_work_map_core(): array
             'bugs' => [],
             'prompt' => null,
         ],
+        'staging-sandbox' => [
+            'title' => 'Staging Sandbox practice areas',
+            'aliases' => ['sandbox', 'practice-sandbox'],
+            'files' => [
+                'sandbox.php',
+                'includes/sandbox.php',
+                'tests/run_sandbox_tests.php',
+            ],
+            'tests' => [
+                'tests/run_sandbox_tests.php',
+                'tests/run_navigation_tests.php',
+                'tests/run_i18n_tests.php',
+            ],
+            'invariants' => [
+                'Practice data stays outside Live',
+            ],
+            'bugs' => [],
+            'prompt' => null,
+        ],
         'account-health' => [
             'title' => 'Wholesale account health on the customer list',
             'aliases' => ['lapsed-accounts', 'account-health-view'],
