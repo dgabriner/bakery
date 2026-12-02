@@ -644,6 +644,139 @@ foreach ([
 }
 
 /*
+ * The manager who drives (P4, no DB). "Your route" on Today, the one-line
+ * pulse strip on her own route, and her own "Open route" link.
+ */
+require_once $root . '/includes/staff_driver_profile.php';
+$p4Date = '2099-08-07';
+$p4Stops = [
+    42 => [
+        ['delivery_status' => 'delivered', 'customer_name' => 'Cafe Uno', 'daily_order_id' => 1],
+        ['delivery_status' => 'in_transit', 'customer_name' => 'Cafe Dos', 'daily_order_id' => 2],
+        ['delivery_status' => 'pending', 'customer_name' => 'Cafe Tres', 'daily_order_id' => 3],
+    ],
+    7 => [['delivery_status' => 'pending', 'customer_name' => 'Other Stop', 'daily_order_id' => 4]],
+];
+manager_phone_assert(
+    bakery_manager_phone_own_route_card(['date' => $p4Date, 'driver_stops' => $p4Stops], 0) === null,
+    'Your route is hidden when the manager has no driver profile'
+);
+$p4Card = bakery_manager_phone_own_route_card(['date' => $p4Date, 'driver_stops' => $p4Stops], 42);
+manager_phone_assert(
+    is_array($p4Card) && $p4Card['total'] === 3 && $p4Card['done'] === 1 && $p4Card['left'] === 2
+        && $p4Card['current_name'] === 'Cafe Dos' && $p4Card['phase'] === 'in_progress',
+    'Your route counts only her own stops and names the stop in transit'
+);
+manager_phone_assert(
+    is_array($p4Card) && $p4Card['href'] === bakery_staff_my_route_href(BASE_URL, $p4Date)
+        && strpos($p4Card['href'], 'driver.php?me=1&date=' . $p4Date) !== false,
+    'Your route opens her own route with the date'
+);
+$p4Empty = bakery_manager_phone_own_route_card(['date' => $p4Date, 'driver_stops' => $p4Stops], 99);
+manager_phone_assert(
+    is_array($p4Empty) && $p4Empty['phase'] === 'empty' && $p4Empty['total'] === 0,
+    'Your route with no stops for the date is shown as empty, not hidden'
+);
+
+$p4Failed = bakery_manager_phone_pulse_from_counts($p4Date, 1, 2, true);
+manager_phone_assert(
+    $p4Failed['view'] === 'missed' && $p4Failed['tone'] === 'attention'
+        && $p4Failed['href'] === bakery_manager_phone_href($p4Date, 'missed'),
+    'pulse opens Missed with the date when a stop failed, like the ladder'
+);
+$p4Unassigned = bakery_manager_phone_pulse_from_counts($p4Date, 0, 2, true);
+manager_phone_assert(
+    $p4Unassigned['view'] === 'routes' && $p4Unassigned['tone'] === 'attention'
+        && strpos($p4Unassigned['href'], 'date=' . $p4Date) !== false && strpos($p4Unassigned['href'], 'view=routes') !== false,
+    'pulse opens Routes with the date when stops have no driver'
+);
+$p4NoRoutes = bakery_manager_phone_pulse_from_counts($p4Date, 0, 2, false);
+manager_phone_assert(
+    $p4NoRoutes['view'] === 'today' && $p4NoRoutes['tone'] === 'neutral',
+    'pulse stays quiet and opens Today before any assignment exists'
+);
+$p4Quiet = bakery_manager_phone_pulse_from_counts($p4Date, 0, 0, true);
+manager_phone_assert($p4Quiet['view'] === 'today' && $p4Quiet['tone'] === 'neutral', 'pulse with nothing counted is neutral, never green');
+manager_phone_assert(bakery_manager_phone_pulse_html(null) === '', 'pulse prints nothing when its read failed');
+
+$p4PhoneSource = (string)file_get_contents($root . '/includes/manager_phone.php');
+$p4PulseStart = strpos($p4PhoneSource, 'function bakery_manager_phone_pulse(');
+$p4PulseEnd = $p4PulseStart === false ? false : strpos($p4PhoneSource, "\nfunction ", $p4PulseStart + 10);
+$p4PulseBody = ($p4PulseStart !== false && $p4PulseEnd !== false) ? substr($p4PhoneSource, $p4PulseStart, $p4PulseEnd - $p4PulseStart) : '';
+manager_phone_assert(
+    $p4PulseBody !== ''
+        && strpos($p4PulseBody, 'bakery_dashboard_command_center') === false
+        && strpos($p4PulseBody, 'bakery_daily_run_') === false
+        && strpos($p4PulseBody, 'bakery_manager_phone_build') === false
+        && strpos($p4PulseBody, 'catch (Throwable') !== false,
+    'pulse never builds the command center or Daily Run and swallows its errors'
+);
+manager_phone_assert(
+    strpos($p4PhoneSource, "\$ctx['my_route']['href']") !== false,
+    "her own Routes card opens her route through bakery_staff_my_route_href"
+);
+
+foreach (['en', 'es'] as $renderLocale) {
+    $_SESSION['locale'] = $renderLocale;
+    bakery_reset_locale_cache();
+    $failedHtml = bakery_manager_phone_pulse_html($p4Failed);
+    manager_phone_assert(
+        strpos($failedHtml, '<details class="manager-pulse manager-pulse--attention" open') !== false
+            && strpos($failedHtml, '<summary>' . bakery_manager_phone_h(bakery_t('ux.manager.pulse_label')) . '</summary>') !== false,
+        "[{$renderLocale}] pulse is a dismissable one-line strip"
+    );
+    manager_phone_assert(
+        strpos($failedHtml, bakery_manager_phone_h($p4Failed['href'])) !== false
+            && strpos($failedHtml, bakery_manager_phone_h(bakery_t('ux.manager.pulse_failed', ['n' => '1']))) !== false
+            && strpos($failedHtml, bakery_manager_phone_h(bakery_t('ux.manager.pulse_unassigned', ['n' => '2']))) !== false,
+        "[{$renderLocale}] pulse names failed and unassigned stops and links the chosen view"
+    );
+    $quietHtml = bakery_manager_phone_pulse_html($p4Quiet);
+    $quietText = strip_tags(substr($quietHtml, (int)strpos($quietHtml, '<details')));
+    manager_phone_assert(
+        strpos($quietHtml, 'manager-pulse--neutral') !== false
+            && strpos($quietHtml, bakery_manager_phone_h(bakery_t('ux.manager.pulse_quiet'))) !== false
+            && preg_match('/\d/', $quietText) !== 1,
+        "[{$renderLocale}] a quiet pulse says what it checked and never prints 0"
+    );
+    $routeCtx = array_replace($notRecordedCtx, ['date' => $p4Date, 'driver_stops' => $p4Stops, 'my_route' => $p4Card]);
+    ob_start();
+    bakery_manager_phone_render_today($routeCtx);
+    $routeToday = (string)ob_get_clean();
+    manager_phone_assert(
+        strpos($routeToday, 'data-my-route') !== false
+            && strpos($routeToday, bakery_manager_phone_h($p4Card['href'])) !== false
+            && strpos($routeToday, bakery_manager_phone_h(bakery_t('ux.manager.my_route_title'))) !== false
+            && strpos($routeToday, bakery_manager_phone_h(bakery_t('ux.manager.my_route_left', ['n' => '2']))) !== false
+            && strpos($routeToday, bakery_manager_phone_h(bakery_t('manager_phone.mission_now', ['stop' => 'Cafe Dos']))) !== false,
+        "[{$renderLocale}] Today shows Your route with stops left, the next stop and one tap to her route"
+    );
+    manager_phone_assert(
+        strpos($routeToday, 'manager-phone__next') !== false
+            && strpos($routeToday, 'manager-phone__next') < strpos($routeToday, 'data-my-route'),
+        "[{$renderLocale}] Your route sits under the Next card, in registry order"
+    );
+    ob_start();
+    bakery_manager_phone_render_today(array_replace($notRecordedCtx, ['my_route' => null]));
+    manager_phone_assert(strpos((string)ob_get_clean(), 'data-my-route') === false, "[{$renderLocale}] no driver profile means no Your route card");
+}
+$_SESSION['locale'] = 'en';
+bakery_reset_locale_cache();
+
+foreach ([
+    'ux.manager.my_route_title', 'ux.manager.my_route_left', 'ux.manager.pulse_label', 'ux.manager.pulse_failed',
+    'ux.manager.pulse_unassigned', 'ux.manager.pulse_quiet', 'ux.manager.open_home', 'ux.manager.overflow_home',
+] as $p4Key) {
+    $enText = (string)($en[$p4Key] ?? '');
+    $esText = (string)($es[$p4Key] ?? '');
+    manager_phone_assert(
+        $enText !== '' && $esText !== '' && $enText !== $esText
+            && strpos($enText . $esText, "\u{2014}") === false && strpos($enText . $esText, "\u{2013}") === false,
+        $p4Key . ' exists in en and es, is translated and has no en or em dash'
+    );
+}
+
+/*
  * Living spec check (no DB). docs/MANAGER_MODE_DEEP_DIVE.md holds the Card
  * registry between the cards:start and cards:end markers. Sources are checked
  * by file text, never by require, so no DB-heavy include is loaded here.
@@ -763,7 +896,7 @@ foreach ($specTable['rows'] as $specRow) {
 foreach ([
     'next', 'pickups', 'scores', 'tomorrow', 'unassigned', 'driver_missions', 'driver_cash', 'driver_closeout',
     'kitchen_plan', 'kitchen_bake', 'kitchen_pack', 'short_products', 'bakers', 'exception_desk', 'missed_buckets',
-    'sheet_move', 'sheet_qty', 'sheet_skip', 'sheet_close',
+    'sheet_move', 'sheet_qty', 'sheet_skip', 'sheet_close', 'my_route', 'manager_pulse',
 ] as $requiredCard) {
     manager_phone_assert(isset($specCards[$requiredCard]), 'spec lists the current phone card ' . $requiredCard);
 }
