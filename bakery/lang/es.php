@@ -6328,5 +6328,17 @@ return [
     'ux.daily_orders.empty_body' => 'El pronóstico recurrente espera :count cliente(s) los :day. Genera pedidos con fecha desde lo recurrente, o revisa a quién le falta.',
     'ux.daily_orders.removed_one_day' => 'Quitado solo este día. El pedido fijo no cambia.',
     'ux.daily_orders.undo_removal' => 'Deshacer el quitado',
+    'ux.manager.not_recorded' => 'No registrado',
+    'ux.manager.production_not_recorded' => 'Producción: no registrada',
+    'ux.manager.pack_not_recorded' => 'Empaque: no registrado',
+    'ux.manager.loads_not_recorded' => 'Cargas: no registradas',
+    'ux.manager.unavailable' => 'No disponible',
+    'ux.manager.missing_daily_count' => ':n tiendas sin pedido para este día',
+    'ux.manager.untracked_group' => 'No se registra aquí (:n)',
+    'ux.manager.why_missed' => 'Un chofer reportó una parada que se quedó sin pan.',
+    'ux.manager.why_unassigned' => 'Estas tiendas todavía no tienen chofer.',
+    'ux.manager.why_in_progress' => ':n paradas siguen en ruta.',
+    'ux.manager.why_clear' => 'Nada de lo registrado necesita tu atención ahora.',
+    'ux.manager.why_skipped' => 'Se omiten los pasos que nadie registra.',
 
 ];

@@ -269,19 +269,32 @@ if (!empty($_GET['notice'])) {
     $managerNotice = substr(trim((string)$_GET['msg']), 0, 500);
 }
 
-$metric = static function (string $stageKey, string $metricKey, $fallback = null) use ($stageByKey) {
-    $value = $stageByKey[$stageKey]['metrics'][$metricKey]['value'] ?? $fallback;
-    return $value === null ? $fallback : $value;
-};
+// Command-center cells keep their state (ready, empty or unavailable), so the
+// phone can show a dash for "not available" instead of 0.
+$metricCells = [];
+foreach ([
+    'daily_orders' => ['demand', 'daily_orders'],
+    'missing_daily' => ['demand', 'missing_daily'],
+    'unassigned' => ['delivery', 'unassigned'],
+    'pending' => ['delivery', 'pending'],
+    'in_transit' => ['delivery', 'in_transit'],
+    'delivered' => ['delivery', 'delivered'],
+    'failed' => ['delivery', 'failed'],
+    'routes_open' => ['load', 'routes_open'],
+] as $cellKey => [$cellStage, $cellMetric]) {
+    $metricCells[$cellKey] = bakery_manager_phone_metric_cell($stageByKey, $cellStage, $cellMetric);
+}
 
-$dailyOrders = (int)$metric('demand', 'daily_orders', 0);
-$missingDaily = (int)$metric('demand', 'missing_daily', 0);
-$unassigned = (int)$metric('delivery', 'unassigned', 0);
-$pending = (int)$metric('delivery', 'pending', 0);
-$inTransit = (int)$metric('delivery', 'in_transit', 0);
-$delivered = (int)$metric('delivery', 'delivered', 0);
-$failed = (int)$metric('delivery', 'failed', 0);
-$routesOpen = $metric('load', 'routes_open', null);
+// The administrator desktop keeps its current whole numbers until P8 retires
+// those tiles. The phone reads $metricCells and its own stop rows instead.
+$dailyOrders = (int)($metricCells['daily_orders']['value'] ?? 0);
+$missingDaily = (int)($metricCells['missing_daily']['value'] ?? 0);
+$unassigned = (int)($metricCells['unassigned']['value'] ?? 0);
+$pending = (int)($metricCells['pending']['value'] ?? 0);
+$inTransit = (int)($metricCells['in_transit']['value'] ?? 0);
+$delivered = (int)($metricCells['delivered']['value'] ?? 0);
+$failed = (int)($metricCells['failed']['value'] ?? 0);
+$routesOpen = $metricCells['routes_open']['value'];
 $assignedStops = max(0, $dailyOrders - $unassigned);
 
 try {
@@ -327,6 +340,12 @@ if (function_exists('bakery_route_missing_standing_by_driver')) {
         $routeRestoreByDriver[(int)$restoreGroup['driver_id']] = $restoreGroup;
     }
 }
+
+// Recording state per step, decided by whether a ledger row exists for the
+// date (production movement, pack check, driver load), never by its value.
+$recording = bakery_manager_phone_recording($db, $selectedDate);
+$productionSummary['recording'] = $recording['production'];
+$packingSummary['recording'] = $recording['pack'];
 
 /*
  * Production and packing stay read-only here. The manager board combines the
@@ -547,11 +566,11 @@ try {
                      FROM login_audit_activity laa2
                      JOIN login_audit la2 ON la2.id = laa2.login_audit_id
                      WHERE la2.user_id IN ({$placeholders})
-                       AND (laa2.page_path LIKE '%production.php%' OR laa2.page_path LIKE '%pack_list.php%')
+                       AND (laa2.page_path LIKE '%production.php%' OR laa2.page_path LIKE '%pack_list.php%' OR laa2.page_path LIKE '%baker_day.php%')
                      GROUP BY la2.user_id
                  ) latest ON latest.user_id = la.user_id AND latest.latest_at = laa.occurred_at
                  WHERE la.user_id IN ({$placeholders})
-                   AND (laa.page_path LIKE '%production.php%' OR laa.page_path LIKE '%pack_list.php%')
+                   AND (laa.page_path LIKE '%production.php%' OR laa.page_path LIKE '%pack_list.php%' OR laa.page_path LIKE '%baker_day.php%')
                  ORDER BY laa.occurred_at DESC"
             );
             $activityStmt->execute(array_merge($bakerIds, $bakerIds));
@@ -562,9 +581,13 @@ try {
                 }
                 $path = (string)($activity['page_path'] ?? '');
                 $bakerRows[$bakerId]['last_opened_at'] = (string)$activity['occurred_at'];
-                $bakerRows[$bakerId]['last_opened_label'] = strpos($path, 'pack_list.php') !== false
-                    ? 'Pack List'
-                    : 'Daily Production';
+                if (strpos($path, 'baker_day.php') !== false) {
+                    $bakerRows[$bakerId]['last_opened_label'] = bakery_t('nav.baker_day');
+                } elseif (strpos($path, 'pack_list.php') !== false) {
+                    $bakerRows[$bakerId]['last_opened_label'] = bakery_t('nav.item.pack_list');
+                } else {
+                    $bakerRows[$bakerId]['last_opened_label'] = bakery_t('nav.item.production');
+                }
             }
         }
         $bakerRows = array_values($bakerRows);
@@ -585,8 +608,11 @@ if (bakery_manager_is_phone_workspace()) {
         'nextDate' => $nextDate,
         'today' => $today,
         'dateDisplay' => $dateDisplay,
-        'dailyOrders' => $dailyOrders,
+        // Nullable: an unavailable count must not become the no-orders step.
+        'dailyOrders' => $metricCells['daily_orders']['value'],
         'missingDaily' => $missingDaily,
+        'cells' => $metricCells,
+        'recording' => $recording,
         'unassigned' => $unassigned,
         'pending' => $pending,
         'inTransit' => $inTransit,

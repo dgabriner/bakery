@@ -282,3 +282,26 @@ body.fail-stop-modal-open {
   text-align: center;
   text-decoration: none;
 }
+
+/* Alarms for steps nobody records on this date: still listed, grouped and grey (P3). */
+.exception-desk__untracked {
+  margin-top: 0.5rem;
+  border: 1px solid var(--sf-border, #d5e0dc);
+  border-radius: 10px;
+  background: var(--sf-bg-elevated, #f4f7f5);
+  padding: 0.35rem 0.65rem;
+}
+
+.exception-desk__untracked summary {
+  cursor: pointer;
+  font-weight: 750;
+  color: var(--sf-text-secondary, #536258);
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+}
+
+.exception-desk__untracked .exception-desk__card {
+  border-left-color: var(--sf-border-strong, #b7c7c2);
+  background: var(--sf-surface, #fff);
+}

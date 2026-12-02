@@ -6331,5 +6331,17 @@ return [
     'ux.daily_orders.empty_body' => 'Standing forecast expects :count customer(s) on :day. Generate dated orders from standing, or review who is missing.',
     'ux.daily_orders.removed_one_day' => 'Removed for this day only. Standing order is unchanged.',
     'ux.daily_orders.undo_removal' => 'Undo removal',
+    'ux.manager.not_recorded' => 'Not recorded',
+    'ux.manager.production_not_recorded' => 'Production: not recorded',
+    'ux.manager.pack_not_recorded' => 'Packing: not recorded',
+    'ux.manager.loads_not_recorded' => 'Loads: not recorded',
+    'ux.manager.unavailable' => 'Not available',
+    'ux.manager.missing_daily_count' => ':n stores without a dated order',
+    'ux.manager.untracked_group' => 'Not tracked here (:n)',
+    'ux.manager.why_missed' => 'A driver reported a stop that did not get bread.',
+    'ux.manager.why_unassigned' => 'These stores have no driver yet.',
+    'ux.manager.why_in_progress' => ':n stops are still on the road.',
+    'ux.manager.why_clear' => 'Nothing recorded needs you right now.',
+    'ux.manager.why_skipped' => 'Steps nobody records are skipped.',
 
 ];
