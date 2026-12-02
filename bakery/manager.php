@@ -153,16 +153,25 @@ $bakerActivityAvailable = false;
 $workflowEvents = [];
 
 try {
-    $commandCenter = bakery_dashboard_command_center($db, $selectedDate);
+    // One day-state per request: Daily Run is built once and carries the command
+    // center, so the page and Daily Run read the same numbers. The POST block
+    // below switches the memo off before any mutation.
+    bakery_daily_run_memo_enable();
+    try {
+        $dailyRun = bakery_daily_run_build($db, $selectedDate);
+    } catch (Throwable $e) {
+        error_log('manager daily run: ' . $e->getMessage());
+        $dailyRun = null;
+        $managerError = bakery_dashboard_safe_error_message($e);
+    }
+    $commandCenter = bakery_daily_run_command_center($db, $selectedDate, $dailyRun);
     foreach ($commandCenter['stages'] as $stage) {
         $stageByKey[(string)($stage['key'] ?? '')] = $stage;
     }
     $exceptions = bakery_ops_enrich_exceptions($commandCenter['exceptions'] ?? [], $selectedDate, 'manager');
-    $dailyRun = bakery_daily_run_build($db, $selectedDate);
     $exceptions = bakery_manager_enrich_exception_work($db, $exceptions, $selectedDate);
     $assignableManagers = bakery_manager_assignable_users($db);
     $routePlan = bakery_manager_route_plan($db, $selectedDate);
-    $handoffBoard = bakery_manager_handoff_board($db, $selectedDate, $commandCenter, $dailyRun);
     $recoveryCases = bakery_delivery_recovery_cases_for_date($db, $selectedDate);
     $untriagedFailedStops = bakery_delivery_recovery_untriaged_failed_stops($db, $selectedDate);
 } catch (Throwable $e) {
@@ -172,6 +181,8 @@ try {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
+        // Mutations below must never read a day-state built before they ran.
+        bakery_daily_run_memo_disable();
         bakery_require_csrf();
         $mutation = (string)($_POST['manager_mutation'] ?? '');
         $liveQueuedKind = '';
@@ -563,15 +574,6 @@ try {
     $bakerRows = [];
 }
 
-try {
-    $workflowEvents = bakery_operational_timeline_fetch($db, [
-        'operational_date' => $selectedDate,
-        'limit' => 5,
-    ]);
-} catch (Throwable $e) {
-    error_log('manager workflow audit: ' . $e->getMessage());
-}
-
 $exceptionState = static function (string $severity): string {
     return in_array($severity, ['critical', 'warning', 'info'], true) ? $severity : 'warning';
 };
@@ -615,6 +617,28 @@ if (bakery_manager_is_phone_workspace()) {
     bakery_manager_phone_render($phoneCtx);
     require_once 'includes/footer.php';
     exit;
+}
+
+// Administrator desktop only. The phone never shows the handoff board or the
+// workflow timeline, so it does not pay for them.
+if (is_array($commandCenter) && is_array($dailyRun)) {
+    try {
+        $handoffBoard = bakery_manager_handoff_board($db, $selectedDate, $commandCenter, $dailyRun);
+    } catch (Throwable $e) {
+        error_log('manager handoff board: ' . $e->getMessage());
+        if ($managerError === null) {
+            $managerError = bakery_dashboard_safe_error_message($e);
+        }
+    }
+}
+
+try {
+    $workflowEvents = bakery_operational_timeline_fetch($db, [
+        'operational_date' => $selectedDate,
+        'limit' => 5,
+    ]);
+} catch (Throwable $e) {
+    error_log('manager workflow audit: ' . $e->getMessage());
 }
 
 require_once 'includes/header.php';

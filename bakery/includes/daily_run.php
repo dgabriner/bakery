@@ -65,6 +65,84 @@ function bakery_daily_run_is_closed(array $closeout): bool
 }
 
 /**
+ * One day-state per request: an opt-in memo for bakery_daily_run_build.
+ *
+ * Off by default, so tests and scripts always see fresh data. A read page
+ * (Bakery Manager, Daily Brief) switches it on for a GET so a second build of
+ * the same date reuses the first. Anything that gates a write passes
+ * $fresh = true and never reads or fills the memo. command_center_builds
+ * counts how many times this request ran the command center through Daily Run
+ * or its accessor.
+ *
+ * @return array{enabled:bool,runs:array<string,array>,command_center_builds:int}
+ */
+function &bakery_daily_run_memo_state(): array
+{
+    static $state = ['enabled' => false, 'runs' => [], 'command_center_builds' => 0];
+    return $state;
+}
+
+function bakery_daily_run_memo_enable(): void
+{
+    $state =& bakery_daily_run_memo_state();
+    $state['enabled'] = true;
+}
+
+/** Switch the memo off and forget what it held. */
+function bakery_daily_run_memo_disable(): void
+{
+    $state =& bakery_daily_run_memo_state();
+    $state['enabled'] = false;
+    $state['runs'] = [];
+}
+
+function bakery_daily_run_memo_clear(): void
+{
+    $state =& bakery_daily_run_memo_state();
+    $state['runs'] = [];
+}
+
+function bakery_daily_run_memo_enabled(): bool
+{
+    $state =& bakery_daily_run_memo_state();
+    return $state['enabled'];
+}
+
+/** @return array{enabled:bool,dates:int,command_center_builds:int} */
+function bakery_daily_run_memo_stats(): array
+{
+    $state =& bakery_daily_run_memo_state();
+    return [
+        'enabled' => $state['enabled'],
+        'dates' => count($state['runs']),
+        'command_center_builds' => $state['command_center_builds'],
+    ];
+}
+
+/** Run the command center once and count it. Callers use bakery_daily_run_command_center. */
+function bakery_daily_run_fresh_command_center(PDO $db, string $date): array
+{
+    $state =& bakery_daily_run_memo_state();
+    $state['command_center_builds']++;
+    return bakery_dashboard_command_center($db, $date);
+}
+
+/**
+ * The command center for a date. It comes from the Daily Run build when one is
+ * given for that date, so the page and Daily Run cannot disagree. When Daily
+ * Run failed (null), it builds the command center on its own.
+ */
+function bakery_daily_run_command_center(PDO $db, string $date, ?array $dailyRun = null): array
+{
+    if (is_array($dailyRun)
+        && (string)($dailyRun['date'] ?? '') === $date
+        && is_array($dailyRun['command_center'] ?? null)) {
+        return $dailyRun['command_center'];
+    }
+    return bakery_daily_run_fresh_command_center($db, $date);
+}
+
+/**
  * Record manager closeout for an operating date.
  */
 function bakery_daily_run_close_day(PDO $db, string $date, ?int $userId, ?string $note): void
@@ -72,7 +150,8 @@ function bakery_daily_run_close_day(PDO $db, string $date, ?int $userId, ?string
     if (!bakery_daily_run_closeout_ready($db)) {
         throw new RuntimeException('Operating day closeout is not installed. Run database migrations.');
     }
-    $runState = bakery_daily_run_build($db, $date);
+    // This build gates a write, so it never reads the per-request memo.
+    $runState = bakery_daily_run_build($db, $date, true);
     if (empty($runState['operational_complete'])) {
         throw new RuntimeException(
             'Cannot close this day until all operating stages are complete with no outstanding blockers.'
@@ -90,6 +169,7 @@ function bakery_daily_run_close_day(PDO $db, string $date, ?int $userId, ?string
             reopened_by_user_id = NULL
     ');
     $stmt->execute([$date, $userId, $note !== '' ? $note : null]);
+    bakery_daily_run_memo_clear();
     if (function_exists('bakery_record_operational_event') && defined('BAKERY_OP_DAY_CLOSED')) {
         bakery_record_operational_event($db, BAKERY_OP_DAY_CLOSED, 'Manager closed operating day ' . $date, [
             'operational_date' => $date,
@@ -124,6 +204,7 @@ function bakery_daily_run_reopen_day(PDO $db, string $date, ?int $userId): void
     if ($stmt->rowCount() === 0) {
         throw new RuntimeException('This operating date has not been closed yet.');
     }
+    bakery_daily_run_memo_clear();
     if (function_exists('bakery_record_operational_event') && defined('BAKERY_OP_DAY_REOPENED')) {
         bakery_record_operational_event($db, BAKERY_OP_DAY_REOPENED, 'Manager reopened operating day ' . $date, [
             'operational_date' => $date,
@@ -290,10 +371,21 @@ function bakery_daily_run_unrouted_standing_orders(PDO $db, string $date): array
 /**
  * Build the full Daily Run payload for one operating date.
  *
+ * With the memo on (bakery_daily_run_memo_enable), a second call for the same
+ * date in the same request returns the first result. $fresh = true always
+ * rebuilds and leaves the memo alone; use it for any build that gates a write.
+ *
  * @return array
  */
-function bakery_daily_run_build(PDO $db, string $date): array
+function bakery_daily_run_build(PDO $db, string $date, bool $fresh = false): array
 {
+    $memo =& bakery_daily_run_memo_state();
+    $memoKey = spl_object_id($db) . '|' . $date;
+    if (!$fresh && $memo['enabled'] && isset($memo['runs'][$memoKey])) {
+        return $memo['runs'][$memoKey];
+    }
+    unset($memo);
+
     $weekday = bakery_standing_day_from_date($date);
     $weekStart = bakery_dashboard_week_start_monday($date);
     $base = defined('BASE_URL') ? BASE_URL : '';
@@ -976,7 +1068,8 @@ function bakery_daily_run_build(PDO $db, string $date): array
     }
 
     // Reuse dashboard command center for delivery/load/invoice metrics and shared blockers.
-    $commandCenter = bakery_dashboard_command_center($db, $date);
+    // The result carries it as 'command_center', so pages never build it a second time.
+    $commandCenter = bakery_daily_run_fresh_command_center($db, $date);
     $ccStages = [];
     foreach ($commandCenter['stages'] as $s) {
         $ccStages[$s['key']] = $s;
@@ -1353,7 +1446,7 @@ function bakery_daily_run_build(PDO $db, string $date): array
         error_log('daily_run unrouted standing: ' . $e->getMessage());
     }
 
-    return [
+    $run = [
         'date' => $date,
         'weekday' => $weekday,
         'week_start' => $weekStart,
@@ -1382,5 +1475,13 @@ function bakery_daily_run_build(PDO $db, string $date): array
         'unrouted_standing_orders' => $unroutedStandingOrders,
         'route_losses' => $routeLosses,
         'demand_scheduler' => $commandCenter['demand_scheduler'] ?? null,
+        'command_center' => $commandCenter,
     ];
+    if (!$fresh) {
+        $memo =& bakery_daily_run_memo_state();
+        if ($memo['enabled']) {
+            $memo['runs'][$memoKey] = $run;
+        }
+    }
+    return $run;
 }

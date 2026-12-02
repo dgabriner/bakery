@@ -141,8 +141,9 @@ function bakery_manager_phone_build(PDO $db, array $base): array
     $ctx['sheet'] = $sheet;
     $ctx['driver_stops'] = bakery_manager_phone_driver_stops($db, $date);
     $ctx['missed'] = bakery_manager_phone_missed($db, $date, $ctx['routePlan'] ?? []);
-    $ctx['movable_stops'] = bakery_manager_phone_movable_stops($db, $date);
-    $ctx['skip_stops'] = bakery_manager_phone_skip_stops($db, $date);
+    // The move and skip lists only show inside their sheets, so load them only then.
+    $ctx['movable_stops'] = $sheet === 'move' ? bakery_manager_phone_movable_stops($db, $date) : [];
+    $ctx['skip_stops'] = $sheet === 'skip' ? bakery_manager_phone_skip_stops($db, $date) : [];
     $ctx['qty_matches'] = [];
     $ctx['qty_customer'] = null;
     $ctx['qty_items'] = [];

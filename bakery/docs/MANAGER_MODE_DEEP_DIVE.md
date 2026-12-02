@@ -43,11 +43,15 @@ Laura is the manager who also drives. Everything below is planned behaviour; the
 
 ## 3. The shared today model
 
-**One build per request.** `bakery_daily_run_build(PDO $db, string $date)` (`includes/daily_run.php:295`) is already the product's declared spine. It already runs `bakery_dashboard_command_center` inside itself (`includes/daily_run.php:979`). Today `manager.php` runs the command center twice: directly at `manager.php:156`, then again inside Daily Run at `manager.php:161`. Daily Brief does the same (`includes/daily_brief.php:36` and `:47`). Other builders on main: the bell (`bakery_ops_exceptions_for_date`, `includes/operational_exceptions.php:681`, called from `includes/staff_alerts.php:154`), `includes/today_list.php:420` and `includes/production_workflow_strip.php:16`.
+**One build per request.** `bakery_daily_run_build(PDO $db, string $date, bool $fresh = false)` (`includes/daily_run.php:380`) is the product's declared spine. It runs the command center once inside itself (`includes/daily_run.php:1072`) and returns it as `command_center`. Before P2, `manager.php` ran the command center twice (directly at `manager.php:156`, then inside Daily Run at `:161`) and Daily Brief did the same (`includes/daily_brief.php:36` and `:47`). Since P2 both read it through `bakery_daily_run_command_center` (`manager.php:167`, `includes/daily_brief.php:46`). Other builders on main: the bell (`bakery_ops_exceptions_for_date`, `includes/operational_exceptions.php:681`, called from `includes/staff_alerts.php:154`), `includes/today_list.php:420` and `includes/production_workflow_strip.php:16`.
 
-Packet 2 adds two things in `includes/daily_run.php` (no `*_v2` helper):
-- **An opt-in per-request memo,** keyed by date. Main has no memo helper to copy (there is none in `includes/demand_review.php` on main), so P2 adds a small static-array memo with enable, disable and clear functions. Pages switch it on. Tests leave it off unless they enable it. Builds that gate a write (`bakery_daily_run_close_day`, `includes/daily_run.php:70`, which rebuilds at `:75`) always bypass the memo.
-- **A `command_center` key on the build result,** plus one accessor in `daily_run.php` that returns it, or builds the command center directly when Daily Run fails. `manager.php` and the Brief read the command center through that accessor instead of computing it again.
+Packet 2 added two things in `includes/daily_run.php` (no `*_v2` helper):
+- **An opt-in per-request memo,** keyed by connection and date. Main had no memo helper to copy (there is none in `includes/demand_review.php` on main), so P2 added a small static-array memo: `bakery_daily_run_memo_enable`, `_disable` (also forgets what it held), `_clear`, `_enabled` and `_stats` (`includes/daily_run.php:67-127`). `manager.php` switches it on as the first line inside its read-model `try` and off as the first line inside its POST `try`, before `bakery_require_csrf()`. Tests leave it off unless they enable it. Builds that gate a write pass `$fresh = true`, which neither reads nor fills the memo: `bakery_daily_run_close_day` does (`includes/daily_run.php:154`), and close and reopen clear the memo after their write.
+- **A `command_center` key on the build result,** plus one accessor, `bakery_daily_run_command_center($db, $date, $dailyRun)` (`includes/daily_run.php:135`). It returns the build's command center for that date, or builds the command center directly when Daily Run failed (null). `manager.php` and the Brief read the command center through it; no page calls `bakery_dashboard_command_center(` for that day a second time.
+
+**PR #102 brings a second memo, on purpose.** `cursor/delivery-review-brief` (#102, not on main yet) adds `bakery_demand_review_memo_enable`, `_disable`, `_clear` and `_enabled` in `includes/demand_review.php`, built the same way, and switches them in `manager.php` just above the same two `try` lines (next to a GET-only `session_write_close()`). The two memos are layers, not copies: the demand-review memo holds `bakery_demand_review_build` results, and Daily Run calls that build (`includes/daily_run.php:428`), so the daily-run memo sits on top of it. Keep both. Two rules follow:
+- **Merge.** P2 puts its calls inside the `try` blocks so they do not touch the lines #102 adds; `git merge-tree` of this stack with #102 merges `manager.php` cleanly. If a later edit brings the conflict back, keep both sides: the daily-run enable next to the demand-review enable, the daily-run disable next to the demand-review disable, both before `bakery_require_csrf()`. Dropping the daily-run disable fails "manager.php switches the memo off at the top of the POST block" in `run_daily_run_core_tests.php`. If #102 merges first, rebase this stack onto it.
+- **Fresh builds.** `$fresh = true` skips only the daily-run memo. Inside a request that also has the demand-review memo on, a fresh Daily Run still reads the memoized demand review. `manager.php` turns both off at the top of its POST block, so its writes see fresh data. Any other page that turns both on must turn both off before a write. Once both are on main, the next packet that touches these lines may fold them into one per-request switch; do not add a new helper file for it.
 
 **Recording state on every number.** The cell shape is the command center's own metric cell, `bakery_dashboard_metric($value, $state, $note)` (`includes/dashboard_command_center.php:73`). It keeps its state all the way to the screen, and the state set gains `not_recorded`. Recording is decided by whether a ledger row exists, never by its value:
 
@@ -104,9 +108,9 @@ The test checks `source` only for `live` and `fix` rows: the file must exist and
 | exception_desk | missed | What needs a decision now? | includes/exception_desk.php::bakery_exception_desk_manager_markup | Untracked-process exceptions grouped in one No se registra aquí row; nothing hidden | each exception's fix link | manager, administrator | yes | yes | fix (P3) |
 | missed_buckets | missed | Who did not get bread? | includes/manager_phone.php::bakery_manager_phone_missed | Pending labelled still out until the run is finished, never confirmed after | driver.php?driver_id&date | manager, administrator | yes | yes | live |
 | adjust_bar | sheet | Can I move, change or skip a stop from here? | includes/manager_phone.php::bakery_manager_phone_render | Links only; it never shows a count | ?sheet=move, qty or skip | manager | yes | no | live |
-| sheet_move | sheet | Which open stop do I move to another driver? | includes/manager_phone.php::bakery_manager_phone_movable_stops | Assignment rows are always recorded; the list loads only when the sheet is open | phone_move POST | manager | yes | no | fix (P2) |
+| sheet_move | sheet | Which open stop do I move to another driver? | includes/manager_phone.php::bakery_manager_phone_movable_stops | Assignment rows are always recorded; the list loads only when the sheet is open | phone_move POST | manager | yes | no | live |
 | sheet_qty | sheet | What does this store get on this date? | includes/manager_phone.php::bakery_manager_phone_customer_items | A store with no dated order shows no lines, never standing quantities as 0 | phone_qty POST | manager | yes | no | live |
-| sheet_skip | sheet | Which stop do I skip today? | includes/manager_phone.php::bakery_manager_phone_skip_stops | Assignment rows are always recorded; the list loads only when the sheet is open | phone_skip POST | manager | yes | no | fix (P2) |
+| sheet_skip | sheet | Which stop do I skip today? | includes/manager_phone.php::bakery_manager_phone_skip_stops | Assignment rows are always recorded; the list loads only when the sheet is open | phone_skip POST | manager | yes | no | live |
 | sheet_close | sheet | What came back in this van? | includes/product_inventory.php::bakery_inventory_closeout_lines | No load row means no Loaded 0, no balance and no default returned count; shows Cargas no registradas | route_closeout.php POST | manager | yes | no | fix (P6) |
 | manager_pulse | my_route | Is anything on fire while I drive? | includes/manager_phone.php::bakery_manager_phone_pulse | Shows nothing on error; never builds the command center | manager.php?date&view=chosen | manager | yes | no | planned (P4) |
 | exception_workshop | admin | Bulk triage of exceptions | includes/exception_workshop.php::bakery_exception_workshop_render | Completing work never hides a still-true fact | manager.php filters | administrator | yes | no | live |
@@ -157,6 +161,7 @@ The order follows the judges' graft: the driving-manager bridge comes before the
 - **Memo safety:** every read model is built at `manager.php:155-171`, before the POST block at `:173`, so clearing the memo in the catch does not change what the error path renders. The real risk is a build that gates a write: `bakery_daily_run_close_day` and the workshop mutations (`bakery_exception_workshop_handle_post`, `includes/exception_workshop.php:527-634`) must bypass or clear the memo. Clear and disable it at the top of the POST block too.
 - **Tests:** memo on means one command-center build for two calls; memo off means a mutation is visible; `close_day` ignores an enabled memo; `command_center` equals a direct call; the phone ctx still carries `driverRows`; `manager.php` has no direct `bakery_dashboard_command_center(` call. These go in the already-mapped `run_daily_run_core_tests.php` so no hot-file registration is needed. (That suite has one pre-existing failure on main, the empty-order guard in its fixture; do not make it worse.)
 - **Keep green:** daily_run_core, daily_run_close_exact, daily_status, today, staff_alert, manager_phone, manager_mode, golden_day_qa, exception_connection, i18n.
+- **Done (P2):** the Changes and Tests above landed as written. Two notes for later packets. (1) If Daily Run throws, `manager.php` now shows its error and still builds the command center through the accessor, so the queue, route plan and recovery lists still load; before, they were skipped. (2) Line numbers in P3 to P8 were taken from main before P2. P2 adds about 90 lines near the top of `includes/daily_run.php` (for example the command-center call moved from `:979` to `:1072`) and moves the handoff board and timeline in `manager.php` to `:620-641`, after the phone branch at `:581`. Re-check any line reference in those files before relying on it.
 
 ### P3. "Not recorded" is never zero, plus one next-step ladder
 - **On screen:**
@@ -288,9 +293,9 @@ The order follows the judges' graft: the driving-manager bridge comes before the
 
 | Item | Where (main) | Packet |
 |---|---|---|
-| Second command-center build | manager.php:156, includes/daily_brief.php:36 | P2 |
-| Always-on movable/skip stop queries | includes/manager_phone.php:143-144 | P2 |
-| Handoff board and timeline on the phone path | manager.php:165, manager.php:566-573 | P2 |
+| Second command-center build | manager.php:156, includes/daily_brief.php:36 | P2 (done) |
+| Always-on movable/skip stop queries | includes/manager_phone.php:143-144 | P2 (done) |
+| Handoff board and timeline on the phone path | manager.php:165, manager.php:566-573 | P2 (done) |
 | `$metric` closure that falls back to 0 | manager.php:261-274 | P3 |
 | Daily Run int casts that flatten unavailable to 0 | includes/daily_run.php:1001-1005, 1113-1117, 1215-1217 | P3 |
 | Two next-step ladders | includes/manager_phone.php:189 and :1011 | P3 |
@@ -364,7 +369,7 @@ Each item says what is being asked and the default this series uses until the ow
 ## 10. Packet log
 
 - [x] P1 Living spec plus spec check (branch `claude/manager-p1-spec`, claimed in #144; PR link added when pushed)
-- [ ] P2 One day-state per request (claimed in #144)
+- [x] P2 One day-state per request (branch `claude/manager-p2-day-state`, claimed in #144; PR link added when pushed)
 - [ ] P3 Not recorded is never zero, one ladder (claimed in #144)
 - [ ] P4 The manager who drives (claimed in #144)
 - [ ] P5 Quiet the perpetual alarms (waiting for owner decision)
