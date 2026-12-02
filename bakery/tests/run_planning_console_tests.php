@@ -17,6 +17,31 @@ $_ENV['USE_PROD_DB'] = 'false';
 $_SERVER['USE_PROD_DB'] = 'false';
 
 $root = dirname(__DIR__);
+
+// The gate shows only the first few lines that match FAIL or "rror", and the DB reset
+// prints several of those. Buffer everything and put failures and fatals first.
+ob_start();
+register_shutdown_function(static function (): void {
+    $out = '';
+    while (ob_get_level() > 0) {
+        $out = (string)ob_get_clean() . $out;
+    }
+    $first = [];
+    $err = error_get_last();
+    if ($err !== null && in_array($err['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        $first[] = 'FAIL  Fatal: ' . $err['message'] . ' @' . basename((string)$err['file']) . ':' . $err['line'];
+    }
+    foreach (preg_split('/\R/', $out) as $line) {
+        if (strncmp(ltrim($line), 'FAIL', 4) === 0) {
+            $first[] = $line;
+        }
+    }
+    if ($first !== []) {
+        echo implode("\n", $first) . "\n----\n";
+    }
+    echo $out;
+});
+
 require_once $root . '/tests/isolate_test_db.php';
 bakery_reset_isolated_test_db($root);
 
