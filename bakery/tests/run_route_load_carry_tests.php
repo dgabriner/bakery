@@ -279,13 +279,22 @@ $photo = static function (int $driverId, int $customerId, string $date, string $
     ]);
 };
 
+// Route-load history only counts the last lookback_days (90 by default), so keep
+// the history fixture inside that window instead of on fixed calendar dates.
+$histDay = static function (int $daysAgo): string {
+    return (new DateTimeImmutable('today'))->modify('-' . $daysAgo . ' days')->format('Y-m-d');
+};
+$hd1 = $histDay(30);
+$hd2 = $histDay(29);
+$hd3 = $histDay(28);
+$hd4 = $histDay(27);
 $driver = $insertDriver('Marcos');
 $histA = $insertCustomer('Hist A', 37.78, -122.41);
 $histB = $insertCustomer('Hist B', 37.76, -122.42);
 $serviceDays = [
-    '2026-09-01' => 1,
-    '2026-09-02' => 20,
-    '2026-09-03' => 30,
+    $hd1 => 1,
+    $hd2 => 20,
+    $hd3 => 30,
 ];
 $dayIndex = 0;
 foreach ($serviceDays as $date => $serviceMinutes) {
@@ -309,12 +318,12 @@ $assert((int)round((float)($driveStats[$driveKey]['median'] ?? 0)) === 10, 'driv
 $again = bakery_route_load_rebuild($db);
 $assert($again === $built, 'rebuild is idempotent');
 
-$fourth = $insertStop($histA, '2026-09-04', $driver, 1, $panId, 4, 2.25, 'delivered');
-$photo($driver, $histA, '2026-09-04', 'Before', '2026-09-04 09:00:00');
-$photo($driver, $histA, '2026-09-04', 'After', '2026-09-04 09:40:00');
-$photo($driver, $histB, '2026-09-04', 'Before', '2026-09-04 10:20:00');
-$photo($driver, $histB, '2026-09-04', 'After', '2026-09-04 10:40:00');
-$fourthB = $insertStop($histB, '2026-09-04', $driver, 2, $panId, 4, 2.25, 'delivered');
+$fourth = $insertStop($histA, $hd4, $driver, 1, $panId, 4, 2.25, 'delivered');
+$photo($driver, $histA, $hd4, 'Before', $hd4 . ' 09:00:00');
+$photo($driver, $histA, $hd4, 'After', $hd4 . ' 09:40:00');
+$photo($driver, $histB, $hd4, 'Before', $hd4 . ' 10:20:00');
+$photo($driver, $histB, $hd4, 'After', $hd4 . ' 10:40:00');
+$fourthB = $insertStop($histB, $hd4, $driver, 2, $panId, 4, 2.25, 'delivered');
 bakery_route_load_refresh_order($db, $fourth['order_id']);
 bakery_route_load_refresh_order($db, $fourthB['order_id']);
 $serviceStats = bakery_route_load_service_stat_map($db);

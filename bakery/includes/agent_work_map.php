@@ -825,6 +825,8 @@ function bakery_agent_work_map_core(): array
                 'manager.php',
                 'includes/manager_phone.php',
                 'css/manager_phone.css',
+                'docs/MANAGER_MODE_DEEP_DIVE.md',
+                'tests/run_manager_phone_tests.php',
             ],
             'tests' => [
                 'tests/run_manager_phone_tests.php',
