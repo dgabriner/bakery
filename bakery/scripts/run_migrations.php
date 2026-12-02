@@ -1192,7 +1192,18 @@ try {
                 'Refusing migration ' . $file . '. Numbers 114 and 115 are already used on Live by ledger rows that are not in git. 116_production_day_crew is already used. Run scripts/next_schema_migration.php for the next id.'
             );
         }
-        $idRefusal = bakery_hosted_migration_id_refusal($file, $root . '/database/schema', true);
+        if ($migrationMode === 'hosted-stage') {
+            // Hosted Staging reads new SQL from the private .sourflour-migration-source
+            // folder, not from the web root's database/schema (an older copy may still
+            // sit there without the newest files). The git-backed proof is the shipped
+            // id list in includes/schema_git_ids.php, which is committed and deployed.
+            $idRefusal = bakery_hosted_migration_id_refusal($file, null, false);
+            if ($idRefusal === '' && !in_array($file, bakery_hosted_migration_shipped_git_ids(), true)) {
+                $idRefusal = 'Refusing migration id ' . $file . '. It is not listed in includes/schema_git_ids.php, so it is not backed by a file in database/schema/.';
+            }
+        } else {
+            $idRefusal = bakery_hosted_migration_id_refusal($file, $root . '/database/schema', true);
+        }
         if ($idRefusal !== '') {
             throw new RuntimeException($idRefusal);
         }
