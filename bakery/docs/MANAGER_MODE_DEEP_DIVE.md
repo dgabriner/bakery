@@ -64,7 +64,7 @@ Packet 2 added two things in `includes/daily_run.php` (no `*_v2` helper):
 | Cash | per stop, `amount_collected` is set (`route_manager_compute_cash_summary`, `includes/route_manager_cash.php:33`) | "N paradas sin registrar"; estimates labelled as estimates |
 | Any metric | the command-center cell state is `unavailable` (missing table or failed query) | "No disponible" with a dash |
 
-**Display rule:** only rows that cover the requirement render green. `not_recorded` is neutral grey with a null value. Packet 3 adds a pure, table-tested helper for it.
+**Display rule:** only rows that cover the requirement render green. `not_recorded` is neutral grey with a null value. Since P3 the pure, table-tested helper is `bakery_manager_phone_stage_state` (`includes/manager_phone.php:204`). The ledger flags come from `bakery_manager_phone_recording` (`:172`), and command-center cells are read with `bakery_manager_phone_metric_cell` (`:138`), which keeps `unavailable` as a null value.
 
 **One primitive per fact** (things that are consolidated move to these):
 - Planned: `bakery_production_bake_list` (`includes/production_plan.php:384`): committed plan, otherwise live demand. Saved drafts are not the bake target.
@@ -72,8 +72,8 @@ Packet 2 added two things in `includes/daily_run.php` (no `*_v2` helper):
 - Bake date and covered days: `bakery_production_cadence_bake_date_for_delivery` (`includes/production_cadence.php:150`) and `bakery_production_cadence_cover_dates` (`:126`); Production Manager uses `bakery_pmd_bake_cover_dates` (`includes/production_manager_dashboard.php:1159`).
 - Finished-goods coverage: `bakery_inventory_finished_goods_coverage` (`includes/product_inventory.php:211`), returning null coverage when nothing is recorded (P5).
 - Unassigned: `bakery_unassigned_for_date` (`includes/driver_assignments.php:2017`), which is origin-filtered. The command-center `unassigned` metric (`includes/dashboard_command_center.php:747-787`) is not, so scores must not use it.
-- Per-driver stops: `bakery_manager_phone_driver_stops` (`includes/manager_phone.php:253`), widened to cash, credit and proof columns in P6.
-- Next step: one ladder, `bakery_manager_phone_next_action` (`includes/manager_phone.php:189`). `bakery_manager_phone_kitchen_action` (`:1011`) becomes a filtered call to it.
+- Per-driver stops: `bakery_manager_phone_driver_stops` (`includes/manager_phone.php:503`), widened to cash, credit and proof columns in P6. Since P3 the phone scores and the ladder count stops from these rows (`bakery_manager_phone_apply_stop_counts`), not from the command center.
+- Next step: one ladder, `bakery_manager_phone_next_action` (`includes/manager_phone.php:412`). Since P3 `bakery_manager_phone_kitchen_action` (`:1308`) is the same ladder filtered to the kitchen steps (`bakery_manager_phone_kitchen_steps`).
 - Exceptions: Daily Run blockers (which already merge the command center) feed the manager queue. The switch of `manager.php:159` from command-center exceptions to Daily Run blockers is scheduled in P8.
 
 **Cheap read for driver.php.** The My Route strip must never trigger a command-center or Daily Run build on the most-used page. It uses a small helper, `bakery_manager_phone_pulse($db, $date)`, which counts failed stops and unassigned stops (`bakery_unassigned_for_date`) with a few indexed SELECTs. It is gated on role before any query and wrapped in try/catch. On any error it prints nothing.
@@ -90,10 +90,10 @@ The test checks `source` only for `live` and `fix` rows: the file must exist and
 <!-- cards:start -->
 | id | tab | question it answers | source | not recorded rule | action link | roles | default | critical | status |
 |---|---|---|---|---|---|---|---|---|---|
-| next | today | What should I do next, and why? | includes/manager_phone.php::bakery_manager_phone_next_action | Skips release, bake and pack when no commit, production row or pack check exists for the date; never shows a count built from unrecorded steps | the view the step names | manager, administrator | yes | yes | fix (P3) |
+| next | today | What should I do next, and why? | includes/manager_phone.php::bakery_manager_phone_next_action | Skips release, bake and pack when no commit, production row or pack check exists for the date; never shows a count built from unrecorded steps | the view the step names | manager, administrator | yes | yes | live |
 | my_route | today | How is my own route going? | includes/staff_driver_profile.php::bakery_staff_own_driver_id | Hidden when the viewer has no driver profile | driver.php?me=1&date | manager | yes | no | planned (P4) |
 | pickups | today | Are counter pickups waiting? | includes/manager_phone.php::bakery_manager_phone_counter_pending | Hidden when none are pending | counter_orders.php?view=pending&date | manager, administrator | yes | no | live |
-| scores | today | How many orders, assigned, on the road, missed? | includes/manager_phone.php::bakery_manager_phone_render_today | An unavailable cell shows a dash and No disponible, never 0; Missed uses the Missed tab buckets and is quiet before any assignment exists | manager.php?view=routes or missed | manager, administrator | yes | no | fix (P3) |
+| scores | today | How many orders, assigned, on the road, missed? | includes/manager_phone.php::bakery_manager_phone_render_today | An unavailable cell shows a dash and No disponible, never 0; Missed uses the Missed tab buckets and is quiet before any assignment exists | manager.php?view=routes or missed | manager, administrator | yes | no | live |
 | tomorrow | today | Is tomorrow's demand ready? | includes/demand_confirmation.php::bakery_demand_readiness | Hidden when readiness is unavailable or there is no demand | daily_orders.php?date=tomorrow | manager, administrator | yes | no | live |
 | unassigned | routes | Which stops have no driver? | includes/manager_mode.php::bakery_manager_route_plan | Assignment rows are always recorded; empty means all assigned | Move sheet or driver_assignment.php?filter=unassigned | manager, administrator | yes | no | live |
 | driver_missions | routes | Where is each driver, done and left? | includes/manager_phone.php::bakery_manager_phone_mission_from_stops | Idle driver with zero stops is neutral, not alarm-bordered | driver.php?driver_id&date | manager, administrator | yes | no | fix (P6) |
@@ -101,11 +101,11 @@ The test checks `source` only for `live` and `fix` rows: the file must exist and
 | driver_closeout | routes | Can this route be closed? | includes/product_inventory.php::bakery_inventory_closeout_board | Close route only when a load row exists; otherwise Cargas no registradas and no van math | route_closeout.php | manager, administrator | yes | no | fix (P6) |
 | driver_proof | routes | Which delivered stops lack a proof photo? | includes/delivery_proof.php::bakery_delivery_is_proof_photo_type | Counts delivered stops only; shows No disponible if the photo table is missing | delivery_manager_review.php?date | manager, administrator | yes | no | planned (P6) |
 | kitchen_plan | kitchen | Which plan are the bakers baking from? | includes/production_plan.php::bakery_production_plan_state | No commit for the date shows the label Horneando con pedidos, not a loud chip | production_manager.php?date=bake date | manager, administrator | yes | no | fix (P7) |
-| kitchen_bake | kitchen | How much is made against planned? | manager.php::inline | No production movement for the date shows Producción no registrada, no bar, no to-make count | the bake date page | manager, administrator | yes | no | fix (P3) |
-| kitchen_pack | kitchen | How far along is packing? | manager.php::inline | No pack_progress row for the date shows Empaque no registrado, no percentage | pack_list.php?view=product&date | manager, administrator | yes | no | fix (P3) |
-| short_products | kitchen | Which products are short? | includes/manager_phone.php::bakery_manager_phone_short_products | Hidden with a note when production is not recorded | pack_list.php?view=product&date | manager, administrator | yes | no | fix (P3) |
-| bakers | kitchen | Are bakers working in the app? | manager.php::inline | Counts Baker Day opens too; Not in the app only when the audit table exists | none | manager, administrator | yes | no | fix (P3) |
-| exception_desk | missed | What needs a decision now? | includes/exception_desk.php::bakery_exception_desk_manager_markup | Untracked-process exceptions grouped in one No se registra aquí row; nothing hidden | each exception's fix link | manager, administrator | yes | yes | fix (P3) |
+| kitchen_bake | kitchen | How much is made against planned? | manager.php::inline | No production movement for the date shows Producción no registrada, no bar, no to-make count | the bake date page | manager, administrator | yes | no | live |
+| kitchen_pack | kitchen | How far along is packing? | manager.php::inline | No pack_progress row for the date shows Empaque no registrado, no percentage | pack_list.php?view=product&date | manager, administrator | yes | no | live |
+| short_products | kitchen | Which products are short? | includes/manager_phone.php::bakery_manager_phone_short_products | Hidden with a note when production is not recorded | pack_list.php?view=product&date | manager, administrator | yes | no | live |
+| bakers | kitchen | Are bakers working in the app? | manager.php::inline | Counts Baker Day opens too; Not in the app only when the audit table exists | none | manager, administrator | yes | no | live |
+| exception_desk | missed | What needs a decision now? | includes/exception_desk.php::bakery_exception_desk_manager_markup | Untracked-process exceptions grouped in one No se registra aquí row; nothing hidden | each exception's fix link | manager, administrator | yes | yes | live |
 | missed_buckets | missed | Who did not get bread? | includes/manager_phone.php::bakery_manager_phone_missed | Pending labelled still out until the run is finished, never confirmed after | driver.php?driver_id&date | manager, administrator | yes | yes | live |
 | adjust_bar | sheet | Can I move, change or skip a stop from here? | includes/manager_phone.php::bakery_manager_phone_render | Links only; it never shows a count | ?sheet=move, qty or skip | manager | yes | no | live |
 | sheet_move | sheet | Which open stop do I move to another driver? | includes/manager_phone.php::bakery_manager_phone_movable_stops | Assignment rows are always recorded; the list loads only when the sheet is open | phone_move POST | manager | yes | no | live |
@@ -119,7 +119,7 @@ The test checks `source` only for `live` and `fix` rows: the file must exist and
 | deploy_board | admin | Staging to Live promotion | manager.php::inline | Not a day metric | approve_live POST | administrator | collapsed | no | fix (P8) |
 <!-- cards:end -->
 
-Where each live card renders on main: Today is `bakery_manager_phone_render_today` (`includes/manager_phone.php:697`), Routes is `bakery_manager_phone_render_routes` (`:774`), Kitchen is `bakery_manager_phone_render_kitchen` (`:1039`), Missed is `bakery_manager_phone_render_missed` (`:1174`) and the sheets are `bakery_manager_phone_render_sheet` (`:1250`). The workshop renderer is `bakery_exception_workshop_render` (`includes/exception_workshop.php:639`). The idle-driver loud border is `$loud` at `includes/manager_phone.php:834`.
+Where each live card renders (after P3): Today is `bakery_manager_phone_render_today` (`includes/manager_phone.php:947`), Routes is `bakery_manager_phone_render_routes` (`:1067`), Kitchen is `bakery_manager_phone_render_kitchen` (`:1330`), Missed is `bakery_manager_phone_render_missed` (`:1502`) and the sheets are `bakery_manager_phone_render_sheet` (`:1581`). The workshop renderer is `bakery_exception_workshop_render` (`includes/exception_workshop.php:639`). The idle-driver loud border is `$loud` at `includes/manager_phone.php:1127`.
 
 **Retiring in P8** (not cards; listed so they are not forgotten): the desktop scorecard, the handoff cards, "What is going to production", "Packing readiness", the "Production -> packing -> dispatch" tiles, "Manager tool suite", "What the manager owns", and the 720px-and-below mobile exception desk fallback (`manager.php:1142`).
 
@@ -186,12 +186,12 @@ The order follows the judges' graft: the driving-manager bridge comes before the
 | ux.manager.pack_not_recorded | Packing: not recorded | Empaque: no registrado |
 | ux.manager.loads_not_recorded | Loads: not recorded | Cargas: no registradas |
 | ux.manager.unavailable | Not available | No disponible |
-| ux.manager.missing_daily_count | :n stores without a dated order | :n tiendas sin pedido del día |
+| ux.manager.missing_daily_count | :n stores without a dated order | :n tiendas sin pedido para este día |
 | ux.manager.untracked_group | Not tracked here (:n) | No se registra aquí (:n) |
-| ux.manager.why_missed | A driver reported a stop that did not get bread. | Un chofer reportó una parada sin pan. |
+| ux.manager.why_missed | A driver reported a stop that did not get bread. | Un chofer reportó una parada que se quedó sin pan. |
 | ux.manager.why_unassigned | These stores have no driver yet. | Estas tiendas todavía no tienen chofer. |
 | ux.manager.why_in_progress | :n stops are still on the road. | :n paradas siguen en ruta. |
-| ux.manager.why_clear | Nothing recorded needs you right now. | Nada registrado necesita tu atención ahora. |
+| ux.manager.why_clear | Nothing recorded needs you right now. | Nada de lo registrado necesita tu atención ahora. |
 | ux.manager.why_skipped | Steps nobody records are skipped. | Se omiten los pasos que nadie registra. |
 
 - **Tests:**
@@ -200,6 +200,13 @@ The order follows the judges' graft: the driving-manager bridge comes before the
   - Render capture: no `>0 / N` for a not-recorded ctx.
   - A pure stage-state table test where only covered rows count as done.
 - **Acceptance:** the `$metric` closure (`manager.php:261-264`) and its `(int)` reads (`:266-274`), which fall back to 0, are replaced by a reader that keeps the state. The spec rows above flip from `fix (P3)` to `live`.
+- **Done (P3):** landed as written, with these notes for later packets.
+  - Recording is ledger-based and date-level: `bakery_manager_phone_recording` checks for a production `inventory_movements` row, a `pack_progress` row and a `driver_loads` row for the date. `manager.php` computes it once (`:346`) and passes it to the phone. Kitchen shows the not-recorded label with no bar and no count, hides short products, and adds the "steps nobody records are skipped" line under the bake card.
+  - The `$metric` closure is gone. `manager.php:274` builds `$metricCells` with `bakery_manager_phone_metric_cell`. The administrator desktop still derives whole numbers from those cells until P8 retires its tiles. Daily Run reads cells with `bakery_daily_run_cc_value` (`includes/daily_run.php:135`) and shows a dash for an unavailable metric; its stage logic is unchanged.
+  - The phone scores now come from the phone's own origin-filtered rows: Assigned is assigned over assigned plus unassigned, In progress is pending plus in transit, Missed is `bakery_manager_phone_missed_score` over the Missed tab buckets. Orders still uses the command-center count (not origin-filtered) and now shows the missing-daily count and a link to the missing review.
+  - Release needs commits enabled, no commit and saved plan items for the date. Before any assignment exists, unassigned is still the next step once the kitchen steps are done, but its card is neutral grey, and the Assigned and Missed tiles stay quiet until then. When any step was skipped, in progress and clear are neutral too, and clear reads "Nothing recorded needs you right now" instead of "The day looks on track", so a day built from unrecorded steps is never green.
+  - The Missed desk groups `production_fg_shortfall` (no production movement), `load_incomplete` and `route_unreconciled` (no driver load) in one collapsed row through a new `untracked_types` option on `bakery_exception_desk_manager_markup`. `production_plan_uncommitted` is not grouped; it still shows as a critical card every day nobody commits (see section 9, item 1).
+  - Baker presence counts `baker_day.php` opens and labels pages through the lang files.
 
 ### P4. The manager who drives
 - **On screen:**
@@ -296,10 +303,10 @@ The order follows the judges' graft: the driving-manager bridge comes before the
 | Second command-center build | manager.php:156, includes/daily_brief.php:36 | P2 (done) |
 | Always-on movable/skip stop queries | includes/manager_phone.php:143-144 | P2 (done) |
 | Handoff board and timeline on the phone path | manager.php:165, manager.php:566-573 | P2 (done) |
-| `$metric` closure that falls back to 0 | manager.php:261-274 | P3 |
-| Daily Run int casts that flatten unavailable to 0 | includes/daily_run.php:1001-1005, 1113-1117, 1215-1217 | P3 |
-| Two next-step ladders | includes/manager_phone.php:189 and :1011 | P3 |
-| Inline production and packing maths | manager.php:325-491 | P3 (flags) and P7 (moved to one helper) |
+| `$metric` closure that falls back to 0 | manager.php:261-274 | P3 (done) |
+| Daily Run int casts that flatten unavailable to 0 | includes/daily_run.php:1001-1005, 1113-1117, 1215-1217 | P3 (done) |
+| Two next-step ladders | includes/manager_phone.php:189 and :1011 | P3 (done) |
+| Inline production and packing maths | manager.php:325-491 | P3 (flags, done) and P7 (moved to one helper) |
 | Three FG-shortfall formulas reduced to one | includes/product_inventory.php:211, includes/exception_desk.php:121, includes/daily_brief.php:596-645 | P5 |
 | Duplicate production_fg_shortfall rows and mismatched route_unreconciled severity | dashboard_command_center.php:428 and 692, daily_run.php:947 and 1162 | P5 |
 | Exception desk re-queries | includes/exception_desk.php:554-563 (pass `$options`) | P5 or P8 |
@@ -370,7 +377,7 @@ Each item says what is being asked and the default this series uses until the ow
 
 - [x] P1 Living spec plus spec check (branch `claude/manager-p1-spec`, claimed in #144; PR link added when pushed)
 - [x] P2 One day-state per request (branch `claude/manager-p2-day-state`, claimed in #144; PR link added when pushed)
-- [ ] P3 Not recorded is never zero, one ladder (claimed in #144)
+- [x] P3 Not recorded is never zero, one ladder (branch `claude/manager-p3-not-recorded`, claimed in #144; PR link added when pushed)
 - [ ] P4 The manager who drives (claimed in #144)
 - [ ] P5 Quiet the perpetual alarms (waiting for owner decision)
 - [ ] P6 Routes cash and proof truth

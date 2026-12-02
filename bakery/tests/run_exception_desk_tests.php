@@ -109,6 +109,54 @@ desk_assert(strpos($driverHtml, 'to_driver_id') === false, 'driver form omits re
 desk_assert(strpos($driverHtml, 'recovery_action') === false, 'driver form omits manager recovery actions');
 desk_assert(strpos($driverHtml, 'retry_at') === false, 'driver form omits retry');
 
+// Untracked-process alarms (P3): grouped in one collapsed row, never dropped.
+$untrackedInput = [
+    bakery_ops_exception([
+        'type' => 'production_fg_shortfall', 'severity' => 'critical', 'category' => 'production',
+        'title' => 'Finished-goods shortfall', 'detail' => 'Short on paper.', 'work' => null,
+    ]),
+    bakery_ops_exception([
+        'type' => 'load_incomplete', 'severity' => 'warning', 'category' => 'load',
+        'title' => 'Incomplete driver pickup loads', 'detail' => 'No load saved.', 'work' => null,
+    ]),
+    $exception,
+];
+// bakery_ops_exception does not keep work_key; the manager page adds it when it enriches the queue.
+foreach (['desk-fg-key', 'desk-load-key', 'desk-test-key'] as $i => $workKey) {
+    $untrackedInput[$i]['work_key'] = $workKey;
+}
+$untrackedOptions = [
+    'recovery_cases' => [],
+    'untriaged' => [],
+    'drivers' => [],
+    'untracked_types' => ['production_fg_shortfall', 'load_incomplete', 'route_unreconciled'],
+];
+$groupedHtml = bakery_exception_desk_manager_markup(null, '2099-08-17', $untrackedInput, $untrackedOptions);
+$groupAt = strpos($groupedHtml, '<details class="exception-desk__untracked">');
+desk_assert($groupAt !== false, 'untracked alarms are grouped in one collapsed details row');
+desk_assert(substr_count($groupedHtml, 'exception-desk__untracked') === 1, 'there is exactly one untracked group');
+desk_assert(
+    strpos($groupedHtml, bakery_exception_desk_h(bakery_t('ux.manager.untracked_group', ['n' => 2]))) !== false,
+    'the untracked group names how many alarms it holds'
+);
+foreach (['desk-fg-key', 'desk-load-key', 'desk-test-key'] as $keptKey) {
+    desk_assert(strpos($groupedHtml, $keptKey) !== false, 'grouping keeps exception ' . $keptKey . ' in the markup');
+}
+desk_assert(
+    $groupAt !== false
+        && strpos($groupedHtml, 'desk-test-key') < $groupAt
+        && strpos($groupedHtml, 'desk-fg-key') > $groupAt
+        && strpos($groupedHtml, 'desk-load-key') > $groupAt,
+    'real decisions stay above the group; untracked alarms sit inside it'
+);
+$ungroupedHtml = bakery_exception_desk_manager_markup(null, '2099-08-17', $untrackedInput, [
+    'recovery_cases' => [],
+    'untriaged' => [],
+    'drivers' => [],
+]);
+desk_assert(strpos($ungroupedHtml, 'exception-desk__untracked') === false, 'without untracked types nothing is grouped');
+desk_assert(strpos($css, '.exception-desk__untracked') !== false, 'desk CSS styles the untracked group');
+
 $sorted = bakery_exception_desk_sort([
     ['severity' => 'warning', 'title' => 'B'],
     ['severity' => 'critical', 'title' => 'A'],

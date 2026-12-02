@@ -128,6 +128,23 @@ function bakery_daily_run_fresh_command_center(PDO $db, string $date): array
 }
 
 /**
+ * Read a command-center metric without turning "unavailable" into 0. Returns
+ * null when the stage, the metric or its value is unavailable. An "empty"
+ * cell (no applicable records) is an honest 0.
+ */
+function bakery_daily_run_cc_value(array $ccStages, string $stageKey, string $metricKey): ?int
+{
+    $cell = $ccStages[$stageKey]['metrics'][$metricKey] ?? null;
+    if (!is_array($cell) || (string)($cell['state'] ?? 'ready') === 'unavailable') {
+        return null;
+    }
+    if (($cell['value'] ?? null) === null) {
+        return (string)($cell['state'] ?? '') === 'empty' ? 0 : null;
+    }
+    return (int)$cell['value'];
+}
+
+/**
  * The command center for a date. It comes from the Daily Run build when one is
  * given for that date, so the page and Daily Run cannot disagree. When Daily
  * Run failed (null), it builds the command center on its own.
@@ -1091,17 +1108,22 @@ function bakery_daily_run_build(PDO $db, string $date, bool $fresh = false): arr
         'href' => $links['driver_assignment'],
     ];
 
-    $unassigned = (int)($ccStages['delivery']['metrics']['unassigned']['value'] ?? 0);
-    $driversWithWork = (int)($ccStages['load']['metrics']['drivers_with_work']['value'] ?? 0);
-    $incompleteLoads = (int)($ccStages['load']['metrics']['incomplete_loads']['value'] ?? 0);
-    $inTransit = (int)($ccStages['delivery']['metrics']['in_transit']['value'] ?? 0);
-    $dailyOrderCount = (int)($ccStages['demand']['metrics']['daily_orders']['value'] ?? 0);
+    $unassignedValue = bakery_daily_run_cc_value($ccStages, 'delivery', 'unassigned');
+    $unassigned = $unassignedValue ?? 0;
+    $driversWithWorkValue = bakery_daily_run_cc_value($ccStages, 'load', 'drivers_with_work');
+    $driversWithWork = $driversWithWorkValue ?? 0;
+    $incompleteLoadsValue = bakery_daily_run_cc_value($ccStages, 'load', 'incomplete_loads');
+    $incompleteLoads = $incompleteLoadsValue ?? 0;
+    $inTransitValue = bakery_daily_run_cc_value($ccStages, 'delivery', 'in_transit');
+    $inTransit = $inTransitValue ?? 0;
+    $dailyOrderCountValue = bakery_daily_run_cc_value($ccStages, 'demand', 'daily_orders');
+    $dailyOrderCount = $dailyOrderCountValue ?? 0;
 
     $dispatchStage['metrics'] = [
-        ['label' => 'Unassigned orders', 'value' => $unassigned],
-        ['label' => 'Drivers with work', 'value' => $driversWithWork],
-        ['label' => 'Incomplete loads', 'value' => $incompleteLoads],
-        ['label' => 'In transit', 'value' => $inTransit],
+        ['label' => 'Unassigned orders', 'value' => $unassignedValue ?? '-'],
+        ['label' => 'Drivers with work', 'value' => $driversWithWorkValue ?? '-'],
+        ['label' => 'Incomplete loads', 'value' => $incompleteLoadsValue ?? '-'],
+        ['label' => 'In transit', 'value' => $inTransitValue ?? '-'],
     ];
 
     if (($ccStages['delivery']['state'] ?? '') === 'unknown' || ($ccStages['load']['state'] ?? '') === 'unknown') {
@@ -1203,11 +1225,16 @@ function bakery_daily_run_build(PDO $db, string $date, bool $fresh = false): arr
         'href' => $links['driver_route'],
     ];
 
-    $pending = (int)($ccStages['delivery']['metrics']['pending']['value'] ?? 0);
-    $deliveredStops = (int)($ccStages['delivery']['metrics']['delivered']['value'] ?? 0);
-    $failed = (int)($ccStages['delivery']['metrics']['failed']['value'] ?? 0);
-    $qtyVariance = (int)($ccStages['delivery']['metrics']['qty_variance']['value'] ?? 0);
-    $unconfirmed = (int)($ccStages['invoice']['metrics']['unconfirmed']['value'] ?? 0);
+    $pendingValue = bakery_daily_run_cc_value($ccStages, 'delivery', 'pending');
+    $pending = $pendingValue ?? 0;
+    $deliveredStopsValue = bakery_daily_run_cc_value($ccStages, 'delivery', 'delivered');
+    $deliveredStops = $deliveredStopsValue ?? 0;
+    $failedValue = bakery_daily_run_cc_value($ccStages, 'delivery', 'failed');
+    $failed = $failedValue ?? 0;
+    $qtyVarianceValue = bakery_daily_run_cc_value($ccStages, 'delivery', 'qty_variance');
+    $qtyVariance = $qtyVarianceValue ?? 0;
+    $unconfirmedValue = bakery_daily_run_cc_value($ccStages, 'invoice', 'unconfirmed');
+    $unconfirmed = $unconfirmedValue ?? 0;
 
     $routesOpen = 0;
     $routesClosed = 0;
@@ -1225,10 +1252,10 @@ function bakery_daily_run_build(PDO $db, string $date, bool $fresh = false): arr
     }
 
     $deliverStage['metrics'] = [
-        ['label' => 'Pending stops', 'value' => $pending],
-        ['label' => 'In transit', 'value' => $inTransit],
-        ['label' => 'Delivered', 'value' => $deliveredStops],
-        ['label' => 'Failed', 'value' => $failed],
+        ['label' => 'Pending stops', 'value' => $pendingValue ?? '-'],
+        ['label' => 'In transit', 'value' => $inTransitValue ?? '-'],
+        ['label' => 'Delivered', 'value' => $deliveredStopsValue ?? '-'],
+        ['label' => 'Failed', 'value' => $failedValue ?? '-'],
         ['label' => 'Routes open', 'value' => $closeoutReady ? $routesOpen : '-'],
         ['label' => 'Routes closed', 'value' => $closeoutReady ? $routesClosed : '-'],
     ];
@@ -1305,9 +1332,12 @@ function bakery_daily_run_build(PDO $db, string $date, bool $fresh = false): arr
         'href' => $links['invoice'],
     ];
 
-    $uninvoiced = (int)($ccStages['invoice']['metrics']['uninvoiced']['value'] ?? 0);
-    $invoiced = (int)($ccStages['invoice']['metrics']['invoiced']['value'] ?? 0);
-    $deliveredOrders = (int)($ccStages['invoice']['metrics']['delivered_orders']['value'] ?? 0);
+    $uninvoicedValue = bakery_daily_run_cc_value($ccStages, 'invoice', 'uninvoiced');
+    $uninvoiced = $uninvoicedValue ?? 0;
+    $invoicedValue = bakery_daily_run_cc_value($ccStages, 'invoice', 'invoiced');
+    $invoiced = $invoicedValue ?? 0;
+    $deliveredOrdersValue = bakery_daily_run_cc_value($ccStages, 'invoice', 'delivered_orders');
+    $deliveredOrders = $deliveredOrdersValue ?? 0;
     $sentInvoices = 0;
     if (function_exists('column_exists') && column_exists($db, 'daily_orders', 'invoice_sent_at')) {
         try {
@@ -1320,10 +1350,10 @@ function bakery_daily_run_build(PDO $db, string $date, bool $fresh = false): arr
     }
 
     $invoiceStage['metrics'] = [
-        ['label' => 'Delivered orders', 'value' => $deliveredOrders],
-        ['label' => 'Uninvoiced', 'value' => $uninvoiced],
-        ['label' => 'Invoiced', 'value' => $invoiced],
-        ['label' => 'Unconfirmed', 'value' => $unconfirmed],
+        ['label' => 'Delivered orders', 'value' => $deliveredOrdersValue ?? '-'],
+        ['label' => 'Uninvoiced', 'value' => $uninvoicedValue ?? '-'],
+        ['label' => 'Invoiced', 'value' => $invoicedValue ?? '-'],
+        ['label' => 'Unconfirmed', 'value' => $unconfirmedValue ?? '-'],
         ['label' => function_exists('bakery_t') ? bakery_t('daily_run.invoice_sent') : 'Sent', 'value' => $sentInvoices],
     ];
 
