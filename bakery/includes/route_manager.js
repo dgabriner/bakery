@@ -1589,8 +1589,8 @@ function updateDeliveryList() {
                     const onHand = Number(driversData[driverId].cash_summary.cash_on_hand) || 0;
                     driversData[driverId].cash_summary.cash_still_owed = Math.max(0, Math.round((onHand - Number(data.amount)) * 100) / 100);
                 }
-                renderDeliveryList();
-                updateStatusPanel();
+                updateDeliveryList();
+                updateStatistics();
                 updateLegend();
             } catch (err) {
                 window.alert('Could not record COD turn-in');

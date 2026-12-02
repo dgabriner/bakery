@@ -6351,5 +6351,15 @@ return [
     'ux.manager.pulse_quiet' => 'No failed or unassigned stops',
     'ux.manager.open_home' => 'Open Manager Mode',
     'ux.manager.overflow_home' => 'more situations in Manager Mode',
+    'ux.manager.cash_recorded' => 'Recorded cash $:amount',
+    'ux.manager.cash_unrecorded_stops' => ':n stops not recorded',
+    'ux.manager.cash_estimated' => 'Estimate for stops not recorded: $:amount',
+    'ux.manager.cash_prepaid_excluded' => ':n Square prepaid stops not counted',
+    'ux.manager.turnin_recorded_by' => 'Turn-in recorded :time by :name: $:amount',
+    'ux.manager.turnin_recorded' => 'Turn-in recorded :time: $:amount',
+    'ux.manager.turnin_not_recorded' => 'Turn-in: not recorded',
+    'ux.manager.credits_taken_back' => 'Credits taken back: :n (confirmed stops only)',
+    'ux.manager.proof_count' => 'Proof photo (confirm rule): :with of :delivered delivered stops',
+    'ux.manager.proof_unavailable' => 'Proof photo: not available',
 
 ];

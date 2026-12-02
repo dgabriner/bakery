@@ -62,11 +62,7 @@ function route_manager_fetch_deliveries(PDO $db, string $date, array $driverIds 
         : 'NULL';
     $deliveryOrderTotalSql = $hasDeliveryOrderTotal ? 'do.delivery_order_total' : 'NULL';
     $deliveredPiecesSql = $hasDeliveredPieces ? 'do.delivered_pieces' : 'NULL';
-    $deliveredCondition = "doa.delivery_status = 'delivered' OR do.status IN ('delivered', 'invoiced')";
-    if ($hasDeliveryConfirmedAt) {
-        $deliveredCondition .= ' OR do.delivery_confirmed_at IS NOT NULL';
-    }
-    $deliveryStatusSql = "CASE WHEN {$deliveredCondition} THEN 'delivered' ELSE COALESCE(doa.delivery_status, 'pending') END";
+    $deliveryStatusSql = route_manager_cash_delivered_status_sql($hasDeliveryConfirmedAt);
     $photoCountSql = $photosAvailable
         ? "(
                 SELECT COUNT(*)
@@ -152,7 +148,8 @@ function route_manager_fetch_deliveries(PDO $db, string $date, array $driverIds 
             ];
         }
 
-        $driversData[$driverId]['deliveries'][] = [
+        // Cash keys (amount, payment, Square prepaid, override) come from the shared shaper.
+        $driversData[$driverId]['deliveries'][] = route_manager_cash_shape_row($row) + [
             'daily_order_id' => (int)$row['daily_order_id'],
             'customer_id' => (int)$row['customer_id'],
             'customer_name' => $row['customer_name'],
@@ -167,24 +164,9 @@ function route_manager_fetch_deliveries(PDO $db, string $date, array $driverIds 
             'delivery_order_total' => $row['delivery_order_total'] !== null ? (float)$row['delivery_order_total'] : null,
             'order_total_estimate' => (float)$row['order_total_estimate'],
             'delivery_confirmed_at' => $row['delivery_confirmed_at'] ?? null,
-            'amount_collected' => $row['amount_collected'] !== null ? (float)$row['amount_collected'] : null,
-            'square_invoice_id' => trim((string)($row['square_invoice_id'] ?? '')),
-            'square_status' => trim((string)($row['square_status'] ?? '')),
-            'square_paid_at' => trim((string)($row['square_paid_at'] ?? '')),
-            'cod_override_reason' => trim((string)($row['cod_square_override_reason'] ?? '')),
-            'square_prepaid' => bakery_stop_square_prepaid([
-                'square_invoice_id' => $row['square_invoice_id'] ?? '',
-                'square_status' => $row['square_status'] ?? '',
-                'square_paid_at' => $row['square_paid_at'] ?? '',
-            ]),
             'delivered_pieces' => $row['delivered_pieces'] !== null && $row['delivered_pieces'] !== ''
                 ? (int)$row['delivered_pieces']
                 : null,
-            // Schema default is COD; never treat a missing/blank value as signature
-            // or cash totals silently drop every stop.
-            'payment_collection' => in_array((string)($row['payment_collection'] ?? ''), ['cod', 'signature'], true)
-                ? (string)$row['payment_collection']
-                : 'cod',
             'item_count' => (int)$row['item_count'],
             'latitude' => $row['latitude'] !== null && $row['latitude'] !== '' ? (float)$row['latitude'] : null,
             'longitude' => $row['longitude'] !== null && $row['longitude'] !== '' ? (float)$row['longitude'] : null,

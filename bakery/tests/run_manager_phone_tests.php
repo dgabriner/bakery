@@ -480,7 +480,7 @@ foreach ([
     );
 }
 manager_phone_assert(strpos($phone, 'manager_phone.mission_no_time') !== false, 'missing stop times use a translated label');
-manager_phone_assert(strpos($phone, 'manager_phone.cod_collected_turnin_missing') !== false, 'missing COD turn-in uses a translated sentence');
+manager_phone_assert(strpos($phone, 'ux.manager.turnin_not_recorded') !== false, 'missing COD turn-in uses a translated sentence');
 manager_phone_assert(strpos($phone, 'bakery_manager_phone_mission_from_stops') !== false, 'routes render uses mission helper');
 manager_phone_assert(strpos($phone, 'manager_phone.mission_still_to_deliver') !== false, 'routes show remaining delivery order');
 manager_phone_assert(strpos($phoneCss, '.manager-phone__mission-list') !== false, 'mission timeline styles exist');
@@ -773,6 +773,223 @@ foreach ([
         $enText !== '' && $esText !== '' && $enText !== $esText
             && strpos($enText . $esText, "\u{2014}") === false && strpos($enText . $esText, "\u{2013}") === false,
         $p4Key . ' exists in en and es, is translated and has no en or em dash'
+    );
+}
+
+/*
+ * Routes tells the cash and proof truth (P6, no DB). Phone stop rows go through
+ * Route Manager's row shaping, so a Square-prepaid stop is excluded and the
+ * delivered rule matches; the turn-in box starts empty; Close route and its van
+ * math need a load row; idle drivers are neutral.
+ */
+$p6Raw = [
+    // Raw assignment says pending, but the order is confirmed: Route Manager counts it delivered.
+    ['driver_id' => 3, 'daily_order_id' => 11, 'customer_id' => 101, 'customer_name' => 'Cafe Cash', 'delivery_status' => 'pending',
+        'cash_delivery_status' => 'delivered', 'amount_collected' => '20.00', 'payment_collection' => 'cod', 'total_amount' => '20.00',
+        'delivery_order_total' => null, 'order_total_estimate' => '20.00', 'square_invoice_id' => null, 'square_status' => null,
+        'square_paid_at' => null, 'cod_square_override_reason' => null, 'delivery_confirmed_at' => '2099-08-07 09:10:00', 'credits_taken_back' => '2'],
+    ['driver_id' => 3, 'daily_order_id' => 12, 'customer_id' => 102, 'customer_name' => 'Cafe Square', 'delivery_status' => 'delivered',
+        'cash_delivery_status' => 'delivered', 'amount_collected' => null, 'payment_collection' => 'cod', 'total_amount' => '50.00',
+        'delivery_order_total' => '50.00', 'order_total_estimate' => '50.00', 'square_invoice_id' => 'inv_9', 'square_status' => 'UNPAID',
+        'square_paid_at' => null, 'cod_square_override_reason' => null, 'delivery_confirmed_at' => null, 'credits_taken_back' => '0'],
+    ['driver_id' => 3, 'daily_order_id' => 13, 'customer_id' => 103, 'customer_name' => 'Cafe Guess', 'delivery_status' => 'delivered',
+        'cash_delivery_status' => 'delivered', 'amount_collected' => null, 'payment_collection' => 'cod', 'total_amount' => '15.00',
+        'delivery_order_total' => '12.00', 'order_total_estimate' => '15.00', 'square_invoice_id' => '', 'square_status' => '',
+        'square_paid_at' => '', 'cod_square_override_reason' => '', 'delivery_confirmed_at' => null, 'credits_taken_back' => '5'],
+    ['driver_id' => 3, 'daily_order_id' => 14, 'customer_id' => 104, 'customer_name' => 'Cafe Invoice', 'delivery_status' => 'delivered',
+        'cash_delivery_status' => 'delivered', 'amount_collected' => null, 'payment_collection' => 'signature', 'total_amount' => '80.00',
+        'delivery_order_total' => null, 'order_total_estimate' => '80.00', 'delivery_confirmed_at' => null],
+];
+$p6Stops = array_map('bakery_manager_phone_shape_stop', $p6Raw);
+manager_phone_assert(
+    $p6Stops[1]['square_prepaid'] === true && $p6Stops[0]['square_prepaid'] === false
+        && $p6Stops[0]['amount_collected'] === 20.0 && $p6Stops[0]['delivery_status'] === 'pending',
+    'phone stop rows get the derived square_prepaid key and keep the raw assignment status for the scores'
+);
+$p6Cash = bakery_manager_phone_driver_cash($p6Stops, null);
+manager_phone_assert(
+    $p6Cash['show'] === true
+        && $p6Cash['summary']['cod_stop_count'] === 2
+        && $p6Cash['summary']['prepaid_stop_count'] === 1
+        && $p6Cash['summary']['collected_recorded'] === 20.0
+        && $p6Cash['summary']['collected_estimated'] === 12.0
+        && $p6Cash['summary']['cash_unrecorded_count'] === 1,
+    'a Square-prepaid stop is excluded through the phone path, and recorded cash and estimates stay apart'
+);
+$p6RouteManagerRows = [];
+foreach ($p6Raw as $p6Row) {
+    $p6RouteManagerRows[] = route_manager_cash_shape_row($p6Row) + [
+        'delivery_status' => $p6Row['cash_delivery_status'],
+        'total_amount' => (float)$p6Row['total_amount'],
+        'delivery_order_total' => $p6Row['delivery_order_total'] !== null ? (float)$p6Row['delivery_order_total'] : null,
+        'order_total_estimate' => (float)$p6Row['order_total_estimate'],
+    ];
+}
+manager_phone_assert(
+    $p6Cash['summary'] === route_manager_compute_cash_summary($p6RouteManagerRows, null),
+    'phone cash equals route_manager_compute_cash_summary on Route Manager shaped rows'
+);
+$p6Override = $p6Raw;
+$p6Override[1]['cod_square_override_reason'] = 'Customer paid cash instead';
+$p6OverrideCash = bakery_manager_phone_driver_cash($p6Override, null);
+manager_phone_assert(
+    $p6OverrideCash['summary']['cod_stop_count'] === 3 && $p6OverrideCash['summary']['prepaid_stop_count'] === 0,
+    'a manager COD override on a prepaid stop brings it back into the cash count'
+);
+manager_phone_assert(
+    bakery_manager_phone_driver_cash([$p6Raw[3]], null)['show'] === false,
+    'a driver with no COD stops and no turn-in has no cash panel'
+);
+manager_phone_assert(
+    bakery_manager_phone_driver_cash([$p6Raw[3]], ['amount' => 5.0, 'recorded_at' => '2099-08-07 12:41:00', 'recorded_by' => 'Laura'])['show'] === true,
+    'a recorded turn-in keeps the cash panel even with no COD stops'
+);
+$p6Credits = bakery_manager_phone_driver_credits($p6Stops);
+manager_phone_assert(
+    $p6Credits === ['confirmed' => 1, 'credits' => 2],
+    'credits taken back count only confirmed stops (the column defaults to 0)'
+);
+$p6Proof = bakery_manager_phone_driver_proof($p6Stops, [101 => true, 104 => true]);
+manager_phone_assert(
+    $p6Proof === ['available' => true, 'delivered' => 4, 'with_proof' => 2],
+    'proof counts delivered stops by the confirm rule, using the delivered rule Route Manager uses'
+);
+manager_phone_assert(
+    (bakery_manager_phone_driver_proof($p6Stops, null)['available'] ?? true) === false,
+    'proof is not available when the photo table is missing'
+);
+manager_phone_assert(
+    bakery_manager_phone_driver_proof([['delivery_status' => 'pending', 'cash_delivery_status' => 'pending', 'customer_id' => 1]], []) === null,
+    'proof is hidden when the driver has no delivered stop'
+);
+
+$p6Ctx = array_replace($notRecordedCtx, [
+    'view' => 'routes',
+    'routePlan' => ['unassigned_count' => 0, 'unassigned_by_zone' => []],
+    'routeRestoreByDriver' => [],
+    'my_route' => null,
+    'driverRows' => [
+        ['id' => 3, 'name' => 'Ana', 'failed' => 0, 'in_transit' => 0, 'delivered' => 4],
+        ['id' => 8, 'name' => 'Idle Ivan', 'failed' => 0, 'in_transit' => 0, 'delivered' => 0],
+    ],
+    'driver_stops' => [3 => $p6Stops],
+    'route_facts' => [
+        'closeout' => [3 => ['driver_id' => 3, 'load_id' => null, 'loaded_units' => 0, 'needs_closeout' => true, 'is_reconciled' => false]],
+        'turnins' => [3 => ['amount' => 20.0, 'recorded_at' => '2099-08-07 12:41:00', 'recorded_by' => 'Laura']],
+        'proof_customers' => [101 => true],
+    ],
+]);
+foreach (['en', 'es'] as $renderLocale) {
+    $_SESSION['locale'] = $renderLocale;
+    bakery_reset_locale_cache();
+    ob_start();
+    bakery_manager_phone_render_routes($p6Ctx);
+    $p6Html = (string)ob_get_clean();
+    manager_phone_assert(
+        strpos($p6Html, bakery_manager_phone_h(bakery_t('ux.manager.cash_recorded', ['amount' => '20.00']))) !== false
+            && strpos($p6Html, bakery_manager_phone_h(bakery_t('ux.manager.cash_unrecorded_stops', ['n' => '1']))) !== false
+            && strpos($p6Html, bakery_manager_phone_h(bakery_t('ux.manager.cash_estimated', ['amount' => '12.00']))) !== false
+            && strpos($p6Html, bakery_manager_phone_h(bakery_t('ux.manager.cash_prepaid_excluded', ['n' => '1']))) !== false,
+        "[{$renderLocale}] Routes shows recorded cash, stops not recorded, a labelled estimate and the prepaid exclusion"
+    );
+    manager_phone_assert(
+        preg_match('/<input[^>]*name="amount"[^>]*>/', $p6Html, $p6Input) === 1
+            && strpos($p6Input[0], 'value=') === false && strpos($p6Input[0], 'required') !== false,
+        "[{$renderLocale}] the turn-in box starts empty and is required"
+    );
+    manager_phone_assert(
+        strpos($p6Html, 'data-turnin="recorded"') !== false && strpos($p6Html, 'Laura') !== false,
+        "[{$renderLocale}] a recorded turn-in says when and by whom"
+    );
+    manager_phone_assert(
+        strpos($p6Html, 'sheet=close') === false
+            && strpos($p6Html, bakery_manager_phone_h(bakery_t('ux.manager.loads_not_recorded'))) !== false,
+        "[{$renderLocale}] no load row means no Close route and Loads: not recorded"
+    );
+    manager_phone_assert(
+        strpos($p6Html, bakery_manager_phone_h(bakery_t('ux.manager.credits_taken_back', ['n' => '2']))) !== false,
+        "[{$renderLocale}] credits taken back come from confirmed stops only"
+    );
+    manager_phone_assert(
+        strpos($p6Html, bakery_manager_phone_h(bakery_t('ux.manager.proof_count', ['with' => '1', 'delivered' => '4']))) !== false,
+        "[{$renderLocale}] the proof count names the confirm rule"
+    );
+    manager_phone_assert(
+        preg_match('/manager-phone__driver--mission is-loud/', $p6Html) !== 1,
+        "[{$renderLocale}] an idle driver with zero stops is neutral, not alarm-bordered"
+    );
+    manager_phone_assert(
+        strpos($p6Html, 'route_health.php') === false && strpos($p6Html, 'driver_reports.php') === false
+            && strpos($p6Html, 'delivery_manager_review.php?date=2099-08-07') !== false,
+        "[{$renderLocale}] Routes drops Route Health and Driver Reports and dates the Delivery review link"
+    );
+}
+$_SESSION['locale'] = 'en';
+bakery_reset_locale_cache();
+$p6Loaded = $p6Ctx;
+$p6Loaded['route_facts']['closeout'][3]['load_id'] = 55;
+$p6Loaded['route_facts']['closeout'][3]['loaded_units'] = 40;
+ob_start();
+bakery_manager_phone_render_routes($p6Loaded);
+$p6LoadedHtml = (string)ob_get_clean();
+manager_phone_assert(
+    strpos($p6LoadedHtml, 'sheet=close') !== false && strpos($p6LoadedHtml, 'data-loads="not_recorded"') === false,
+    'a driver with a load row still gets Close route'
+);
+$p6Failed = $p6Ctx;
+$p6Failed['driverRows'][0]['failed'] = 1;
+ob_start();
+bakery_manager_phone_render_routes($p6Failed);
+manager_phone_assert(strpos((string)ob_get_clean(), 'is-loud') !== false, 'a driver with a failed stop is still loud');
+
+$_GET['driver_id'] = '3';
+ob_start();
+bakery_manager_phone_render_sheet(array_replace($p6Ctx, ['sheet' => 'close', 'close_load_state' => 'not_recorded']));
+$p6Sheet = (string)ob_get_clean();
+unset($_GET['driver_id']);
+manager_phone_assert(
+    strpos($p6Sheet, bakery_manager_phone_h(bakery_t('ux.manager.loads_not_recorded'))) !== false
+        && strpos($p6Sheet, 'data-van-math') === false && strpos($p6Sheet, 'name="line[') === false,
+    'the close sheet with no load row shows Loads: not recorded with no van math and no returned count'
+);
+
+$p6Source = (string)file_get_contents($root . '/includes/manager_phone.php');
+$p6StopsStart = strpos($p6Source, 'function bakery_manager_phone_driver_stops(');
+$p6StopsEnd = $p6StopsStart === false ? false : strpos($p6Source, "\nfunction ", $p6StopsStart + 10);
+$p6StopsBody = ($p6StopsStart !== false && $p6StopsEnd !== false) ? substr($p6Source, $p6StopsStart, $p6StopsEnd - $p6StopsStart) : '';
+manager_phone_assert(
+    strpos($p6StopsBody, 'square_invoice_id') !== false
+        && strpos($p6StopsBody, 'cod_square_override_reason') !== false
+        && strpos($p6StopsBody, 'credits_taken_back') !== false
+        && strpos($p6StopsBody, 'delivery_confirmed_at') !== false
+        && strpos($p6StopsBody, 'bakery_payment_terms_pan_dulce_collection_sql') !== false
+        && strpos($p6StopsBody, 'route_manager_cash_delivered_status_sql') !== false
+        && strpos($p6StopsBody, 'bakery_manager_phone_shape_stop') !== false,
+    'phone stop rows select the cash columns and use Route Manager payment and delivered rules'
+);
+$p6RouteManagerSource = (string)file_get_contents($root . '/includes/route_manager.php');
+manager_phone_assert(
+    strpos($p6RouteManagerSource, 'route_manager_cash_shape_row($row)') !== false
+        && strpos($p6RouteManagerSource, 'route_manager_cash_delivered_status_sql(') !== false,
+    'Route Manager shapes its rows with the same shared helpers'
+);
+$p6Js = (string)file_get_contents($root . '/includes/route_manager.js');
+manager_phone_assert(
+    strpos($p6Js, 'renderDeliveryList(') === false && strpos($p6Js, 'updateStatusPanel(') === false
+        && strpos($p6Js, 'function updateDeliveryList(') !== false && strpos($p6Js, 'function updateStatistics(') !== false,
+    'Route Manager turn-in save calls functions that exist'
+);
+foreach ([
+    'ux.manager.cash_recorded', 'ux.manager.cash_unrecorded_stops', 'ux.manager.cash_estimated', 'ux.manager.cash_prepaid_excluded',
+    'ux.manager.turnin_recorded_by', 'ux.manager.turnin_recorded', 'ux.manager.turnin_not_recorded',
+    'ux.manager.credits_taken_back', 'ux.manager.proof_count', 'ux.manager.proof_unavailable',
+] as $p6Key) {
+    $enText = (string)($en[$p6Key] ?? '');
+    $esText = (string)($es[$p6Key] ?? '');
+    manager_phone_assert(
+        $enText !== '' && $esText !== '' && $enText !== $esText
+            && strpos($enText . $esText, "\u{2014}") === false && strpos($enText . $esText, "\u{2013}") === false,
+        $p6Key . ' exists in en and es, is translated and has no en or em dash'
     );
 }
 

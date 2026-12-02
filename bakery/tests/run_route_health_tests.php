@@ -152,7 +152,8 @@ $navJourney = strpos($nav, 'route_photo_journey.php');
 $assert($navSummary !== false && $navHealth !== false && $navJourney !== false && $navSummary < $navHealth && $navHealth < $navJourney, 'manager nav lists route health between route summary and route photo journey');
 $assert(strpos($catalog, "'href' => 'route_health.php'") !== false, 'catalog lists route health');
 $assert(strpos($manager, 'route_health.php?date=') !== false, 'manager page links route health');
-$assert(strpos($phone, 'route_health.php?date=') !== false, 'phone manager page links route health');
+// P6: the phone Routes tab dropped its Route Health link; the page stays in the nav.
+$assert(strpos($phone, 'route_health.php') === false, 'phone Routes tab no longer links route health (manager views P6)');
 $assert(strpos($pageSrc, 'bakery_route_health_access_status') !== false, 'page checks the role gate');
 $assert(stripos($pageSrc, 'method="post"') === false && stripos($includeSrc, 'method="post"') === false, 'the page does not post');
 foreach ([$pageSrc, $includeSrc, $proofSrc] as $src) {

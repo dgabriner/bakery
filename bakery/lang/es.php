@@ -6348,5 +6348,15 @@ return [
     'ux.manager.pulse_quiet' => 'Sin paradas fallidas ni sin chofer',
     'ux.manager.open_home' => 'Abrir modo gerente',
     'ux.manager.overflow_home' => 'más situaciones en modo gerente',
+    'ux.manager.cash_recorded' => 'Cobrado registrado $:amount',
+    'ux.manager.cash_unrecorded_stops' => ':n paradas sin registrar',
+    'ux.manager.cash_estimated' => 'Estimado de las paradas sin registrar: $:amount',
+    'ux.manager.cash_prepaid_excluded' => ':n paradas prepagadas con Square no se cuentan',
+    'ux.manager.turnin_recorded_by' => 'Entrega registrada a las :time por :name: $:amount',
+    'ux.manager.turnin_recorded' => 'Entrega registrada a las :time: $:amount',
+    'ux.manager.turnin_not_recorded' => 'Entrega de efectivo: no registrada',
+    'ux.manager.credits_taken_back' => 'Créditos devueltos: :n (solo paradas confirmadas)',
+    'ux.manager.proof_count' => 'Foto de prueba (regla de confirmación): :with de :delivered paradas entregadas',
+    'ux.manager.proof_unavailable' => 'Foto de prueba: no disponible',
 
 ];
