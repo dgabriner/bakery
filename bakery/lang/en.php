@@ -6361,5 +6361,15 @@ return [
     'ux.manager.credits_taken_back' => 'Credits taken back: :n (confirmed stops only)',
     'ux.manager.proof_count' => 'Proof photo (confirm rule): :with of :delivered delivered stops',
     'ux.manager.proof_unavailable' => 'Proof photo: not available',
+    'ux.manager.kitchen_header' => 'Deliveries :delivery · baked :bake',
+    'ux.manager.kitchen_covers' => 'This bake covers :days',
+    'ux.manager.kitchen_cadence' => 'Plan, made and packed are kept by delivery date. The bake happens on the bake day shown above.',
+    'ux.manager.plan_released_by' => 'Released :time by :name',
+    'ux.manager.plan_from_orders' => 'Baking from orders',
+    'ux.manager.changes_vs_standing' => 'Changes from standing orders',
+    'ux.manager.cover_changes' => ':date: :count stores changed',
+    'ux.manager.cover_no_daily' => ':date: no dated orders yet',
+    'ux.manager.made_by' => 'Production recorded :time by :name',
+    'ux.manager.packed_by' => 'Last pack check :time by :name',
 
 ];

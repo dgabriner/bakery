@@ -251,37 +251,12 @@ manager_phone_assert(
     'recorded or unavailable steps are not grouped as untracked'
 );
 
-$chipDateLabel = bakery_manager_phone_date_label('2099-08-07', true);
-$chipDemand = bakery_manager_phone_uncommitted_chip(['required_units' => 12, 'source' => 'demand', 'committed' => false], '2099-08-07');
-manager_phone_assert(
-    strpos($chipDemand, $chipDateLabel) !== false && strpos($chipDemand, '12') !== false,
-    'uncommitted chip names the delivery date and the units the bake sheet follows'
-);
-$chipEmpty = bakery_manager_phone_uncommitted_chip(['required_units' => 0, 'source' => 'demand', 'committed' => false], '2099-08-07');
-manager_phone_assert(
-    strpos($chipEmpty, $chipDateLabel) !== false && strpos($chipEmpty, 'nothing to bake') !== false,
-    'uncommitted chip with no orders says there is nothing to bake for that date'
-);
-manager_phone_assert(
-    bakery_manager_phone_uncommitted_chip(null, '2099-08-07') === bakery_t('manager_phone.plan_not_committed'),
-    'uncommitted chip falls back to the plain label when the bake source is unavailable'
-);
-$_SESSION['locale'] = 'es';
-bakery_reset_locale_cache();
-$chipDemandEs = bakery_manager_phone_uncommitted_chip(['required_units' => 12], '2099-08-07');
-$chipEmptyEs = bakery_manager_phone_uncommitted_chip(['required_units' => 0], '2099-08-07');
-manager_phone_assert(
-    strpos($chipDemandEs, 'Sin compromiso') === 0 && strpos($chipDemandEs, '12 por hacer') !== false,
-    'uncommitted chip is Spanish under es'
-);
-manager_phone_assert(strpos($chipEmptyEs, 'nada que hornear') !== false, 'empty uncommitted chip is Spanish under es');
-$_SESSION['locale'] = 'en';
-bakery_reset_locale_cache();
+// P7: an uncommitted date is no longer a loud chip; Kitchen says it bakes from orders.
 $phoneSrc = (string)file_get_contents($root . '/includes/manager_phone.php');
 manager_phone_assert(
-    strpos($phoneSrc, 'bakery_production_produce_targets_by_product') !== false
-        && strpos($phoneSrc, 'bakery_manager_phone_uncommitted_chip($bakeSource, $date)') !== false,
-    'kitchen chip is fed by the bake-source helper for the selected date'
+    strpos($phoneSrc, 'function bakery_manager_phone_uncommitted_chip') === false
+        && strpos($phoneSrc, "bakery_te('ux.manager.plan_from_orders')") !== false,
+    'kitchen labels an uncommitted date as baking from orders, not a loud not-committed chip'
 );
 manager_phone_assert(strpos($phoneSrc, 'manager_phone.bake_nothing_ordered') !== false, 'kitchen does not claim production is covered when nothing was ordered');
 manager_phone_assert(bakery_manager_phone_view('routes') === 'routes', 'routes view is accepted');
@@ -321,10 +296,10 @@ manager_phone_assert(strpos($phone, "pendingOpen > 0 ? ' is-loud'") === false, '
 
 manager_phone_assert(strpos($phone, 'function bakery_manager_phone_render_kitchen') !== false, 'kitchen renderer lives in the manager phone include');
 manager_phone_assert(strpos($phone, 'manager-phone__chip') !== false, 'kitchen renders a committed-state chip row');
-manager_phone_assert(strpos($phone, "function_exists('bakery_production_plan_commits_ready')") !== false, 'committed-state chips are guarded when commit tables are missing');
+manager_phone_assert(strpos($phone, "\$planCommitsReady = !empty(\$ctx['plan_commits_ready'])") !== false, 'committed-state chips are guarded when commit tables are missing');
 manager_phone_assert(strpos($phone, 'bakery_production_plan_state') !== false, 'kitchen derives committed state from the plan-state helper');
 manager_phone_assert(strpos($phone, 'manager_phone.plan_committed_at') !== false, 'committed kitchen state shows the commit time label');
-manager_phone_assert(strpos($phone, 'manager_phone.plan_not_committed') !== false, 'uncommitted kitchen state is loud with its own label');
+manager_phone_assert(strpos($phone, 'ux.manager.plan_from_orders') !== false, 'uncommitted kitchen state has its own quiet label');
 manager_phone_assert(strpos($phone, 'manager_phone.plan_drift_count') !== false, 'post-commit drift count renders on the kitchen tab');
 manager_phone_assert(strpos($phone, 'manager_phone.pickups') !== false, 'today shows pending counter pickups for the selected date');
 manager_phone_assert(strpos($phone, 'counter_orders.php') !== false, 'pickup row opens the existing counter slip list');
@@ -990,6 +965,151 @@ foreach ([
         $enText !== '' && $esText !== '' && $enText !== $esText
             && strpos($enText . $esText, "\u{2014}") === false && strpos($enText . $esText, "\u{2013}") === false,
         $p6Key . ' exists in en and es, is translated and has no en or em dash'
+    );
+}
+
+/*
+ * Kitchen on the bake day (P7, no DB). The header names the delivery date and
+ * the bake date from the cadence helpers; a Friday bake lists the days it
+ * covers; the plan source says who released it or that the bakers bake from
+ * orders; made and packed say who and when; the old cadence sentence is gone.
+ */
+require_once $root . '/includes/production_cadence.php';
+$p7Saturday = '2099-08-08';
+$p7Cadence = bakery_manager_phone_kitchen_cadence($p7Saturday);
+$p7Legs = bakery_production_cadence_delivery_legs($p7Saturday);
+manager_phone_assert(
+    $p7Cadence['bake_date'] === bakery_production_cadence_bake_date_for_delivery(BAKERY_PRODUCTION_CADENCE_DAILY, $p7Saturday)
+        && $p7Cadence['bake_date'] === '2099-08-07'
+        && $p7Cadence['legs'] === $p7Legs,
+    'Kitchen bake date comes from the cadence helpers (Saturday delivery, Friday bake)'
+);
+manager_phone_assert(
+    $p7Cadence['cover_dates'] === ['2099-08-08', '2099-08-09', '2099-08-10'],
+    'a Friday bake covers Saturday, Sunday and Monday'
+);
+$p7Tuesday = bakery_manager_phone_kitchen_cadence('2099-08-11');
+manager_phone_assert(
+    $p7Tuesday['bake_date'] === '2099-08-10' && $p7Tuesday['cover_dates'] === ['2099-08-11'],
+    'a Tuesday delivery is baked on Monday and covers only itself'
+);
+
+$p7Ctx = array_replace($notRecordedCtx, [
+    'date' => $p7Saturday,
+    'plan_commits_ready' => true,
+    'plan_commit' => ['committed_at' => '2099-08-07 15:10:00', 'committed_by' => 'Danny'],
+    'plan_drift' => 0,
+    'cover_changes' => [
+        ['date' => '2099-08-08', 'has_daily' => true, 'changed' => 3, 'missing' => 2],
+        ['date' => '2099-08-09', 'has_daily' => false, 'changed' => 0, 'missing' => 5],
+    ],
+]);
+foreach (['en', 'es'] as $renderLocale) {
+    $_SESSION['locale'] = $renderLocale;
+    bakery_reset_locale_cache();
+    ob_start();
+    bakery_manager_phone_render_kitchen($p7Ctx);
+    $p7Html = (string)ob_get_clean();
+    manager_phone_assert(
+        strpos($p7Html, bakery_manager_phone_h(bakery_t('ux.manager.kitchen_header', [
+            'delivery' => bakery_manager_phone_day_label($p7Saturday),
+            'bake' => bakery_manager_phone_day_label('2099-08-07'),
+        ]))) !== false,
+        "[{$renderLocale}] Kitchen header names the delivery date and the bake date"
+    );
+    manager_phone_assert(
+        strpos($p7Html, 'data-covers') !== false
+            && strpos($p7Html, bakery_manager_phone_h(bakery_manager_phone_day_label('2099-08-10'))) !== false,
+        "[{$renderLocale}] a Friday bake lists the days it covers"
+    );
+    manager_phone_assert(
+        strpos($p7Html, bakery_manager_phone_h(bakery_t('manager_phone.cadence'))) === false
+            && strpos($p7Html, bakery_manager_phone_h(bakery_t('ux.manager.kitchen_cadence'))) !== false,
+        "[{$renderLocale}] the old same-date cadence sentence is no longer rendered"
+    );
+    manager_phone_assert(
+        strpos($p7Html, 'Danny') !== false && strpos($p7Html, 'data-plan-source="committed"') !== false,
+        "[{$renderLocale}] a released plan names who released it, from the commit row"
+    );
+    manager_phone_assert(
+        strpos($p7Html, bakery_manager_phone_h(bakery_t('ux.manager.cover_changes', ['date' => bakery_manager_phone_day_label('2099-08-08'), 'count' => '3']))) !== false
+            && strpos($p7Html, bakery_manager_phone_h(bakery_t('ux.manager.cover_no_daily', ['date' => bakery_manager_phone_day_label('2099-08-09')]))) !== false,
+        "[{$renderLocale}] each covered day shows its changes from standing, or that it has no dated orders yet"
+    );
+    ob_start();
+    bakery_manager_phone_render_kitchen(array_replace($p7Ctx, ['plan_commit' => null]));
+    $p7Orders = (string)ob_get_clean();
+    manager_phone_assert(
+        strpos($p7Orders, 'data-plan-source="orders"') !== false
+            && strpos($p7Orders, bakery_manager_phone_h(bakery_t('ux.manager.plan_from_orders'))) !== false
+            && preg_match('/manager-phone__chip--loud[^>]*>[^<]*' . preg_quote(bakery_manager_phone_h(bakery_t('ux.manager.plan_from_orders')), '/') . '/', $p7Orders) !== 1,
+        "[{$renderLocale}] no commit shows Baking from orders as a quiet label, not a loud chip"
+    );
+}
+$_SESSION['locale'] = 'en';
+bakery_reset_locale_cache();
+$p7Recorded = array_replace($recordedCtx, [
+    'productionSummary' => $recordedCtx['productionSummary'] + ['last_made_at' => '2099-08-07 05:40:00', 'last_made_by' => 'Ana'],
+    'packingSummary' => $recordedCtx['packingSummary'] + ['last_checked_at' => '2099-08-07 07:05:00', 'last_checked_by' => 'Beto'],
+]);
+ob_start();
+bakery_manager_phone_render_kitchen($p7Recorded);
+$p7RecordedHtml = (string)ob_get_clean();
+manager_phone_assert(
+    strpos($p7RecordedHtml, 'Ana') !== false && strpos($p7RecordedHtml, 'Beto') !== false,
+    'recorded made and packed say who recorded them and when'
+);
+ob_start();
+bakery_manager_phone_render_kitchen(array_replace($notRecordedCtx, [
+    'productionSummary' => $notRecordedCtx['productionSummary'] + ['last_made_at' => null, 'last_made_by' => ''],
+]));
+$p7NotRecorded = (string)ob_get_clean();
+manager_phone_assert(
+    strpos($p7NotRecorded, bakery_manager_phone_h(bakery_t('ux.manager.production_not_recorded'))) !== false
+        && strpos($p7NotRecorded, 'data-made-by') === false,
+    'not-recorded production shows no who-and-when line'
+);
+
+$p7Source = (string)file_get_contents($root . '/includes/manager_phone.php');
+$p7KitchenStart = strpos($p7Source, 'function bakery_manager_phone_render_kitchen(');
+$p7KitchenEnd = $p7KitchenStart === false ? false : strpos($p7Source, "\nfunction ", $p7KitchenStart + 10);
+$p7KitchenBody = ($p7KitchenStart !== false && $p7KitchenEnd !== false) ? substr($p7Source, $p7KitchenStart, $p7KitchenEnd - $p7KitchenStart) : '';
+manager_phone_assert(
+    $p7KitchenBody !== ''
+        && strpos($p7KitchenBody, 'bakery_production_plan_state(') === false
+        && strpos($p7KitchenBody, 'bakery_production_produce_targets_by_product(') === false
+        && strpos($p7KitchenBody, "'manager_phone.cadence'") === false,
+    'Kitchen render reads the plan state the build already loaded and no longer prints the old cadence key'
+);
+$p7Plan = (string)file_get_contents($root . '/includes/production_plan.php');
+$p7StateStart = strpos($p7Plan, 'function bakery_production_kitchen_state(');
+$p7StateEnd = $p7StateStart === false ? false : strpos($p7Plan, "\nfunction ", $p7StateStart + 10);
+$p7StateBody = $p7StateStart !== false ? substr($p7Plan, $p7StateStart, $p7StateEnd !== false ? $p7StateEnd - $p7StateStart : null) : '';
+manager_phone_assert(
+    $p7StateBody !== ''
+        && strpos($p7StateBody, 'bakery_production_bake_list(') !== false
+        && strpos($p7StateBody, 'SELECT product_id, planned_quantity FROM production_plan_items') === false,
+    'the bake target is the committed plan, otherwise live demand; saved drafts are never the target'
+);
+$p7Manager = (string)file_get_contents($root . '/manager.php');
+manager_phone_assert(
+    strpos($p7Manager, 'bakery_production_kitchen_state(') !== false
+        && strpos($p7Manager, 'FROM production_plan_items WHERE delivery_date') === false
+        && strpos($p7Manager, "'productionSummary' => \$productionSummary") !== false
+        && strpos($p7Manager, "'packingSummary' => \$packingSummary") !== false,
+    'manager.php reads made and packed from the one kitchen helper and still passes the legacy keys to both views'
+);
+foreach ([
+    'ux.manager.kitchen_header', 'ux.manager.kitchen_covers', 'ux.manager.kitchen_cadence', 'ux.manager.plan_released_by',
+    'ux.manager.plan_from_orders', 'ux.manager.changes_vs_standing', 'ux.manager.cover_changes', 'ux.manager.cover_no_daily',
+    'ux.manager.made_by', 'ux.manager.packed_by',
+] as $p7Key) {
+    $enText = (string)($en[$p7Key] ?? '');
+    $esText = (string)($es[$p7Key] ?? '');
+    manager_phone_assert(
+        $enText !== '' && $esText !== '' && $enText !== $esText
+            && strpos($enText . $esText, "\u{2014}") === false && strpos($enText . $esText, "\u{2013}") === false,
+        $p7Key . ' exists in en and es, is translated and has no en or em dash'
     );
 }
 
