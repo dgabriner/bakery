@@ -41,94 +41,215 @@ function manager_phone_assert(bool $condition, string $message): void
     $failed++;
 }
 
-$releaseNext = bakery_manager_phone_next_action([
+/*
+ * One next-step ladder (P3). Release, bake and pack are skipped when nobody
+ * records that step for the date; failed stops always win; unassigned waits
+ * until any assignment exists. Kitchen is the same ladder filtered to its steps.
+ */
+$recorded = ['production' => 'recorded', 'pack' => 'recorded', 'loads' => 'recorded'];
+$unrecorded = ['production' => 'not_recorded', 'pack' => 'not_recorded', 'loads' => 'not_recorded'];
+$ladderBase = [
     'date' => '2099-08-07',
     'failed' => 0,
     'unassigned' => 0,
+    'assignments_exist' => true,
+    'dailyOrders' => 4,
     'plan_committed' => false,
+    'plan_commits_ready' => true,
     'plan_drift' => 0,
-    'productionSummary' => ['remaining' => 9],
-    'packingSummary' => ['required_lines' => 0, 'checked_lines' => 0],
+    'productionSummary' => ['remaining' => 9, 'planned_products' => 0],
+    'packingSummary' => ['required_lines' => 3, 'checked_lines' => 0],
+    'recording' => $unrecorded,
     'pending' => 0,
     'inTransit' => 0,
-]);
-manager_phone_assert($releaseNext['key'] === 'release', 'unreleased plan is the next action after routes are covered');
-manager_phone_assert(strpos($releaseNext['href'], 'production_center.php?date=2099-08-07') !== false, 'release action opens Production Center for that date');
-$routesBeforePlan = bakery_manager_phone_next_action([
-    'date' => '2099-08-07',
-    'failed' => 0,
-    'unassigned' => 2,
-    'plan_committed' => false,
-    'productionSummary' => ['remaining' => 9],
-]);
-manager_phone_assert($routesBeforePlan['key'] === 'unassigned', 'stops without a driver come before plan release');
-manager_phone_assert((int)$routesBeforePlan['count'] === 2, 'unassigned next step carries the stop count');
-$driftNext = bakery_manager_phone_next_action([
-    'date' => '2099-08-07',
-    'failed' => 0,
-    'unassigned' => 0,
+];
+$ladder = static function (array $over) use ($ladderBase): array {
+    return bakery_manager_phone_next_action(array_replace($ladderBase, $over));
+};
+
+$noCommitNoItems = $ladder([]);
+manager_phone_assert($noCommitNoItems['key'] !== 'release', 'no commit and no saved plan items does not ask for a release');
+manager_phone_assert($noCommitNoItems['key'] !== 'bake', 'production not recorded does not give bake, even with units left');
+manager_phone_assert($noCommitNoItems['key'] !== 'pack', 'packing not recorded does not give pack, even with open lines');
+manager_phone_assert($noCommitNoItems['key'] === 'clear', 'a day with nothing recorded and nothing on the road ends the ladder');
+manager_phone_assert($noCommitNoItems['tone'] === 'neutral', 'a day whose remaining steps were skipped is neutral, never green');
+manager_phone_assert(
+    $noCommitNoItems['skipped'] === ['release', 'bake', 'pack'],
+    'the ladder lists the unrecorded steps it skipped'
+);
+manager_phone_assert($noCommitNoItems['why'] === 'ux.manager.why_clear', 'the clear step carries its why line');
+
+$commitsOff = $ladder(['plan_commits_ready' => false, 'productionSummary' => ['remaining' => 0, 'planned_products' => 5]]);
+manager_phone_assert($commitsOff['key'] !== 'release', 'commits not enabled never asks for a release');
+$savedDraft = $ladder(['productionSummary' => ['remaining' => 0, 'planned_products' => 5]]);
+manager_phone_assert($savedDraft['key'] === 'release', 'saved plan items without a commit still ask for a release');
+manager_phone_assert(strpos($savedDraft['href'], 'production_center.php?date=2099-08-07') !== false, 'release action opens Production Center for that date');
+
+$bakeRecorded = $ladder(['plan_committed' => true, 'recording' => $recorded]);
+manager_phone_assert($bakeRecorded['key'] === 'bake', 'recorded production with units left gives bake');
+manager_phone_assert((int)$bakeRecorded['count'] === 9, 'bake carries the units left');
+$packRecorded = $ladder([
     'plan_committed' => true,
-    'plan_drift' => 3,
     'productionSummary' => ['remaining' => 0],
-    'packingSummary' => ['required_lines' => 0, 'checked_lines' => 0],
-    'pending' => 0,
-    'inTransit' => 0,
+    'recording' => ['production' => 'recorded', 'pack' => 'recorded'],
 ]);
-manager_phone_assert($driftNext['key'] === 'drift', 'post-release demand change points back to the plan');
-manager_phone_assert((int)$driftNext['count'] === 3, 'drift next step carries the change count');
+manager_phone_assert($packRecorded['key'] === 'pack' && (int)$packRecorded['count'] === 3, 'recorded packing with open lines gives pack');
+$packUntracked = $ladder([
+    'plan_committed' => true,
+    'productionSummary' => ['remaining' => 0],
+    'recording' => ['production' => 'recorded', 'pack' => 'not_recorded'],
+]);
+manager_phone_assert($packUntracked['key'] !== 'pack', 'untracked packing does not give pack');
+$bakeUnavailable = $ladder(['plan_committed' => true, 'recording' => ['production' => 'unavailable', 'pack' => 'unavailable']]);
+manager_phone_assert(!in_array($bakeUnavailable['key'], ['bake', 'pack'], true), 'unavailable production and packing never become a to-do');
+
+$failedWins = $ladder(['failed' => 2, 'unassigned' => 3, 'recording' => $recorded, 'plan_committed' => true]);
+manager_phone_assert($failedWins['key'] === 'missed' && (int)$failedWins['count'] === 2, 'failed stops still win');
+manager_phone_assert($failedWins['why'] === 'ux.manager.why_missed', 'failed stops carry their why line');
+$unassignedNext = $ladder(['unassigned' => 2]);
+manager_phone_assert($unassignedNext['key'] === 'unassigned' && (int)$unassignedNext['count'] === 2, 'unassigned stops come next once assignments exist');
+manager_phone_assert($unassignedNext['why'] === 'ux.manager.why_unassigned', 'unassigned carries its why line');
+$beforeRoutes = $ladder(['unassigned' => 40, 'assignments_exist' => false]);
+manager_phone_assert(
+    $beforeRoutes['key'] === 'unassigned' && (int)$beforeRoutes['count'] === 40,
+    'before any assignment exists, unassigned stops are still the next step'
+);
+manager_phone_assert($beforeRoutes['tone'] === 'neutral', 'unassigned before any assignment exists is quiet, not loud and not green');
+manager_phone_assert(strpos($beforeRoutes['href'], 'view=routes') !== false && strpos($beforeRoutes['href'], 'date=2099-08-07') !== false, 'quiet unassigned opens Routes');
+manager_phone_assert($beforeRoutes['why'] === 'ux.manager.why_unassigned', 'quiet unassigned keeps its why line');
+$beforeRoutesRelease = $ladder(['unassigned' => 40, 'assignments_exist' => false, 'productionSummary' => ['remaining' => 0, 'planned_products' => 5]]);
+manager_phone_assert($beforeRoutesRelease['key'] === 'release', 'a real kitchen step still comes before quiet unassigned');
+$allRecordedClear = $ladder([
+    'plan_committed' => true,
+    'productionSummary' => ['remaining' => 0],
+    'packingSummary' => ['required_lines' => 3, 'checked_lines' => 3],
+    'recording' => $recorded,
+]);
+manager_phone_assert(
+    $allRecordedClear['key'] === 'clear' && $allRecordedClear['tone'] === 'ready' && $allRecordedClear['skipped'] === [],
+    'a fully recorded, finished day is clear and green'
+);
+$skippedInProgress = $ladder(['pending' => 2]);
+manager_phone_assert(
+    $skippedInProgress['key'] === 'in_progress' && $skippedInProgress['tone'] === 'neutral',
+    'in progress with skipped steps is neutral, never green'
+);
+$driftNext = $ladder(['plan_committed' => true, 'plan_drift' => 3, 'productionSummary' => ['remaining' => 0]]);
+manager_phone_assert($driftNext['key'] === 'drift' && (int)$driftNext['count'] === 3, 'post-release demand change points back to the plan');
 manager_phone_assert(strpos($driftNext['href'], 'production_center.php?date=2099-08-07') !== false, 'drift action keeps the selected date');
-$noOrdersNext = bakery_manager_phone_next_action([
-    'date' => '2099-08-07',
-    'failed' => 0,
-    'unassigned' => 0,
-    'dailyOrders' => 0,
-    'plan_committed' => false,
-    'plan_drift' => 0,
-    'productionSummary' => ['remaining' => 0],
-    'packingSummary' => ['required_lines' => 0, 'checked_lines' => 0],
-    'pending' => 0,
-    'inTransit' => 0,
-]);
-manager_phone_assert($noOrdersNext['key'] === 'no_orders', 'a date with no dated orders and no commit asks for orders before a plan release');
+$noOrdersNext = $ladder(['dailyOrders' => 0, 'productionSummary' => ['remaining' => 0]]);
+manager_phone_assert($noOrdersNext['key'] === 'no_orders', 'a date with no dated orders and no commit asks for orders');
 manager_phone_assert(
     strpos($noOrdersNext['href'], 'daily_orders.php') !== false && strpos($noOrdersNext['href'], '2099-08-07') !== false,
     'no-orders action opens Daily Orders for that date'
 );
-$ordersPresentNext = bakery_manager_phone_next_action([
-    'date' => '2099-08-07',
-    'failed' => 0,
-    'unassigned' => 0,
-    'dailyOrders' => 4,
-    'plan_committed' => false,
-    'plan_drift' => 0,
-    'productionSummary' => ['remaining' => 9],
-    'packingSummary' => ['required_lines' => 0, 'checked_lines' => 0],
-    'pending' => 0,
-    'inTransit' => 0,
-]);
-manager_phone_assert($ordersPresentNext['key'] === 'release', 'with dated orders present the uncommitted plan still asks for release');
-$noOrdersCommitted = bakery_manager_phone_next_action([
-    'date' => '2099-08-07',
-    'failed' => 0,
-    'unassigned' => 0,
-    'dailyOrders' => 0,
-    'plan_committed' => true,
-    'plan_drift' => 0,
-    'productionSummary' => ['remaining' => 0],
-    'packingSummary' => ['required_lines' => 0, 'checked_lines' => 0],
-    'pending' => 0,
-    'inTransit' => 0,
-]);
+$ordersUnknown = $ladder(['dailyOrders' => null, 'productionSummary' => ['remaining' => 0]]);
+manager_phone_assert($ordersUnknown['key'] !== 'no_orders', 'an unavailable order count never becomes the no-orders step');
+$noOrdersCommitted = $ladder(['dailyOrders' => 0, 'plan_committed' => true]);
 manager_phone_assert($noOrdersCommitted['key'] !== 'no_orders', 'a committed date never shows the no-orders step');
-$noOrdersUnassigned = bakery_manager_phone_next_action([
-    'date' => '2099-08-07',
-    'failed' => 0,
-    'unassigned' => 2,
-    'dailyOrders' => 0,
-    'plan_committed' => false,
+$inProgress = $ladder(['pending' => 2, 'inTransit' => 3]);
+manager_phone_assert($inProgress['key'] === 'in_progress' && (int)$inProgress['count'] === 5, 'open stops give in progress');
+manager_phone_assert(
+    $inProgress['why'] === 'ux.manager.why_in_progress' && (string)($inProgress['why_params']['n'] ?? '') === '5',
+    'in progress says how many stops are on the road'
+);
+
+// Kitchen is the same ladder, filtered to the kitchen steps.
+$kitchenCases = [
+    'nothing recorded' => [],
+    'saved draft' => ['productionSummary' => ['remaining' => 4, 'planned_products' => 2]],
+    'drift' => ['plan_committed' => true, 'plan_drift' => 2],
+    'bake recorded' => ['plan_committed' => true, 'recording' => $recorded],
+    'pack recorded' => ['plan_committed' => true, 'productionSummary' => ['remaining' => 0], 'recording' => $recorded],
+    'failed and bake' => ['failed' => 1, 'plan_committed' => true, 'recording' => $recorded],
+];
+foreach ($kitchenCases as $caseName => $over) {
+    $caseCtx = array_replace($ladderBase, $over);
+    $filtered = bakery_manager_phone_next_action($caseCtx, bakery_manager_phone_kitchen_steps());
+    $expected = in_array($filtered['key'], bakery_manager_phone_kitchen_steps(), true) ? $filtered['key'] : 'review';
+    manager_phone_assert(
+        bakery_manager_phone_kitchen_action($caseCtx)['key'] === $expected,
+        'kitchen action equals the ladder filtered to kitchen steps (' . $caseName . ')'
+    );
+    $todayKey = bakery_manager_phone_next_action($caseCtx)['key'];
+    if (in_array($todayKey, bakery_manager_phone_kitchen_steps(), true)) {
+        manager_phone_assert(
+            bakery_manager_phone_kitchen_action($caseCtx)['key'] === $todayKey,
+            'Today and Kitchen pick the same kitchen step (' . $caseName . ')'
+        );
+    }
+}
+$kitchenRelease = bakery_manager_phone_kitchen_action(array_replace($ladderBase, ['productionSummary' => ['remaining' => 4, 'planned_products' => 2]]));
+manager_phone_assert($kitchenRelease['key'] === 'release', 'a saved draft without a commit opens Production Center from Kitchen');
+manager_phone_assert(strpos($kitchenRelease['href'], 'production_center.php?date=2099-08-07') !== false, 'kitchen release keeps the date');
+$kitchenQuiet = bakery_manager_phone_kitchen_action($ladderBase);
+manager_phone_assert($kitchenQuiet['key'] === 'review', 'Kitchen does not ask for release, bake or pack when nothing is recorded');
+manager_phone_assert($kitchenQuiet['skipped'] === ['release', 'bake', 'pack'], 'Kitchen knows which steps it skipped');
+$kitchenBake = bakery_manager_phone_kitchen_action(array_replace($ladderBase, ['plan_committed' => true, 'recording' => $recorded]));
+manager_phone_assert($kitchenBake['key'] === 'bake', 'recorded production with units left opens Daily Production');
+manager_phone_assert(strpos($kitchenBake['href'], 'production.php?date=2099-08-07') !== false, 'bake action keeps the selected date');
+$kitchenPack = bakery_manager_phone_kitchen_action(array_replace($ladderBase, [
+    'plan_committed' => true,
     'productionSummary' => ['remaining' => 0],
-]);
-manager_phone_assert($noOrdersUnassigned['key'] === 'unassigned', 'driverless stops still come before the no-orders step');
+    'packingSummary' => ['required_lines' => 3, 'checked_lines' => 1],
+    'recording' => $recorded,
+]));
+manager_phone_assert($kitchenPack['key'] === 'pack', 'recorded packing with open lines opens Pack List');
+manager_phone_assert(strpos($kitchenPack['href'], 'pack_list.php') !== false, 'pack action opens the pack list');
+manager_phone_assert(strpos($kitchenPack['href'], 'date=2099-08-07') !== false, 'pack action keeps the selected date');
+
+// Pure stage-state table: only rows that cover their requirement count as done.
+$stageCases = [
+    ['recorded', [['required' => 5, 'done' => 5], ['required' => 3, 'done' => 4]], 'done', 2],
+    ['recorded', [['required' => 5, 'done' => 5], ['required' => 3, 'done' => 2]], 'open', 1],
+    ['recorded', [['required' => 5, 'done' => 0]], 'open', 0],
+    ['recorded', [['required' => 0, 'done' => 0]], 'empty', 0],
+    ['recorded', [], 'empty', 0],
+    ['not_recorded', [['required' => 5, 'done' => 5]], 'not_recorded', 1],
+    ['not_recorded', [['required' => 5, 'done' => 0]], 'not_recorded', 0],
+    ['unavailable', [['required' => 5, 'done' => 5]], 'unavailable', 1],
+];
+foreach ($stageCases as $i => [$rec, $rows, $wantState, $wantCovered]) {
+    $got = bakery_manager_phone_stage_state($rec, $rows);
+    manager_phone_assert(
+        $got['state'] === $wantState && $got['covered'] === $wantCovered,
+        'stage-state row ' . $i . ' (' . $rec . ') is ' . $wantState . ' with ' . $wantCovered . ' covered, got ' . $got['state'] . '/' . $got['covered']
+    );
+}
+
+// Command-center cells keep their state; unavailable never becomes 0.
+$cellStages = [
+    'demand' => ['metrics' => [
+        'daily_orders' => ['value' => 12, 'state' => 'ready', 'note' => null],
+        'missing_daily' => ['value' => null, 'state' => 'unavailable', 'note' => null],
+    ]],
+    'load' => ['metrics' => ['drivers_with_work' => ['value' => null, 'state' => 'empty', 'note' => null]]],
+];
+manager_phone_assert(bakery_manager_phone_metric_cell($cellStages, 'demand', 'daily_orders') === ['value' => 12, 'state' => 'ready'], 'a ready cell keeps its value');
+manager_phone_assert(bakery_manager_phone_metric_cell($cellStages, 'demand', 'missing_daily') === ['value' => null, 'state' => 'unavailable'], 'an unavailable cell keeps a null value');
+manager_phone_assert(bakery_manager_phone_metric_cell($cellStages, 'delivery', 'failed') === ['value' => null, 'state' => 'unavailable'], 'a missing stage reads as unavailable, not 0');
+manager_phone_assert(bakery_manager_phone_metric_cell($cellStages, 'load', 'drivers_with_work') === ['value' => 0, 'state' => 'empty'], 'an empty cell is an honest zero');
+
+// Missed score uses the Missed tab buckets and is quiet before any assignment exists.
+$buckets = ['failed' => [['x']], 'pending' => [['p'], ['q']], 'unassigned' => [['u'], ['v'], ['w']]];
+manager_phone_assert(bakery_manager_phone_missed_score($buckets, false, true)['count'] === 4, 'missed score is failed plus unassigned while the run is out');
+manager_phone_assert(bakery_manager_phone_missed_score($buckets, true, true)['count'] === 6, 'missed score adds pending once the run is finished');
+$quiet = bakery_manager_phone_missed_score(['failed' => [], 'pending' => [], 'unassigned' => [['u'], ['v']]], false, false);
+manager_phone_assert($quiet['count'] === 2 && $quiet['loud'] === false, 'unassigned before any assignment counts but is not loud');
+manager_phone_assert(
+    bakery_manager_phone_stop_counts([3 => [['delivery_status' => 'pending'], ['delivery_status' => 'in_transit']], 4 => [['delivery_status' => 'failed']]])
+        === ['assigned' => 3, 'pending' => 1, 'in_transit' => 1, 'delivered' => 0, 'failed' => 1],
+    'stop counts come from the phone rows'
+);
+manager_phone_assert(
+    bakery_manager_phone_untracked_exception_types(['production' => 'not_recorded', 'pack' => 'recorded', 'loads' => 'not_recorded'])
+        === ['production_fg_shortfall', 'load_incomplete', 'route_unreconciled'],
+    'untracked exception types follow the ledger flags'
+);
+manager_phone_assert(
+    bakery_manager_phone_untracked_exception_types(['production' => 'recorded', 'loads' => 'unavailable']) === [],
+    'recorded or unavailable steps are not grouped as untracked'
+);
 
 $chipDateLabel = bakery_manager_phone_date_label('2099-08-07', true);
 $chipDemand = bakery_manager_phone_uncommitted_chip(['required_units' => 12, 'source' => 'demand', 'committed' => false], '2099-08-07');
@@ -209,42 +330,6 @@ manager_phone_assert(strpos($phone, 'manager_phone.pickups') !== false, 'today s
 manager_phone_assert(strpos($phone, 'counter_orders.php') !== false, 'pickup row opens the existing counter slip list');
 manager_phone_assert(strpos($phone, 'production_center.php?date=') !== false, 'kitchen sends managers to Production Center first');
 manager_phone_assert(strpos($phone, "bakery_te('nav.item.production_center')") !== false, 'kitchen labels the primary action as Production Center');
-$kitchenRelease = bakery_manager_phone_kitchen_action([
-    'date' => '2099-08-07',
-    'plan_committed' => false,
-    'plan_drift' => 0,
-    'productionSummary' => ['remaining' => 4],
-    'packingSummary' => ['required_lines' => 2, 'checked_lines' => 0],
-]);
-manager_phone_assert($kitchenRelease['key'] === 'release', 'an unreleased day opens Production Center');
-manager_phone_assert(strpos($kitchenRelease['href'], 'production_center.php?date=2099-08-07') !== false, 'unreleased kitchen action keeps the date');
-$kitchenDrift = bakery_manager_phone_kitchen_action([
-    'date' => '2099-08-07',
-    'plan_committed' => true,
-    'plan_drift' => 2,
-    'productionSummary' => ['remaining' => 0],
-    'packingSummary' => ['required_lines' => 0, 'checked_lines' => 0],
-]);
-manager_phone_assert($kitchenDrift['key'] === 'release', 'demand that changed after release returns to Production Center');
-$kitchenBake = bakery_manager_phone_kitchen_action([
-    'date' => '2099-08-07',
-    'plan_committed' => true,
-    'plan_drift' => 0,
-    'productionSummary' => ['remaining' => 6],
-    'packingSummary' => ['required_lines' => 3, 'checked_lines' => 0],
-]);
-manager_phone_assert($kitchenBake['key'] === 'bake', 'a released day with units left opens Daily Production');
-manager_phone_assert(strpos($kitchenBake['href'], 'production.php?date=2099-08-07') !== false, 'bake action keeps the selected date');
-$kitchenPack = bakery_manager_phone_kitchen_action([
-    'date' => '2099-08-07',
-    'plan_committed' => true,
-    'plan_drift' => 0,
-    'productionSummary' => ['remaining' => 0],
-    'packingSummary' => ['required_lines' => 3, 'checked_lines' => 1],
-]);
-manager_phone_assert($kitchenPack['key'] === 'pack', 'finished bake with open pack lines opens Pack List');
-manager_phone_assert(strpos($kitchenPack['href'], 'pack_list.php') !== false, 'pack action opens the pack list');
-manager_phone_assert(strpos($kitchenPack['href'], 'date=2099-08-07') !== false, 'pack action keeps the selected date');
 $missedRoute = bakery_manager_phone_missed_route_href('2099-08-07', 4);
 manager_phone_assert(strpos($missedRoute, 'driver.php?driver_id=4') !== false, 'a missed stop opens that driver route');
 manager_phone_assert(strpos($missedRoute, 'date=2099-08-07') !== false, 'a missed stop keeps the selected date');
@@ -407,6 +492,426 @@ manager_phone_assert(
     preg_match('/\.manager-phone__dates > a \{[^}]*flex:\s*1 1 0/s', $phoneCss) === 1
         && preg_match('/\.manager-phone__dates form \{[^}]*flex:\s*1 1 100%;[^}]*order:\s*2/s', $phoneCss) === 1,
     'date row puts Prev, Today, Next on one line and the date picker with Go on the next'
+);
+
+/*
+ * Render capture (no DB): a day nobody recorded never prints "0 / N" or "0%",
+ * and an unavailable command-center cell prints a dash, never 0. Checked in
+ * English and in Spanish, the manager phone default.
+ */
+$notRecordedCtx = [
+    'date' => '2099-08-07',
+    'today' => '2099-08-06',
+    'db' => null,
+    'tomorrow' => null,
+    'recording' => ['production' => 'not_recorded', 'pack' => 'not_recorded', 'loads' => 'not_recorded'],
+    'productionSummary' => ['target' => 30, 'produced' => 0, 'remaining' => 30, 'planned_products' => 0],
+    'productionRows' => [
+        ['product_name' => 'Country loaf', 'target_quantity' => 30, 'produced_quantity' => 0, 'remaining_quantity' => 30],
+    ],
+    'packingSummary' => ['required_lines' => 6, 'checked_lines' => 0, 'percent' => 0],
+    'packingProducts' => [7 => ['product_name' => 'Country loaf', 'required_lines' => 6, 'checked_lines' => 0]],
+    'bakerRows' => [],
+    'plan_committed' => false,
+    'plan_commits_ready' => true,
+    'plan_drift' => 0,
+    'dailyOrders' => null,
+    'missingDaily' => 0,
+    'cells' => [
+        'daily_orders' => ['value' => null, 'state' => 'unavailable'],
+        'missing_daily' => ['value' => 3, 'state' => 'ready'],
+    ],
+    'stops_available' => true,
+    'assignments_exist' => false,
+    'assignedStops' => 0,
+    'unassigned' => 5,
+    'failed' => 0,
+    'pending' => 0,
+    'inTransit' => 0,
+    'delivered' => 0,
+    'run_finished' => false,
+    'missed' => ['failed' => [], 'pending' => [], 'unassigned' => array_fill(0, 5, ['customer_name' => 'Cafe'])],
+    'counter_pending' => 0,
+];
+$notRecordedCtx['missed_score'] = bakery_manager_phone_missed_score($notRecordedCtx['missed'], false, false);
+$notRecordedCtx['next_action'] = bakery_manager_phone_next_action($notRecordedCtx);
+foreach (['en', 'es'] as $renderLocale) {
+    $_SESSION['locale'] = $renderLocale;
+    bakery_reset_locale_cache();
+    ob_start();
+    bakery_manager_phone_render_kitchen($notRecordedCtx);
+    $kitchenHtml = (string)ob_get_clean();
+    ob_start();
+    bakery_manager_phone_render_today($notRecordedCtx);
+    $todayHtml = (string)ob_get_clean();
+    manager_phone_assert(
+        strpos($kitchenHtml, bakery_manager_phone_h(bakery_t('ux.manager.production_not_recorded'))) !== false,
+        "[{$renderLocale}] kitchen says production is not recorded"
+    );
+    manager_phone_assert(
+        strpos($kitchenHtml, bakery_manager_phone_h(bakery_t('ux.manager.pack_not_recorded'))) !== false,
+        "[{$renderLocale}] kitchen says packing is not recorded"
+    );
+    manager_phone_assert(preg_match('/>\s*0\s*\/\s*\d/', $kitchenHtml) !== 1, "[{$renderLocale}] kitchen never prints 0 / N when nothing is recorded");
+    manager_phone_assert(preg_match('/>\s*0%/', $kitchenHtml) !== 1, "[{$renderLocale}] kitchen never prints 0% when nothing is recorded");
+    manager_phone_assert(strpos($kitchenHtml, 'manager-phone__bar') === false, "[{$renderLocale}] kitchen draws no progress bar for unrecorded steps");
+    manager_phone_assert(
+        strpos($kitchenHtml, bakery_manager_phone_h(bakery_t('manager_phone.short_products'))) === false,
+        "[{$renderLocale}] short products are hidden when production is not recorded"
+    );
+    manager_phone_assert(
+        strpos($kitchenHtml, bakery_manager_phone_h(bakery_t('ux.manager.why_skipped'))) !== false,
+        "[{$renderLocale}] kitchen notes that unrecorded steps are skipped"
+    );
+    manager_phone_assert(
+        strpos($todayHtml, bakery_manager_phone_h(bakery_t('manager_phone.next_release'))) === false
+            && strpos($todayHtml, bakery_manager_phone_h(bakery_t('manager_phone.next_bake'))) === false,
+        "[{$renderLocale}] the Next card does not ask for release or bake on an unrecorded day"
+    );
+    manager_phone_assert(
+        strpos($todayHtml, 'manager-phone__why') !== false,
+        "[{$renderLocale}] the Next card has a why line"
+    );
+    manager_phone_assert(strpos($todayHtml, 'manager-phone__next--ready') === false, "[{$renderLocale}] a not-recorded day never draws a green Next card");
+    manager_phone_assert(
+        strpos($todayHtml, bakery_manager_phone_h(bakery_t('manager_phone.next_unassigned'))) !== false
+            && strpos($todayHtml, 'manager-phone__next--neutral') !== false,
+        "[{$renderLocale}] before routes are built the Next card quietly asks to assign stops"
+    );
+    $clearCtx = array_replace($notRecordedCtx, ['unassigned' => 0, 'missed' => ['failed' => [], 'pending' => [], 'unassigned' => []]]);
+    $clearCtx['next_action'] = bakery_manager_phone_next_action($clearCtx);
+    ob_start();
+    bakery_manager_phone_render_today($clearCtx);
+    $clearHtml = (string)ob_get_clean();
+    manager_phone_assert(
+        strpos($clearHtml, 'manager-phone__next--ready') === false && strpos($clearHtml, 'manager-phone__next--neutral') !== false,
+        "[{$renderLocale}] a day built only from skipped steps draws a neutral Next card"
+    );
+    manager_phone_assert(
+        strpos($clearHtml, bakery_manager_phone_h(bakery_t('manager_phone.next_clear'))) === false,
+        "[{$renderLocale}] a day built only from skipped steps never says it is on track"
+    );
+    manager_phone_assert(
+        strpos($clearHtml, bakery_manager_phone_h(bakery_t('ux.manager.why_clear'))) !== false
+            && strpos($clearHtml, bakery_manager_phone_h(bakery_t('ux.manager.why_skipped'))) !== false,
+        "[{$renderLocale}] a skipped-only day says nothing recorded needs you and that unrecorded steps are skipped"
+    );
+    manager_phone_assert(
+        strpos($todayHtml, bakery_manager_phone_h(bakery_t('ux.manager.unavailable'))) !== false,
+        "[{$renderLocale}] an unavailable order count says Not available"
+    );
+    manager_phone_assert(
+        strpos($todayHtml, bakery_manager_phone_h(bakery_t('ux.manager.missing_daily_count', ['n' => '3']))) !== false,
+        "[{$renderLocale}] the Orders tile shows its missing-daily count"
+    );
+    manager_phone_assert(strpos($todayHtml, '<strong>-<small') !== false, "[{$renderLocale}] the unavailable Orders tile prints a dash");
+    manager_phone_assert(
+        preg_match('/manager-phone__score is-loud[^>]*view=routes/', $todayHtml) !== 1,
+        "[{$renderLocale}] Assigned is not loud before any assignment exists"
+    );
+}
+$_SESSION['locale'] = 'en';
+bakery_reset_locale_cache();
+$recordedCtx = array_replace($notRecordedCtx, [
+    'recording' => ['production' => 'recorded', 'pack' => 'recorded', 'loads' => 'recorded'],
+    'productionSummary' => ['target' => 30, 'produced' => 12, 'remaining' => 18, 'planned_products' => 0],
+    'productionRows' => [
+        ['product_name' => 'Country loaf', 'target_quantity' => 30, 'produced_quantity' => 12, 'remaining_quantity' => 18],
+    ],
+    'packingSummary' => ['required_lines' => 6, 'checked_lines' => 3, 'percent' => 50],
+    'packingProducts' => [7 => ['product_name' => 'Country loaf', 'required_lines' => 6, 'checked_lines' => 3]],
+]);
+ob_start();
+bakery_manager_phone_render_kitchen($recordedCtx);
+$recordedKitchen = (string)ob_get_clean();
+manager_phone_assert(preg_match('/>\s*12\s*\/\s*30/', $recordedKitchen) === 1, 'recorded production still shows made against planned');
+manager_phone_assert(strpos($recordedKitchen, '50%') !== false, 'recorded packing still shows its percentage');
+manager_phone_assert(strpos($recordedKitchen, 'Country loaf') !== false, 'recorded production lists short products');
+
+foreach ([
+    'ux.manager.not_recorded', 'ux.manager.production_not_recorded', 'ux.manager.pack_not_recorded',
+    'ux.manager.loads_not_recorded', 'ux.manager.unavailable', 'ux.manager.missing_daily_count',
+    'ux.manager.untracked_group', 'ux.manager.why_missed', 'ux.manager.why_unassigned',
+    'ux.manager.why_in_progress', 'ux.manager.why_clear', 'ux.manager.why_skipped',
+] as $p3Key) {
+    $enText = (string)($en[$p3Key] ?? '');
+    $esText = (string)($es[$p3Key] ?? '');
+    manager_phone_assert(
+        $enText !== '' && $esText !== '' && $enText !== $esText
+            && strpos($enText . $esText, "\u{2014}") === false && strpos($enText . $esText, "\u{2013}") === false,
+        $p3Key . ' exists in en and es, is translated and has no en or em dash'
+    );
+}
+
+/*
+ * The manager who drives (P4, no DB). "Your route" on Today, the one-line
+ * pulse strip on her own route, and her own "Open route" link.
+ */
+require_once $root . '/includes/staff_driver_profile.php';
+$p4Date = '2099-08-07';
+$p4Stops = [
+    42 => [
+        ['delivery_status' => 'delivered', 'customer_name' => 'Cafe Uno', 'daily_order_id' => 1],
+        ['delivery_status' => 'in_transit', 'customer_name' => 'Cafe Dos', 'daily_order_id' => 2],
+        ['delivery_status' => 'pending', 'customer_name' => 'Cafe Tres', 'daily_order_id' => 3],
+    ],
+    7 => [['delivery_status' => 'pending', 'customer_name' => 'Other Stop', 'daily_order_id' => 4]],
+];
+manager_phone_assert(
+    bakery_manager_phone_own_route_card(['date' => $p4Date, 'driver_stops' => $p4Stops], 0) === null,
+    'Your route is hidden when the manager has no driver profile'
+);
+$p4Card = bakery_manager_phone_own_route_card(['date' => $p4Date, 'driver_stops' => $p4Stops], 42);
+manager_phone_assert(
+    is_array($p4Card) && $p4Card['total'] === 3 && $p4Card['done'] === 1 && $p4Card['left'] === 2
+        && $p4Card['current_name'] === 'Cafe Dos' && $p4Card['phase'] === 'in_progress',
+    'Your route counts only her own stops and names the stop in transit'
+);
+manager_phone_assert(
+    is_array($p4Card) && $p4Card['href'] === bakery_staff_my_route_href(BASE_URL, $p4Date)
+        && strpos($p4Card['href'], 'driver.php?me=1&date=' . $p4Date) !== false,
+    'Your route opens her own route with the date'
+);
+$p4Empty = bakery_manager_phone_own_route_card(['date' => $p4Date, 'driver_stops' => $p4Stops], 99);
+manager_phone_assert(
+    is_array($p4Empty) && $p4Empty['phase'] === 'empty' && $p4Empty['total'] === 0,
+    'Your route with no stops for the date is shown as empty, not hidden'
+);
+
+$p4Failed = bakery_manager_phone_pulse_from_counts($p4Date, 1, 2, true);
+manager_phone_assert(
+    $p4Failed['view'] === 'missed' && $p4Failed['tone'] === 'attention'
+        && $p4Failed['href'] === bakery_manager_phone_href($p4Date, 'missed'),
+    'pulse opens Missed with the date when a stop failed, like the ladder'
+);
+$p4Unassigned = bakery_manager_phone_pulse_from_counts($p4Date, 0, 2, true);
+manager_phone_assert(
+    $p4Unassigned['view'] === 'routes' && $p4Unassigned['tone'] === 'attention'
+        && strpos($p4Unassigned['href'], 'date=' . $p4Date) !== false && strpos($p4Unassigned['href'], 'view=routes') !== false,
+    'pulse opens Routes with the date when stops have no driver'
+);
+$p4NoRoutes = bakery_manager_phone_pulse_from_counts($p4Date, 0, 2, false);
+manager_phone_assert(
+    $p4NoRoutes['view'] === 'today' && $p4NoRoutes['tone'] === 'neutral',
+    'pulse stays quiet and opens Today before any assignment exists'
+);
+$p4Quiet = bakery_manager_phone_pulse_from_counts($p4Date, 0, 0, true);
+manager_phone_assert($p4Quiet['view'] === 'today' && $p4Quiet['tone'] === 'neutral', 'pulse with nothing counted is neutral, never green');
+manager_phone_assert(bakery_manager_phone_pulse_html(null) === '', 'pulse prints nothing when its read failed');
+
+$p4PhoneSource = (string)file_get_contents($root . '/includes/manager_phone.php');
+$p4PulseStart = strpos($p4PhoneSource, 'function bakery_manager_phone_pulse(');
+$p4PulseEnd = $p4PulseStart === false ? false : strpos($p4PhoneSource, "\nfunction ", $p4PulseStart + 10);
+$p4PulseBody = ($p4PulseStart !== false && $p4PulseEnd !== false) ? substr($p4PhoneSource, $p4PulseStart, $p4PulseEnd - $p4PulseStart) : '';
+manager_phone_assert(
+    $p4PulseBody !== ''
+        && strpos($p4PulseBody, 'bakery_dashboard_command_center') === false
+        && strpos($p4PulseBody, 'bakery_daily_run_') === false
+        && strpos($p4PulseBody, 'bakery_manager_phone_build') === false
+        && strpos($p4PulseBody, 'catch (Throwable') !== false,
+    'pulse never builds the command center or Daily Run and swallows its errors'
+);
+manager_phone_assert(
+    strpos($p4PhoneSource, "\$ctx['my_route']['href']") !== false,
+    "her own Routes card opens her route through bakery_staff_my_route_href"
+);
+
+foreach (['en', 'es'] as $renderLocale) {
+    $_SESSION['locale'] = $renderLocale;
+    bakery_reset_locale_cache();
+    $failedHtml = bakery_manager_phone_pulse_html($p4Failed);
+    manager_phone_assert(
+        strpos($failedHtml, '<details class="manager-pulse manager-pulse--attention" open') !== false
+            && strpos($failedHtml, '<summary>' . bakery_manager_phone_h(bakery_t('ux.manager.pulse_label')) . '</summary>') !== false,
+        "[{$renderLocale}] pulse is a dismissable one-line strip"
+    );
+    manager_phone_assert(
+        strpos($failedHtml, bakery_manager_phone_h($p4Failed['href'])) !== false
+            && strpos($failedHtml, bakery_manager_phone_h(bakery_t('ux.manager.pulse_failed', ['n' => '1']))) !== false
+            && strpos($failedHtml, bakery_manager_phone_h(bakery_t('ux.manager.pulse_unassigned', ['n' => '2']))) !== false,
+        "[{$renderLocale}] pulse names failed and unassigned stops and links the chosen view"
+    );
+    $quietHtml = bakery_manager_phone_pulse_html($p4Quiet);
+    $quietText = strip_tags(substr($quietHtml, (int)strpos($quietHtml, '<details')));
+    manager_phone_assert(
+        strpos($quietHtml, 'manager-pulse--neutral') !== false
+            && strpos($quietHtml, bakery_manager_phone_h(bakery_t('ux.manager.pulse_quiet'))) !== false
+            && preg_match('/\d/', $quietText) !== 1,
+        "[{$renderLocale}] a quiet pulse says what it checked and never prints 0"
+    );
+    $routeCtx = array_replace($notRecordedCtx, ['date' => $p4Date, 'driver_stops' => $p4Stops, 'my_route' => $p4Card]);
+    ob_start();
+    bakery_manager_phone_render_today($routeCtx);
+    $routeToday = (string)ob_get_clean();
+    manager_phone_assert(
+        strpos($routeToday, 'data-my-route') !== false
+            && strpos($routeToday, bakery_manager_phone_h($p4Card['href'])) !== false
+            && strpos($routeToday, bakery_manager_phone_h(bakery_t('ux.manager.my_route_title'))) !== false
+            && strpos($routeToday, bakery_manager_phone_h(bakery_t('ux.manager.my_route_left', ['n' => '2']))) !== false
+            && strpos($routeToday, bakery_manager_phone_h(bakery_t('manager_phone.mission_now', ['stop' => 'Cafe Dos']))) !== false,
+        "[{$renderLocale}] Today shows Your route with stops left, the next stop and one tap to her route"
+    );
+    manager_phone_assert(
+        strpos($routeToday, 'manager-phone__next') !== false
+            && strpos($routeToday, 'manager-phone__next') < strpos($routeToday, 'data-my-route'),
+        "[{$renderLocale}] Your route sits under the Next card, in registry order"
+    );
+    ob_start();
+    bakery_manager_phone_render_today(array_replace($notRecordedCtx, ['my_route' => null]));
+    manager_phone_assert(strpos((string)ob_get_clean(), 'data-my-route') === false, "[{$renderLocale}] no driver profile means no Your route card");
+}
+$_SESSION['locale'] = 'en';
+bakery_reset_locale_cache();
+
+foreach ([
+    'ux.manager.my_route_title', 'ux.manager.my_route_left', 'ux.manager.pulse_label', 'ux.manager.pulse_failed',
+    'ux.manager.pulse_unassigned', 'ux.manager.pulse_quiet', 'ux.manager.open_home', 'ux.manager.overflow_home',
+] as $p4Key) {
+    $enText = (string)($en[$p4Key] ?? '');
+    $esText = (string)($es[$p4Key] ?? '');
+    manager_phone_assert(
+        $enText !== '' && $esText !== '' && $enText !== $esText
+            && strpos($enText . $esText, "\u{2014}") === false && strpos($enText . $esText, "\u{2013}") === false,
+        $p4Key . ' exists in en and es, is translated and has no en or em dash'
+    );
+}
+
+/*
+ * Living spec check (no DB). docs/MANAGER_MODE_DEEP_DIVE.md holds the Card
+ * registry between the cards:start and cards:end markers. Sources are checked
+ * by file text, never by require, so no DB-heavy include is loaded here.
+ * Lines are split with \R and stripped of \r because core.autocrlf=true
+ * checks the doc out with CRLF on Windows.
+ */
+const MANAGER_SPEC_COLUMNS = ['id', 'tab', 'question', 'source', 'rule', 'link', 'roles', 'default', 'critical', 'status'];
+
+/**
+ * @return array{header:list<string>,rows:list<array{line:string,cells:list<string>}>}|null
+ */
+function manager_phone_spec_table(string $spec): ?array
+{
+    if (preg_match('/<!-- cards:start -->(.*?)<!-- cards:end -->/s', $spec, $m) !== 1) {
+        return null;
+    }
+    $header = [];
+    $rows = [];
+    foreach (preg_split('/\R/', $m[1]) as $rawLine) {
+        $line = trim(rtrim((string)$rawLine, "\r\n"));
+        if ($line === '' || $line[0] !== '|') {
+            continue;
+        }
+        if (preg_match('/^\|\s*-/', $line) === 1) {
+            continue;
+        }
+        $cells = array_map('trim', explode('|', trim($line, " \t|")));
+        if ($header === []) {
+            $header = $cells;
+            continue;
+        }
+        $rows[] = ['line' => $line, 'cells' => $cells];
+    }
+    return ['header' => $header, 'rows' => $rows];
+}
+
+$specPath = $root . '/docs/MANAGER_MODE_DEEP_DIVE.md';
+$spec = is_file($specPath) ? (string)file_get_contents($specPath) : '';
+manager_phone_assert($spec !== '', 'living spec docs/MANAGER_MODE_DEEP_DIVE.md exists');
+$specTable = manager_phone_spec_table($spec);
+manager_phone_assert($specTable !== null, 'living spec has a card registry between the cards markers');
+$specTable = $specTable ?? ['header' => [], 'rows' => []];
+manager_phone_assert(
+    $specTable['header'] === ['id', 'tab', 'question it answers', 'source', 'not recorded rule', 'action link', 'roles', 'default', 'critical', 'status'],
+    'spec card registry header has the ten expected columns'
+);
+manager_phone_assert(count($specTable['rows']) > 0, 'spec card registry lists at least one card');
+
+$specCrlf = str_replace("\n", "\r\n", str_replace("\r\n", "\n", $spec));
+$specLf = str_replace("\r\n", "\n", $spec);
+$crlfTable = manager_phone_spec_table($specCrlf);
+$lfTable = manager_phone_spec_table($specLf);
+manager_phone_assert(
+    $crlfTable !== null && $lfTable !== null && $crlfTable === $lfTable,
+    'spec card registry parses the same with CRLF and LF line endings'
+);
+
+$specTabs = ['today', 'routes', 'kitchen', 'missed', 'sheet', 'my_route', 'admin'];
+$specStatusPattern = '/^(live|fix \((P[1-8]|next)\)|planned \((P[1-8]|next)\)|retire \(P[1-8]\))$/';
+$specSeen = [];
+$specCards = [];
+foreach ($specTable['rows'] as $specRow) {
+    $cells = $specRow['cells'];
+    $label = substr($specRow['line'], 0, 60);
+    if (count($cells) !== count(MANAGER_SPEC_COLUMNS)) {
+        manager_phone_assert(false, 'spec row has ten cells: ' . $label);
+        continue;
+    }
+    $card = array_combine(MANAGER_SPEC_COLUMNS, $cells);
+    $id = $card['id'];
+    if (preg_match('/^[a-z_]+$/', $id) !== 1) {
+        manager_phone_assert(false, 'spec card id is lower case with underscores: ' . $label);
+        continue;
+    }
+    if (isset($specSeen[$id])) {
+        manager_phone_assert(false, 'spec card id ' . $id . ' is unique');
+        continue;
+    }
+    $specSeen[$id] = true;
+    $specCards[$id] = $card;
+    $problems = [];
+    if (!in_array($card['tab'], $specTabs, true)) {
+        $problems[] = 'tab ' . $card['tab'] . ' is not in the vocabulary';
+    }
+    foreach (['question', 'rule', 'link', 'roles'] as $required) {
+        if ($card[$required] === '') {
+            $problems[] = 'empty ' . $required;
+        }
+    }
+    if (!in_array($card['default'], ['yes', 'no', 'collapsed'], true)) {
+        $problems[] = 'default ' . $card['default'] . ' is not yes, no or collapsed';
+    }
+    if (!in_array($card['critical'], ['yes', 'no'], true)) {
+        $problems[] = 'critical ' . $card['critical'] . ' is not yes or no';
+    }
+    if (preg_match($specStatusPattern, $card['status']) !== 1) {
+        $problems[] = 'status ' . $card['status'] . ' is not in the vocabulary';
+    }
+    $sourceParts = explode('::', $card['source']);
+    if (count($sourceParts) !== 2 || $sourceParts[0] === '' || $sourceParts[1] === '') {
+        $problems[] = 'source ' . $card['source'] . ' is not file::function or file::inline';
+    } elseif (preg_match('/^(live|fix )/', $card['status']) === 1) {
+        [$sourceFile, $sourceFn] = $sourceParts;
+        $sourcePath = $root . '/' . $sourceFile;
+        if (strpos($sourceFile, '..') !== false || !is_file($sourcePath)) {
+            $problems[] = 'source file ' . $sourceFile . ' is missing';
+        } elseif ($sourceFn !== 'inline') {
+            $sourceText = (string)file_get_contents($sourcePath);
+            if (preg_match('/function\s+' . preg_quote($sourceFn, '/') . '\s*\(/', $sourceText) !== 1) {
+                $problems[] = $sourceFile . ' does not declare function ' . $sourceFn;
+            }
+        }
+    }
+    manager_phone_assert($problems === [], 'spec card ' . $id . ' is complete and its source is real' . ($problems ? ' (' . implode('; ', $problems) . ')' : ''));
+}
+
+foreach ([
+    'next', 'pickups', 'scores', 'tomorrow', 'unassigned', 'driver_missions', 'driver_cash', 'driver_closeout',
+    'kitchen_plan', 'kitchen_bake', 'kitchen_pack', 'short_products', 'bakers', 'exception_desk', 'missed_buckets',
+    'sheet_move', 'sheet_qty', 'sheet_skip', 'sheet_close', 'my_route', 'manager_pulse',
+] as $requiredCard) {
+    manager_phone_assert(isset($specCards[$requiredCard]), 'spec lists the current phone card ' . $requiredCard);
+}
+foreach (['next', 'exception_desk', 'missed_buckets'] as $criticalCard) {
+    manager_phone_assert(($specCards[$criticalCard]['critical'] ?? '') === 'yes', 'spec marks ' . $criticalCard . ' as critical');
+}
+for ($packet = 1; $packet <= 8; $packet++) {
+    manager_phone_assert(
+        preg_match('/^- \[( |x)\] P' . $packet . ' \S/m', $specLf) === 1,
+        'spec packet log lists P' . $packet
+    );
+}
+manager_phone_assert(
+    preg_match('/^- \[ \] P5 .*waiting for owner decision/m', $specLf) === 1,
+    'spec packet log marks P5 as waiting for owner decision'
 );
 
 echo "\n{$passed} passed, {$failed} failed\n";

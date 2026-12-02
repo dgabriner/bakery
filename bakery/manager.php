@@ -172,16 +172,25 @@ if (function_exists('bakery_demand_review_memo_enable')) {
 }
 
 try {
-    $commandCenter = bakery_dashboard_command_center($db, $selectedDate);
+    // One day-state per request: Daily Run is built once and carries the command
+    // center, so the page and Daily Run read the same numbers. The POST block
+    // below switches the memo off before any mutation.
+    bakery_daily_run_memo_enable();
+    try {
+        $dailyRun = bakery_daily_run_build($db, $selectedDate);
+    } catch (Throwable $e) {
+        error_log('manager daily run: ' . $e->getMessage());
+        $dailyRun = null;
+        $managerError = bakery_dashboard_safe_error_message($e);
+    }
+    $commandCenter = bakery_daily_run_command_center($db, $selectedDate, $dailyRun);
     foreach ($commandCenter['stages'] as $stage) {
         $stageByKey[(string)($stage['key'] ?? '')] = $stage;
     }
     $exceptions = bakery_ops_enrich_exceptions($commandCenter['exceptions'] ?? [], $selectedDate, 'manager');
-    $dailyRun = bakery_daily_run_build($db, $selectedDate);
     $exceptions = bakery_manager_enrich_exception_work($db, $exceptions, $selectedDate);
     $assignableManagers = bakery_manager_assignable_users($db);
     $routePlan = bakery_manager_route_plan($db, $selectedDate);
-    $handoffBoard = bakery_manager_handoff_board($db, $selectedDate, $commandCenter, $dailyRun);
     $recoveryCases = bakery_delivery_recovery_cases_for_date($db, $selectedDate);
     $untriagedFailedStops = bakery_delivery_recovery_untriaged_failed_stops($db, $selectedDate);
 } catch (Throwable $e) {
@@ -194,6 +203,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bakery_demand_review_memo_disable();
     }
     try {
+        // Mutations below must never read a day-state built before they ran.
+        bakery_daily_run_memo_disable();
         bakery_require_csrf();
         $mutation = (string)($_POST['manager_mutation'] ?? '');
         $liveQueuedKind = '';
@@ -286,19 +297,32 @@ if (!empty($_GET['notice'])) {
     $managerNotice = substr(trim((string)$_GET['msg']), 0, 500);
 }
 
-$metric = static function (string $stageKey, string $metricKey, $fallback = null) use ($stageByKey) {
-    $value = $stageByKey[$stageKey]['metrics'][$metricKey]['value'] ?? $fallback;
-    return $value === null ? $fallback : $value;
-};
+// Command-center cells keep their state (ready, empty or unavailable), so the
+// phone can show a dash for "not available" instead of 0.
+$metricCells = [];
+foreach ([
+    'daily_orders' => ['demand', 'daily_orders'],
+    'missing_daily' => ['demand', 'missing_daily'],
+    'unassigned' => ['delivery', 'unassigned'],
+    'pending' => ['delivery', 'pending'],
+    'in_transit' => ['delivery', 'in_transit'],
+    'delivered' => ['delivery', 'delivered'],
+    'failed' => ['delivery', 'failed'],
+    'routes_open' => ['load', 'routes_open'],
+] as $cellKey => [$cellStage, $cellMetric]) {
+    $metricCells[$cellKey] = bakery_manager_phone_metric_cell($stageByKey, $cellStage, $cellMetric);
+}
 
-$dailyOrders = (int)$metric('demand', 'daily_orders', 0);
-$missingDaily = (int)$metric('demand', 'missing_daily', 0);
-$unassigned = (int)$metric('delivery', 'unassigned', 0);
-$pending = (int)$metric('delivery', 'pending', 0);
-$inTransit = (int)$metric('delivery', 'in_transit', 0);
-$delivered = (int)$metric('delivery', 'delivered', 0);
-$failed = (int)$metric('delivery', 'failed', 0);
-$routesOpen = $metric('load', 'routes_open', null);
+// The administrator desktop keeps its current whole numbers until P8 retires
+// those tiles. The phone reads $metricCells and its own stop rows instead.
+$dailyOrders = (int)($metricCells['daily_orders']['value'] ?? 0);
+$missingDaily = (int)($metricCells['missing_daily']['value'] ?? 0);
+$unassigned = (int)($metricCells['unassigned']['value'] ?? 0);
+$pending = (int)($metricCells['pending']['value'] ?? 0);
+$inTransit = (int)($metricCells['in_transit']['value'] ?? 0);
+$delivered = (int)($metricCells['delivered']['value'] ?? 0);
+$failed = (int)($metricCells['failed']['value'] ?? 0);
+$routesOpen = $metricCells['routes_open']['value'];
 $assignedStops = max(0, $dailyOrders - $unassigned);
 
 try {
@@ -344,6 +368,12 @@ if (function_exists('bakery_route_missing_standing_by_driver')) {
         $routeRestoreByDriver[(int)$restoreGroup['driver_id']] = $restoreGroup;
     }
 }
+
+// Recording state per step, decided by whether a ledger row exists for the
+// date (production movement, pack check, driver load), never by its value.
+$recording = bakery_manager_phone_recording($db, $selectedDate);
+$productionSummary['recording'] = $recording['production'];
+$packingSummary['recording'] = $recording['pack'];
 
 /*
  * Production and packing stay read-only here. The manager board combines the
@@ -568,11 +598,11 @@ try {
                      FROM login_audit_activity laa2
                      JOIN login_audit la2 ON la2.id = laa2.login_audit_id
                      WHERE la2.user_id IN ({$placeholders})
-                       AND (laa2.page_path LIKE '%production.php%' OR laa2.page_path LIKE '%pack_list.php%')
+                       AND (laa2.page_path LIKE '%production.php%' OR laa2.page_path LIKE '%pack_list.php%' OR laa2.page_path LIKE '%baker_day.php%')
                      GROUP BY la2.user_id
                  ) latest ON latest.user_id = la.user_id AND latest.latest_at = laa.occurred_at
                  WHERE la.user_id IN ({$placeholders})
-                   AND (laa.page_path LIKE '%production.php%' OR laa.page_path LIKE '%pack_list.php%')
+                   AND (laa.page_path LIKE '%production.php%' OR laa.page_path LIKE '%pack_list.php%' OR laa.page_path LIKE '%baker_day.php%')
                  ORDER BY laa.occurred_at DESC"
             );
             $activityStmt->execute(array_merge($bakerIds, $bakerIds));
@@ -583,9 +613,13 @@ try {
                 }
                 $path = (string)($activity['page_path'] ?? '');
                 $bakerRows[$bakerId]['last_opened_at'] = (string)$activity['occurred_at'];
-                $bakerRows[$bakerId]['last_opened_label'] = strpos($path, 'pack_list.php') !== false
-                    ? 'Pack List'
-                    : 'Daily Production';
+                if (strpos($path, 'baker_day.php') !== false) {
+                    $bakerRows[$bakerId]['last_opened_label'] = bakery_t('nav.baker_day');
+                } elseif (strpos($path, 'pack_list.php') !== false) {
+                    $bakerRows[$bakerId]['last_opened_label'] = bakery_t('nav.item.pack_list');
+                } else {
+                    $bakerRows[$bakerId]['last_opened_label'] = bakery_t('nav.item.production');
+                }
             }
         }
         $bakerRows = array_values($bakerRows);
@@ -593,15 +627,6 @@ try {
 } catch (Throwable $e) {
     error_log('manager baker activity: ' . $e->getMessage());
     $bakerRows = [];
-}
-
-try {
-    $workflowEvents = bakery_operational_timeline_fetch($db, [
-        'operational_date' => $selectedDate,
-        'limit' => 5,
-    ]);
-} catch (Throwable $e) {
-    error_log('manager workflow audit: ' . $e->getMessage());
 }
 
 $exceptionState = static function (string $severity): string {
@@ -615,8 +640,11 @@ if (bakery_manager_is_phone_workspace()) {
         'nextDate' => $nextDate,
         'today' => $today,
         'dateDisplay' => $dateDisplay,
-        'dailyOrders' => $dailyOrders,
+        // Nullable: an unavailable count must not become the no-orders step.
+        'dailyOrders' => $metricCells['daily_orders']['value'],
         'missingDaily' => $missingDaily,
+        'cells' => $metricCells,
+        'recording' => $recording,
         'unassigned' => $unassigned,
         'pending' => $pending,
         'inTransit' => $inTransit,
@@ -647,6 +675,28 @@ if (bakery_manager_is_phone_workspace()) {
     bakery_manager_phone_render($phoneCtx);
     require_once 'includes/footer.php';
     exit;
+}
+
+// Administrator desktop only. The phone never shows the handoff board or the
+// workflow timeline, so it does not pay for them.
+if (is_array($commandCenter) && is_array($dailyRun)) {
+    try {
+        $handoffBoard = bakery_manager_handoff_board($db, $selectedDate, $commandCenter, $dailyRun);
+    } catch (Throwable $e) {
+        error_log('manager handoff board: ' . $e->getMessage());
+        if ($managerError === null) {
+            $managerError = bakery_dashboard_safe_error_message($e);
+        }
+    }
+}
+
+try {
+    $workflowEvents = bakery_operational_timeline_fetch($db, [
+        'operational_date' => $selectedDate,
+        'limit' => 5,
+    ]);
+} catch (Throwable $e) {
+    error_log('manager workflow audit: ' . $e->getMessage());
 }
 
 require_once 'includes/header.php';

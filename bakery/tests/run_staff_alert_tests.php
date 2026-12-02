@@ -63,6 +63,34 @@ $assert(strpos($navHtml, 'staff_alerts_api.php?action=summary') !== false, 'Nav 
 $assert(strpos($navHtml, 'hidden') !== false, 'Toggle starts hidden until data arrives');
 $assert(strpos($navHtml, 'staffAlertsPanel') !== false, 'Panel is wired for aria-controls');
 
+// ── Footer and overflow open the viewer's role home (P4) ────────────────────
+require_once $root . '/includes/auth.php';
+$assert(bakery_staff_alerts_home_path(['role_slug' => 'manager']) === 'manager.php', 'Bell home for a manager is Bakery Manager');
+$assert(bakery_staff_alerts_home_path(['role_slug' => 'administrator']) === 'index.php', 'Bell home for an administrator stays the dashboard');
+$managerNavHtml = bakery_staff_alerts_nav_html(['role_slug' => 'manager']);
+$assert(
+    strpos($managerNavHtml, 'class="bakery-nav__alerts-footer" href="' . htmlspecialchars(BASE_URL . 'manager.php', ENT_QUOTES, 'UTF-8') . '"') !== false
+        && strpos($managerNavHtml, BASE_URL . 'index.php') === false,
+    'Manager bell footer opens manager.php, not index.php'
+);
+$assert(
+    strpos($managerNavHtml, htmlspecialchars(bakery_t('ux.manager.open_home'), ENT_QUOTES, 'UTF-8') . '</a>') !== false
+        && strpos($managerNavHtml, htmlspecialchars(bakery_t('alerts.view_all'), ENT_QUOTES, 'UTF-8')) === false,
+    'Manager bell footer says Open Manager Mode, not Open Operations Dashboard'
+);
+$adminNavHtml = bakery_staff_alerts_nav_html(['role_slug' => 'administrator']);
+$assert(
+    strpos($adminNavHtml, 'class="bakery-nav__alerts-footer" href="' . htmlspecialchars(BASE_URL . 'index.php', ENT_QUOTES, 'UTF-8') . '"') !== false
+        && strpos($adminNavHtml, htmlspecialchars(bakery_t('alerts.view_all'), ENT_QUOTES, 'UTF-8') . '</a>') !== false,
+    'Administrator bell footer still opens the Operations Dashboard'
+);
+$alertsSource = (string)file_get_contents($root . '/includes/staff_alerts.php');
+$assert(
+    strpos($alertsSource, "'href' => (defined('BASE_URL') ? BASE_URL : '') . \$homePath") !== false
+        && strpos($alertsSource, "BASE_URL : '') . 'index.php'") === false,
+    'Overflow alert opens the viewer role home, not index.php'
+);
+
 // ── Endpoint + page wiring (source contracts) ────────────────────────────────
 $apiSource = file_get_contents($root . '/staff_alerts_api.php');
 $assert($apiSource !== false && strpos($apiSource, 'bakery_require_login()') !== false, 'API requires login');

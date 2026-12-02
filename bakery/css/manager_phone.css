@@ -101,7 +101,8 @@ body.workspace-manager {
 .manager-phone__driver,
 .manager-phone__score,
 .manager-phone__tomorrow,
-.manager-phone__pickups {
+.manager-phone__pickups,
+.manager-phone__myroute {
   background: #fff;
   border: 1px solid var(--sf-border, #d5e0dc);
   border-radius: 14px;
@@ -119,6 +120,10 @@ body.workspace-manager {
 
 .manager-phone__next--ready {
   border-top: 4px solid var(--sf-success, #2f7d4a);
+}
+
+.manager-phone__next--neutral {
+  border-top: 4px solid var(--sf-border, #d5e0dc);
 }
 
 .manager-phone__next span,
@@ -166,7 +171,8 @@ body.workspace-manager {
 }
 
 .manager-phone__tomorrow,
-.manager-phone__pickups {
+.manager-phone__pickups,
+.manager-phone__myroute {
   display: grid;
   gap: 0.2rem;
   text-decoration: none;
@@ -543,3 +549,22 @@ body.workspace-manager {
 }
 
 .manager-phone__driver-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.65rem}.manager-phone__closeout-lines{list-style:none;margin:0;padding:0;display:grid;gap:.75rem}.manager-phone__closeout-lines li{display:grid;gap:.35rem;padding:.75rem;border:1px solid #d7e4df;border-radius:12px;background:#fff}.manager-phone__van-math{font-weight:750;color:#1f4f49}.manager-desktop-only-hint{display:none;margin:0.75rem 1rem;padding:0.85rem 1rem;border-radius:12px;background:#fff8e9;border:1px solid #f0d7a0;color:#5f4d2d;font-weight:650}@media (max-width:720px){.manager-desktop-only{display:none!important}.manager-desktop-only-hint{display:block}}
+
+/* Not recorded and not available read as neutral grey, never as 0 or green (P3). */
+.manager-phone__metric--muted {
+  color: var(--sf-text-secondary, #536258);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.manager-phone__why {
+  margin: 0.15rem 0 0;
+  color: var(--sf-text-secondary, #536258);
+  font-size: 0.9rem;
+}
+
+.manager-phone__score .manager-phone__score-note {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--sf-text-muted, #7a8a84);
+}

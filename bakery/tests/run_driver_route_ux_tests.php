@@ -213,6 +213,48 @@ driver_ux_assert(
         && strpos($mapJs, 'optimizeWaypoints: true') !== false
 );
 
+// The manager who drives (P4): one guarded PHP block on driver.php prints the
+// pulse strip. Drivers and administrators must get byte-identical output, so
+// the block sits at column 0, adds no literal HTML, and checks the role first.
+$driverSource = (string)file_get_contents($root . '/driver.php');
+$pulseOpen = "<?php if ((string)(\$routeUser['role_slug'] ?? '') === 'manager' && !empty(\$staffDrivingAsSelf)) {";
+$pulseStart = strpos($driverSource, "\n" . $pulseOpen);
+$pulseBlock = '';
+if ($pulseStart !== false && preg_match('/\G\n(<\?php if .*?\n\} \?>\r?\n)/s', $driverSource, $pulseMatch, 0, $pulseStart) === 1) {
+    $pulseBlock = $pulseMatch[1];
+}
+driver_ux_assert(
+    'driver.php has one manager pulse block, gated on the manager role and driving as self',
+    $pulseBlock !== '' && substr_count($driverSource, $pulseOpen) === 1
+        && strpos($pulseBlock, 'bakery_manager_phone_pulse_strip($db, (string)$selectedDate)') !== false
+);
+driver_ux_assert(
+    'the role gate runs before the manager include and the pulse query',
+    $pulseBlock !== ''
+        && strpos($pulseBlock, "=== 'manager'") < strpos($pulseBlock, 'require_once')
+        && strpos($pulseBlock, 'require_once') < strpos($pulseBlock, 'bakery_manager_phone_pulse_strip')
+        && strpos($pulseBlock, 'catch (Throwable $e)') !== false
+);
+driver_ux_assert(
+    'plain drivers never load manager_phone.php: driver.php requires it only inside the pulse block',
+    substr_count($driverSource, 'manager_phone.php') === 1 && strpos($pulseBlock, 'manager_phone.php') !== false
+        && substr_count($driverSource, 'bakery_manager_phone_') === 1
+);
+$driverInlineHtml = static function (string $source): string {
+    $html = '';
+    foreach (token_get_all($source) as $token) {
+        if (is_array($token) && $token[0] === T_INLINE_HTML) {
+            $html .= $token[1];
+        }
+    }
+    return $html;
+};
+driver_ux_assert(
+    'drivers and administrators get byte-identical driver.php output (the pulse block adds no literal HTML)',
+    $pulseBlock !== '' && $driverInlineHtml($driverSource) === $driverInlineHtml(str_replace($pulseBlock, '', $driverSource))
+        && strpos(substr($pulseBlock, 0, -1), '?>') === strlen(rtrim($pulseBlock)) - 2
+);
+
 if ($failures > 0) {
     echo "{$failures} failed\n";
     exit(1);

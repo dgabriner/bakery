@@ -564,8 +564,12 @@ function bakery_exception_desk_manager_markup(?PDO $db, string $date, array $exc
     $recoveryCases = is_array($recoveryCases) ? $recoveryCases : [];
     $untriaged = is_array($untriaged) ? $untriaged : [];
     $drivers = is_array($drivers) ? $drivers : [];
+    // Exception types the caller knows nobody records for this date. They are
+    // still listed, grouped in one collapsed row below the real decisions.
+    $untrackedTypes = array_values(array_map('strval', (array)($options['untracked_types'] ?? [])));
 
     $queue = [];
+    $untracked = [];
     foreach ($exceptions as $exception) {
         if (!is_array($exception)) {
             continue;
@@ -574,9 +578,14 @@ function bakery_exception_desk_manager_markup(?PDO $db, string $date, array $exc
             continue;
         }
         $exception['_date'] = $date;
+        if ($untrackedTypes !== [] && in_array((string)($exception['type'] ?? ''), $untrackedTypes, true)) {
+            $untracked[] = $exception;
+            continue;
+        }
         $queue[] = $exception;
     }
     $queue = bakery_exception_desk_sort($queue);
+    $untracked = bakery_exception_desk_sort($untracked);
 
     ob_start();
     ?>
@@ -594,12 +603,21 @@ function bakery_exception_desk_manager_markup(?PDO $db, string $date, array $exc
         <?php foreach ($queue as $exception): ?>
             <?php echo bakery_exception_desk_exception_card($exception, $date); ?>
         <?php endforeach; ?>
+        <?php if ($untracked !== []): ?>
+            <details class="exception-desk__untracked">
+                <summary><?php echo bakery_exception_desk_h(bakery_t('ux.manager.untracked_group', ['n' => count($untracked)])); ?></summary>
+                <?php foreach ($untracked as $exception): ?>
+                    <?php echo bakery_exception_desk_exception_card($exception, $date); ?>
+                <?php endforeach; ?>
+            </details>
+        <?php endif; ?>
     </section>
     <?php
     return (string)ob_get_clean();
 }
 
-function bakery_exception_desk_render(PDO $db, string $selectedDate, array $exceptions): void
+/** @param array<string,mixed> $options Passed to bakery_exception_desk_manager_markup (for example untracked_types). */
+function bakery_exception_desk_render(PDO $db, string $selectedDate, array $exceptions, array $options = []): void
 {
-    echo bakery_exception_desk_manager_markup($db, $selectedDate, $exceptions);
+    echo bakery_exception_desk_manager_markup($db, $selectedDate, $exceptions, $options);
 }
