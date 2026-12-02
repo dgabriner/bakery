@@ -7,6 +7,7 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/actor_identity.php';
+require_once __DIR__ . '/login_usage.php';
 
 /** Event type slugs stored in operational_events.event_type */
 define('BAKERY_OP_DAILY_ORDER_GENERATED', 'daily_order_generated');
@@ -272,6 +273,7 @@ function bakery_record_operational_event(PDO $db, string $eventType, string $sum
             $values[] = $actorType;
         }
         $stmt->execute($values);
+        bakery_login_usage_mirror_operational($db, $eventType, $options);
 
         return (int)$db->lastInsertId();
     } catch (Throwable $e) {

@@ -27,5 +27,10 @@ if (!empty($_POST['payload'])) {
         $payload = array_merge($payload, $decoded);
     }
 }
+if ((string)($payload['event_type'] ?? '') === 'usage_action') {
+    bakery_login_usage_record_client($db, $payload);
+    echo json_encode(['success' => true]);
+    exit;
+}
 bakery_login_audit_touch($db, $payload);
 echo json_encode(['success' => true]);

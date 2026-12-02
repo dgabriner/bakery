@@ -82,9 +82,9 @@ A sophisticated change is a small one that closes a bakery-day loop and leaves a
 
 ## Schema file numbers
 
-`schema_migrations` is keyed by the **full id** (`062_surveys_custom`), not the digits. Two agents can both ship `062_*.sql` and both apply. That already happened (010, 021, 025, 062; Live also recorded leftover `061_bread_education` and `065_bread_education_payments`). Do not rename those files.
+`schema_migrations` is keyed by the **full id** (`062_surveys_custom`), not the digits. Two agents can both ship `062_*.sql` and both apply. That already happened (010, 021, 025, 062, 073; Live also recorded leftover `061_bread_education` and `065_bread_education_payments`). Do not rename those files.
 
-Before adding SQL: `php scripts/next_schema_migration.php --name=your_slug`. Today that is `068_…`. A third file that reuses a prefix fails the schema compare suite and `run_migrations.php`.
+Before adding SQL: `php scripts/next_schema_migration.php --name=your_slug`, then claim that full id before another agent writes SQL. Do not trust a frozen number in this file. A second file that reuses a prefix fails the schema compare suite and `run_migrations.php`.
 
 ## For the next agent
 

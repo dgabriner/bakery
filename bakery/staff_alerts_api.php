@@ -36,6 +36,13 @@ if ($action !== 'summary') {
     exit;
 }
 
+// The bell fires on every admin/manager page load and the collection below
+// runs the whole dashboard computation. Release the session lock first so the
+// person's next click is not queued behind it. Nothing here writes the session.
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
+
 try {
     $summary = bakery_staff_alerts_collect($db, $user);
     echo json_encode([

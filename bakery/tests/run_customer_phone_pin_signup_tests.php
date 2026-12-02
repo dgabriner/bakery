@@ -54,11 +54,54 @@ try {
     $duplicate = bakery_portal_sign_in_or_register($db, '555-555-5555', $pin);
     phone_pin_test(empty($duplicate['success']), 'a second account cannot reuse an existing 4-digit code');
 
+    // A phone already on file must never become a credential by itself:
+    // a wholesale account with no portal code stays unclaimed.
+    $claimPhone = (string)random_int(3000000000, 3999999999);
+    $db->prepare(
+        "INSERT INTO customers (name, phone, pricing_tier, is_active, portal_enabled, portal_code)
+         VALUES (?, ?, 'wholesale', 1, 0, NULL)"
+    )->execute(['Phone claim test ' . $claimPhone, '(' . substr($claimPhone, 0, 3) . ') ' . substr($claimPhone, 3, 3) . '-' . substr($claimPhone, 6)]);
+    $claimTargetId = (int)$db->lastInsertId();
+    try {
+        $claim = bakery_portal_sign_in_or_register($db, $claimPhone, '8642');
+        phone_pin_test(empty($claim['success']) && bakery_portal_customer_id() !== $claimTargetId, 'signup cannot claim an existing account that has no portal code');
+        $claimRow = $db->prepare('SELECT portal_code, portal_enabled FROM customers WHERE id = ?');
+        $claimRow->execute([$claimTargetId]);
+        $claimState = $claimRow->fetch(PDO::FETCH_ASSOC) ?: [];
+        phone_pin_test(($claimState['portal_code'] ?? null) === null && (int)($claimState['portal_enabled'] ?? 0) === 0, 'refused claim leaves the existing account without a code');
+        $withCode = bakery_portal_sign_in_or_register($db, $phone, '1357');
+        phone_pin_test(
+            ($claim['error'] ?? 'a') === ($withCode['error'] ?? 'b'),
+            'phone already on file reads the same with or without an existing code'
+        );
+    } finally {
+        bakery_portal_logout();
+        $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$claimTargetId]);
+    }
+
+    // Post-login redirects stay on this site.
+    phone_pin_test(bakery_portal_safe_next('//evil.example/x', '/fallback') === '/fallback', 'protocol-relative next is refused');
+    phone_pin_test(bakery_portal_safe_next('/\\evil.example', '/fallback') === '/fallback', 'backslash next is refused');
+    phone_pin_test(bakery_portal_safe_next("/ok\r\nSet-Cookie: x", '/fallback') === '/fallback', 'header-injection next is refused');
+    phone_pin_test(bakery_portal_safe_next('https://evil.example/', '/fallback') === '/fallback', 'absolute next is refused');
+    phone_pin_test(bakery_portal_safe_next('/bakery/sfb_offerings.php?x=1', '/fallback') === '/bakery/sfb_offerings.php?x=1', 'same-site path next is kept');
+
     // Signup failures must be auditable like staff login failures.
     phone_pin_test(bakery_login_attempt_allowed($db, 'customer'), 'a fresh source can still attempt signup');
     $blockedClaim = bakery_portal_sign_in_or_register($db, '+1 (' . substr($phone, 0, 3) . ') ' . substr($phone, 3, 3) . '-' . substr($phone, 6), '1111');
     phone_pin_test(empty($blockedClaim['success']), 'a duplicate signup claim is refused');
-    bakery_login_audit_record_failure($db, 'customer', 'Customer portal signup', '4321');
+    // Use a code no customer holds, so the failure keeps the signup label
+    // instead of resolving to whoever owns the code in this snapshot.
+    $unusedCode = null;
+    $codeTaken = $db->prepare('SELECT 1 FROM customers WHERE portal_code = ? LIMIT 1');
+    for ($n = 4321; $n < 9999 && $unusedCode === null; $n += 100) {
+        $codeTaken->execute([(string)$n]);
+        if (!$codeTaken->fetchColumn()) {
+            $unusedCode = (string)$n;
+        }
+    }
+    $unusedCode = $unusedCode ?? '4321';
+    bakery_login_audit_record_failure($db, 'customer', 'Customer portal signup', $unusedCode);
     $auditedFailure = $db->prepare(
         "SELECT COUNT(*) FROM login_audit
          WHERE auth_type = 'customer' AND outcome = 'failure'

@@ -1050,7 +1050,7 @@ require_once __DIR__ . '/includes/nav.php';
                href="billing_center.php?panel=invoices&amp;customer_id=<?php echo $customerId; ?>&amp;range=month">
                 All invoices this month
             </a>
-            <a class="cr-btn cr-btn-ghost" href="orders.php">Orders summary grid</a>
+            <a class="cr-btn cr-btn-ghost" href="daily_orders.php">Daily Orders</a>
         </div>
         <?php endif; ?>
         <?php else: ?>

@@ -241,16 +241,21 @@
     }
 
     var NOW_LINE_LIMIT = 6;
+    var nowLinesExpandedFor = '';
 
     function renderNowLines(stopEl) {
         var lines = parseStopLines(stopEl);
         if (!lines.length) return '';
-        var shown = lines.slice(0, NOW_LINE_LIMIT);
+        var stopId = stopEl.getAttribute('data-daily-order-id') || '';
+        var showAll = nowLinesExpandedFor === stopId;
+        var shown = showAll ? lines : lines.slice(0, NOW_LINE_LIMIT);
         var html = '<ul class="now-lines">' + shown.map(function (line) {
             return '<li><span class="now-line-qty">' + escapeHtml(String(line[1])) + '</span><span class="now-line-name">' + escapeHtml(String(line[0])) + '</span></li>';
         }).join('');
-        if (lines.length > NOW_LINE_LIMIT) {
-            html += '<li class="now-lines-more">' + escapeHtml(fillTemplate(di.lines_more || '+:count more', { count: lines.length - NOW_LINE_LIMIT })) + '</li>';
+        if (!showAll && lines.length > NOW_LINE_LIMIT) {
+            html += '<li class="now-lines-more"><button type="button" class="now-lines-more-btn">' +
+                escapeHtml(fillTemplate(di.lines_more || '+:count more', { count: lines.length - NOW_LINE_LIMIT })) +
+                '</button></li>';
         }
         return html + '</ul>';
     }
@@ -410,7 +415,7 @@
         var id = escapeHtml(stopEl.getAttribute('data-daily-order-id') || '0');
         var name = stopEl.getAttribute('data-customer-name') || '';
         return '<button type="button" class="stop-photo-btn photo-complete-btn" data-start-step="photo"' + photoButtonAttrs(stopEl) + '>&#128247; ' + escapeHtml(di.photo_btn || di.photo || 'Photo') + '</button>' +
-            '<button type="button" class="stop-open-delivery photo-complete-btn" data-start-step="delivery"' + photoButtonAttrs(stopEl) + '>' + escapeHtml(di.confirm || 'Confirm') + '</button>' +
+            '<button type="button" class="stop-open-delivery photo-complete-btn" data-start-step="delivery"' + photoButtonAttrs(stopEl) + '>' + escapeHtml(di.step_amounts || di.confirm || 'Amounts') + '</button>' +
             '<button type="button" class="stop-go-next" data-daily-order-id="' + id + '" data-customer-name="' + escapeHtml(name) + '">' + escapeHtml(di.make_next) + '</button>' +
             '<div class="stop-adjust-moves">' +
             '<button type="button" class="stop-move-up" data-daily-order-id="' + id + '" aria-label="' + escapeHtml(di.move_up) + '">&#9650;</button>' +
@@ -2141,6 +2146,19 @@
                 return;
             }
 
+            var moreLines = e.target.closest('.now-lines-more-btn');
+            if (moreLines) {
+                e.preventDefault();
+                var moreCard = document.getElementById('nextStopCard');
+                var moreId = moreCard && moreCard.getAttribute('data-daily-order-id');
+                var moreStop = moreId && document.querySelector('#stopList .stop-item[data-daily-order-id="' + moreId + '"]');
+                if (moreStop) {
+                    nowLinesExpandedFor = moreId;
+                    renderNextStop(moreStop);
+                }
+                return;
+            }
+
             var stop = e.target.closest('.stop-item');
             if (!stop) return;
             if (e.target.closest('.contact-actions, .stop-row-actions, a, button, input, select, textarea, label')) {
@@ -2151,6 +2169,15 @@
             }
             var status = stop.getAttribute('data-status') || '';
             if (stop.closest('#stopList') && status !== 'delivered' && status !== 'cancelled' && status !== 'failed') {
+                var delivery = window.DriverDelivery;
+                var openModal = document.getElementById('deliveryPhotoModal');
+                var openId = openModal ? (openModal.getAttribute('data-daily-order-id') || '') : '';
+                var tappedId = stop.getAttribute('data-daily-order-id') || '';
+                if (delivery && typeof delivery.isOpen === 'function' && delivery.isOpen() && openId !== tappedId) {
+                    if (typeof delivery.isBusy === 'function' && delivery.isBusy()) return;
+                    if (typeof delivery.closeModal === 'function') delivery.closeModal();
+                }
+                nowLinesExpandedFor = '';
                 renderNextStop(stop);
                 setRouteView('now', { push: true });
                 var card = document.getElementById('nextStopCard');

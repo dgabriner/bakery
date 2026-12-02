@@ -43,27 +43,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
         if ($driverId > 0) {
             bakery_ensure_drivers_archived_column($db);
-            $driverRow = bakery_get_driver_by_id($db, $driverId);
-            if (!$driverRow) {
-                throw new Exception('Driver not found');
-            }
-            if ((int)($driverRow['archived'] ?? 0) === 1) {
-                throw new Exception('Cannot assign an archived driver. Restore the driver first.');
-            }
         }
-
-        if ($dayOfWeek === 7) {
-            $stmt = $db->prepare('DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week IN (0, 7)');
-            $stmt->execute([$customerId]);
-        } else {
-            $stmt = $db->prepare('DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week = ?');
-            $stmt->execute([$customerId, $dayOfWeek]);
-        }
-
-        if ($driverId > 0) {
-            $stmt = $db->prepare('INSERT INTO standing_routes (driver_id, customer_id, day_of_week) VALUES (?, ?, ?)');
-            $stmt->execute([$driverId, $customerId, $dayOfWeek]);
-        }
+        // One shared writer for a customer's standing driver per weekday
+        // (transactional, keeps or appends the stop position).
+        require_once __DIR__ . '/includes/standing_route_analysis.php';
+        bakery_standing_route_save($db, $customerId, $driverId, $dayOfWeek);
 
         echo json_encode(['success' => true]);
         exit;

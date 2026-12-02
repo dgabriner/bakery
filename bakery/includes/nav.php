@@ -406,7 +406,6 @@ $navClockReturn = (string)($_SERVER['REQUEST_URI'] ?? '');
               ['href' => 'delivery_manager_review.php', 'label' => bakery_t('nav.item.delivery_manager_review')],
               ['href' => 'route_photo_journey.php?date=' . rawurlencode($navManagerDate), 'label' => bakery_t('nav.item.route_photo_journey')],
               ['href' => 'driver_reports.php?date=' . rawurlencode($navManagerDate), 'label' => bakery_t('nav.item.driver_reports')],
-              ['href' => 'daily_route.php?date=' . rawurlencode($navManagerDate), 'label' => bakery_t('nav.item.daily_route')],
               ['href' => 'route_closeout.php?date=' . rawurlencode($navManagerDate), 'label' => bakery_t('nav.item.route_closeout')],
               ['href' => 'drivers.php', 'label' => bakery_t('nav.item.drivers')],
               ['href' => 'standing_routes.php', 'label' => bakery_t('nav.item.standing_routes')],

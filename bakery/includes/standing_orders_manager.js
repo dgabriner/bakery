@@ -986,23 +986,34 @@ document.addEventListener('DOMContentLoaded', function() {
             } catch (error) {}
         }
 
+        const dayParam = params.get('day');
+        const productLineParam = params.get('product_line');
+        const linkedFromUrl = Boolean(customerId || dayParam || productLineParam);
         let restored = false;
-        if (!customerId) {
+        if (!linkedFromUrl) {
             restored = restoreFiltersFromStorage();
         }
 
-        if (customerId && customerFilter) {
-            const option = Array.from(customerFilter.options).find(function (opt) {
-                return opt.value === String(customerId);
-            });
-            if (option) {
-                customerFilter.value = String(customerId);
-                const panel = document.getElementById('filters-panel');
-                if (panel) panel.style.display = 'flex';
+        function selectIfPresent(select, value) {
+            if (!select || value === null || value === '') {
+                return false;
             }
-        } else if (restored) {
+            const option = Array.from(select.options).find(function (opt) {
+                return opt.value === String(value);
+            });
+            if (!option) {
+                return false;
+            }
+            select.value = String(value);
+            return true;
+        }
+
+        const linkedCustomer = selectIfPresent(customerFilter, customerId);
+        const linkedDay = selectIfPresent(dayFilter, dayParam);
+        const linkedLine = selectIfPresent(productLineFilter, productLineParam);
+        if (linkedCustomer || linkedDay || linkedLine || restored) {
             const panel = document.getElementById('filters-panel');
-            if (panel && (customerFilter.value || dayFilter.value || productLineFilter.value
+            if (panel && (linkedCustomer || linkedDay || linkedLine || customerFilter.value || dayFilter.value || productLineFilter.value
                 || (driverFilter && Array.from(driverFilter.selectedOptions).length))) {
                 panel.style.display = 'flex';
             }

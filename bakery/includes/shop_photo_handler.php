@@ -279,8 +279,9 @@ class ShopPhotoHandler {
     }
 
     private function generateFilename(string $originalName, int $cashierUserId, string $category): string {
+        // Image extensions only; the client file name is untrusted.
         $ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-        if ($ext === '' || !preg_match('/^[a-z0-9]+$/', $ext)) {
+        if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'], true)) {
             $ext = 'jpg';
         }
         $safeCategory = preg_replace('/[^A-Za-z0-9_-]/', '', $category) ?: 'photo';

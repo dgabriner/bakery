@@ -138,7 +138,7 @@ function bakery_dashboard_command_center(PDO $db, string $date): array
         'driver_load' => bakery_ops_link_driver_load($date),
         'driver_assignment' => bakery_ops_link_driver_assignment($date),
         'driver_list' => bakery_ops_link_driver_list($date),
-        'daily_route' => $base . 'daily_route.php?date=' . rawurlencode($date),
+        'daily_route' => $base . 'driver_assignment.php?date=' . rawurlencode($date),
         'invoice' => bakery_ops_link_billing($date),
         'invoice_delivered' => bakery_ops_link_billing($date, ['status' => 'delivered']),
         'product_distribution' => $base . 'product_distribution.php?production_date=' . rawurlencode($date),
@@ -232,6 +232,24 @@ function bakery_dashboard_command_center(PDO $db, string $date): array
                 ");
                 $stmt->execute(array_merge($dayClause['values'], $pauseParams, [$date]));
                 $missingDailyCustomers = (int)$stmt->fetchColumn();
+
+                // The count above honors week pauses only. Daily Run, the
+                // Tomorrow card, and Daily Orders count missing dated orders
+                // through the demand review, which also honors date-range
+                // pauses and skip dates. Use that number so this screen, the
+                // alert bell, and the manager phone agree with Daily Run. The
+                // SQL count stays as the fallback if the review cannot load.
+                try {
+                    if (!function_exists('bakery_demand_review_build')) {
+                        require_once __DIR__ . '/demand_review.php';
+                    }
+                    $missingReview = bakery_demand_review_build($db, $date, []);
+                    if (isset($missingReview['summary']['missing_daily'])) {
+                        $missingDailyCustomers = (int)$missingReview['summary']['missing_daily'];
+                    }
+                } catch (Throwable $missingEx) {
+                    error_log('dashboard missing daily via demand review: ' . $missingEx->getMessage());
+                }
 
                 $demand['metrics']['standing_customers'] = bakery_dashboard_metric($standingCustomers, 'ready');
                 $demand['metrics']['missing_daily'] = bakery_dashboard_metric($missingDailyCustomers, 'ready');
@@ -354,7 +372,7 @@ function bakery_dashboard_command_center(PDO $db, string $date): array
     try {
         require_once __DIR__ . '/demand_review.php';
         $operatingLines = bakery_operating_demand_lines($db, $date);
-        $operatingDemand = bakery_operating_demand_by_product($db, $date);
+        $operatingDemand = bakery_operating_demand_from_lines($operatingLines);
         $itemLines = count($operatingLines);
         $itemUnits = (int)$operatingDemand['required_units'];
         $hasDailyItems = !empty($operatingDemand['has_daily']);

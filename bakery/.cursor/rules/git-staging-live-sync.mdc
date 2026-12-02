@@ -17,6 +17,10 @@ You do **not** need the owner to re-explain deploy sync. Follow this every sessi
 
 Databases, `.env*`, uploads, and SFTP passwords are **not** in Git.
 
+## Three writers
+
+Grok, Codex, and Claude Code follow the "Three agents" section in `AGENTS.md`. Separate checkouts and branch prefixes (`grok/`, `cursor/`, `codex/`, `claude/`). One Staging writer: this laptop's auto-push, unless the owner names another for the day. The others push Git only. Claim the next schema id from `php scripts/next_schema_migration.php --name=slug` before writing SQL. Do not share this working folder.
+
 ## Surface-specific duties
 
 ### Desktop (Cursor on Danny’s laptop)

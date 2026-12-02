@@ -138,6 +138,13 @@ try {
     $assert(isset($byId[$datedCustomer], $byId[$standingCustomer]), 'explorer lists both customers');
     $assert((int)$byId[$datedCustomer]['quantity'] === 3 && $byId[$datedCustomer]['source'] === 'daily', 'dated customer contributes 3 as daily');
     $assert((int)$byId[$standingCustomer]['quantity'] === 7 && $byId[$standingCustomer]['source'] === 'standing', 'standing-only customer still contributes 7');
+    $assert((int)($byId[$datedCustomer]['daily_order_id'] ?? 0) === $orderId, 'dated explorer row carries the daily order id');
+    $assert(strpos((string)$byId[$datedCustomer]['origin_href'], 'daily_orders.php') !== false, 'dated origin opens Daily Orders');
+    $assert(strpos((string)$byId[$datedCustomer]['origin_href'], '#order-' . $orderId) !== false, 'dated origin opens that order');
+    $assert(strpos((string)$byId[$datedCustomer]['origin_href'], 'product_id=' . $productId) !== false, 'dated origin keeps the product');
+    $assert(strpos((string)$byId[$standingCustomer]['origin_href'], 'standing_orders_manager.php') !== false, 'standing origin opens Standing Orders');
+    $assert(strpos((string)$byId[$standingCustomer]['origin_href'], 'customer_id=' . $standingCustomer) !== false, 'standing origin names the customer');
+    $assert(strpos((string)$byId[$datedCustomer]['customer_href'], 'customer_record.php?customer_id=' . $datedCustomer) !== false, 'customer name opens the customer record');
 
     $page = file_get_contents($root . DIRECTORY_SEPARATOR . 'product_distribution.php');
     $assert(
@@ -148,6 +155,54 @@ try {
         is_string($page) && strpos($page, '$demand[\'has_daily\']') === false,
         'product_distribution chip is not the old all-or-nothing has_daily flag'
     );
+    $assert(
+        is_string($page) && strpos($page, 'bakery_distribution_required_origins_html') !== false,
+        'product_distribution shows where each required quantity comes from'
+    );
+    $assert(
+        is_string($page) && strpos($page, 'customer.customer_href') !== false
+            && strpos($page, 'customer.origin_href') !== false,
+        'product explorer links each customer to the order source'
+    );
+
+    $standard = bakery_distribution_origin_links($date, [
+        'source' => 'pan_dulce_standard',
+        'customer_id' => $standingCustomer,
+        'customer_name' => 'Demand Flip Market',
+        'product_id' => $productId,
+    ]);
+    $assert(
+        $standard['origin_href'] === 'pan_dulce_quantities.php#product-' . $productId,
+        'standard origin opens that Pan Dulce standard'
+    );
+    $standingList = bakery_distribution_source_list_href('standing', $date, $productId, $weekday, 'Pan Dulce');
+    $assert(
+        strpos($standingList, 'day=' . $weekday) !== false && strpos($standingList, 'product_line=Pan+Dulce') !== false,
+        'standing list link keeps the weekday and product line'
+    );
+    $html = bakery_distribution_required_origins_html(3, [
+        'totals' => ['daily' => 3, 'standing' => 0, 'pan_dulce_standard' => 0],
+        'rows' => [[
+            'name' => '<Cafe & Co>',
+            'zone' => 'No Zone',
+            'quantity' => 3,
+            'source' => 'daily',
+            'customer_href' => 'customer_record.php?customer_id=9',
+            'origin_href' => 'daily_orders.php?date=' . $date . '#order-9',
+        ]],
+    ], $date, $productId, $weekday, 'Pan Dulce');
+    $assert(strpos($html, '<Cafe') === false && strpos($html, '&lt;Cafe &amp; Co&gt;') !== false, 'source list escapes customer names');
+    $assert(
+        strpos($html, 'Where this comes from') !== false || strpos($html, 'De dónde sale') !== false,
+        'required cell says where the quantity comes from'
+    );
+    $assert(strpos($html, 'daily_orders.php') !== false, 'required cell links the dated total');
+
+    $managerJs = file_get_contents($root . DIRECTORY_SEPARATOR . 'includes' . DIRECTORY_SEPARATOR . 'standing_orders_manager.js');
+    $assert(is_string($managerJs) && strpos($managerJs, "params.get('day')") !== false, 'standing manager accepts a day link');
+    $assert(is_string($managerJs) && strpos($managerJs, "params.get('product_line')") !== false, 'standing manager accepts a product line link');
+    $standards = file_get_contents($root . DIRECTORY_SEPARATOR . 'pan_dulce_quantities.php');
+    $assert(is_string($standards) && strpos($standards, 'id="product-') !== false, 'Pan Dulce standard rows can be opened from a product link');
 
     $loaded = bakery_ingredient_requirements_load_products($db, $date, 'demand');
     $ingQty = null;
@@ -162,6 +217,20 @@ try {
         ($loaded['demand_mode'] ?? '') === 'merged',
         'ingredient demand_mode is merged, not daily_orders-only (got ' . (string)($loaded['demand_mode'] ?? '') . ')'
     );
+
+    bakery_demand_review_memo_enable();
+    try {
+        $memoBefore = (int)(bakery_operating_demand_by_product($db, $date)['by_product'][$productId] ?? 0);
+        $db->prepare('UPDATE daily_order_items SET quantity = quantity + 4 WHERE daily_order_id = ? AND product_id = ?')
+            ->execute([$orderId, $productId]);
+        $memoHeld = (int)(bakery_operating_demand_by_product($db, $date)['by_product'][$productId] ?? 0);
+        $assert($memoHeld === $memoBefore, 'one read reuses the demand snapshot after a later write');
+        bakery_demand_review_memo_clear();
+        $memoAfter = (int)(bakery_operating_demand_by_product($db, $date)['by_product'][$productId] ?? 0);
+        $assert($memoAfter === $memoBefore + 4, 'clearing the snapshot sees the new dated quantity');
+    } finally {
+        bakery_demand_review_memo_disable();
+    }
 } catch (Throwable $e) {
     echo 'FAIL  ' . $e->getMessage() . "\n";
     $fail++;

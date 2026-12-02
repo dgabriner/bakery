@@ -86,23 +86,62 @@
     });
   }
 
+  function ago(iso) {
+    var t = Date.parse(iso || '');
+    if (!t) return '';
+    var mins = Math.max(0, Math.round((Date.now() - t) / 60000));
+    if (mins < 1) return 'just now';
+    if (mins < 60) return mins + ' min ago';
+    var hours = Math.round(mins / 60);
+    if (hours < 48) return hours + ' h ago';
+    return Math.round(hours / 24) + ' days ago';
+  }
+
   function statusText(data) {
     if (!data.enabled) {
-      return 'Auto-push off';
+      return 'Auto-push OFF: local changes are not reaching Staging';
     }
-    if (data.watching) {
-      return 'Watching local files (Cursor + outside)';
+    var result = data.result;
+    if (result && !result.ok) {
+      var why = result.summary || 'push failed';
+      return 'Staging push FAILED ' + ago(result.at) + ': ' + why +
+        (data.pending ? ' (will retry)' : '');
     }
-    return 'Auto-push on (starting file watcher…)';
+    if (data.pending) {
+      return 'Change queued for Staging…';
+    }
+    if (!data.watching) {
+      return 'Auto-push on (starting file watcher…)';
+    }
+    if (result && result.ok) {
+      return 'Staging up to date · last push ' + ago(result.at);
+    }
+    return 'Watching local files for Staging';
+  }
+
+  function statusKind(data) {
+    if (!data.enabled) return 'warn';
+    if (data.result && !data.result.ok) return 'error';
+    if (data.pending || !data.watching) return 'busy';
+    return 'ok';
   }
 
   function refresh() {
     return api('status').then(function (data) {
       applyEnabled(!!data.enabled);
-      setStatus(statusText(data), data.enabled && data.watching ? 'ok' : 'muted');
+      if (!busy) {
+        setStatus(statusText(data), statusKind(data));
+      }
       return data;
     });
   }
+
+  // Keep the chip honest while the page stays open: a background push can
+  // finish or fail long after the page loaded.
+  setInterval(function () {
+    if (document.hidden || busy) return;
+    refresh().catch(function () {});
+  }, 30000);
 
   if (toggle) {
     toggle.addEventListener('change', function () {

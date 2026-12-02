@@ -109,7 +109,7 @@ navigation_test_assert(preg_match('/<a class="bakery-nav__direct [^"]*" href="[^
 $managerClockNav = navigation_test_render_nav('manager', 'time_clock');
 navigation_test_assert(preg_match('/bakery-nav__direct bakery-nav__direct--active" href="[^"]*time_clock\.php"[^>]*aria-current="page"/', $managerClockNav) === 1, 'manager time clock button is active on the clock page');
 foreach ([
-    'driver_assignment.php', 'route_manager.php', 'route_summary.php', 'daily_route.php',
+    'driver_assignment.php', 'route_manager.php', 'route_summary.php',
     'route_closeout.php', 'drivers.php', 'standing_routes.php', 'route_analysis.php', 'driver.php?change_driver=1',
     'production_manager.php', 'production_center.php', 'product_manager_plan.php', 'production.php',
     'pack_list.php', 'inventory.php', 'driver_load.php', 'ingredient_requirements.php',
@@ -185,9 +185,8 @@ navigation_test_assert(bakery_ops_index_bypass_home('administrator') === null, '
 navigation_test_assert(isset(bakery_assignable_role_labels()['cashier']), 'User Management can assign the cashier type');
 $loginSrc = (string)file_get_contents(dirname(__DIR__) . '/login.php');
 $usersSrc = (string)file_get_contents(dirname(__DIR__) . '/users.php');
-navigation_test_assert(strpos($loginSrc, 'bakery_staff_login_home(') !== false, 'login sends staff through bakery_staff_login_home');
-$staffHomeSrc = (string)file_get_contents(dirname(__DIR__) . '/includes/staff_driver_profile.php');
-navigation_test_assert(strpos($staffHomeSrc, 'bakery_role_home') !== false, 'staff login home still uses bakery_role_home for every other role');
+navigation_test_assert(strpos($loginSrc, 'bakery_staff_login_home') !== false, 'login sends a driving manager to her route and other staff through their role home');
+navigation_test_assert(strpos((string)file_get_contents(dirname(__DIR__) . '/includes/staff_driver_profile.php'), 'bakery_role_home') !== false, 'staff login home still uses bakery_role_home');
 navigation_test_assert(strpos($usersSrc, 'bakery_assignable_role_labels') !== false, 'users.php validates types via bakery_assignable_role_labels');
 
 $cashierNav = navigation_test_render_nav('cashier', 'product_photos');
@@ -222,24 +221,39 @@ navigation_test_assert(
     'manager_phone.css keeps the bell reserve instead of overriding it back to 92px'
 );
 
-$bakerNav = navigation_test_render_nav('baker', 'production');
-navigation_test_assert(strpos($bakerNav, bakery_t('nav.baker_day_short')) !== false, 'baker navigation includes Baker day');
-navigation_test_assert(strpos($bakerNav, 'baker_day.php') !== false, 'baker day links to the bake-day screen');
-navigation_test_assert(preg_match_all('/class="bakery-nav__direct(?:\s|")/', $bakerNav) >= 4, 'baker navigation has Mix, Shape, Pack, and Orders');
+if (is_file(bakery_baker_classic_nav_file())) {
+    unlink(bakery_baker_classic_nav_file());
+}
+$bakerNav = navigation_test_render_nav('baker', 'baker_day');
+navigation_test_assert(strpos($bakerNav, 'baker_day.php') !== false, 'baker navigation opens the new baker day');
+navigation_test_assert(strpos($bakerNav, bakery_t('baker_day.stage_mix')) !== false, 'baker navigation includes Mix');
+navigation_test_assert(strpos($bakerNav, bakery_t('baker_day.stage_shape')) !== false, 'baker navigation includes Shape');
+navigation_test_assert(strpos($bakerNav, bakery_t('baker_day.stage_pack')) !== false, 'baker navigation includes Pack');
+navigation_test_assert(preg_match_all('/class="bakery-nav__direct(?:\s|")/', $bakerNav) === 4, 'baker navigation has Mix, Shape, Pack, and Orders');
 navigation_test_assert(strpos($bakerNav, 'counter_orders.php?view=pending') !== false, 'baker navigation links counter orders');
 navigation_test_assert(strpos($bakerNav, 'Production Center') === false, 'baker navigation omits Production Center');
-navigation_test_assert(strpos($bakerNav, 'bakery-nav--craft-baker') !== false, 'baker navigation uses the baker day bar');
+navigation_test_assert(strpos($bakerNav, 'bakery-nav--craft-baker') !== false, 'baker navigation uses the new baker bar');
 navigation_test_assert(strpos($bakerNav, 'bakery-nav__logout') !== false, 'baker navigation includes logout in the focused bar');
 navigation_test_assert(strpos($bakerNav, 'bakery-nav__label-short') !== false, 'baker navigation includes compact mobile labels');
+navigation_test_assert(strpos($bakerNav, 'time_clock.php') !== false, 'baker navigation posts to the time clock');
+navigation_test_assert(strpos($bakerNav, 'value="clock_in"') !== false, 'baker clock in is the punch action');
+navigation_test_assert(in_array('time_clock.php', bakery_baker_scripts(), true), 'baker may open the time clock');
+navigation_test_assert(bakery_time_clock_safe_return('/production.php?date=2099-11-20') === '/production.php?date=2099-11-20', 'baker punch returns to daily production');
+navigation_test_assert(strpos((string)file_get_contents(dirname(__DIR__) . '/time_clock.php'), "'baker'") !== false, 'time clock allows the baker role');
+navigation_test_assert(strpos((string)file_get_contents(dirname(__DIR__) . '/time_clock.php'), "['administrator', 'manager']") !== false, 'time clock hours board stays manager-only');
 require_once dirname(__DIR__) . '/includes/kitchen_segments.php';
-navigation_test_assert(strpos(bakery_role_home('baker'), bakery_baker_home_delivery_date()) !== false, 'baker login opens tomorrow\'s delivery');
+navigation_test_assert(strpos(bakery_role_home('baker'), 'baker_day.php?date=' . bakery_baker_home_delivery_date()) !== false, 'baker login opens tomorrow on the new baker day');
 $navDateBefore = $_GET['date'] ?? null;
 $_GET['date'] = '2099-08-07';
 $_GET['line'] = '4';
-$bakerKept = navigation_test_render_nav('baker', 'baker_mix');
-navigation_test_assert(strpos($bakerKept, 'baker_day.php?') !== false && strpos($bakerKept, 'date=2099-08-07') !== false, 'baker workspace keeps the selected delivery date');
-navigation_test_assert(strpos($bakerNav, 'baker_day.php?date=' . bakery_baker_home_delivery_date()) !== false, 'baker day brand opens tomorrow when no date is selected');
+$bakerKept = navigation_test_render_nav('baker', 'baker_day');
+navigation_test_assert(strpos($bakerKept, 'baker_day.php?date=2099-08-07') !== false, 'baker workspace keeps the selected delivery date');
 navigation_test_assert(strpos($bakerKept, 'counter_orders.php?view=pending&amp;date=2099-08-07') !== false || strpos($bakerKept, 'counter_orders.php?view=pending&date=2099-08-07') !== false, 'baker orders link keeps the delivery date');
+bakery_baker_classic_nav_set(true);
+$bakerClassic = navigation_test_render_nav('baker', 'production');
+navigation_test_assert(strpos($bakerClassic, 'bakery-nav--baker') !== false && strpos($bakerClassic, 'production.php?date=') !== false, 'classic flag restores the stored baker view');
+navigation_test_assert(strpos(bakery_role_home('baker'), 'production.php?date=') !== false, 'classic flag sends baker login to Daily Production');
+bakery_baker_classic_nav_set(false);
 $bakerSegments = bakery_kitchen_segments_html('mix', '2099-08-07');
 navigation_test_assert(strpos($bakerSegments, 'baker_mix.php?') !== false && strpos($bakerSegments, 'date=2099-08-07') !== false, 'mix segment keeps the selected date');
 navigation_test_assert(strpos($bakerSegments, 'production.php?') !== false && substr_count($bakerSegments, 'date=2099-08-07') >= 3, 'bake and pack segments keep the selected date');

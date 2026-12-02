@@ -56,7 +56,7 @@ try {
             break;
 
         case 'commit_production_plan':
-            $result = bakery_production_plan_commit($db, $date, $userId);
+            $result = bakery_production_plan_commit_working($db, $date, $userId);
             $msg = 'Production plan committed for ' . date('l, F j', strtotime($date)) . ': '
                 . $result['products_count'] . ' products, '
                 . number_format($result['units_count']) . ' units.';

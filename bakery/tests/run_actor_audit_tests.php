@@ -437,6 +437,36 @@ actor_assert(abs(time() - (int)$_SESSION['auth_last_activity']) < 5, 'driver act
 bakery_logout();
 actor_assert(bakery_current_user() === null, 'logout still ends the driver session');
 
+echo "=== Usage steps ===\n";
+actor_reset_session();
+actor_assert(bakery_login($db, '9002') === true, 'manager signs in for a usage step');
+bakery_login_usage_ensure($db);
+$_SERVER['SCRIPT_NAME'] = '/time_clock.php';
+$mirrored = bakery_record_operational_event($db, 'delivery_completed', 'Customer Secret Name took 40 pieces', [
+    'operational_date' => '2026-11-18',
+]);
+actor_assert($mirrored > 0, 'operational event still records when usage mirroring is on');
+$usageRow = $db->query('SELECT page_key, action_key, choices_json, outcome, source FROM login_audit_actions ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+actor_assert(is_array($usageRow) && ($usageRow['action_key'] ?? '') === 'delivery_completed', 'a finished operational write mirrors a usage step');
+actor_assert(($usageRow['page_key'] ?? '') === 'time_clock', 'usage step names the current screen');
+actor_assert(($usageRow['outcome'] ?? '') === 'finished' && ($usageRow['source'] ?? '') === 'server', 'mirrored step is a server finish');
+$choicesJson = (string)($usageRow['choices_json'] ?? '');
+actor_assert(strpos($choicesJson, '2026-11-18') !== false, 'usage step keeps the named date');
+actor_assert(strpos($choicesJson, 'Secret') === false && strpos($choicesJson, '40') === false, 'usage step drops the summary and the quantity');
+$usageReady = bakery_login_history_ready($db);
+$usageJobs = bakery_login_history_load_usage_jobs($db, bakery_login_history_parse_filters([
+    'range' => 'all',
+    'view' => 'usage',
+], '2026-11-18'), $usageReady);
+$sawDelivery = false;
+foreach ($usageJobs as $job) {
+    if (($job['action_key'] ?? '') === 'delivery_completed' && (int)($job['finished'] ?? 0) >= 1) {
+        $sawDelivery = true;
+    }
+}
+actor_assert($sawDelivery, 'Login History groups the finished delivery step');
+bakery_logout();
+
 echo "=== Page wiring ===\n";
 $timelinePage = (string)file_get_contents($root . '/operational_timeline.php');
 $usersPage = (string)file_get_contents($root . '/users.php');

@@ -94,6 +94,55 @@ function Start-Watcher {
     return @{ ok = $true; running = $true; pid = $proc.Id; message = "Watcher started" }
 }
 
+$requestPath = Join-Path $deployDir ".push_request"
+$workerFlag = Join-Path $deployDir ".push_worker"
+$resultPath = Join-Path $deployDir "stage\LAST_RESULT.json"
+$queueScript = Join-Path $PSScriptRoot "queue_sftp_push.ps1"
+$maxWatchdogRetries = 6
+
+function Get-LastPushResult {
+    if (-not (Test-Path -LiteralPath $resultPath)) { return $null }
+    try { return (Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { return $null }
+}
+
+function Test-WorkerAlive {
+    if (-not (Test-Path $workerFlag)) { return $false }
+    try {
+        $info = Get-Content $workerFlag -Raw | ConvertFrom-Json
+        $procId = [int]$info.pid
+        return ($procId -gt 0 -and [bool](Get-Process -Id $procId -ErrorAction SilentlyContinue))
+    } catch { return $false }
+}
+
+# The log grew past 3 MB in two months. Keep the current file small and one
+# previous copy beside it.
+function Invoke-LogRotation {
+    if (-not (Test-Path -LiteralPath $logPath)) { return }
+    if ((Get-Item -LiteralPath $logPath).Length -lt 2MB) { return }
+    if (Test-WorkerAlive) { return }
+    try {
+        $old = "$logPath.1"
+        Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+        Move-Item -LiteralPath $logPath -Destination $old -Force -ErrorAction Stop
+        Write-CtlLog "log rotated"
+    } catch { }
+}
+
+# A queued push with no live worker means the worker died or gave up after a
+# failure. Start it again, unless it has failed many times in a row; then the
+# next real edit (or Sync) is what retries.
+function Invoke-PendingPush {
+    if (-not (Test-Path $requestPath)) { return 'none' }
+    if (Test-WorkerAlive) { return 'worker-running' }
+    $last = Get-LastPushResult
+    if ($last -and -not $last.ok -and [int]$last.consecutive_failures -ge $maxWatchdogRetries) {
+        return 'paused-after-failures'
+    }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $queueScript -Reason "watchdog" -DelaySeconds 5 | Out-Null
+    Write-CtlLog "watchdog restarted queued push"
+    return 'restarted'
+}
+
 switch ($Action) {
     'status' {
         $state = Get-WatcherState
@@ -102,7 +151,10 @@ switch ($Action) {
             running = [bool]$state.running
             pid = $state.pid
             disabled = (Test-Path $disableFlag)
-        } | ConvertTo-Json -Compress
+            pending = (Test-Path $requestPath)
+            worker = (Test-WorkerAlive)
+            last_result = (Get-LastPushResult)
+        } | ConvertTo-Json -Compress -Depth 4
     }
     'stop' {
         Stop-Watcher | ConvertTo-Json -Compress
@@ -111,11 +163,17 @@ switch ($Action) {
         Start-Watcher | ConvertTo-Json -Compress
     }
     'ensure' {
+        # Runs at logon and every 5 minutes (SourFlour-StagingWatcher), and
+        # whenever a local admin page loads. Safe to repeat.
+        Invoke-LogRotation
         if (Test-Path $disableFlag) {
-            Stop-Watcher | Out-Null
+            $state = Get-WatcherState
+            if ($state.running) { Stop-Watcher | Out-Null }
             [pscustomobject]@{ ok = $true; running = $false; message = "Disabled" } | ConvertTo-Json -Compress
         } else {
-            Start-Watcher | ConvertTo-Json -Compress
+            $result = Start-Watcher
+            $result.pending = Invoke-PendingPush
+            [pscustomobject]$result | ConvertTo-Json -Compress
         }
     }
 }

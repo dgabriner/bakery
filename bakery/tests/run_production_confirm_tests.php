@@ -124,6 +124,27 @@ try {
     $wasteStmt = $db->prepare("SELECT COALESCE(SUM(quantity_delta),0) FROM inventory_movements WHERE delivery_date=? AND product_id=? AND movement_type='waste'");
     $wasteStmt->execute([$date, $productId]);
     $assert((int)$wasteStmt->fetchColumn() === -2, 'production waste is recorded on the immutable ledger');
+
+    $assert(strpos($page, 'bp-quick-done') !== false, 'bake sheet renders 1-tap Done button per product');
+    $assert(strpos($page, 'bp-correct-made') !== false, 'bake sheet renders Correct Made control');
+
+    $setUp = bakery_inventory_set_produced_quantity($db, $date, $productId, 18, 'correct up', 15);
+    $assert($setUp['changed'] === true && $producedOf() === 18 && $availableOf() === 18, 'set_produced_quantity raises Made and available to 18');
+
+    $staleAdjust = false;
+    try {
+        bakery_inventory_set_produced_quantity($db, $date, $productId, 12, 'stale adjust', 15);
+    } catch (RuntimeException $e) {
+        $staleAdjust = $e->getMessage() === 'stale_production_count';
+    }
+    $assert($staleAdjust, 'set_produced_quantity rejects stale expected count');
+
+    // Simulate 10 units already loaded onto a van (available=8, loaded=10), then correct Made down to 7:
+    $db->prepare('UPDATE product_inventory_days SET available_quantity=8, loaded_quantity=10 WHERE delivery_date=? AND product_id=?')
+        ->execute([$date, $productId]);
+    $setDown = bakery_inventory_set_produced_quantity($db, $date, $productId, 7, 'correct below loaded', 18);
+    $assert($producedOf() === 7, 'set_produced_quantity sets Made to 7');
+    $assert($availableOf() === 0 && (int)$setDown['available_now'] === 0, 'available_quantity is clamped at 0 and never goes negative when units are loaded');
 } catch (Throwable $e) {
     echo 'FAIL  ' . $e->getMessage() . "\n";
     $fail++;

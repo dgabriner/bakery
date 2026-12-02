@@ -142,7 +142,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 ");
                 $stmt3->execute();
                 $remainingCustomers = $stmt3->fetchAll(PDO::FETCH_ASSOC);
-                
+                $customersWithOrders = bakery_distribution_attach_customer_links($customersWithOrders, $productId, 'standing');
+                $customersWithRoutes = bakery_distribution_attach_customer_links($customersWithRoutes, $productId, '');
+                $remainingCustomers = bakery_distribution_attach_customer_links($remainingCustomers, $productId, '');
+
                 echo json_encode([
                     'success' => true,
                     'customers_with_orders' => $customersWithOrders,
@@ -202,9 +205,11 @@ $productionTotals = [
 try {
     // Effective demand is the per-customer merge of dated orders and standing
     // forecast — the same source Daily Production uses. No all-or-nothing flip.
-    $demand = bakery_operating_demand_by_product($db, $productionDate);
+    $demandLines = bakery_operating_demand_lines($db, $productionDate);
+    $demand = bakery_operating_demand_from_lines($demandLines);
     $demandMix = $demand['mix'] ?? $demandMix;
     $demandByProduct = $demand['by_product'];
+    $originsByProduct = bakery_distribution_origins_by_product($demandLines, $productionDate);
 
     $inventorySelect = $inventoryReady
         ? 'COALESCE(inv.available_quantity, 0) AS available_quantity,
@@ -271,6 +276,7 @@ try {
         ];
         $row['metrics'] = $metrics;
         $row['weight_missing'] = $toProduce > 0 && $weightGrams === 0;
+        $row['origins'] = $originsByProduct[(int)$row['id']] ?? ['totals' => [], 'rows' => []];
         $productionGroups[$classKey]['dough_types'][$doughKey]['products'][] = $row;
         foreach ($metrics as $metric => $value) {
             $productionGroups[$classKey]['totals'][$metric] += $value;
@@ -310,6 +316,9 @@ $dayNames = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturd
                 <p><?php echo htmlspecialchars(bakery_t('distribution.needs_lead'), ENT_QUOTES, 'UTF-8'); ?></p>
             </div>
             <div class="production-links">
+                <a class="btn btn-outline" href="<?php echo htmlspecialchars(bakery_distribution_source_list_href('daily', $productionDate, 0, (int)$productionWeekday), ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('nav.item.daily_orders'); ?></a>
+                <a class="btn btn-outline" href="<?php echo htmlspecialchars(bakery_distribution_source_list_href('standing', $productionDate, 0, (int)$productionWeekday), ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('nav.item.standing_orders_manager'); ?></a>
+                <a class="btn btn-outline" href="pan_dulce_quantities.php"><?php bakery_te('nav.item.pan_dulce_quantities'); ?></a>
                 <a class="btn btn-outline" href="inventory.php?date=<?php echo urlencode($productionDate); ?>">Open inventory</a>
                 <a class="btn btn-primary" href="production.php?date=<?php echo urlencode($productionDate); ?>">Open production</a>
             </div>
@@ -382,7 +391,14 @@ $dayNames = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturd
                                     <?php foreach ($dough['products'] as $product): $metrics = $product['metrics']; ?>
                                         <tr class="product-need-row">
                                             <td><span><?php echo htmlspecialchars($product['name']); ?></span><small><?php echo (int)($product['weight_grams'] ?? 0) > 0 ? number_format((int)$product['weight_grams']) . ' g each' : 'Weight not set'; ?></small></td>
-                                            <td><?php echo number_format($metrics['required']); ?></td>
+                                            <td><?php echo bakery_distribution_required_origins_html(
+                                                (int)$metrics['required'],
+                                                is_array($product['origins'] ?? null) ? $product['origins'] : [],
+                                                $productionDate,
+                                                (int)$product['id'],
+                                                (int)$productionWeekday,
+                                                (string)($product['product_line'] ?? '')
+                                            ); ?></td>
                                             <td><?php echo number_format($metrics['produced']); ?></td>
                                             <td><?php echo number_format($metrics['stock']); ?><small><?php echo number_format((int)$product['available_quantity']); ?> available + <?php echo number_format((int)$product['loaded_quantity']); ?> loaded</small></td>
                                             <td class="<?php echo $metrics['to_produce'] > 0 ? 'needs-attention' : 'is-covered'; ?>"><?php echo $metrics['to_produce'] > 0 ? number_format($metrics['to_produce']) : 'Covered'; ?></td>
@@ -578,12 +594,33 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('customer-results').style.display = 'block';
     }
     
-    function sourceBadge(source) {
+    function esc(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+            return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch];
+        });
+    }
+
+    function linkedName(customer) {
+        const name = esc(customer.name);
+        const href = esc(customer.customer_href || '');
+        if (!href) {
+            return `<div class="customer-name">${name}</div>`;
+        }
+        return `<div class="customer-name"><a class="customer-hub-link" href="${href}">${name}</a></div>`;
+    }
+
+    function sourceBadge(source, href) {
         const root = document.querySelector('.product-distribution-container');
         const key = source === 'daily' ? 'data-badge-daily'
             : (source === 'pan_dulce_standard' ? 'data-badge-standard' : 'data-badge-standing');
         const label = root ? (root.getAttribute(key) || source) : source;
-        return `<span class="source-badge source-${source || 'standing'}">${label}</span>`;
+        const safeSource = source === 'daily' || source === 'pan_dulce_standard' ? source : 'standing';
+        const badge = `<span class="source-badge source-${safeSource}">${esc(label)}</span>`;
+        const safeHref = esc(href || '');
+        if (!safeHref) {
+            return badge;
+        }
+        return `<a class="source-badge source-${safeSource}" href="${safeHref}">${esc(label)}</a>`;
     }
 
     function displayCustomerSection(containerId, customers, hasOrders, effective) {
@@ -615,8 +652,8 @@ document.addEventListener('DOMContentLoaded', function() {
             const zoneHeader = document.createElement('div');
             zoneHeader.className = 'zone-header';
             zoneHeader.innerHTML = `
-                <h4>${zone} (${zoneCustomers.length} customers)</h4>
-                <button class="toggle-zone">▼</button>
+                <h4>${esc(zone)} (${zoneCustomers.length} customers)</h4>
+                <button type="button" class="toggle-zone">▼</button>
             `;
             
             const zoneContent = document.createElement('div');
@@ -628,16 +665,16 @@ document.addEventListener('DOMContentLoaded', function() {
                 
                 const dayInfo = hasOrders ? 
                     `<div class="customer-days">
-                        ${customer.day_of_week ? `<span class="day-badge">${getDayName(customer.day_of_week)}</span>` : ''}
-                        ${customer.source ? sourceBadge(customer.source) : ''}
-                        ${customer.quantity !== undefined && customer.quantity !== null ? `<span class="quantity-badge">${customer.quantity}</span>` : ''}
+                        ${customer.day_of_week ? `<span class="day-badge">${esc(getDayName(customer.day_of_week))}</span>` : ''}
+                        ${customer.source ? sourceBadge(customer.source, customer.origin_href) : ''}
+                        ${customer.quantity !== undefined && customer.quantity !== null ? `<span class="quantity-badge">${esc(customer.quantity)}</span>` : ''}
                     </div>` : 
                     `<div class="customer-days">
-                        ${customer.day_of_week ? `<span class="day-badge">${getDayName(customer.day_of_week)}</span>` : ''}
+                        ${customer.day_of_week ? `<span class="day-badge">${esc(getDayName(customer.day_of_week))}</span>` : ''}
                     </div>`;
                 
                 const driverInfo = customer.driver_name ? 
-                    `<div class="driver-info">Driver: ${customer.driver_name}</div>` : '';
+                    `<div class="driver-info">Driver: ${esc(customer.driver_name)}</div>` : '';
                 
                 const quantityInput = hasOrders && !effective ? 
                     `<div class="quantity-input-container">
@@ -653,7 +690,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 
                 customerCard.innerHTML = `
                     <div class="customer-info">
-                        <div class="customer-name">${customer.name}</div>
+                        ${linkedName(customer)}
                         ${dayInfo}
                         ${driverInfo}
                     </div>
@@ -717,8 +754,8 @@ document.addEventListener('DOMContentLoaded', function() {
             const zoneHeader = document.createElement('div');
             zoneHeader.className = 'zone-header';
             zoneHeader.innerHTML = `
-                <h4>${zone} (${zoneCustomers.length} customers)</h4>
-                <button class="toggle-zone">▼</button>
+                <h4>${esc(zone)} (${zoneCustomers.length} customers)</h4>
+                <button type="button" class="toggle-zone">▼</button>
             `;
             
             const zoneContent = document.createElement('div');
@@ -729,7 +766,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 customerCard.className = 'customer-card';
                 customerCard.innerHTML = `
                     <div class="customer-info">
-                        <div class="customer-name">${customer.name}</div>
+                        ${linkedName(customer)}
                         <div class="customer-note">No standing routes assigned</div>
                     </div>
                 `;
@@ -985,6 +1022,68 @@ document.addEventListener('DOMContentLoaded', function() {
     margin-top: 2px;
     color: #7a887f;
     font-size: .72rem;
+}
+
+.required-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+}
+
+.origin-chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+}
+
+.origin-list {
+    max-width: 280px;
+    text-align: left;
+}
+
+.origin-list summary {
+    cursor: pointer;
+    color: #1d432c;
+    font-size: .75rem;
+    font-weight: 700;
+}
+
+.origin-list ul {
+    list-style: none;
+    margin: 6px 0 0;
+    padding: 0;
+}
+
+.origin-list li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 4px 6px;
+    margin-bottom: 4px;
+}
+
+.required-cell a.source-badge,
+.customer-days a.source-badge {
+    text-decoration: none;
+}
+
+.required-cell a.customer-hub-link,
+.customer-name a.customer-hub-link {
+    color: #1d432c;
+    font-weight: 700;
+}
+
+.origin-zone {
+    color: #617168;
+    font-size: .75rem;
+}
+
+.origin-qty {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
 }
 
 .dough-total-row td {

@@ -66,6 +66,9 @@ $currentLocale = function_exists('bakery_locale') ? bakery_locale() : 'en';
     <?php if (in_array($current_page, ['sales_home', 'leads'], true)): ?>
     <link rel="stylesheet" href="<?php echo bakery_asset_href('css/sales_home.css'); ?>">
     <?php endif; ?>
+    <?php if ($current_page === 'sandbox'): ?>
+    <link rel="stylesheet" href="<?php echo bakery_asset_href('css/sandbox.css'); ?>">
+    <?php endif; ?>
     <script defer src="<?php echo bakery_asset_href('includes/shell.js'); ?>"></script>
     <?php if ($authUser): ?>
     <script>
@@ -135,6 +138,12 @@ $currentLocale = function_exists('bakery_locale') ? bakery_locale() : 'en';
 <div class="local-env-banner staging-env-banner" role="alert">
   <div class="local-env-banner-row">
     <span><?php echo htmlspecialchars(bakery_t('env.staging', ['db' => defined('DB_NAME') ? DB_NAME : 'unknown', 'host' => defined('DB_HOST') ? DB_HOST : 'unknown'])); ?></span>
+    <?php if (($authRoleSlug ?? '') === 'administrator' && function_exists('bakery_csrf_field')): ?>
+      <?php
+        require_once __DIR__ . '/staging_live_approval.php';
+        echo bakery_staging_live_files_banner_controls();
+      ?>
+    <?php endif; ?>
   </div>
 </div>
 <?php endif; ?>

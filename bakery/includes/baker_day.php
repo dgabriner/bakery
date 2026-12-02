@@ -451,6 +451,9 @@ function bakery_baker_day_pack_products(array $lines, array $routesByCustomer): 
         }
         $products[$productId]['piles'][$pileKey]['quantity'] += $quantity;
         $products[$productId]['piles'][$pileKey]['stops'][] = [
+            'customer_id' => $customerId,
+            'product_id' => $productId,
+            'line_key' => $customerId > 0 ? bakery_pack_line_key($customerId, $productId) : '',
             'customer_name' => $customerName,
             'quantity' => $quantity,
             'driver_name' => $driverName,
@@ -548,6 +551,95 @@ function bakery_baker_day_pack_destinations(array $products): array
         });
     }
     unset($group);
+    return $out;
+}
+
+/**
+ * Same pieces grouped by customer stop so bakers/packers can bag customer-by-customer.
+ *
+ * @param list<array<string,mixed>> $lines
+ * @param array<int,array{driver_id:int,driver_name:string,route_order?:int}> $routesByCustomer
+ * @return list<array<string,mixed>>
+ */
+function bakery_baker_day_pack_customers(array $lines, array $routesByCustomer): array
+{
+    $customers = [];
+    foreach ($lines as $line) {
+        if (!is_array($line)) {
+            continue;
+        }
+        $quantity = (int)($line['quantity'] ?? 0);
+        $productId = (int)($line['product_id'] ?? 0);
+        $customerId = (int)($line['customer_id'] ?? 0);
+        if ($quantity <= 0 || $productId <= 0 || $customerId <= 0) {
+            continue;
+        }
+        $customerName = (string)($line['customer_name'] ?? ('#' . $customerId));
+        $productName = (string)($line['product_name'] ?? ('#' . $productId));
+        $route = $routesByCustomer[$customerId] ?? null;
+        $driverName = is_array($route) ? (string)($route['driver_name'] ?? '') : '';
+        $driverId = is_array($route) ? (int)($route['driver_id'] ?? 0) : 0;
+        $pileKind = bakery_baker_day_customer_pile($customerName);
+        if (!isset($customers[$customerId])) {
+            $customers[$customerId] = [
+                'customer_id' => $customerId,
+                'customer_name' => $customerName,
+                'zone' => (string)($line['customer_zone'] ?? ''),
+                'driver_id' => $driverId,
+                'driver_name' => $driverName,
+                'pile_kind' => $pileKind,
+                'quantity' => 0,
+                'products' => [],
+            ];
+        }
+        $customers[$customerId]['quantity'] += $quantity;
+        $customers[$customerId]['products'][] = [
+            'product_id' => $productId,
+            'product_name' => $productName,
+            'quantity' => $quantity,
+            'line_key' => bakery_pack_line_key($customerId, $productId),
+        ];
+    }
+    $out = array_values($customers);
+    usort($out, static function (array $a, array $b): int {
+        return strcasecmp((string)$a['customer_name'], (string)$b['customer_name']);
+    });
+    foreach ($out as &$cust) {
+        usort($cust['products'], static function (array $a, array $b): int {
+            return strcasecmp((string)$a['product_name'], (string)$b['product_name']);
+        });
+    }
+    unset($cust);
+    return $out;
+}
+
+/**
+ * Full inventory snapshot per product for a delivery date.
+ *
+ * @return array<int,array{produced:int,available:int,loaded:int}>
+ */
+function bakery_baker_day_inventory(PDO $db, string $date): array
+{
+    if (!table_exists($db, 'product_inventory_days')) {
+        return [];
+    }
+    $stmt = $db->prepare(
+        'SELECT product_id,
+                COALESCE(produced_quantity, 0) AS produced_quantity,
+                COALESCE(available_quantity, 0) AS available_quantity,
+                COALESCE(loaded_quantity, 0) AS loaded_quantity
+         FROM product_inventory_days
+         WHERE delivery_date = ?'
+    );
+    $stmt->execute([$date]);
+    $out = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $out[(int)$row['product_id']] = [
+            'produced' => (int)$row['produced_quantity'],
+            'available' => (int)$row['available_quantity'],
+            'loaded' => (int)$row['loaded_quantity'],
+        ];
+    }
     return $out;
 }
 
@@ -733,22 +825,25 @@ function bakery_baker_day_status(array $bakeList, array $working): array
  *   working:array<int,int>
  * }
  */
-function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = null): array
+function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = null, bool $useDraftOverlay = true): array
 {
     $juan = bakery_production_bake_list($db, $date);
-    $working = bakery_baker_day_working_quantities($db, $date);
+    $workingAll = bakery_baker_day_working_quantities($db, $date);
+    $juanQuantities = [];
+    $demandByProduct = [];
+    foreach ($juan['items'] ?? [] as $item) {
+        $pid = (int)$item['product_id'];
+        $juanQuantities[$pid] = max(0, (int)$item['bake_quantity']);
+        $demandByProduct[$pid] = max(0, (int)$item['demand_quantity']);
+    }
+    $activeQuantities = $useDraftOverlay ? $workingAll : $juanQuantities;
+    $working = $workingAll;
     if (is_array($bakerProductIds)) {
-        $working = array_intersect_key($working, array_flip($bakerProductIds));
+        $allowed = array_flip($bakerProductIds);
+        $working = array_intersect_key($working, $allowed);
+        $activeQuantities = array_intersect_key($activeQuantities, $allowed);
     }
-    $sheet = bakery_baker_mix_sheet($db, $date, $bakerProductIds, $working);
-    $batches = [];
-    foreach ($sheet['batches'] as $batch) {
-        if ((int)($batch['planned_units'] ?? 0) <= 0) {
-            continue;
-        }
-        $batch['displayed_batches'] = bakery_baker_day_displayed_batches($batch);
-        $batches[] = $batch;
-    }
+
     $lines = bakery_operating_demand_lines($db, $date);
     if (is_array($bakerProductIds)) {
         $allowed = array_flip($bakerProductIds);
@@ -756,10 +851,116 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
             return is_array($row) && isset($allowed[(int)($row['product_id'] ?? 0)]);
         }));
     }
-    $routes = bakery_baker_day_customer_routes($db, $date);
-    $pack = bakery_baker_day_pack_products($lines, $routes);
+    $orderedByProduct = [];
+    $stopsCountByProduct = [];
+    $allLineKeys = [];
+    foreach ($lines as $line) {
+        $pid = (int)($line['product_id'] ?? 0);
+        $cid = (int)($line['customer_id'] ?? 0);
+        $qty = (int)($line['quantity'] ?? 0);
+        if ($pid <= 0 || $qty <= 0) {
+            continue;
+        }
+        $orderedByProduct[$pid] = ($orderedByProduct[$pid] ?? 0) + $qty;
+        if ($cid > 0) {
+            $stopsCountByProduct[$pid][$cid] = true;
+            $allLineKeys[bakery_pack_line_key($cid, $pid)] = true;
+        }
+    }
+
+    $inventory = bakery_baker_day_inventory($db, $date);
+    $produced = [];
+    foreach ($inventory as $pid => $invRow) {
+        $produced[(int)$pid] = (int)$invRow['produced'];
+    }
+
+    $sheet = bakery_baker_mix_sheet($db, $date, $bakerProductIds, $activeQuantities);
+    $batches = [];
+    $targetUnits = 0;
+    $madeUnits = 0;
+    $leftUnits = 0;
+    $completeProducts = 0;
+    $totalProducts = 0;
+
+    foreach ($sheet['batches'] as $batch) {
+        if ((int)($batch['planned_units'] ?? 0) <= 0) {
+            continue;
+        }
+        $batch['displayed_batches'] = bakery_baker_day_displayed_batches($batch);
+        $doughMade = 0;
+        $doughLeft = 0;
+        $doughCompleteCount = 0;
+        foreach ($batch['products'] as &$prod) {
+            $pid = (int)$prod['product_id'];
+            $plannedQty = max(0, (int)$prod['planned_quantity']);
+            $madeQty = max(0, (int)($produced[$pid] ?? 0));
+            $remQty = max(0, $plannedQty - $madeQty);
+            $yield = function_exists('bakery_pack_product_yield') ? bakery_pack_product_yield($db, $pid) : null;
+            $pcsPerTray = 0;
+            if (is_array($yield) && strtolower((string)($yield['input_unit'] ?? '')) === 'tray') {
+                $pcsPerTray = (int)round((float)($yield['pieces_per_input'] ?? $yield['pieces_per_tray'] ?? 0));
+            }
+            $trayHint = null;
+            if ($pcsPerTray > 1 && $remQty > 0) {
+                $trayHint = [
+                    'trays' => intdiv($remQty, $pcsPerTray),
+                    'loose' => $remQty % $pcsPerTray,
+                    'pieces_per_tray' => $pcsPerTray,
+                ];
+            }
+            $state = $remQty === 0 && $plannedQty > 0 ? 'complete' : ($madeQty > 0 ? 'partial' : 'pending');
+            $prod['made_quantity'] = $madeQty;
+            $prod['remaining_quantity'] = $remQty;
+            $prod['ordered_quantity'] = (int)($orderedByProduct[$pid] ?? ($demandByProduct[$pid] ?? 0));
+            $prod['stops_count'] = isset($stopsCountByProduct[$pid]) ? count($stopsCountByProduct[$pid]) : 0;
+            $prod['pieces_per_tray'] = $pcsPerTray;
+            $prod['tray_hint'] = $trayHint;
+            $prod['completion_state'] = $state;
+
+            if ($plannedQty > 0) {
+                $totalProducts++;
+                if ($remQty === 0) {
+                    $completeProducts++;
+                    $doughCompleteCount++;
+                }
+            }
+            $targetUnits += $plannedQty;
+            $madeUnits += min($madeQty, $plannedQty);
+            $leftUnits += $remQty;
+            $doughMade += min($madeQty, $plannedQty);
+            $doughLeft += $remQty;
+        }
+        unset($prod);
+        $batch['made_units'] = $doughMade;
+        $batch['left_units'] = $doughLeft;
+        $batch['complete_products'] = $doughCompleteCount;
+        $batch['completion_state'] = ($doughLeft === 0 && (int)$batch['planned_units'] > 0)
+            ? 'complete'
+            : ($doughMade > 0 ? 'partial' : 'pending');
+        $batches[] = $batch;
+    }
+
+    $routesByCustomer = bakery_baker_day_customer_routes($db, $date);
+    $pack = bakery_baker_day_pack_products($lines, $routesByCustomer);
+    $packCustomers = bakery_baker_day_pack_customers($lines, $routesByCustomer);
+
+    $packProgressReady = bakery_pack_progress_ready($db);
+    $checkedMap = [];
+    if ($packProgressReady && $allLineKeys !== []) {
+        $chkStmt = $db->prepare('SELECT line_key FROM pack_progress WHERE pack_date = ?');
+        $chkStmt->execute([$date]);
+        foreach ($chkStmt->fetchAll(PDO::FETCH_COLUMN) as $lk) {
+            $lk = (string)$lk;
+            if (isset($allLineKeys[$lk])) {
+                $checkedMap[$lk] = true;
+            }
+        }
+    }
+    $checkedCount = count($checkedMap);
+    $totalPackLines = count($allLineKeys);
+
     $addable = bakery_baker_day_addable_doughs($db, $batches);
-    if (is_array($bakerProductIds)) {
+    if (is_array($bakerProductIds) && $addable !== []) {
         $doughIds = [];
         if ($bakerProductIds !== []) {
             $placeholders = implode(',', array_fill(0, count($bakerProductIds), '?'));
@@ -773,6 +974,25 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
             return isset($doughIds[(int)$dough['id']]);
         }));
     }
+
+    $commitDiff = !empty($juan['committed']) ? bakery_production_commit_diff($db, $date) : [];
+    if (is_array($bakerProductIds) && $commitDiff !== []) {
+        $allowed = array_flip($bakerProductIds);
+        $commitDiff = array_values(array_filter(
+            $commitDiff,
+            static fn(array $r): bool => isset($allowed[(int)$r['product_id']])
+        ));
+    }
+
+    $juanScoped = $juan;
+    if (is_array($bakerProductIds)) {
+        $allowed = array_flip($bakerProductIds);
+        $juanScoped['items'] = array_values(array_filter(
+            $juan['items'] ?? [],
+            static fn(array $it): bool => isset($allowed[(int)$it['product_id']])
+        ));
+    }
+
     return [
         'date' => $date,
         'batches' => $batches,
@@ -780,11 +1000,35 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
         'pull' => bakery_baker_day_pull_list($batches),
         'addable' => $addable,
         'pack' => $pack,
-        'customers' => bakery_pack_customer_cards($lines, $routes),
-        'produced' => bakery_baker_day_produced($db, $date),
+        'pack_customers' => $packCustomers,
+        'pack_progress' => [
+            'ready' => $packProgressReady,
+            'checked_map' => $checkedMap,
+            'checked_count' => $checkedCount,
+            'total_lines' => $totalPackLines,
+            'percent' => $totalPackLines > 0 ? (int)round(($checkedCount / $totalPackLines) * 100) : 0,
+            'all_line_keys' => array_keys($allLineKeys),
+        ],
+        'produced' => $produced,
+        'inventory' => $inventory,
+        'progress' => [
+            'target_units' => $targetUnits,
+            'made_units' => $madeUnits,
+            'left_units' => $leftUnits,
+            'complete_products' => $completeProducts,
+            'total_products' => $totalProducts,
+            'percent' => $targetUnits > 0 ? (int)round(($madeUnits / $targetUnits) * 100) : 0,
+            'all_complete' => $targetUnits > 0 && $leftUnits === 0,
+        ],
+        'cycle' => function_exists('bakery_production_cycle_window')
+            ? bakery_production_cycle_window($db, $date, $bakerProductIds)
+            : ['selected_date' => $date, 'home_delivery_date' => $date, 'bake_dates' => [], 'families' => [], 'days' => []],
+        'bake_list' => $juanScoped,
+        'commit_diff' => $commitDiff,
         'counter' => bakery_baker_day_capp_counter($db, $date),
-        'status' => bakery_baker_day_status($juan, $working),
-        'working' => $working,
+        'status' => bakery_baker_day_status($juanScoped, $working),
+        'working' => $activeQuantities,
+        'draft_working' => $working,
     ];
 }
 
@@ -890,4 +1134,214 @@ function bakery_baker_day_publish(PDO $db, string $date, ?int $userId): array
     }
     bakery_baker_day_save_products($db, $date, $planned, $userId);
     return bakery_production_plan_commit($db, $date, $userId);
+}
+
+/**
+ * Confirm produced units (and optional waste) for one product from Baker Day.
+ *
+ * @return array{saved_units:int,saved_waste:int,produced_now:int}
+ */
+function bakery_baker_day_confirm_product(
+    PDO $db,
+    string $date,
+    int $productId,
+    int $quantity,
+    ?int $expectedProduced = null,
+    int $waste = 0,
+    ?array $allowedProductIds = null
+): array {
+    if (!bakery_inventory_ready($db)) {
+        throw new RuntimeException(bakery_t('production.error_inventory_baker'));
+    }
+    if ($productId <= 0 || $quantity < 0 || $waste < 0 || ($quantity + $waste) <= 0) {
+        throw new InvalidArgumentException(bakery_t('production.error_enter_units'));
+    }
+    bakery_baker_day_guard_products([$productId], $allowedProductIds);
+    $ownTx = !$db->inTransaction();
+    if ($ownTx) {
+        $db->beginTransaction();
+    }
+    try {
+        bakery_inventory_record_production(
+            $db,
+            $date,
+            $productId,
+            $quantity,
+            'Baker Day confirmed production',
+            $expectedProduced,
+            $waste
+        );
+        if ($ownTx) {
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($ownTx && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
+    }
+    $produced = bakery_baker_day_produced($db, $date);
+    return [
+        'saved_units' => $quantity,
+        'saved_waste' => $waste,
+        'produced_now' => (int)($produced[$productId] ?? 0),
+    ];
+}
+
+/**
+ * Confirm remaining units for every product in one dough batch on Baker Day.
+ *
+ * @param array<int|string,int|string> $expectedByProduct
+ * @return array{saved_units:int,products:int}
+ */
+function bakery_baker_day_confirm_dough(
+    PDO $db,
+    string $date,
+    int $doughTypeId,
+    array $expectedByProduct = [],
+    ?array $allowedProductIds = null,
+    bool $useDraftOverlay = false
+): array {
+    if (!bakery_inventory_ready($db)) {
+        throw new RuntimeException(bakery_t('production.error_inventory_baker'));
+    }
+    if ($doughTypeId <= 0) {
+        throw new InvalidArgumentException('Choose a dough.');
+    }
+    $view = bakery_baker_day_view($db, $date, $allowedProductIds, $useDraftOverlay);
+    $targetBatch = null;
+    foreach ($view['batches'] as $batch) {
+        if ((int)($batch['dough_type_id'] ?? 0) === $doughTypeId) {
+            $targetBatch = $batch;
+            break;
+        }
+    }
+    if ($targetBatch === null) {
+        throw new InvalidArgumentException('That dough is not on this day.');
+    }
+
+    $savedUnits = 0;
+    $savedProducts = 0;
+    $ownTx = !$db->inTransaction();
+    if ($ownTx) {
+        $db->beginTransaction();
+    }
+    try {
+        foreach ($targetBatch['products'] as $product) {
+            $pid = (int)$product['product_id'];
+            $rem = max(0, (int)($product['remaining_quantity'] ?? 0));
+            if ($pid <= 0 || $rem <= 0) {
+                continue;
+            }
+            bakery_baker_day_guard_products([$pid], $allowedProductIds);
+            $expected = array_key_exists($pid, $expectedByProduct)
+                ? (int)$expectedByProduct[$pid]
+                : (array_key_exists((string)$pid, $expectedByProduct) ? (int)$expectedByProduct[(string)$pid] : (int)($product['made_quantity'] ?? 0));
+            bakery_inventory_record_production(
+                $db,
+                $date,
+                $pid,
+                $rem,
+                'Baker Day confirmed dough batch',
+                $expected,
+                0
+            );
+            $savedUnits += $rem;
+            $savedProducts++;
+        }
+        if ($ownTx) {
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($ownTx && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
+    }
+
+    return [
+        'saved_units' => $savedUnits,
+        'products' => $savedProducts,
+    ];
+}
+
+/**
+ * Confirm all remaining unproduced targets across the Baker Day sheet (or ordered demand fallback).
+ *
+ * @return array{saved_units:int,products:int}
+ */
+function bakery_baker_day_confirm_all_remaining(
+    PDO $db,
+    string $date,
+    ?array $allowedProductIds = null,
+    bool $useDraftOverlay = false
+): array {
+    if (!bakery_inventory_ready($db)) {
+        throw new RuntimeException(bakery_t('production.error_inventory_baker'));
+    }
+    $view = bakery_baker_day_view($db, $date, $allowedProductIds, $useDraftOverlay);
+    $targets = [];
+    foreach ($view['batches'] as $batch) {
+        foreach ($batch['products'] as $product) {
+            $pid = (int)$product['product_id'];
+            $planned = max(0, (int)($product['planned_quantity'] ?? 0));
+            if ($pid > 0 && $planned > 0) {
+                $targets[$pid] = $planned;
+            }
+        }
+    }
+    // Only fall back to pack demand on uncommitted dates for products without a dough batch.
+    if (empty($view['bake_list']['committed'])) {
+        foreach ($view['pack'] as $packProd) {
+            $pid = (int)($packProd['product_id'] ?? 0);
+            $ordered = max(0, (int)($packProd['ordered'] ?? 0));
+            if ($pid > 0 && $ordered > 0 && !isset($targets[$pid])) {
+                $targets[$pid] = $ordered;
+            }
+        }
+    }
+    if ($targets === []) {
+        return ['saved_units' => 0, 'products' => 0];
+    }
+    bakery_baker_day_guard_products(array_keys($targets), $allowedProductIds);
+    $summary = bakery_inventory_backfill_day_production(
+        $db,
+        $date,
+        $targets,
+        'Baker Day confirmed all remaining'
+    );
+    return [
+        'saved_units' => (int)$summary['added_produced'],
+        'products' => (int)$summary['updated'],
+    ];
+}
+
+/**
+ * Correct exact produced count for one product on Baker Day.
+ *
+ * @return array{changed:bool,product_id:int,produced_was:int,produced_now:int,available_now:int,delta:int}
+ */
+function bakery_baker_day_set_produced(
+    PDO $db,
+    string $date,
+    int $productId,
+    int $actualProduced,
+    ?int $expectedProduced = null,
+    ?array $allowedProductIds = null
+): array {
+    if (!bakery_inventory_ready($db)) {
+        throw new RuntimeException(bakery_t('production.error_inventory_baker'));
+    }
+    if ($productId <= 0 || $actualProduced < 0) {
+        throw new InvalidArgumentException(bakery_t('production.error_enter_units'));
+    }
+    bakery_baker_day_guard_products([$productId], $allowedProductIds);
+    return bakery_inventory_set_produced_quantity(
+        $db,
+        $date,
+        $productId,
+        $actualProduced,
+        'Baker Day corrected total made',
+        $expectedProduced
+    );
 }

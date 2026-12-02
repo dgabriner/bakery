@@ -205,8 +205,10 @@ class ProductPhotoHandler {
     }
 
     private function generateFilename($originalName, $productId) {
+        // Image extensions only. This folder is served publicly, so a client
+        // name like photo.php must never survive into the stored file name.
         $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-        if ($extension === '' || !preg_match('/^[a-z0-9]+$/', $extension)) {
+        if (!in_array($extension, ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'], true)) {
             $extension = 'jpg';
         }
         $timestamp = date('Ymd_His');

@@ -9,9 +9,48 @@ if (!defined('ACCESS_ALLOWED')) {
 require_once __DIR__ . '/operational_timeline.php';
 
 /**
+ * Run one skip or restore as a single unit. The assignment status, the order
+ * status, and the timeline event change together or not at all; otherwise a
+ * failure halfway leaves a cancelled stop on an order still "out for
+ * delivery" (or the reverse). Joins a caller's open transaction.
+ */
+function bakery_delivery_skip_transaction(PDO $db, callable $work): void {
+    $own = !$db->inTransaction();
+    if ($own) {
+        $db->beginTransaction();
+    }
+    try {
+        $work();
+        if ($own) {
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($own && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
+    }
+}
+
+/**
  * Mark an assignment stop as skipped (cancelled) with a required reason.
  */
 function bakery_skip_delivery_stop(PDO $db, int $dailyOrderId, string $reason): void {
+    bakery_delivery_skip_transaction($db, static function () use ($db, $dailyOrderId, $reason): void {
+        bakery_skip_delivery_stop_work($db, $dailyOrderId, $reason);
+    });
+}
+
+/**
+ * Restore a skipped (cancelled) stop back to pending on the driver's route.
+ */
+function bakery_unskip_delivery_stop(PDO $db, int $dailyOrderId): void {
+    bakery_delivery_skip_transaction($db, static function () use ($db, $dailyOrderId): void {
+        bakery_unskip_delivery_stop_work($db, $dailyOrderId);
+    });
+}
+
+function bakery_skip_delivery_stop_work(PDO $db, int $dailyOrderId, string $reason): void {
     $reason = trim($reason);
     if ($reason === '') {
         throw new Exception('A reason is required to skip this stop');
@@ -25,7 +64,8 @@ function bakery_skip_delivery_stop(PDO $db, int $dailyOrderId, string $reason): 
          FROM daily_order_assignments doa
          WHERE doa.daily_order_id = ?
          ORDER BY doa.id DESC
-         LIMIT 1'
+         LIMIT 1
+         FOR UPDATE'
     );
     $checkStmt->execute([$dailyOrderId]);
     $assignment = $checkStmt->fetch(PDO::FETCH_ASSOC);
@@ -80,16 +120,14 @@ function bakery_skip_delivery_stop(PDO $db, int $dailyOrderId, string $reason): 
     }
 }
 
-/**
- * Restore a skipped (cancelled) stop back to pending on the driver's route.
- */
-function bakery_unskip_delivery_stop(PDO $db, int $dailyOrderId): void {
+function bakery_unskip_delivery_stop_work(PDO $db, int $dailyOrderId): void {
     $checkStmt = $db->prepare(
         'SELECT doa.id, doa.delivery_status
          FROM daily_order_assignments doa
          WHERE doa.daily_order_id = ?
          ORDER BY doa.id DESC
-         LIMIT 1'
+         LIMIT 1
+         FOR UPDATE'
     );
     $checkStmt->execute([$dailyOrderId]);
     $assignment = $checkStmt->fetch(PDO::FETCH_ASSOC);
@@ -177,7 +215,8 @@ function bakery_order_restore_out_for_delivery_if_loaded(PDO $db, int $dailyOrde
          JOIN daily_orders do ON do.id = doa.daily_order_id
          WHERE doa.daily_order_id = ?
          ORDER BY doa.id DESC
-         LIMIT 1'
+         LIMIT 1
+         FOR UPDATE'
     );
     $stmt->execute([$dailyOrderId]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);

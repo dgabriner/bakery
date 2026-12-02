@@ -232,6 +232,35 @@ $adminItems = [];
 foreach (bakery_navigation_groups_for_role('administrator') as $group) {
     $adminItems = array_merge($adminItems, array_column($group['items'], 'href'));
 }
-login_history_assert(in_array('login_history.php', $adminItems, true), 'administrators still receive Login History in Administration');
+login_history_assert(in_array('login_history.php', $adminItems, true), 'administrators still receive Login History in the Administration');
+
+require_once dirname(__DIR__) . '/includes/login_usage.php';
+$keptChoices = bakery_login_usage_sanitize_choices([
+    'date' => '2026-11-18',
+    'tab' => 'Route',
+    'view' => 'surveys',
+    'filter' => '12',
+    'step' => 'photo',
+    'status' => 'in',
+    'note' => 'Ana wrote a private note',
+    'quantity' => '40',
+]);
+login_history_assert(
+    bakery_login_usage_sanitize_choices('{"date":"2026-11-18","note":"secret note","step":"photo"}')
+        === ['date' => '2026-11-18', 'step' => 'photo'],
+    'a browser JSON choice string keeps the date and step and drops free text'
+);
+login_history_assert(bakery_login_usage_sanitize_action('delivery_completed') === 'delivery_completed', 'a slug action is kept');
+login_history_assert(bakery_login_usage_sanitize_action('Customer Secret') === '', 'free text is not an action name');
+login_history_assert(bakery_login_usage_sanitize_outcome('finished') === 'finished', 'finished is an outcome');
+login_history_assert(bakery_login_usage_sanitize_outcome('typed') === '', 'unknown outcomes are dropped');
+login_history_assert(
+    bakery_login_usage_collapse_labels(['Pack', 'Pack', 'Pack', 'Route']) === ['Pack ×3', 'Route'],
+    'repeated in-page steps collapse to a count'
+);
+$usageJs = (string)file_get_contents(dirname(__DIR__) . '/includes/login_audit.js');
+login_history_assert(strpos($usageJs, 'usage_action') !== false && strpos($usageJs, 'bakeryUsageTrack') !== false, 'the browser records in-page steps');
+login_history_assert(strpos($pageSource, 'usage-friction') !== false && strpos($pageSource, 'usage-stream') !== false, 'Login History Usage shows friction and the step stream');
+login_history_assert(isset($en['login_history.usage_friction_title'], $es['login_history.usage_friction_title'], $en['login_history.schema_usage'], $es['login_history.schema_usage']), 'usage step i18n keys exist in EN and ES');
 
 exit($failed > 0 ? 1 : 0);

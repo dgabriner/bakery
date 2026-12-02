@@ -16,6 +16,53 @@ if (!defined('ACCESS_ALLOWED')) {
 require_once __DIR__ . '/sfb_origin.php';
 
 /**
+ * One read of Manager used to build the same dated demand four or more times.
+ * The memo is off unless a page turns it on for a single read section.
+ */
+function &bakery_demand_review_memo_state(): array
+{
+    static $state = [
+        'enabled' => false,
+        'reviews' => [],
+        'lines' => [],
+    ];
+    return $state;
+}
+
+function bakery_demand_review_memo_enable(): void
+{
+    $state = &bakery_demand_review_memo_state();
+    $state['enabled'] = true;
+}
+
+function bakery_demand_review_memo_disable(): void
+{
+    $state = &bakery_demand_review_memo_state();
+    $state['enabled'] = false;
+    $state['reviews'] = [];
+    $state['lines'] = [];
+}
+
+function bakery_demand_review_memo_clear(): void
+{
+    $state = &bakery_demand_review_memo_state();
+    $state['reviews'] = [];
+    $state['lines'] = [];
+}
+
+function bakery_demand_review_memo_enabled(): bool
+{
+    $state = &bakery_demand_review_memo_state();
+    return !empty($state['enabled']);
+}
+
+function bakery_demand_review_memo_key(string $date, array $filters): string
+{
+    ksort($filters);
+    return $date . "\0" . json_encode($filters);
+}
+
+/**
  * Build a customer-level standing vs daily comparison for one delivery date.
  *
  * @param array{driver_id?:int,zone?:string,customer?:string,product_id?:int,review?:string} $filters
@@ -43,6 +90,14 @@ function bakery_demand_review_build(PDO $db, $date, array $filters = []) {
     $dayClause = bakery_standing_day_in_clause($dayOfWeek);
     $weekStart = bakery_week_start_monday($date);
     $dayName = $dateObject->format('l');
+    $memoKey = null;
+    if (bakery_demand_review_memo_enabled()) {
+        $memoKey = bakery_demand_review_memo_key((string)$date, $filters);
+        $memo = &bakery_demand_review_memo_state();
+        if (isset($memo['reviews'][$memoKey])) {
+            return $memo['reviews'][$memoKey];
+        }
+    }
 
     $driverId = isset($filters['driver_id']) ? (int)$filters['driver_id'] : 0;
     $zoneFilter = isset($filters['zone']) ? trim((string)$filters['zone']) : '';
@@ -98,34 +153,50 @@ function bakery_demand_review_build(PDO $db, $date, array $filters = []) {
                doi.id AS item_id, doi.product_id, doi.quantity, doi.delivered_quantity,
                doi.unit_price, doi.line_total,
                p.name AS product_name,
-               (
-                   SELECT doa.delivery_status
-                   FROM daily_order_assignments doa
-                   WHERE doa.daily_order_id = do.id AND doa.delivery_date = do.order_date
-                   ORDER BY doa.id LIMIT 1
-               ) AS assignment_status,
-               COALESCE(
-                   (SELECT d.name FROM daily_order_assignments doa
-                    JOIN drivers d ON d.id = doa.driver_id
-                    WHERE doa.daily_order_id = do.id AND doa.delivery_date = do.order_date
-                    ORDER BY doa.route_order, doa.id LIMIT 1),
-                   (SELECT d.name FROM drivers d WHERE d.id = do.driver_id LIMIT 1)
-               ) AS route_driver_name,
-               (
-                   SELECT doa.driver_id
-                   FROM daily_order_assignments doa
-                   WHERE doa.daily_order_id = do.id AND doa.delivery_date = do.order_date
-                   ORDER BY doa.route_order, doa.id LIMIT 1
-               ) AS assignment_driver_id
+               st.delivery_status AS assignment_status,
+               COALESCE(dn.driver_name, order_driver.name) AS route_driver_name,
+               dr.driver_id AS assignment_driver_id
         FROM daily_orders do
         JOIN customers c ON c.id = do.customer_id
         " . bakery_sfb_ops_origin_clause('c', $db) . "
         {$zoneJoin}
         LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id
         LEFT JOIN products p ON p.id = doi.product_id
+        LEFT JOIN drivers order_driver ON order_driver.id = do.driver_id
+        LEFT JOIN (
+            SELECT daily_order_id, delivery_status
+            FROM (
+                SELECT daily_order_id, delivery_status,
+                       ROW_NUMBER() OVER (PARTITION BY daily_order_id ORDER BY id) AS rn
+                FROM daily_order_assignments
+                WHERE delivery_date = ?
+            ) assignment_status_ranked
+            WHERE rn = 1
+        ) st ON st.daily_order_id = do.id
+        LEFT JOIN (
+            SELECT daily_order_id, driver_id
+            FROM (
+                SELECT daily_order_id, driver_id,
+                       ROW_NUMBER() OVER (PARTITION BY daily_order_id ORDER BY route_order, id) AS rn
+                FROM daily_order_assignments
+                WHERE delivery_date = ?
+            ) assignment_driver_ranked
+            WHERE rn = 1
+        ) dr ON dr.daily_order_id = do.id
+        LEFT JOIN (
+            SELECT daily_order_id, driver_name
+            FROM (
+                SELECT doa.daily_order_id, d.name AS driver_name,
+                       ROW_NUMBER() OVER (PARTITION BY doa.daily_order_id ORDER BY doa.route_order, doa.id) AS rn
+                FROM daily_order_assignments doa
+                INNER JOIN drivers d ON d.id = doa.driver_id
+                WHERE doa.delivery_date = ?
+            ) assignment_name_ranked
+            WHERE rn = 1
+        ) dn ON dn.daily_order_id = do.id
         WHERE do.order_date = ?
     ";
-    $dailyParams = [$date];
+    $dailyParams = [$date, $date, $date, $date];
     if ($zoneFilter !== '') {
         $dailySql .= " AND COALESCE(z.name, c.zone, '') = ?";
         $dailyParams[] = $zoneFilter;
@@ -449,7 +520,7 @@ function bakery_demand_review_build(PDO $db, $date, array $filters = []) {
         return strcasecmp($a['product_name'], $b['product_name']);
     });
 
-    return [
+    $review = [
         'date' => $date,
         'day_of_week' => $dayOfWeek,
         'day_name' => $dayName,
@@ -459,6 +530,11 @@ function bakery_demand_review_build(PDO $db, $date, array $filters = []) {
         'customers' => array_values($customers),
         'advanced_status_count' => $advancedStatusCount,
     ];
+    if ($memoKey !== null) {
+        $memo = &bakery_demand_review_memo_state();
+        $memo['reviews'][$memoKey] = $review;
+    }
+    return $review;
 }
 
 /**
@@ -866,7 +942,7 @@ function bakery_demand_review_state_help($state) {
  *   dough_type_name:string
  * }>
  */
-function bakery_operating_demand_lines(PDO $db, string $date, array $filters = []) {
+function bakery_operating_demand_lines(PDO $db, string $date, array $filters = [], ?array $review = null) {
     if (!function_exists('bakery_pan_dulce_standard_products')) {
         require_once __DIR__ . '/pan_dulce_standards.php';
     }
@@ -874,7 +950,18 @@ function bakery_operating_demand_lines(PDO $db, string $date, array $filters = [
         require_once __DIR__ . '/customer_order_mutations.php';
     }
 
-    $review = bakery_demand_review_build($db, $date, $filters);
+    $memoKey = null;
+    if (bakery_demand_review_memo_enabled()) {
+        $memoKey = bakery_demand_review_memo_key($date, $filters);
+        $memo = &bakery_demand_review_memo_state();
+        if (isset($memo['lines'][$memoKey])) {
+            return $memo['lines'][$memoKey];
+        }
+    }
+
+    if ($review === null) {
+        $review = bakery_demand_review_build($db, $date, $filters);
+    }
     $lines = [];
     $customersWithDemand = [];
 
@@ -927,6 +1014,7 @@ function bakery_operating_demand_lines(PDO $db, string $date, array $filters = [
                 'product_name' => (string)$line['product_name'],
                 'quantity' => $qty,
                 'source' => $source,
+                'daily_order_id' => $source === 'daily' ? (int)($customer['daily_order_id'] ?? 0) : 0,
                 'dough_type_name' => '',
             ];
         }
@@ -1001,6 +1089,7 @@ function bakery_operating_demand_lines(PDO $db, string $date, array $filters = [
                 'product_name' => (string)$line['product_name'],
                 'quantity' => (int)$line['quantity'],
                 'source' => 'pan_dulce_standard',
+                'daily_order_id' => 0,
                 'dough_type_name' => '',
             ];
         }
@@ -1024,6 +1113,11 @@ function bakery_operating_demand_lines(PDO $db, string $date, array $filters = [
             $line['dough_type_name'] = $doughByProduct[$line['product_id']] ?? 'Unclassified';
         }
         unset($line);
+    }
+
+    if ($memoKey !== null) {
+        $memo = &bakery_demand_review_memo_state();
+        $memo['lines'][$memoKey] = $lines;
     }
 
     return $lines;
@@ -1081,9 +1175,274 @@ function bakery_operating_demand_mix_from_lines(array $lines): array
 }
 
 /**
+ * Keep a delivery date that is safe to put in a query string.
+ */
+function bakery_distribution_safe_date(string $date): string
+{
+    return preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) === 1 ? $date : '';
+}
+
+/**
+ * Where one demand line came from, and the customer it belongs to.
+ *
+ * Dated lines open that Daily Order. Standing lines open that customer's
+ * standing forecast. Pan Dulce standard lines open the standards page.
+ *
+ * @param array<string,mixed> $line
+ * @return array{customer_href:string,origin_href:string}
+ */
+function bakery_distribution_origin_links(string $date, array $line): array
+{
+    $date = bakery_distribution_safe_date($date);
+    $source = (string)($line['source'] ?? 'standing');
+    if (!in_array($source, ['daily', 'standing', 'pan_dulce_standard'], true)) {
+        $source = 'standing';
+    }
+    $customerId = (int)($line['customer_id'] ?? $line['id'] ?? 0);
+    $productId = max(0, (int)($line['product_id'] ?? 0));
+    $orderId = max(0, (int)($line['daily_order_id'] ?? 0));
+    $weekday = (int)($line['day_of_week'] ?? 0);
+    if ($weekday < 1 || $weekday > 7) {
+        $weekday = $date !== '' ? bakery_standing_day_from_date($date) : 0;
+    }
+    $name = trim((string)($line['customer_name'] ?? $line['name'] ?? ''));
+
+    $customerHref = '';
+    if ($customerId > 0) {
+        $params = ['customer_id' => $customerId];
+        if ($date !== '') {
+            $params['date'] = $date;
+        }
+        $customerHref = 'customer_record.php?' . http_build_query($params);
+    }
+
+    if ($source === 'daily') {
+        $params = ['view' => 'edit', 'review' => 'all'];
+        if ($date !== '') {
+            $params = ['date' => $date] + $params;
+        }
+        if ($productId > 0) {
+            $params['product_id'] = $productId;
+        }
+        if ($name !== '') {
+            $params['customer'] = $name;
+        }
+        $originHref = 'daily_orders.php?' . http_build_query($params);
+        if ($orderId > 0) {
+            $originHref .= '#order-' . $orderId;
+        }
+    } elseif ($source === 'pan_dulce_standard') {
+        $originHref = 'pan_dulce_quantities.php' . ($productId > 0 ? '#product-' . $productId : '');
+    } else {
+        $params = [];
+        if ($customerId > 0) {
+            $params['customer_id'] = $customerId;
+        }
+        if ($weekday >= 1 && $weekday <= 7) {
+            $params['day'] = $weekday;
+        }
+        $originHref = 'standing_orders_manager.php' . ($params !== [] ? '?' . http_build_query($params) : '');
+    }
+
+    return [
+        'customer_href' => $customerHref,
+        'origin_href' => $originHref,
+    ];
+}
+
+/**
+ * Page-level link for every unit of one source on a product.
+ */
+function bakery_distribution_source_list_href(string $source, string $date, int $productId, int $weekday, string $productLine = ''): string
+{
+    $date = bakery_distribution_safe_date($date);
+    $productId = max(0, $productId);
+    $productLine = trim($productLine);
+    if ($source === 'daily') {
+        $params = ['view' => 'edit', 'review' => 'all'];
+        if ($date !== '') {
+            $params = ['date' => $date] + $params;
+        }
+        if ($productId > 0) {
+            $params['product_id'] = $productId;
+        }
+        return 'daily_orders.php?' . http_build_query($params);
+    }
+    if ($source === 'pan_dulce_standard') {
+        return 'pan_dulce_quantities.php' . ($productId > 0 ? '#product-' . $productId : '');
+    }
+    $params = [];
+    if ($weekday >= 1 && $weekday <= 7) {
+        $params['day'] = $weekday;
+    }
+    if ($productLine !== '' && strcasecmp($productLine, 'Unclassified') !== 0) {
+        $params['product_line'] = $productLine;
+    }
+    return 'standing_orders_manager.php' . ($params !== [] ? '?' . http_build_query($params) : '');
+}
+
+/**
+ * Required-cell HTML: the total, a chip per source, and the customers behind it.
+ *
+ * @param array{totals?:array<string,int>,rows?:list<array<string,mixed>>} $origins
+ */
+function bakery_distribution_required_origins_html(int $required, array $origins, string $date, int $productId, int $weekday, string $productLine): string
+{
+    $html = '<div class="required-cell"><strong>' . number_format($required) . '</strong>';
+    $totals = is_array($origins['totals'] ?? null) ? $origins['totals'] : [];
+    $rows = is_array($origins['rows'] ?? null) ? $origins['rows'] : [];
+    if ($required <= 0 || ($totals === [] && $rows === [])) {
+        return $html . '</div>';
+    }
+
+    $labelKeys = [
+        'daily' => 'distribution.origin_daily',
+        'standing' => 'distribution.origin_standing',
+        'pan_dulce_standard' => 'distribution.origin_standard',
+    ];
+    $badgeKeys = [
+        'daily' => 'distribution.source_badge_daily',
+        'standing' => 'distribution.source_badge_standing',
+        'pan_dulce_standard' => 'distribution.source_badge_standard',
+    ];
+    $chips = '';
+    foreach ($labelKeys as $source => $key) {
+        $qty = (int)($totals[$source] ?? 0);
+        if ($qty <= 0) {
+            continue;
+        }
+        $href = htmlspecialchars(
+            bakery_distribution_source_list_href($source, $date, $productId, $weekday, $productLine),
+            ENT_QUOTES,
+            'UTF-8'
+        );
+        $label = htmlspecialchars(bakery_t($key, ['count' => number_format($qty)]), ENT_QUOTES, 'UTF-8');
+        $chips .= '<a class="source-badge source-' . $source . '" href="' . $href . '">' . $label . '</a>';
+    }
+    if ($chips !== '') {
+        $html .= '<div class="origin-chips">' . $chips . '</div>';
+    }
+
+    $items = '';
+    foreach ($rows as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $source = (string)($row['source'] ?? 'standing');
+        if (!isset($labelKeys[$source])) {
+            $source = 'standing';
+        }
+        $name = htmlspecialchars((string)($row['name'] ?? ''), ENT_QUOTES, 'UTF-8');
+        $customerHref = htmlspecialchars((string)($row['customer_href'] ?? ''), ENT_QUOTES, 'UTF-8');
+        $originHref = htmlspecialchars((string)($row['origin_href'] ?? ''), ENT_QUOTES, 'UTF-8');
+        $nameHtml = $customerHref !== ''
+            ? '<a class="customer-hub-link" href="' . $customerHref . '">' . $name . '</a>'
+            : $name;
+        $badge = htmlspecialchars(bakery_t($badgeKeys[$source]), ENT_QUOTES, 'UTF-8');
+        $badgeHtml = $originHref !== ''
+            ? '<a class="source-badge source-' . $source . '" href="' . $originHref . '">' . $badge . '</a>'
+            : '<span class="source-badge source-' . $source . '">' . $badge . '</span>';
+        $zone = trim((string)($row['zone'] ?? ''));
+        $zoneHtml = $zone !== ''
+            ? '<span class="origin-zone">' . htmlspecialchars($zone, ENT_QUOTES, 'UTF-8') . '</span>'
+            : '';
+        $items .= '<li>' . $nameHtml . $zoneHtml . $badgeHtml
+            . '<span class="origin-qty">' . number_format((int)($row['quantity'] ?? 0)) . '</span></li>';
+    }
+    if ($items !== '') {
+        $html .= '<details class="origin-list"><summary>'
+            . htmlspecialchars(bakery_t('distribution.where_from'), ENT_QUOTES, 'UTF-8')
+            . '</summary><ul>' . $items . '</ul></details>';
+    }
+
+    return $html . '</div>';
+}
+
+/**
+ * Group effective demand lines by product for the distribution required cell.
+ *
+ * @param list<array<string,mixed>> $lines
+ * @return array<int, array{totals:array<string,int>,rows:list<array<string,mixed>>}>
+ */
+function bakery_distribution_origins_by_product(array $lines, string $date): array
+{
+    $byProduct = [];
+    foreach ($lines as $line) {
+        if (!is_array($line)) {
+            continue;
+        }
+        $productId = (int)($line['product_id'] ?? 0);
+        if ($productId <= 0) {
+            continue;
+        }
+        $source = (string)($line['source'] ?? 'standing');
+        if (!in_array($source, ['daily', 'standing', 'pan_dulce_standard'], true)) {
+            $source = 'standing';
+        }
+        if (!isset($byProduct[$productId])) {
+            $byProduct[$productId] = [
+                'totals' => ['daily' => 0, 'standing' => 0, 'pan_dulce_standard' => 0],
+                'rows' => [],
+            ];
+        }
+        $byProduct[$productId]['totals'][$source] += (int)($line['quantity'] ?? 0);
+        $links = bakery_distribution_origin_links($date, $line);
+        $byProduct[$productId]['rows'][] = [
+            'name' => (string)($line['customer_name'] ?? ''),
+            'zone' => (string)($line['customer_zone'] ?? ''),
+            'quantity' => (int)($line['quantity'] ?? 0),
+            'source' => $source,
+            'customer_href' => $links['customer_href'],
+            'origin_href' => $links['origin_href'],
+        ];
+    }
+    foreach ($byProduct as &$bucket) {
+        usort($bucket['rows'], static function (array $a, array $b): int {
+            $zone = strcasecmp((string)$a['zone'], (string)$b['zone']);
+            if ($zone !== 0) {
+                return $zone;
+            }
+            return strcasecmp((string)$a['name'], (string)$b['name']);
+        });
+    }
+    unset($bucket);
+    return $byProduct;
+}
+
+/**
+ * Add customer and source links to explorer rows that are not effective demand.
+ *
+ * @param list<array<string,mixed>> $rows
+ * @return list<array<string,mixed>>
+ */
+function bakery_distribution_attach_customer_links(array $rows, int $productId, string $source): array
+{
+    foreach ($rows as &$row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $line = [
+            'source' => $source !== '' ? $source : 'standing',
+            'customer_id' => (int)($row['id'] ?? 0),
+            'customer_name' => (string)($row['name'] ?? ''),
+            'product_id' => $productId,
+            'day_of_week' => (int)($row['day_of_week'] ?? 0),
+        ];
+        $links = bakery_distribution_origin_links('', $line);
+        $row['customer_href'] = $links['customer_href'];
+        if ($source !== '') {
+            $row['source'] = $source;
+            $row['origin_href'] = $links['origin_href'];
+        }
+    }
+    unset($row);
+    return $rows;
+}
+
+/**
  * Customers contributing effective demand for one product on one delivery date.
  *
- * @return list<array{id:int,name:string,zone:string,quantity:int,source:string,day_of_week:int}>
+ * @return list<array{id:int,name:string,zone:string,quantity:int,source:string,day_of_week:int,daily_order_id:int,customer_href:string,origin_href:string}>
  */
 function bakery_operating_demand_customers_for_product(PDO $db, string $date, int $productId): array
 {
@@ -1096,6 +1455,8 @@ function bakery_operating_demand_customers_for_product(PDO $db, string $date, in
         if ((int)$line['product_id'] !== $productId) {
             continue;
         }
+        $line['day_of_week'] = $weekday;
+        $links = bakery_distribution_origin_links($date, $line);
         $out[] = [
             'id' => (int)$line['customer_id'],
             'name' => (string)$line['customer_name'],
@@ -1103,6 +1464,9 @@ function bakery_operating_demand_customers_for_product(PDO $db, string $date, in
             'quantity' => (int)$line['quantity'],
             'source' => (string)($line['source'] ?? 'standing'),
             'day_of_week' => $weekday,
+            'daily_order_id' => (int)($line['daily_order_id'] ?? 0),
+            'customer_href' => $links['customer_href'],
+            'origin_href' => $links['origin_href'],
         ];
     }
     usort($out, static function ($a, $b) {
@@ -1129,11 +1493,10 @@ function bakery_operating_demand_customers_for_product(PDO $db, string $date, in
  *   mix: array<string,mixed>
  * }
  */
-function bakery_operating_demand_by_product(PDO $db, string $date, array $filters = []) {
+function bakery_operating_demand_from_lines(array $lines): array
+{
     $byProduct = [];
     $sources = [];
-    $lines = bakery_operating_demand_lines($db, $date, $filters);
-
     foreach ($lines as $line) {
         $pid = (int)$line['product_id'];
         $byProduct[$pid] = ($byProduct[$pid] ?? 0) + (int)$line['quantity'];
@@ -1155,6 +1518,10 @@ function bakery_operating_demand_by_product(PDO $db, string $date, array $filter
         'sources' => $sources,
         'mix' => $mix,
     ];
+}
+
+function bakery_operating_demand_by_product(PDO $db, string $date, array $filters = [], ?array $review = null) {
+    return bakery_operating_demand_from_lines(bakery_operating_demand_lines($db, $date, $filters, $review));
 }
 
 /**

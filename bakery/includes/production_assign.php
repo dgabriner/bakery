@@ -806,6 +806,11 @@ function bakery_production_assign_save_daily_line(
     $oldQty = $existing ? (int)$existing['quantity'] : 0;
     if ($oldQty === $quantity) {
         if ($quantity <= 0) {
+            if (!$existing) {
+                // No dated line yet: record the cut so standing sync keeps it.
+                $standingQty = bakery_customer_standing_qty($db, $customerId, $productId, bakery_standing_day_from_date($date));
+                bakery_daily_order_zero_line($db, (int)$dailyOrderId, $productId, null, (int)$standingQty);
+            }
             bakery_daily_order_block_standing_fill_if_empty($db, $dailyOrderId);
         }
         return;
@@ -826,9 +831,10 @@ function bakery_production_assign_save_daily_line(
             );
             $ins->execute([$dailyOrderId, $productId, $quantity, $unitPrice, $lineTotal]);
         }
-    } elseif ($existing) {
-        $del = $db->prepare('DELETE FROM daily_order_items WHERE id = ?');
-        $del->execute([(int)$existing['id']]);
+    } else {
+        // Keep the cut as a 0 line so standing sync does not put it back.
+        $standingQty = bakery_customer_standing_qty($db, $customerId, $productId, bakery_standing_day_from_date($date));
+        bakery_daily_order_zero_line($db, (int)$dailyOrderId, $productId, $existing ?: null, (int)$standingQty);
     }
     bakery_customer_update_daily_total($db, $dailyOrderId);
     if ($quantity <= 0) {

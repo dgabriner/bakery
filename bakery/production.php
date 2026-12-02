@@ -187,6 +187,85 @@ if ($savedWasteNotice !== false && $savedWasteNotice > 0) {
     $wasteNotice = bakery_t('production.waste_saved_notice', ['count' => number_format($savedWasteNotice)]);
     $inventoryNotice = trim(($inventoryNotice ? $inventoryNotice . ' ' : '') . $wasteNotice);
 }
+$adjustedNotice = filter_var($_GET['adjusted'] ?? -1, FILTER_VALIDATE_INT);
+if ($adjustedNotice !== false && $adjustedNotice >= 0) {
+    $inventoryNotice = bakery_t('production.adjusted_notice', ['count' => number_format($adjustedNotice)]);
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'quick_confirm_product') {
+    try {
+        if (!$inventoryReady) {
+            throw new RuntimeException(bakery_t('production.error_inventory_ops'));
+        }
+        $productionDate = bakery_inventory_validate_date((string)($_POST['production_date'] ?? ''));
+        $productId = filter_var($_POST['product_id'] ?? 0, FILTER_VALIDATE_INT);
+        $quantity = filter_var($_POST['quantity'] ?? 0, FILTER_VALIDATE_INT);
+        $expected = filter_var($_POST['expected_produced'] ?? 0, FILTER_VALIDATE_INT);
+        if ($productId === false || $productId <= 0) {
+            throw new InvalidArgumentException(bakery_t('production.error_product_id'));
+        }
+        if ($quantity === false || $quantity <= 0) {
+            throw new InvalidArgumentException(bakery_t('production.error_enter_units'));
+        }
+        if (is_array($bakerProductIds) && !in_array((int)$productId, $bakerProductIds, true)) {
+            throw new InvalidArgumentException(bakery_t('production.error_not_in_list'));
+        }
+        $db->beginTransaction();
+        bakery_inventory_record_production(
+            $db,
+            $productionDate,
+            (int)$productId,
+            (int)$quantity,
+            'Quick production confirm',
+            $expected === false ? 0 : (int)$expected,
+            0
+        );
+        $db->commit();
+        header('Location: production.php?date=' . urlencode($productionDate) . '&saved=' . (int)$quantity . '&products=1#product-' . (int)$productId);
+        exit;
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        $inventoryError = bakery_production_user_message($e, $isBaker);
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'set_produced') {
+    try {
+        if (!$inventoryReady) {
+            throw new RuntimeException(bakery_t('production.error_inventory_ops'));
+        }
+        $productionDate = bakery_inventory_validate_date((string)($_POST['production_date'] ?? ''));
+        $productId = filter_var($_POST['product_id'] ?? 0, FILTER_VALIDATE_INT);
+        $actualProduced = filter_var($_POST['actual_produced'] ?? -1, FILTER_VALIDATE_INT);
+        $expected = filter_var($_POST['expected_produced'] ?? 0, FILTER_VALIDATE_INT);
+        if ($productId === false || $productId <= 0) {
+            throw new InvalidArgumentException(bakery_t('production.error_product_id'));
+        }
+        if ($actualProduced === false || $actualProduced < 0) {
+            throw new InvalidArgumentException(bakery_t('production.error_enter_units'));
+        }
+        if (is_array($bakerProductIds) && !in_array((int)$productId, $bakerProductIds, true)) {
+            throw new InvalidArgumentException(bakery_t('production.error_not_in_list'));
+        }
+        $adjusted = bakery_inventory_set_produced_quantity(
+            $db,
+            $productionDate,
+            (int)$productId,
+            (int)$actualProduced,
+            'Daily Production corrected total made',
+            $expected === false ? null : (int)$expected
+        );
+        header('Location: production.php?date=' . urlencode($productionDate) . '&adjusted=' . (int)$adjusted['produced_now'] . '#product-' . (int)$productId);
+        exit;
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        $inventoryError = bakery_production_user_message($e, $isBaker);
+    }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'confirm_production') {
     try {
@@ -608,11 +687,29 @@ $productionCenterHref = function_exists('bakery_ops_link_production_center')
     )
     : ('production_center.php?date=' . rawurlencode($selectedDate));
 $workflowStages = [];
+$productionCycle = ['days' => []];
 try {
-    $workflowStages = bakery_production_workflow_kitchen_stages($db, $selectedDate);
+    $workflowStages = function_exists('bakery_production_workflow_full_stages')
+        ? bakery_production_workflow_full_stages($db, $selectedDate)
+        : bakery_production_workflow_kitchen_stages($db, $selectedDate);
+    if (function_exists('bakery_production_cycle_window')) {
+        $productionCycle = bakery_production_cycle_window($db, $selectedDate, $isBaker ? $bakerProductIds : null);
+    }
 } catch (Throwable $e) {
     error_log('production workflow strip: ' . $e->getMessage());
 }
+$prevProdDate = date('Y-m-d', strtotime($selectedDate . ' -1 day'));
+$nextProdDate = date('Y-m-d', strtotime($selectedDate . ' +1 day'));
+$prodDateHref = static function (string $d) use ($pageReturnKey, $attentionShortfall): string {
+    $q = ['date' => $d];
+    if ($pageReturnKey) {
+        $q['return'] = (string)$pageReturnKey;
+    }
+    if ($attentionShortfall) {
+        $q['attention'] = 'shortfall';
+    }
+    return 'production.php?' . http_build_query($q);
+};
 $bakerShortages = [];
 if ($isBaker && function_exists('bakery_exception_desk_product_shortages')) {
     $bakerShortages = bakery_exception_desk_product_shortages($db, $selectedDate, is_array($bakerProductIds) ? $bakerProductIds : null);
@@ -703,11 +800,27 @@ if (!empty($groupedData) && is_array($groupedData)) {
         <?php endif; ?>
         <form method="get" action="production.php" class="bp-date-form">
             <label class="bp-date-label" for="date"><?php bakery_te('production.bake_for_delivery'); ?></label>
-            <input type="date" name="date" id="date" class="bp-date-input"
-                   value="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"
-                   onchange="this.form.submit()">
+            <div class="bp-date-nav">
+                <a class="bp-date-step" href="<?php echo htmlspecialchars($prodDateHref($prevProdDate), ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php bakery_te('ux.daily_orders.prev_day'); ?>">&larr;</a>
+                <input type="date" name="date" id="date" class="bp-date-input"
+                       value="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"
+                       onchange="this.form.submit()">
+                <a class="bp-date-step" href="<?php echo htmlspecialchars($prodDateHref($nextProdDate), ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php bakery_te('ux.daily_orders.next_day'); ?>">&rarr;</a>
+            </div>
             <?php if ($pageReturnKey): ?><input type="hidden" name="return" value="<?php echo htmlspecialchars((string)$pageReturnKey, ENT_QUOTES, 'UTF-8'); ?>"><?php endif; ?>
             <?php if ($attentionShortfall): ?><input type="hidden" name="attention" value="shortfall"><?php endif; ?>
+            <?php if (count($productionCycle['days'] ?? []) > 1): ?>
+                <div class="bp-cycle-pills" role="navigation" aria-label="<?php bakery_te('production.cycle_aria'); ?>">
+                    <span class="bp-cycle-label"><?php bakery_te('production.cycle_label'); ?></span>
+                    <?php foreach ($productionCycle['days'] as $cDay): ?>
+                        <a class="bp-cycle-pill<?php echo !empty($cDay['is_selected']) ? ' is-active' : ''; ?><?php echo !empty($cDay['complete']) ? ' is-done' : ''; ?>"
+                           href="<?php echo htmlspecialchars($prodDateHref((string)$cDay['date']), ENT_QUOTES, 'UTF-8'); ?>">
+                            <?php echo htmlspecialchars((string)$cDay['label'], ENT_QUOTES, 'UTF-8'); ?>
+                            <small><?php echo number_format((int)$cDay['target_units']); ?><?php echo !empty($cDay['complete']) ? ' ✓' : ''; ?></small>
+                        </a>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
             <p class="bp-date-context">
                 <strong><?php echo htmlspecialchars($days[$selectedDay], ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(date('M j, Y', strtotime($selectedDate)), ENT_QUOTES, 'UTF-8'); ?></strong>
                 <?php if (!$isBaker): ?>
@@ -1159,6 +1272,15 @@ if (!empty($groupedData) && is_array($groupedData)) {
                                     <?php endif; ?>
                                 </dl>
                                 <div class="bp-record">
+                                    <?php if ($inventoryReady && (int)$product['remaining_quantity'] > 0): ?>
+                                        <button type="button"
+                                                class="bp-quick-done"
+                                                data-quick-done-pid="<?php echo (int)$product['product_id']; ?>"
+                                                data-quick-done-qty="<?php echo (int)$product['remaining_quantity']; ?>"
+                                                data-quick-done-was="<?php echo (int)$product['made_quantity']; ?>">
+                                            ✓ <?php echo htmlspecialchars(bakery_t('production.quick_done_btn', ['count' => number_format((int)$product['remaining_quantity'])]), ENT_QUOTES, 'UTF-8'); ?>
+                                        </button>
+                                    <?php endif; ?>
                                     <label class="bp-record__label" for="produced-<?php echo (int)$product['product_id']; ?>"><?php bakery_te('production.record_now'); ?></label>
                                     <span class="quantity-stepper">
                                         <button type="button" class="quantity-step" data-step="-1" aria-label="<?php echo htmlspecialchars(bakery_t('production.decrease', ['name' => $product['product_name']]), ENT_QUOTES, 'UTF-8'); ?>">−</button>
@@ -1179,6 +1301,28 @@ if (!empty($groupedData) && is_array($groupedData)) {
                                     </span>
                                     <label class="bp-waste-label" for="waste-<?php echo (int)$product['product_id']; ?>"><?php bakery_te('production.waste_now'); ?></label>
                                     <input type="number" id="waste-<?php echo (int)$product['product_id']; ?>" class="bp-waste-input" min="0" step="1" inputmode="numeric" name="waste[<?php echo (int)$product['product_id']; ?>]" value="0" aria-label="<?php echo htmlspecialchars(bakery_t('production.waste_for', ['name' => $product['product_name']]), ENT_QUOTES, 'UTF-8'); ?>">
+                                    <?php if ($inventoryReady && (int)$product['made_quantity'] > 0): ?>
+                                        <details class="bp-correct-made">
+                                            <summary><?php bakery_te('production.correct_made_toggle'); ?></summary>
+                                            <div class="bp-correct-made__row">
+                                                <label for="correct-made-<?php echo (int)$product['product_id']; ?>"><?php bakery_te('production.correct_made_label'); ?></label>
+                                                <input type="number"
+                                                       id="correct-made-<?php echo (int)$product['product_id']; ?>"
+                                                       class="bp-correct-made__input"
+                                                       min="0"
+                                                       step="1"
+                                                       inputmode="numeric"
+                                                       value="<?php echo (int)$product['made_quantity']; ?>">
+                                                <button type="button"
+                                                        class="bp-btn bp-btn--outline bp-correct-made__save"
+                                                        data-correct-made-pid="<?php echo (int)$product['product_id']; ?>"
+                                                        data-correct-made-was="<?php echo (int)$product['made_quantity']; ?>"
+                                                        data-correct-made-input="correct-made-<?php echo (int)$product['product_id']; ?>">
+                                                    <?php bakery_te('production.correct_made_save'); ?>
+                                                </button>
+                                            </div>
+                                        </details>
+                                    <?php endif; ?>
                                 </div>
                             </article>
                         <?php endforeach; ?>
@@ -1207,6 +1351,22 @@ if (!empty($groupedData) && is_array($groupedData)) {
                 <button type="button" class="bp-btn bp-btn--primary" id="bp-save-confirm"><?php bakery_te('production.record_production'); ?></button>
             </div>
         </dialog>
+        <form method="post" action="production.php" id="bp-quick-confirm-form" hidden>
+            <?php echo bakery_csrf_field(); ?>
+            <input type="hidden" name="action" value="quick_confirm_product">
+            <input type="hidden" name="production_date" value="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>">
+            <input type="hidden" name="product_id" value="">
+            <input type="hidden" name="quantity" value="">
+            <input type="hidden" name="expected_produced" value="">
+        </form>
+        <form method="post" action="production.php" id="bp-set-produced-form" hidden>
+            <?php echo bakery_csrf_field(); ?>
+            <input type="hidden" name="action" value="set_produced">
+            <input type="hidden" name="production_date" value="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>">
+            <input type="hidden" name="product_id" value="">
+            <input type="hidden" name="actual_produced" value="">
+            <input type="hidden" name="expected_produced" value="">
+        </form>
     <?php endif; ?>
 </div>
 
@@ -1220,6 +1380,20 @@ button.bp-pack-link { font: inherit; cursor: pointer; }
 .bp-header__links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .bp-pack-link--ready { background: var(--sf-accent, #d88346); border-color: #e69a5e; }
 .bp-date-form { display: grid; gap: 8px; }
+.bp-date-nav { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bp-date-step { min-height: 48px; min-width: 48px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; background: rgba(255,255,255,.15); border: 1px solid rgba(255,255,255,.32); color: #fff; font-size: 1.2rem; font-weight: 800; text-decoration: none; }
+.bp-cycle-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; }
+.bp-cycle-label { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; opacity: .88; }
+.bp-cycle-pill { min-height: 40px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 999px; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.28); color: #fff; text-decoration: none; font-size: .86rem; font-weight: 700; }
+.bp-cycle-pill.is-active { background: #fff; color: #173f3c; border-color: #fff; }
+.bp-cycle-pill.is-done:not(.is-active) { background: rgba(127,211,168,.24); border-color: rgba(127,211,168,.65); }
+.bp-quick-done { width: 100%; min-height: 48px; margin-bottom: 10px; border: 0; border-radius: 10px; background: #196b38; color: #fff; font: inherit; font-size: 1rem; font-weight: 800; cursor: pointer; touch-action: manipulation; box-shadow: 0 2px 6px rgba(25,107,56,.2); }
+.bp-quick-done:hover { background: #14572d; }
+.bp-correct-made { margin-top: 10px; padding-top: 8px; border-top: 1px dashed #d5e2da; }
+.bp-correct-made summary { cursor: pointer; font-size: .84rem; font-weight: 700; color: #365744; min-height: 36px; display: flex; align-items: center; }
+.bp-correct-made__row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+.bp-correct-made__row label { font-size: .82rem; font-weight: 700; color: #42545a; }
+.bp-correct-made__input { width: 5.5rem; min-height: 44px; border: 1px solid #8db59a; border-radius: 8px; padding: 6px 8px; font-size: 1rem; }
 .bp-date-label { font-size: .9rem; opacity: .9; }
 .bp-date-input { width: 100%; max-width: 280px; min-height: 48px; padding: 10px 12px; border: 1px solid rgba(255,255,255,.35); border-radius: 10px; background: #fff; color: #173f3c; font-size: 16px; }
 .bp-date-context { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: .95rem; }
@@ -1639,6 +1813,36 @@ document.addEventListener('DOMContentLoaded', function () {
             });
             hideFormError();
             updateSubmitSummary();
+        });
+    }
+
+    var quickForm = document.getElementById('bp-quick-confirm-form');
+    if (quickForm) {
+        document.querySelectorAll('[data-quick-done-pid]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                btn.disabled = true;
+                quickForm.querySelector('input[name="product_id"]').value = btn.getAttribute('data-quick-done-pid') || '';
+                quickForm.querySelector('input[name="quantity"]').value = btn.getAttribute('data-quick-done-qty') || '0';
+                quickForm.querySelector('input[name="expected_produced"]').value = btn.getAttribute('data-quick-done-was') || '0';
+                quickForm.submit();
+            });
+        });
+    }
+
+    var setProducedForm = document.getElementById('bp-set-produced-form');
+    if (setProducedForm) {
+        document.querySelectorAll('[data-correct-made-pid]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var inpId = btn.getAttribute('data-correct-made-input') || '';
+                var inp = inpId ? document.getElementById(inpId) : null;
+                if (!inp) return;
+                var val = parseQty(inp);
+                btn.disabled = true;
+                setProducedForm.querySelector('input[name="product_id"]').value = btn.getAttribute('data-correct-made-pid') || '';
+                setProducedForm.querySelector('input[name="actual_produced"]').value = String(val);
+                setProducedForm.querySelector('input[name="expected_produced"]').value = btn.getAttribute('data-correct-made-was') || '0';
+                setProducedForm.submit();
+            });
         });
     }
 

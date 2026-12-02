@@ -34,6 +34,40 @@ function bakery_production_workflow_kitchen_stages(PDO $db, string $date): array
 }
 
 /**
+ * Full six-stage flow from Demand through Customer Delivery for Production Management hubs.
+ *
+ * @return list<array{key:string,label:string,ui_state:string,summary:string,href:string,action_label:string}>
+ */
+function bakery_production_workflow_full_stages(PDO $db, string $date): array
+{
+    $run = bakery_daily_run_build($db, $date);
+    $wanted = [
+        'confirm_demand' => true,
+        'production_plan' => true,
+        'produce' => true,
+        'pack' => true,
+        'dispatch' => true,
+        'deliver' => true,
+    ];
+    $out = [];
+    foreach ($run['stages'] as $stage) {
+        $key = (string)($stage['key'] ?? '');
+        if (!isset($wanted[$key])) {
+            continue;
+        }
+        $out[] = [
+            'key' => $key,
+            'label' => (string)($stage['label'] ?? $key),
+            'ui_state' => (string)($stage['ui_state'] ?? 'not_started'),
+            'summary' => (string)($stage['summary'] ?? ''),
+            'href' => (string)($stage['href'] ?? ''),
+            'action_label' => (string)($stage['action_label'] ?? ''),
+        ];
+    }
+    return $out;
+}
+
+/**
  * @param list<array{key:string,label:string,ui_state:string,summary:string,href:string,action_label?:string}> $stages
  * @param array{current?:string, compact?:bool, title?:string, lead?:string} $options
  */
@@ -47,8 +81,9 @@ function bakery_production_workflow_strip_html(array $stages, array $options = [
     $title = (string)($options['title'] ?? (function_exists('bakery_t') ? bakery_t('production_workflow.title') : 'Kitchen day'));
     $lead = (string)($options['lead'] ?? (function_exists('bakery_t') ? bakery_t('production_workflow.lead') : ''));
     $aria = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
+    $colsClass = count($stages) > 4 ? ' pw-strip--wide' : '';
 
-    $html = '<section class="pw-strip' . ($compact ? ' pw-strip--compact' : '') . '" aria-label="' . $aria . '">';
+    $html = '<section class="pw-strip' . ($compact ? ' pw-strip--compact' : '') . $colsClass . '" aria-label="' . $aria . '">';
     if ($title !== '') {
         $html .= '<div class="pw-strip__head"><strong>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</strong>';
         if ($lead !== '') {
@@ -101,6 +136,7 @@ function bakery_production_workflow_strip_css(): string
 .pw-strip__head strong{color:#1d3f2c;font-size:.95rem}
 .pw-strip__head span{color:#5a6f61;font-size:.85rem}
 .pw-strip__list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.pw-strip--wide .pw-strip__list{grid-template-columns:repeat(6,minmax(0,1fr))}
 .pw-strip__step{border:1px solid #c9d9ce;border-radius:10px;background:#fff;min-width:0}
 .pw-strip__step>a,.pw-strip__step>div{display:flex;flex-direction:column;gap:4px;padding:10px 12px;text-decoration:none;color:inherit;min-height:100%;box-sizing:border-box}
 .pw-strip__step>a:hover{background:#f3faf5}
@@ -113,8 +149,9 @@ function bakery_production_workflow_strip_css(): string
 .pw-strip__step--unavailable,.pw-strip__step--empty{opacity:.78}
 .pw-strip--compact .pw-strip__summary{display:none}
 .pw-strip--compact .pw-strip__step>a,.pw-strip--compact .pw-strip__step>div{padding:8px 10px}
+@media (max-width:1120px){.pw-strip--wide .pw-strip__list{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:900px){.pw-strip__list{grid-template-columns:1fr 1fr}}
-@media (max-width:560px){.pw-strip__list{grid-template-columns:1fr}}
+@media (max-width:560px){.pw-strip__list,.pw-strip--wide .pw-strip__list{grid-template-columns:1fr}}
 </style>
 CSS;
 }

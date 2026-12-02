@@ -273,15 +273,60 @@ function bakery_standing_route_save(PDO $db, int $customerId, int $driverId, int
         }
     }
 
+    // One customer has at most one standing driver per weekday. Replace it in
+    // one transaction so a failure never leaves the customer off every route.
+    // Same driver keeps its stop position; a new driver gets the stop at the
+    // end of that driver's day instead of a blank position.
     $dayClause = $dayOfWeek === 7 ? 'IN (0, 7)' : '= ?';
-    $stmt = $db->prepare("DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week $dayClause");
-    $stmt->execute($dayOfWeek === 7 ? [$customerId] : [$customerId, $dayOfWeek]);
+    $dayParams = $dayOfWeek === 7 ? [] : [$dayOfWeek];
+    $hasOrder = function_exists('column_exists') && column_exists($db, 'standing_routes', 'route_order');
 
-    if ($driverId > 0) {
-        $stmt = $db->prepare(
-            'INSERT INTO standing_routes (driver_id, customer_id, day_of_week) VALUES (?, ?, ?)'
+    $own = !$db->inTransaction();
+    if ($own) {
+        $db->beginTransaction();
+    }
+    try {
+        $current = $db->prepare(
+            'SELECT driver_id' . ($hasOrder ? ', route_order' : '') . "
+             FROM standing_routes WHERE customer_id = ? AND day_of_week $dayClause
+             ORDER BY id LIMIT 1 FOR UPDATE"
         );
-        $stmt->execute([$driverId, $customerId, $dayOfWeek]);
+        $current->execute(array_merge([$customerId], $dayParams));
+        $currentRow = $current->fetch(PDO::FETCH_ASSOC) ?: null;
+
+        $stmt = $db->prepare("DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week $dayClause");
+        $stmt->execute(array_merge([$customerId], $dayParams));
+
+        if ($driverId > 0) {
+            if ($hasOrder) {
+                $routeOrder = null;
+                if ($currentRow && (int)$currentRow['driver_id'] === $driverId && $currentRow['route_order'] !== null) {
+                    $routeOrder = (int)$currentRow['route_order'];
+                } else {
+                    $max = $db->prepare(
+                        "SELECT COALESCE(MAX(route_order), 0) FROM standing_routes
+                         WHERE driver_id = ? AND day_of_week $dayClause"
+                    );
+                    $max->execute(array_merge([$driverId], $dayParams));
+                    $routeOrder = (int)$max->fetchColumn() + 1;
+                }
+                $db->prepare(
+                    'INSERT INTO standing_routes (driver_id, customer_id, day_of_week, route_order) VALUES (?, ?, ?, ?)'
+                )->execute([$driverId, $customerId, $dayOfWeek, $routeOrder]);
+            } else {
+                $db->prepare(
+                    'INSERT INTO standing_routes (driver_id, customer_id, day_of_week) VALUES (?, ?, ?)'
+                )->execute([$driverId, $customerId, $dayOfWeek]);
+            }
+        }
+        if ($own) {
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($own && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
     }
 }
 

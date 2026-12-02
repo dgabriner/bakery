@@ -9,6 +9,7 @@ if (!defined('ACCESS_ALLOWED')) {
 
 require_once __DIR__ . '/actor_identity.php';
 require_once __DIR__ . '/admin_signin_alerts.php';
+require_once __DIR__ . '/login_usage.php';
 
 function bakery_login_audit_ready(PDO $db): bool
 {
@@ -40,6 +41,10 @@ function bakery_login_audit_record_activity(PDO $db, int $auditId, string $event
             if (isset($details[$key]) && is_scalar($details[$key])) {
                 $metadata[$key] = substr((string)$details[$key], 0, 100);
             }
+        }
+        $choices = bakery_login_usage_sanitize_choices($details['choices'] ?? []);
+        if ($choices) {
+            $metadata['choices'] = $choices;
         }
         bakery_ensure_actor_identity_schema($db);
         $actorType = bakery_login_audit_actor_type_for_session($db);
@@ -522,6 +527,7 @@ function bakery_login_audit_touch(PDO $db, array $client = [], bool $close = fal
             $status, $lat, $lng, $accuracy, $status, $id,
         ]);
         if (($client['event_type'] ?? '') === 'page_view' && $pagePath) {
+            $client['choices'] = bakery_login_usage_sanitize_choices($client['usage_choices'] ?? []);
             bakery_login_audit_record_activity($db, $id, 'page_view', $client);
         }
     } catch (Throwable $e) {

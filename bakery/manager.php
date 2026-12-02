@@ -86,6 +86,9 @@ if (defined('IS_STAGING') && IS_STAGING && (string)($_GET['live_status'] ?? '') 
         http_response_code(403);
         exit;
     }
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store, max-age=0');
     echo json_encode(bakery_staging_live_status(false, true) ?: ['status' => 'unavailable', 'message' => 'Live status is temporarily unavailable.']);
@@ -93,6 +96,9 @@ if (defined('IS_STAGING') && IS_STAGING && (string)($_GET['live_status'] ?? '') 
 }
 if (defined('IS_STAGING') && IS_STAGING && (string)($_GET['migration_status'] ?? '') === '1') {
     if (function_exists('bakery_user_has_role') && !bakery_user_has_role(['administrator'])) { http_response_code(403); exit; }
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
     header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store, max-age=0');
     echo json_encode(bakery_hosted_migration_status(false, true) ?: ['status' => 'unavailable', 'message' => 'Live migration status is temporarily unavailable.']); exit;
 }
@@ -157,6 +163,19 @@ $bakerAuditAvailable = false;
 $bakerActivityAvailable = false;
 $workflowEvents = [];
 
+$managerIsGet = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST';
+if ($managerIsGet) {
+    if (function_exists('bakery_csrf_token')) {
+        bakery_csrf_token();
+    }
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
+}
+if (function_exists('bakery_demand_review_memo_enable')) {
+    bakery_demand_review_memo_enable();
+}
+
 try {
     // One day-state per request: Daily Run is built once and carries the command
     // center, so the page and Daily Run read the same numbers. The POST block
@@ -185,6 +204,9 @@ try {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (function_exists('bakery_demand_review_memo_disable')) {
+        bakery_demand_review_memo_disable();
+    }
     try {
         // Mutations below must never read a day-state built before they ran.
         bakery_daily_run_memo_disable();
@@ -192,8 +214,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $mutation = (string)($_POST['manager_mutation'] ?? '');
         $liveQueuedKind = '';
         if ($mutation === 'approve_live') {
-            bakery_staging_live_approval_submit();
-            $managerNotice = 'Live promotion queued. The Live worker usually picks it up within one minute.';
+            $liveFiles = bakery_staging_live_approval_submit();
+            if ((string)($liveFiles['status'] ?? '') === 'already_current') {
+                $managerNotice = 'Live already matches Staging. No files were sent.';
+            } elseif ((string)($liveFiles['export_mode'] ?? '') === 'diff') {
+                $managerNotice = 'Queued ' . (int)($liveFiles['changed_file_count'] ?? 0) . ' changed file(s) for Live. The worker usually picks this up within a minute.';
+            } else {
+                $managerNotice = 'Live promotion queued. Live copies only files that differ. The worker usually picks this up within a minute.';
+            }
             $liveQueuedKind = 'files';
         } elseif ($mutation === 'approve_migration_live') {
             $postedMigration = basename(trim((string)($_POST['migration_file'] ?? '')));
@@ -641,7 +669,7 @@ if (!bakery_manager_is_phone_workspace()) {
         <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>delivery_manager_review.php"><?php echo htmlspecialchars(bakery_t('page.delivery_manager_review')); ?></a>
         <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_photo_journey.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('page.route_photo_journey')); ?></a>
         <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>driver_reports.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('page.driver_reports')); ?></a>
-        <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>daily_route.php?date=<?php echo urlencode($selectedDate); ?>">Daily route</a>
+        <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('nav.item.driver_assignment')); ?></a>
       </div>
     </div>
     <?php if ($driverRows): ?>
@@ -739,10 +767,12 @@ if (!bakery_manager_is_phone_workspace()) {
   <summary><?php bakery_te('ux.manager.deploy_board_summary'); ?></summary>
   <?php if (bakery_staging_live_approval_available()):
     $liveQueued = (string)($_GET['live_queued'] ?? '');
+    $refreshLiveSchema = (string)($_GET['schema_compare'] ?? '') === '1';
     $liveBoard = bakery_staging_live_board(
         isset($db) && $db instanceof PDO ? $db : null,
-        (string)($_GET['schema_compare'] ?? '') === '1',
-        $liveQueued !== ''
+        $refreshLiveSchema,
+        $liveQueued !== '',
+        $refreshLiveSchema || $liveQueued !== ''
     );
     if (function_exists('bakery_staging_live_relax_067_kind_stop')) {
         $liveBoard = bakery_staging_live_relax_067_kind_stop($liveBoard);
