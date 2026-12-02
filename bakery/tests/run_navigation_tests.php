@@ -113,7 +113,7 @@ foreach ([
     'route_closeout.php', 'drivers.php', 'standing_routes.php', 'route_analysis.php', 'driver.php?change_driver=1',
     'production_manager.php', 'production_center.php', 'product_manager_plan.php', 'production.php',
     'pack_list.php', 'inventory.php', 'driver_load.php', 'ingredient_requirements.php',
-    'daily_run.php', 'daily_brief.php', 'index.php', 'daily_orders.php',
+    'daily_run.php', 'daily_brief.php', 'index.php', 'daily_orders.php', 'planning_console.php',
 ] as $criticalManagerTool) {
     navigation_test_assert(strpos($managerNav, $criticalManagerTool) !== false, 'manager More includes critical tool ' . $criticalManagerTool);
 }
@@ -333,6 +333,7 @@ navigation_test_assert(bakery_navigation_roles_for_script('simple_invoice.php') 
 navigation_test_assert(bakery_navigation_roles_for_script('products_new.php') === ['administrator'], 'old product editor stays administrator-only');
 navigation_test_assert(bakery_navigation_roles_for_script('get_customers_no_address.php') === [], 'disabled address utility is not granted a role');
 navigation_test_assert(in_array('get_customers_no_address.php', bakery_navigation_disabled_scripts(), true), 'disabled address utility is an explicit coverage exception');
+navigation_test_assert(bakery_navigation_roles_for_script('planning_console.php') === ['administrator', 'manager'], 'Planning Console is administrator and manager only');
 $catalogHrefs = [];
 foreach (bakery_navigation_catalog() as $section) {
     foreach ($section['items'] ?? [] as $item) {

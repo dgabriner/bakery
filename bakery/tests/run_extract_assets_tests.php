@@ -28,6 +28,7 @@ $pages = [
     'driver_assignment' => 'window.__DRIVER_ASSIGNMENT__',
     'customer_schedule' => 'window.__CUSTOMER_SCHEDULE__',
     'standing_routes' => null,
+    'planning_console' => 'window.__PLANNING_CONSOLE__',
 ];
 
 foreach ($pages as $slug => $bootstrap) {

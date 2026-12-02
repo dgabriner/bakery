@@ -47,6 +47,8 @@ $liveSources = [
     'daily_brief.php',
     'manager.php',
     'customer_record.php',
+    'planning_console.php',
+    'includes/planning_console.php',
 ];
 foreach ($liveSources as $file) {
     $src = (string)@file_get_contents($root . '/' . $file);
