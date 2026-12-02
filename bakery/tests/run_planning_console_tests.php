@@ -1014,11 +1014,18 @@ $mkDriver = static function (string $name) use ($db, &$fx): int {
 $hasCarry = table_exists($db, 'route_carry_forwards');
 $hasRemovals = table_exists($db, 'dated_route_removals');
 $hasSkips = table_exists($db, 'customer_delivery_skips');
-$MARCOS = 4;
-$SERGIO = 1;
-$JUAN = 7;
+// The nightly snapshot has these drivers; the CI demo fixtures may not. Find them by name, else add them.
+$driverIdFor = static function (string $name) use ($db, $mkDriver): int {
+    $st = $db->prepare('SELECT id FROM drivers WHERE name = ? ORDER BY id LIMIT 1');
+    $st->execute([$name]);
+    $id = (int)($st->fetchColumn() ?: 0);
+    return $id > 0 ? $id : $mkDriver($name);
+};
+$MARCOS = $driverIdFor('Marcos');
+$SERGIO = $driverIdFor('Sergio');
+$JUAN = $driverIdFor('Juan');
 $driverNames = $db->query('SELECT id, name FROM drivers')->fetchAll(PDO::FETCH_KEY_PAIR);
-assert_true(($driverNames[$MARCOS] ?? '') === 'Marcos' && ($driverNames[$SERGIO] ?? '') === 'Sergio' && ($driverNames[$JUAN] ?? '') === 'Juan', 'snapshot drivers Marcos, Sergio and Juan exist');
+assert_true(($driverNames[$MARCOS] ?? '') === 'Marcos' && ($driverNames[$SERGIO] ?? '') === 'Sergio' && ($driverNames[$JUAN] ?? '') === 'Juan', 'drivers Marcos, Sergio and Juan exist');
 
 $A = $mkCustomer('PC Test A', ['zone_id' => $zoneRow ? (int)$zoneRow['id'] : null, 'zone' => $zoneRow['name'] ?? null]);
 for ($d = 1; $d <= 7; $d++) {
