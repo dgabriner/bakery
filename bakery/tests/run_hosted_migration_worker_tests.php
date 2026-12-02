@@ -166,6 +166,16 @@ $assert(strpos($runtime, 'bakery_hosted_migration_id_refusal') !== false, 'worke
 $assert(strpos($runtime, 'bakery_hosted_migration_sql_user_refusal') !== false, 'worker refuses one-user SQL before apply');
 $assert(strpos($approvalSource, 'bakery_hosted_migration_id_refusal') !== false, 'approval refuses migration ids that are not git schema files');
 $assert(strpos($runner, 'bakery_schema_files_reusing_live_ledger') !== false, 'migration runner rejects files that reuse Live ledger numbers');
+$assert(strpos($runner, "if (\$migrationMode === 'hosted-stage') {") !== false
+    && strpos($runner, 'bakery_hosted_migration_shipped_git_ids()') !== false
+    && strpos($runner, "bakery_hosted_migration_id_refusal(\$file, \$root . '/database/schema', true)") !== false,
+    'hosted Staging checks new ids against the shipped git id list, not a stale web-root database/schema');
+foreach (glob($root . '/database/schema/[0-9][0-9][0-9]_*.sql') ?: [] as $schemaFile) {
+    $schemaId = basename($schemaFile, '.sql');
+    if ((int)substr($schemaId, 0, 3) >= 116) {
+        $assert(in_array($schemaId, bakery_hosted_migration_shipped_git_ids(), true), $schemaId . ' is in the shipped git id list hosted Staging checks');
+    }
+}
 
 echo "{$failed} failed" . PHP_EOL;
 exit($failed === 0 ? 0 : 1);
