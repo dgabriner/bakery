@@ -83,6 +83,9 @@ function bakery_planning_thresholds(): array
         'tiny_window_days' => 56,
         'holiday_lookahead_days' => 13,
         'not_generated_high_days' => 1,
+        // A date in the horizon counts as not generated while fewer than this share of its
+        // expected standing customers hold a dated order, so one hand-made order does not flip it.
+        'not_generated_ratio' => 0.2,
         'usual_window_days' => 56,
     ];
 }
@@ -311,11 +314,22 @@ function bakery_planning_schema(PDO $db): array
 /**
  * Order money from stored order values only: never the catalog price or line_total.
  *
- * @return array{ordered:?float,confirmed:?float,cash:?float}
+ * @return array{ordered:?float,ordered_partial:bool,confirmed:?float,cash:?float}
  */
 function bakery_planning_money(array $orderRow, bool $isPastOrToday): array
 {
     $ordered = ((int)($orderRow['n_lines'] ?? 0) > 0) ? round((float)($orderRow['ordered_value'] ?? 0), 2) : null;
+    // An unpriced line is not a $0 line. Every chargeable line unpriced: the value was never
+    // recorded. Some unpriced: the figure is a floor and says so.
+    $unpriced = (int)($orderRow['unpriced_lines'] ?? 0);
+    $partial = false;
+    if ($ordered !== null && $unpriced > 0) {
+        if ($ordered <= 0) {
+            $ordered = null;
+        } else {
+            $partial = true;
+        }
+    }
     $confirmed = null;
     $confirmedAt = $orderRow['delivery_confirmed_at'] ?? null;
     if ($isPastOrToday && $confirmedAt !== null && $confirmedAt !== '') {
@@ -327,12 +341,22 @@ function bakery_planning_money(array $orderRow, bool $isPastOrToday): array
     }
     $cashRaw = $orderRow['amount_collected'] ?? null;
     $cash = ($cashRaw === null || $cashRaw === '') ? null : round((float)$cashRaw, 2);
-    return ['ordered' => $ordered, 'confirmed' => $confirmed, 'cash' => $cash];
+    return ['ordered' => $ordered, 'ordered_partial' => $partial, 'confirmed' => $confirmed, 'cash' => $cash];
 }
 
 function bakery_planning_is_under_recorded(int $ordersNcPcs, int $standingCustomers, float $ratio): bool
 {
     return $standingCustomers > 0 && $ordersNcPcs < round($ratio * $standingCustomers, 6);
+}
+
+/**
+ * A date the generator has not filled yet: fewer than the ratio of its expected standing
+ * customers hold a dated order. Counting only expected customers keeps a one-off order
+ * for someone else, or one order made by hand, from marking the date as generated.
+ */
+function bakery_planning_is_not_generated(int $expectedCustomers, int $expectedWithOrder, float $ratio): bool
+{
+    return $expectedCustomers > 0 && $expectedWithOrder < round($ratio * $expectedCustomers, 6);
 }
 
 /** @return array<string,string> date => holiday id */
@@ -497,7 +521,7 @@ function bakery_planning_load_customers(PDO $db, string $stripFrom, string $stri
         $label = trim((string)($row['zone_label'] ?? ''));
         $out[$id] = [
             'id' => $id,
-            'name' => (string)$row['name'],
+            'name' => trim((string)$row['name']),
             'is_active' => (int)$row['is_active'] === 1 ? 1 : 0,
             'deliver_after' => $row['deliver_after'] !== null && $row['deliver_after'] !== '' ? (string)$row['deliver_after'] : null,
             'deliver_by' => $row['deliver_by'] !== null && $row['deliver_by'] !== '' ? (string)$row['deliver_by'] : null,
@@ -1037,6 +1061,7 @@ function bakery_planning_series(array $orders, array $dates, array $standingIdx,
             'unpriced_lines' => 0,
             'missing' => 0,
             'expected_customers' => 0,
+            'expected_with_order' => 0,
             'standing_pcs_forecast' => 0,
             'under_recorded' => false,
             'not_generated' => false,
@@ -1044,6 +1069,7 @@ function bakery_planning_series(array $orders, array $dates, array $standingIdx,
         ];
     }
     $hasOrder = [];
+    $hasNcOrder = [];
     foreach ($orders as $o) {
         $d = (string)$o['order_date'];
         if (!isset($series[$d])) {
@@ -1058,6 +1084,7 @@ function bakery_planning_series(array $orders, array $dates, array $standingIdx,
             continue;
         }
         $pcs = (int)$o['pcs'];
+        $hasNcOrder[(int)$o['customer_id']][$d] = true;
         $agg['orders_nc']++;
         if ($pcs > 0) {
             $agg['orders_nc_pcs']++;
@@ -1108,6 +1135,9 @@ function bakery_planning_series(array $orders, array $dates, array $standingIdx,
             }
             $agg['expected_customers']++;
             $agg['standing_pcs_forecast'] += $pcs;
+            if (!empty($hasNcOrder[$cid][$d])) {
+                $agg['expected_with_order']++;
+            }
             if ($d >= $today && $d <= $horizonEnd && empty($hasOrder[$cid][$d])) {
                 $agg['missing']++;
             }
@@ -1119,7 +1149,8 @@ function bakery_planning_series(array $orders, array $dates, array $standingIdx,
                 (float)$th['under_recorded_ratio']
             );
         }
-        $agg['not_generated'] = $d >= $today && $d <= $horizonEnd && $agg['expected_customers'] > 0 && $agg['orders_nc'] === 0;
+        $agg['not_generated'] = $d >= $today && $d <= $horizonEnd
+            && bakery_planning_is_not_generated((int)$agg['expected_customers'], (int)$agg['expected_with_order'], (float)$th['not_generated_ratio']);
         if ($agg['orders_nc'] === 0) {
             $agg['ordered_value'] = null;
         }
@@ -1265,6 +1296,9 @@ function bakery_planning_cell(array $in): array
     $dow = (int)($in['dow'] ?? bakery_planning_dow($date));
     $today = (string)$in['today'];
     $horizonEnd = (string)($in['horizon_end'] ?? $today);
+    // Past the horizon, or on a horizon date the generator has not filled yet, a missing
+    // order is expected: the cell is the standing forecast, never an attention state.
+    $forecastOnly = $date >= $today && ($date > $horizonEnd || !empty($in['not_generated']));
     $standingQty = [];
     foreach (($in['standing_qty'] ?? []) as $pid => $q) {
         if ((int)$q > 0) {
@@ -1331,15 +1365,36 @@ function bakery_planning_cell(array $in): array
     $carryId = ($order !== null && ($order['carry_id'] ?? null) !== null) ? (int)$order['carry_id'] : null;
     $removalId = ($order !== null && ($order['removal_id'] ?? null) !== null) ? (int)$order['removal_id'] : null;
 
-    if (!$isActive && $date >= $today) {
-        $state = 'inactive';
+    if (!$isActive && ($date >= $today || $order === null)) {
+        // An inactive customer with no order on a past date had no delivery. Its old
+        // standing pieces are not a quantity for that day.
+        $state = $date >= $today ? 'inactive' : 'none';
+        if ($order === null) {
+            $effQty = 0;
+            $driverId = null;
+        }
     } elseif ($skip || ($paused && $order === null) || ($fillBlocked && (int)$datedPcs === 0)) {
         $state = 'skipped';
+    } elseif ($order === null && $forecastOnly) {
+        if ($standingPcs > 0) {
+            $state = 'forecast';
+        } else {
+            // An on-demand route stop with nothing expected yet: neutral, the driver as a ghost.
+            $state = 'none';
+            $ghostDriverId = $driverId;
+            $driverId = null;
+            $effQty = 0;
+        }
+    } elseif ($order === null && $date < $today && $standingPcs > 0 && $srd === null) {
+        // No order and no standing driver on a past date: nobody was expected to deliver.
+        $state = 'none';
+        $effQty = 0;
     } elseif ($removalId !== null && (int)$datedPcs > 0 && $assignmentId === null) {
         $state = 'removed_open';
     } elseif ($carryId !== null) {
         $state = 'carry';
-    } elseif ($effQty > 0 && $driverId === null) {
+    } elseif ($order !== null && $effQty > 0 && $driverId === null) {
+        // A real order with pieces and no driver. With no order there is nothing to route.
         $state = 'unrouted';
     } elseif ($base === 'missing_daily' && $date >= $today && $date <= $horizonEnd) {
         $state = 'missing';
@@ -1412,6 +1467,7 @@ function bakery_planning_cell(array $in): array
         'customer_id' => $cid,
         'customer_name' => (string)($customer['name'] ?? ''),
         'date' => $date,
+        'today' => $today,
         'dow' => $dow,
         'state' => $state,
         'base' => $base,
@@ -1435,11 +1491,16 @@ function bakery_planning_cell(array $in): array
         'removal' => $removal,
         'skip' => $skip,
         'paused' => $paused,
+        'forecast_only' => $forecastOnly,
         'marks' => [
             'photo' => $photo !== null && (int)($photo['n'] ?? 0) > 0,
             'confirmed' => $order !== null && bakery_planning_order_confirmed($order),
-            'unpriced' => $order !== null && (int)($order['unpriced_lines'] ?? 0) > 0,
+            // The real count, so the mark can say how many lines have no price.
+            'unpriced' => $order !== null ? (int)($order['unpriced_lines'] ?? 0) : 0,
             'paused' => $paused,
+            // Standing pieces ahead with no standing driver: a neutral note, not an order.
+            'no_route' => $order === null && $isActive && $date >= $today && $standingPcs > 0 && $srd === null
+                && in_array($state, ['forecast', 'missing'], true),
         ],
     ];
     $cell['attention'] = in_array($state, ['removed_open', 'carry', 'unrouted', 'missing', 'not_recorded', 'changed', 'route_empty'], true)
@@ -1465,15 +1526,16 @@ function bakery_planning_lock(array $cell, array $customer, string $today): ?str
     if (($cell['carry_id'] ?? null) !== null) {
         return 'lock_carry';
     }
+    // An order that is out or delivered stays locked even when a skip or pause covers its day.
+    if (($cell['order_id'] ?? null) !== null
+        && bakery_demand_review_is_advanced_status($cell['order_status'] ?? null, $cell['assignment_status'] ?? null)) {
+        return 'lock_advanced';
+    }
     if (!empty($cell['skip'])) {
         return 'lock_skipped';
     }
     if (!empty($cell['paused'])) {
         return 'lock_paused';
-    }
-    if (($cell['order_id'] ?? null) !== null
-        && bakery_demand_review_is_advanced_status($cell['order_status'] ?? null, $cell['assignment_status'] ?? null)) {
-        return 'lock_advanced';
     }
     return null;
 }
@@ -1512,21 +1574,35 @@ function bakery_planning_row_summary(
         }
         $ordered = 0;
         $kept = null;
+        // Kept is only comparable with the pieces of the same closed stops. A stop never
+        // closed out adds its pieces to ordered but nothing to kept, so it is counted apart.
+        $orderedConfirmed = 0;
+        $keptN = 0;
+        $stopsN = 0;
         foreach ($customerOrders as $d => $o) {
             $d = (string)($o['order_date'] ?? $d);
             if ($d < $from || $d > $to || bakery_planning_is_carry($o)) {
                 continue;
             }
             $ordered += (int)$o['pcs'];
+            if ((int)$o['pcs'] > 0) {
+                $stopsN++;
+            }
             if (bakery_planning_order_confirmed($o) && ($o['delivered_pieces'] ?? null) !== null) {
                 $kept = (int)($kept ?? 0) + (int)$o['delivered_pieces'] - (int)($o['credits_taken_back'] ?? 0);
+                $orderedConfirmed += (int)$o['pcs'];
+                $keptN++;
             }
         }
+        $noKept = $hatched || $kept === null;
         $buckets[$k] = [
             'from' => $from,
             'to' => $to,
             'ordered' => $hatched ? null : $ordered,
             'kept' => $hatched ? null : $kept,
+            'ordered_confirmed' => $noKept ? null : $orderedConfirmed,
+            'kept_n' => $noKept ? null : $keptN,
+            'stops_n' => $hatched ? null : $stopsN,
             'hatched' => $hatched,
         ];
     }
@@ -1643,11 +1719,28 @@ function bakery_planning_sparkline_svg(array $buckets): string
         }
         $ord = (int)$b['ordered'];
         $kept = $b['kept'];
-        $title = bakery_t('planning_console.sparkline_bar', [
-            'date' => $fromLabel,
-            'pieces' => $ord,
-            'kept' => $kept === null ? bakery_t('route_health.not_recorded') : (int)$kept,
-        ]);
+        // Kept against the pieces of the same closed stops (older buckets carry no such field).
+        $oc = array_key_exists('ordered_confirmed', $b) ? $b['ordered_confirmed'] : ($kept !== null ? $ord : null);
+        $keptN = array_key_exists('kept_n', $b) ? $b['kept_n'] : null;
+        $stopsN = array_key_exists('stops_n', $b) ? $b['stops_n'] : null;
+        $partialWeek = $kept !== null && $keptN !== null && $stopsN !== null && (int)$keptN < (int)$stopsN;
+        if ($kept === null) {
+            $title = bakery_t('planning_console.sparkline_bar_no_kept', ['date' => $fromLabel, 'pieces' => bakery_planning_num($ord)]);
+        } elseif ($partialWeek) {
+            $title = bakery_t('planning_console.sparkline_bar_partial', [
+                'date' => $fromLabel,
+                'pieces' => bakery_planning_num($ord),
+                'kept' => bakery_planning_num((int)$kept),
+                'confirmed' => bakery_planning_num((int)$oc),
+                'stops' => bakery_planning_n('closed_stops', (int)$keptN),
+            ]);
+        } else {
+            $title = bakery_t('planning_console.sparkline_bar', [
+                'date' => $fromLabel,
+                'pieces' => bakery_planning_num($ord),
+                'kept' => bakery_planning_num((int)$kept),
+            ]);
+        }
         if ($ord <= 0 || $max <= 0) {
             $svg .= '<rect class="pc-spark__zero" x="' . $x . '" y="23" width="10" height="1"><title>' . $e($title) . '</title></rect>';
             continue;
@@ -1655,9 +1748,10 @@ function bakery_planning_sparkline_svg(array $buckets): string
         $h = max(1, (int)round($ord / $max * 22));
         $svg .= '<g><title>' . $e($title) . '</title>'
             . '<rect class="pc-spark__bar" x="' . $x . '" y="' . (int)(24 - $h) . '" width="10" height="' . $h . '"></rect>';
-        if ($kept !== null && (int)$kept > 0) {
-            $kh = max(1, min($h, (int)round(min((int)$kept, $ord) / $max * 22)));
-            $svg .= '<rect class="pc-spark__kept" x="' . ($x + 2) . '" y="' . (int)(24 - $kh) . '" width="6" height="' . $kh . '"></rect>';
+        if ($kept !== null && (int)$kept > 0 && $oc !== null && (int)$oc > 0) {
+            // The inner bar's share of the week bar is kept / pieces of the closed stops.
+            $kh = max(1, min($h, (int)round($h * min((int)$kept, (int)$oc) / (int)$oc)));
+            $svg .= '<rect class="pc-spark__kept' . ($partialWeek ? ' pc-spark__kept--partial' : '') . '" x="' . ($x + 2) . '" y="' . (int)(24 - $kh) . '" width="6" height="' . $kh . '"></rect>';
         }
         $svg .= '</g>';
     }
@@ -1778,20 +1872,121 @@ function bakery_planning_day_name(int $dow, bool $short = false): string
     return (string)($names[$dow] ?? (string)$dow);
 }
 
+function bakery_planning_is_es(): bool
+{
+    return function_exists('bakery_locale') && bakery_locale() === 'es';
+}
+
+function bakery_planning_lower(string $text): string
+{
+    return function_exists('mb_strtolower') ? mb_strtolower($text, 'UTF-8') : strtolower($text);
+}
+
+/**
+ * A weekday bound as a mid-sentence :day. Spanish writes it in lower case, and the plural
+ * form ("todos los sábados") only changes sábado and domingo. English keeps the name.
+ */
+function bakery_planning_day_param(int $dow, bool $plural = false): string
+{
+    $name = bakery_planning_day_name($dow);
+    if (!bakery_planning_is_es()) {
+        return $name;
+    }
+    $name = bakery_planning_lower($name);
+    if ($plural && substr($name, -1) === 'o') {
+        $name .= 's';
+    }
+    return $name;
+}
+
+/** Thousands separator for counts, the same as the money labels. */
+function bakery_planning_num(int $n): string
+{
+    return number_format($n);
+}
+
+/**
+ * A counted noun phrase ("1 stop", "3 stops", "1 parada"). Every phrase key is listed here so
+ * the i18n checks see it.
+ */
+function bakery_planning_n(string $noun, int $n): string
+{
+    static $keys = [
+        'stops' => ['planning_console.n_stops_one', 'planning_console.n_stops_many'],
+        'pieces' => ['planning_console.n_pieces_one', 'planning_console.n_pieces_many'],
+        'visits' => ['planning_console.n_visits_one', 'planning_console.n_visits_many'],
+        'orders' => ['planning_console.n_orders_one', 'planning_console.n_orders_many'],
+        'confirmed' => ['planning_console.n_confirmed_one', 'planning_console.n_confirmed_many'],
+        'closed_stops' => ['planning_console.n_closed_stops_one', 'planning_console.n_closed_stops_many'],
+        'lines' => ['planning_console.n_lines_one', 'planning_console.n_lines_many'],
+    ];
+    $pair = $keys[$noun] ?? $keys['pieces'];
+    return bakery_t($n === 1 ? $pair[0] : $pair[1], ['count' => bakery_planning_num($n)]);
+}
+
+/** True when the catalog (or the English fallback) holds the key. */
+function bakery_planning_has_key(string $key): bool
+{
+    static $en = null;
+    $catalog = function_exists('bakery_i18n_catalog') ? bakery_i18n_catalog() : [];
+    if (isset($catalog[$key])) {
+        return true;
+    }
+    if ($en === null) {
+        $en = function_exists('bakery_load_lang_catalog') ? bakery_load_lang_catalog('en') : [];
+    }
+    return isset($en[$key]);
+}
+
+/**
+ * bakery_t with the singular: when :count is exactly 1 and "<key>_one" exists, that key is
+ * used (the bakery_t_count convention, with the plural kept on the base key).
+ */
+function bakery_planning_t(string $key, array $params = []): string
+{
+    if (array_key_exists('count', $params) && is_numeric($params['count']) && (int)$params['count'] === 1
+        && (string)(int)$params['count'] === (string)$params['count'] && bakery_planning_has_key($key . '_one')) {
+        return bakery_t($key . '_one', $params);
+    }
+    return bakery_t($key, $params);
+}
+
+/** Month and day: "December 2" in English, "2 de diciembre" in Spanish. */
 function bakery_planning_date_short(string $ymd): string
 {
     if (bakery_planning_valid_ymd($ymd) === null) {
         return $ymd;
     }
-    return bakery_localized_date_label(new DateTimeImmutable($ymd));
+    $dt = new DateTimeImmutable($ymd);
+    if (bakery_planning_is_es()) {
+        $months = ['', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+        return $dt->format('j') . ' de ' . $months[(int)$dt->format('n')];
+    }
+    return bakery_localized_date_label($dt);
 }
 
+/** Weekday and date: "Wed December 2" in English, "mié 2 de diciembre" in Spanish. */
 function bakery_planning_date_label(string $ymd): string
 {
     if (bakery_planning_valid_ymd($ymd) === null) {
         return $ymd;
     }
-    return bakery_planning_day_name(bakery_planning_dow($ymd), true) . ' ' . bakery_planning_date_short($ymd);
+    $dow = bakery_planning_day_name(bakery_planning_dow($ymd), true);
+    if (bakery_planning_is_es()) {
+        $dow = bakery_planning_lower($dow);
+    }
+    return $dow . ' ' . bakery_planning_date_short($ymd);
+}
+
+/** Short date for narrow column heads: "Dec 7" in English, "7 dic" in Spanish. */
+function bakery_planning_date_compact(string $ymd): string
+{
+    if (bakery_planning_valid_ymd($ymd) === null) {
+        return $ymd;
+    }
+    $dt = new DateTimeImmutable($ymd);
+    $month = bakery_localized_month_short($dt);
+    return bakery_planning_is_es() ? $dt->format('j') . ' ' . $month : $month . ' ' . $dt->format('j');
 }
 
 /** Next date >= $from with this weekday. */
@@ -1934,7 +2129,7 @@ function bakery_planning_insights(array $m, array $th): array
     if ($carry['count'] > 0) {
         $item = bakery_planning_insight('R2', 'R2', 'high', 'planning_console.ins_carry', [
             'count' => $carry['count'],
-            'pieces' => $carry['pieces'],
+            'pieces' => bakery_planning_n('pieces', (int)$carry['pieces']),
             'amount' => bakery_route_summary_format_money($carry['amount']),
         ], ['n' => $carry['count']]);
         if ($carry['chained'] > 0) {
@@ -1979,12 +2174,16 @@ function bakery_planning_insights(array $m, array $th): array
                 $item = bakery_planning_insight('R3a', 'R3a-' . $cid . '-' . $dow, 'high', 'planning_console.ins_gap_no_route', [
                     'customer' => (string)$cust['name'],
                     'pieces' => $pcs,
-                    'day' => bakery_planning_day_name($dow),
+                    'day' => bakery_planning_day_param($dow),
                 ], ['n' => $pcs, 'customer_id' => $cid, 'dow' => $dow, 'date' => $on, 'kind' => $kind]);
-                $item['sub'][] = ['planning_console.ins_gap_history', $hist];
+                $item['sub'][] = ['planning_console.ins_gap_history', [
+                    'orders' => bakery_planning_n('orders', (int)$hist['orders']),
+                    'routed' => (int)$hist['routed'],
+                    'confirmed' => bakery_planning_n('confirmed', (int)$hist['confirmed']),
+                ]];
                 if ($kind === 'drop') {
                     $item['sub'][] = ['planning_console.ins_gap_drop', []];
-                    $item['action'] = bakery_planning_action_drawer($cid, $on);
+                    $item['action'] = bakery_planning_action_drawer($cid, $on) + ['label_key' => 'planning_console.action_review_drop'];
                     $item['links'][] = bakery_planning_link_pair('som', ['customer_id' => $cid, 'day' => $dow]);
                 } else {
                     $item['sub'][] = ['planning_console.ins_gap_route', []];
@@ -1997,7 +2196,7 @@ function bakery_planning_insights(array $m, array $th): array
                             + ['label_key' => 'planning_console.action_apply_usual', 'label_params' => ['driver' => $driverName($sid)]];
                         $item['driver_id'] = $sid;
                     } else {
-                        $item['action'] = bakery_planning_action_drawer($cid, $on);
+                        $item['action'] = bakery_planning_action_drawer($cid, $on) + ['label_key' => 'planning_console.action_set_driver_for'];
                     }
                 }
                 $items[] = $item;
@@ -2017,10 +2216,10 @@ function bakery_planning_insights(array $m, array $th): array
                 $item = bakery_planning_insight('R3b', 'R3b-' . $cid . '-' . $dow, 'info', 'planning_console.ins_route_no_order', [
                     'customer' => (string)$cust['name'],
                     'driver' => $driverName($routeDriver),
-                    'day' => bakery_planning_day_name($dow),
+                    'day' => bakery_planning_day_param($dow),
                 ], ['n' => $visits, 'customer_id' => $cid, 'dow' => $dow, 'driver_id' => (int)$routeDriver, 'date' => $on]);
-                $item['sub'][] = ['planning_console.ins_fill_rate', ['with' => $with, 'total' => $visits]];
-                $item['action'] = bakery_planning_action_drawer($cid, $on);
+                $item['sub'][] = ['planning_console.ins_fill_rate', ['with' => $with, 'total' => bakery_planning_n('visits', $visits)]];
+                $item['action'] = bakery_planning_action_drawer($cid, $on) + ['label_key' => 'planning_console.action_add_order_for'];
                 $items[] = $item;
             }
             $decide = $usual[$cid][$dow] ?? null;
@@ -2041,7 +2240,7 @@ function bakery_planning_insights(array $m, array $th): array
                     $uid = (int)$decide['suggest_driver_id'];
                     $item = bakery_planning_insight('R12', 'R12-' . $cid . '-' . $dow, 'info', 'planning_console.ins_usual', [
                         'customer' => (string)$cust['name'],
-                        'day' => bakery_planning_day_name($dow),
+                        'day' => bakery_planning_day_param($dow),
                         'standing' => $driverName($routeDriver),
                         'usual' => $driverName($uid),
                     ], ['n' => (int)($decide['usual_visits'] ?? 0), 'customer_id' => $cid, 'dow' => $dow, 'driver_id' => $uid, 'date' => $on]);
@@ -2234,7 +2433,7 @@ function bakery_planning_insights(array $m, array $th): array
             }
             $item = bakery_planning_insight('R6', 'R6-' . $cid . '-' . $dow, 'medium', 'planning_console.ins_sell_through', [
                 'customer' => (string)$cust['name'],
-                'day' => bakery_planning_day_name((int)$dow),
+                'day' => bakery_planning_day_param((int)$dow),
                 'pct' => (int)round($share * 100),
                 'ordered' => (int)$s['pcs'],
                 'count' => (int)$s['n'],
@@ -2248,7 +2447,7 @@ function bakery_planning_insights(array $m, array $th): array
                 $item['sub'][] = ['planning_console.acceptance_estimated', ['pct' => (int)round(100 * (int)$s['est'] / (int)$s['dlv'])]];
             }
             $item['sub'][] = ['planning_console.ins_sell_note', []];
-            $item['action'] = bakery_planning_action_drawer($cid, (string)$item['date']);
+            $item['action'] = bakery_planning_action_drawer($cid, (string)$item['date']) + ['label_key' => 'planning_console.action_review_standing'];
             $items[] = $item;
         }
 
@@ -2285,6 +2484,10 @@ function bakery_planning_insights(array $m, array $th): array
         foreach ($list as $o) {
             $d = (string)$o['order_date'];
             if (bakery_planning_is_carry($o) || ($o['assignment_id'] ?? null) === null || !$inRange($d, $tinyFrom, $histEnd)) {
+                continue;
+            }
+            // An order with an unpriced line has no full value: it never counts as a small stop.
+            if ((int)($o['unpriced_lines'] ?? 0) > 0) {
                 continue;
             }
             $money = bakery_planning_money($o, true);
@@ -2351,7 +2554,7 @@ function bakery_planning_insights(array $m, array $th): array
             if (count($zones) >= (int)$th['spread_zones']) {
                 $item = bakery_planning_insight('R7', 'R7s-' . $did . '-' . $dow, 'info', 'planning_console.ins_spread', [
                     'driver' => $driverName($did),
-                    'day' => bakery_planning_day_name((int)$dow),
+                    'day' => bakery_planning_day_param((int)$dow),
                     'zones' => count($zones),
                 ], ['n' => count($zones), 'driver_id' => (int)$did, 'dow' => (int)$dow]);
                 $item['sub'][] = ['planning_console.ins_spread_note', []];
@@ -2365,7 +2568,7 @@ function bakery_planning_insights(array $m, array $th): array
             if (count($ds) >= (int)$th['split_zone_drivers']) {
                 $item = bakery_planning_insight('R8', 'R8-' . md5((string)$zone) . '-' . $dow, 'info', 'planning_console.ins_split_zone', [
                     'zone' => (string)$zone,
-                    'day' => bakery_planning_day_name((int)$dow),
+                    'day' => bakery_planning_day_param((int)$dow),
                     'count' => count($ds),
                 ], ['n' => count($ds), 'dow' => (int)$dow, 'zone' => (string)$zone]);
                 $item['links'][] = bakery_planning_link_pair('self', ['date' => $D, 'view' => 'zones'], 'planning_console.view_zones');
@@ -2378,8 +2581,8 @@ function bakery_planning_insights(array $m, array $th): array
             if ($stops >= 1 && $stops <= (int)$th['light_route_stops']) {
                 $items[] = bakery_planning_insight('T21', 'T21-' . $did . '-' . $dow, 'info', 'planning_console.ins_light_route', [
                     'driver' => $driverName($did),
-                    'stops' => $stops,
-                    'day' => bakery_planning_day_name((int)$dow),
+                    'stops' => bakery_planning_n('stops', (int)$stops),
+                    'day' => bakery_planning_day_param((int)$dow),
                 ], ['n' => $stops, 'driver_id' => (int)$did, 'dow' => (int)$dow]);
             }
         }
@@ -2401,7 +2604,7 @@ function bakery_planning_insights(array $m, array $th): array
         }
         $item = bakery_planning_insight('R10', 'R10-' . $d, 'high', 'planning_console.ins_holiday', [
             'date' => bakery_planning_date_label($d),
-            'pieces' => $pieces,
+            'pieces' => bakery_planning_num($pieces),
         ], ['n' => $pieces, 'date' => $d]);
         $item['sub'][] = ['planning_console.ins_holiday_note', []];
         $item['links'][] = bakery_planning_link_pair('daily_orders', ['date' => $d, 'view' => 'edit']);
@@ -2418,7 +2621,7 @@ function bakery_planning_insights(array $m, array $th): array
         if (!empty($agg['not_generated'])) {
             $item = bakery_planning_insight('NG', 'NG-' . $d, $d <= $ngHigh ? 'high' : 'info', 'planning_console.ins_not_generated', [
                 'date' => bakery_planning_date_label($d),
-                'expected' => (int)$agg['expected_customers'],
+                'count' => (int)$agg['expected_customers'],
             ], ['n' => (int)$agg['expected_customers'], 'date' => $d]);
             $item['links'][] = bakery_planning_link_pair('daily_orders', ['date' => $d]);
             $items[] = $item;
@@ -2477,7 +2680,7 @@ function bakery_planning_insights(array $m, array $th): array
         $item = bakery_planning_insight('R11', 'R11-dup-' . $cid . '-' . (int)$dup['dow'], 'info', 'planning_console.ins_duplicate_route', [
             'customer' => $custName($cid),
             'count' => count($dup['drivers']),
-            'day' => bakery_planning_day_name((int)$dup['dow']),
+            'day' => bakery_planning_day_param((int)$dup['dow']),
         ], ['n' => count($dup['drivers']), 'customer_id' => $cid, 'dow' => (int)$dup['dow']]);
         $item['links'][] = bakery_planning_link_pair('standing_routes', ['view' => 'stores']);
         $items[] = $item;
@@ -2720,6 +2923,7 @@ function bakery_planning_build(PDO $db, array $req, ?string $today = null): arra
                 'dow' => $dow,
                 'today' => $today,
                 'horizon_end' => $horizonEnd,
+                'not_generated' => !empty($series[$d]['not_generated']),
                 'standing_qty' => $standing['qty'][$cid][$dow] ?? [],
                 'standing_route_driver' => $standing['route'][$cid][$dow] ?? null,
                 'order' => $order,
@@ -2948,6 +3152,34 @@ function bakery_planning_build(PDO $db, array $req, ?string $today = null): arra
     ];
 }
 
+/**
+ * One read for the drawer: is this horizon date still waiting for generation? Counts the
+ * active standing customers of that weekday and how many hold a non-carry dated order.
+ */
+function bakery_planning_date_not_generated(PDO $db, string $on, string $today, string $horizonEnd): bool
+{
+    if ($on < $today || $on > $horizonEnd) {
+        return false;
+    }
+    $s = bakery_planning_schema($db);
+    $origin = bakery_planning_origin($db);
+    $notCarry = $s['has_carry']
+        ? " AND NOT EXISTS (SELECT 1 FROM route_carry_forwards r WHERE r.target_daily_order_id = o.id
+                             AND r.status = 'active' AND r.outcome IN ('carried', 'restored'))"
+        : '';
+    $sql = "SELECT COUNT(*) AS expected, COALESCE(SUM(x.has_order), 0) AS with_order
+            FROM (SELECT so.customer_id, MAX(o.id IS NOT NULL) AS has_order
+                  FROM standing_orders so
+                  JOIN customers c ON c.id = so.customer_id AND c.is_active = 1 {$origin}
+                  LEFT JOIN daily_orders o ON o.customer_id = so.customer_id AND o.order_date = ?{$notCarry}
+                  WHERE so.quantity > 0 AND (CASE WHEN so.day_of_week = 0 THEN 7 ELSE so.day_of_week END) = ?
+                  GROUP BY so.customer_id) x";
+    $stmt = $db->prepare($sql);
+    $stmt->execute([$on, bakery_planning_dow($on)]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: ['expected' => 0, 'with_order' => 0];
+    return bakery_planning_is_not_generated((int)$row['expected'], (int)$row['with_order'], (float)bakery_planning_thresholds()['not_generated_ratio']);
+}
+
 /** Drawer model for one customer and date. Null when the customer is not visible. */
 function bakery_planning_drawer(PDO $db, int $customerId, string $on, ?string $today = null): ?array
 {
@@ -3001,12 +3233,15 @@ function bakery_planning_drawer(PDO $db, int $customerId, string $on, ?string $t
     }
     $standingQty = $standing['qty'][$customerId][$dow] ?? [];
     $standingDriver = $standing['route'][$customerId][$dow] ?? null;
+    $horizonEnd = bakery_planning_add_days($today, bakery_demand_horizon_days() - 1);
     $cell = bakery_planning_cell([
         'customer' => $customer,
         'date' => $on,
         'dow' => $dow,
         'today' => $today,
-        'horizon_end' => bakery_planning_add_days($today, bakery_demand_horizon_days() - 1),
+        'horizon_end' => $horizonEnd,
+        // Same test as the strip, so the drawer and the matrix agree on a date not generated yet.
+        'not_generated' => $order === null && bakery_planning_date_not_generated($db, $on, $today, $horizonEnd),
         'standing_qty' => $standingQty,
         'standing_route_driver' => $standingDriver,
         'order' => $order,
@@ -3095,6 +3330,7 @@ function bakery_planning_drawer(PDO $db, int $customerId, string $on, ?string $t
             'visit_key' => $visitKey,
             'pcs' => (int)$o['pcs'],
             'money' => bakery_planning_money($o, true),
+            'unpriced' => (int)($o['unpriced_lines'] ?? 0),
             'kept' => $kept,
             'credits' => $o['credits_taken_back'],
             'carry' => bakery_planning_is_carry($o),
@@ -3135,7 +3371,7 @@ function bakery_planning_drawer(PDO $db, int $customerId, string $on, ?string $t
     $planned = [];
     foreach ($orders as $o) {
         $d = (string)$o['order_date'];
-        if ($d <= $today || bakery_planning_dow($d) !== $dow || bakery_planning_is_carry($o)) {
+        if ($d < $today || bakery_planning_dow($d) !== $dow || bakery_planning_is_carry($o)) {
             continue;
         }
         $unchanged[] = $d;
@@ -3194,7 +3430,7 @@ function bakery_planning_drawer_actions(array $d): array
     $date = (string)$d['date'];
     $dow = (int)$d['dow'];
     $active = (int)($d['customer']['is_active'] ?? 0) === 1;
-    $dayName = bakery_planning_day_name($dow);
+    $dayName = bakery_planning_day_param($dow);
     $out = [];
     $make = static function (string $action, string $endpoint, array $payload, string $labelKey, array $labelParams = [], ?string $confirmKey = null, array $confirmParams = [], ?int $productId = null): array {
         return [
@@ -3217,17 +3453,35 @@ function bakery_planning_drawer_actions(array $d): array
                 'quantity' => (int)($line['dated_qty'] ?? $line['standing_qty'] ?? 0),
             ], 'planning_console.action_save_dated', [], null, [], (int)$pid);
         }
-        if (in_array($cell['state'], ['changed', 'empty'], true) && (int)$cell['standing_pcs'] > 0) {
-            $out[] = $make('apply_standing_to_dated', 'daily', ['customer_id' => $cid, 'date' => $date], 'planning_console.action_restore_standing');
+        // The writer only adds standing products that have no dated line; it never resets a
+        // quantity. So it is offered, and labelled, only for absent lines. Putting differing
+        // quantities back runs set_dated_quantity per line from the drawer (data-pc-restore).
+        $absentStanding = false;
+        foreach ($d['lines'] as $line) {
+            if ((int)($line['standing_qty'] ?? 0) > 0 && $line['dated_qty'] === null) {
+                $absentStanding = true;
+            }
         }
-        if ($cell['state'] === 'missing') {
+        if ($cell['order_id'] !== null && $absentStanding) {
+            $a = $make('apply_standing_to_dated', 'daily', ['customer_id' => $cid, 'date' => $date], 'planning_console.action_add_missing_standing');
+            $a['none_text_key'] = 'planning_console.nothing_changed';
+            $out[] = $a;
+        }
+        // A dated order is created only on a generated date. On a forecast date (past the
+        // horizon or not generated yet) the generator will make it.
+        if ($cell['state'] === 'missing' && empty($cell['forecast_only'])) {
             $out[] = $make('create_dated_order', 'daily', ['customer_id' => $cid, 'date' => $date], 'planning_console.action_create_dated');
         }
         if ($cell['order_id'] !== null && (int)$cell['n_lines'] > 0 && empty($d['can_undo_skip'])) {
             $out[] = $make('skip_dated_day', 'daily', ['order_id' => (int)$cell['order_id'], 'date' => $date], 'planning_console.action_skip_day', [], 'planning_console.confirm_skip', ['date' => bakery_planning_date_short($date)]);
         }
     }
+    // Undo rewrites quantities with no status guard of its own, so an order that is out or
+    // delivered never gets it, whatever lock a skip or pause shows first.
+    $advanced = ($cell['order_id'] ?? null) !== null
+        && bakery_demand_review_is_advanced_status($cell['order_status'] ?? null, $cell['assignment_status'] ?? null);
     if (!empty($d['can_undo_skip']) && $cell['order_id'] !== null && $active && $date > (string)($d['today'] ?? date('Y-m-d'))
+        && !$advanced && ($cell['carry_id'] ?? null) === null
         && !in_array($cell['lock'], ['lock_carry', 'lock_advanced', 'lock_inactive'], true)) {
         $out[] = $make('undo_skip_dated_day', 'daily', ['order_id' => (int)$cell['order_id'], 'date' => $date], 'planning_console.action_undo_skip');
     }
@@ -3238,7 +3492,7 @@ function bakery_planning_drawer_actions(array $d): array
                 'product_id' => (int)$pid,
                 'day_of_week' => $dow,
                 'quantity' => (int)($line['standing_qty'] ?? 0),
-            ], 'planning_console.action_save_standing', ['day' => $dayName], 'planning_console.confirm_standing', ['day' => $dayName, 'customer' => (string)$d['customer']['name']], (int)$pid);
+            ], 'planning_console.action_save_standing', ['day' => $dayName], 'planning_console.confirm_standing', ['day' => bakery_planning_day_param($dow, true), 'customer' => (string)$d['customer']['name']], (int)$pid);
         }
         $standingId = $d['standing_driver']['id'] ?? null;
         $usual = $d['usual'] ?? [];
@@ -3250,7 +3504,9 @@ function bakery_planning_drawer_actions(array $d): array
         }
         $out[] = $make('save_route', 'routes', ['customer_id' => $cid, 'driver_id' => (int)($standingId ?? 0), 'day_of_week' => $dow], 'planning_console.action_set_driver');
         if ($standingId !== null) {
-            $out[] = $make('save_route', 'routes', ['customer_id' => $cid, 'driver_id' => 0, 'day_of_week' => $dow], 'planning_console.no_driver', [], 'planning_console.confirm_remove_route', ['customer' => (string)$d['customer']['name'], 'day' => $dayName]);
+            $remove = $make('save_route', 'routes', ['customer_id' => $cid, 'driver_id' => 0, 'day_of_week' => $dow], 'planning_console.action_remove_route', ['day' => $dayName], 'planning_console.confirm_remove_route', ['customer' => (string)$d['customer']['name'], 'day' => $dayName]);
+            $remove['variant'] = 'danger';
+            $out[] = $remove;
         }
     }
     return $out;
@@ -3347,6 +3603,11 @@ function bakery_planning_state_text(array $cell): string
     if ($state === 'skipped' && !empty($cell['paused'])) {
         return bakery_t('planning_console.state_paused');
     }
+    // A past "same as standing" with no outcome had no route stop: no delivery, never a match.
+    if ($state === 'matches' && ($cell['outcome'] ?? null) === null
+        && isset($cell['date'], $cell['today']) && (string)$cell['date'] < (string)$cell['today']) {
+        return bakery_t('planning_console.state_none');
+    }
     $keys = [
         'matches' => 'planning_console.state_matches',
         'changed' => 'planning_console.state_changed',
@@ -3441,7 +3702,17 @@ function bakery_planning_render_cell(array $cell, array $ctx = []): string
     if ($pieces !== '') {
         $html .= '<span class="pc-cell__qty">' . bakery_planning_h($pieces) . '</span>';
     }
-    $html .= '<span class="pc-cell__state">' . bakery_planning_h(bakery_planning_state_text($cell)) . '</span>';
+    // Only exceptions print a word: an empty, inactive or future same-as-standing cell keeps
+    // its state in the aria-label and its color.
+    $isPast = (string)$cell['date'] < (string)($cell['today'] ?? '');
+    $quiet = in_array($state, ['none', 'inactive'], true)
+        || ($state === 'matches' && ($cell['outcome'] ?? null) === null && !$isPast);
+    if (!$quiet) {
+        $html .= '<span class="pc-cell__state">' . bakery_planning_h(bakery_planning_state_text($cell)) . '</span>';
+    }
+    if (!empty($cell['marks']['no_route'])) {
+        $html .= '<span class="pc-cell__note">' . bakery_planning_h(bakery_t('planning_console.no_standing_route')) . '</span>';
+    }
     $marks = '';
     if (!empty($cell['marks']['photo'])) {
         $marks .= '<span class="pc-mark pc-mark--photo" title="' . bakery_planning_h(bakery_t('planning_console.mark_photo')) . '"></span>';
@@ -3450,7 +3721,7 @@ function bakery_planning_render_cell(array $cell, array $ctx = []): string
         $marks .= '<span class="pc-mark pc-mark--confirmed" title="' . bakery_planning_h(bakery_t('planning_console.mark_confirmed')) . '"></span>';
     }
     if (!empty($cell['marks']['unpriced'])) {
-        $marks .= '<span class="pc-mark pc-mark--unpriced" title="' . bakery_planning_h(bakery_t('planning_console.flag_unpriced', ['count' => 1])) . '"></span>';
+        $marks .= '<span class="pc-mark pc-mark--unpriced" title="' . bakery_planning_h(bakery_planning_t('planning_console.flag_unpriced', ['count' => (int)$cell['marks']['unpriced']])) . '"></span>';
     }
     if ($marks !== '') {
         $html .= '<span class="pc-cell__marks">' . $marks . '</span>';
@@ -3464,10 +3735,17 @@ function bakery_planning_render_action(array $action, string $extraAttrs = ''): 
     $attrs = ' data-pc-action="' . bakery_planning_h($action['action'] ?? ($action['kind'] ?? '')) . '"'
         . ' data-pc-endpoint="' . bakery_planning_h($action['endpoint'] ?? '') . '"'
         . ' data-pc-payload="' . bakery_planning_h(json_encode($action['payload'] ?? [], JSON_UNESCAPED_UNICODE)) . '"';
+    // The shared route writer re-inserts the row, so any driver change sends the stop to the
+    // end of that driver's route. Say so before every driver change, one-click rail buttons included.
+    if (empty($action['confirm_key']) && ($action['action'] ?? ($action['kind'] ?? '')) === 'save_route') {
+        $action['confirm_key'] = 'planning_console.confirm_route_change';
+        $action['confirm_params'] = ['day' => bakery_planning_day_param((int)($action['payload']['day_of_week'] ?? 1))];
+    }
     if (!empty($action['confirm_key'])) {
         $attrs .= ' data-confirm="' . bakery_planning_h(bakery_t($action['confirm_key'], $action['confirm_params'] ?? [])) . '"';
     }
-    return '<button type="button" class="pc-btn"' . $attrs . $extraAttrs . '>' . bakery_planning_h($label) . '</button>';
+    $variant = preg_replace('/[^a-z]/', '', (string)($action['variant'] ?? ''));
+    return '<button type="button" class="pc-btn' . ($variant !== '' ? ' pc-btn--' . $variant : '') . '"' . $attrs . $extraAttrs . '>' . bakery_planning_h($label) . '</button>';
 }
 
 function bakery_planning_render_links(array $links): string
@@ -3488,14 +3766,39 @@ function bakery_planning_render_drawer(array $d, array $ctx = []): string
     $cust = $d['customer'];
     $cid = (int)$cust['id'];
     $date = (string)$d['date'];
-    $dayName = bakery_planning_day_name((int)$d['dow']);
+    $dow = (int)$d['dow'];
+    $dayName = bakery_planning_day_name($dow);
+    $dayParam = bakery_planning_day_param($dow);
     $h = 'bakery_planning_h';
-    $html = '<section class="pc-drawer__body" data-pc-drawer-body data-customer="' . $cid . '" data-date="' . $h($date) . '">';
+    $html = '<section class="pc-drawer__body" data-pc-drawer-body data-customer="' . $cid . '" data-date="' . $h($date) . '"'
+        . ' data-pc-dirty-text="' . $h(bakery_t('planning_console.drawer_dirty')) . '"'
+        . ' data-pc-other-dirty-text="' . $h(bakery_t('planning_console.other_column_dirty')) . '"'
+        . ' data-pc-none-text="' . $h(bakery_t('planning_console.nothing_changed')) . '">';
     $html .= '<header class="pc-drawer__head"><h2><a href="' . $h(bakery_planning_link('hub', ['customer_id' => $cid, 'date' => $date])) . '">'
         . $h($cust['name']) . '</a></h2>'
         . '<p class="pc-drawer__date">' . $h(bakery_planning_date_label($date)) . '</p>'
         . '<p class="pc-drawer__state ' . $h(bakery_planning_cell_class($cell)) . '">' . $h(bakery_planning_state_text($cell)) . '</p>'
         . '<button type="button" class="pc-btn pc-drawer__close" data-pc-close>' . $h(bakery_t('common.close')) . '</button></header>';
+
+    // 1. Summary: standing against this day, and the stored order value.
+    $parts = [];
+    if ((int)$cell['standing_pcs'] > 0) {
+        $parts[] = bakery_t('planning_console.summary_standing', ['pieces' => bakery_planning_n('pieces', (int)$cell['standing_pcs'])]);
+    }
+    if ($cell['order_id'] !== null && $cell['dated_pcs'] !== null) {
+        $parts[] = bakery_t('planning_console.summary_dated', ['pieces' => bakery_planning_n('pieces', (int)$cell['dated_pcs'])]);
+    }
+    if (is_array($d['order'] ?? null)) {
+        $money = bakery_planning_money($d['order'], $date <= (string)($d['today'] ?? $date));
+        $parts[] = bakery_t('planning_console.strip_ordered', ['amount' => bakery_planning_money_label($money['ordered'])])
+            . (!empty($money['ordered_partial']) ? ' (' . bakery_planning_t('planning_console.flag_unpriced', ['count' => (int)($d['order']['unpriced_lines'] ?? 0)]) . ')' : '');
+    }
+    if (!empty($cell['marks']['no_route'])) {
+        $parts[] = bakery_t('planning_console.no_standing_route');
+    }
+    if ($parts !== []) {
+        $html .= '<p class="pc-drawer__summary">' . $h(implode(' · ', $parts)) . '</p>';
+    }
 
     if ($cell['lock'] !== null) {
         $html .= '<p class="pc-lock">' . $h(bakery_planning_lock_text($cell['lock'])) . '</p>';
@@ -3516,112 +3819,8 @@ function bakery_planning_render_drawer(array $d, array $ctx = []): string
         }
     }
 
-    // Lines
-    $html .= '<h3>' . $h(bakery_t('planning_console.drawer_lines')) . '</h3>';
-    // The delivered column only shows once something was delivered (past days).
-    $showDelivered = false;
-    foreach ($d['lines'] as $line) {
-        $showDelivered = $showDelivered || $line['delivered_qty'] !== null;
-    }
-    $html .= '<table class="pc-lines' . ($showDelivered ? ' pc-lines--delivered' : '') . '"><thead><tr><th>' . $h(bakery_t('planning_console.col_product')) . '</th><th>'
-        . $h(bakery_t('planning_console.col_standing', ['day' => $dayName])) . '</th><th>' . $h(bakery_t('planning_console.col_dated')) . '</th>'
-        . ($showDelivered ? '<th>' . $h(bakery_t('planning_console.col_delivered')) . '</th>' : '') . '</tr></thead><tbody>';
-    foreach ($d['lines'] as $pid => $line) {
-        $pid = (int)$pid;
-        $base = 'pc-q-' . $cid . '-' . preg_replace('/[^0-9]/', '', $date) . '-' . $pid;
-        $html .= '<tr><td>' . $h($line['name']) . '</td>';
-        $standingCell = $line['standing_qty'] === null ? '' : (string)(int)$line['standing_qty'];
-        if (isset($actionsByProduct[$pid]['save_order'])) {
-            $html .= '<td><input type="number" min="0" step="1" inputmode="numeric" class="pc-qty" id="' . $h($base . '-s') . '" value="' . $h((int)($line['standing_qty'] ?? 0)) . '" aria-label="' . $h(bakery_t('planning_console.col_standing', ['day' => $dayName]) . ' ' . $line['name']) . '">'
-                . bakery_planning_render_action($actionsByProduct[$pid]['save_order'], ' data-pc-input="' . $h($base . '-s') . '"') . '</td>';
-        } else {
-            $html .= '<td>' . $h($standingCell) . '</td>';
-        }
-        $datedCell = $line['dated_qty'] === null ? '' : (string)(int)$line['dated_qty'];
-        if (isset($actionsByProduct[$pid]['set_dated_quantity'])) {
-            $html .= '<td><input type="number" min="0" step="1" inputmode="numeric" class="pc-qty" id="' . $h($base . '-d') . '" value="' . $h((int)($line['dated_qty'] ?? $line['standing_qty'] ?? 0)) . '" aria-label="' . $h(bakery_t('planning_console.col_dated') . ' ' . $line['name']) . '">'
-                . bakery_planning_render_action($actionsByProduct[$pid]['set_dated_quantity'], ' data-pc-input="' . $h($base . '-d') . '"') . '</td>';
-        } else {
-            $html .= '<td>' . $h($datedCell) . '</td>';
-        }
-        $delivered = $line['delivered_qty'] === null ? '' : (string)(int)$line['delivered_qty'] . ($line['estimated'] ? ' (' . bakery_t('planning_console.estimated') . ')' : '');
-        $html .= ($showDelivered ? '<td>' . $h($delivered) . '</td>' : '') . '</tr>';
-    }
-    $html .= '</tbody></table>';
-    $html .= bakery_planning_render_links([bakery_planning_link_pair('som', ['customer_id' => $cid, 'day' => (int)$d['dow']], 'planning_console.other_products')]);
-    $future = array_values(array_filter($d['unchanged_dates'] ?? [], static function ($x) use ($date) {
-        return $x !== $date;
-    }));
-    if ($future !== []) {
-        $html .= '<p class="pc-note">' . $h(bakery_t('planning_console.notice_unchanged_days', ['dates' => implode(', ', array_map('bakery_planning_date_short', $future))])) . '</p>';
-    }
-
-    // Route
-    $html .= '<h3>' . $h(bakery_t('planning_console.drawer_route')) . '</h3><dl class="pc-route">';
-    $sd = $d['standing_driver'];
-    $html .= '<dt>' . $h(bakery_t('planning_console.standing_driver', ['day' => $dayName])) . '</dt><dd>'
-        . bakery_planning_driver_chip($sd['id'] ?? null, $sd['name'] ?? null) . '</dd>';
-    $dd = $d['dated_driver'];
-    $html .= '<dt>' . $h(bakery_t('planning_console.dated_driver')) . '</dt><dd>' . bakery_planning_driver_chip($dd['id'] ?? null, $dd['name'] ?? null) . '</dd>';
-    $usual = $d['usual'] ?? [];
-    if (($usual['usual_driver_id'] ?? null) !== null) {
-        $html .= '<dt></dt><dd>' . $h(bakery_t('planning_console.usual_driver', [
-            'driver' => (string)$usual['usual_name'],
-            'visits' => (int)$usual['usual_visits'],
-            'total' => (int)($usual['total'] ?? 0),
-        ])) . '</dd>';
-    }
-    $html .= '</dl>';
-    if (!empty($d['removal'])) {
-        $r = $d['removal'];
-        $text = !empty($r['bot']) ? bakery_t('planning_console.removed_by_bot')
-            : (($r['by_name'] ?? null) !== null ? bakery_t('planning_console.removed_by', ['name' => (string)$r['by_name']]) : bakery_t('planning_console.removed_by_unknown'));
-        $html .= '<p class="pc-note">' . $h($text) . '</p>';
-    }
-    // Driver select for the standing route.
-    $routeActions = array_values(array_filter($otherActions, static function ($a) {
-        return $a['action'] === 'save_route';
-    }));
-    if ($routeActions !== []) {
-        $selId = 'pc-drv-' . $cid . '-' . (int)$d['dow'];
-        $html .= '<p class="pc-route-edit"><select id="' . $h($selId) . '" class="pc-select" aria-label="' . $h(bakery_t('planning_console.standing_driver', ['day' => $dayName])) . '">';
-        $html .= '<option value="0">' . $h(bakery_t('planning_console.no_driver')) . '</option>';
-        foreach ($d['drivers'] ?? [] as $drv) {
-            if (!empty($drv['archived'])) {
-                continue;
-            }
-            $selected = (int)($sd['id'] ?? 0) === (int)$drv['id'] ? ' selected' : '';
-            $html .= '<option value="' . (int)$drv['id'] . '"' . $selected . '>' . $h($drv['name']) . '</option>';
-        }
-        $html .= '</select>';
-        foreach ($routeActions as $a) {
-            $extra = $a['label_key'] === 'planning_console.action_set_driver' ? ' data-pc-input="' . $h($selId) . '" data-pc-input-field="driver_id"' : '';
-            $html .= bakery_planning_render_action($a, $extra);
-        }
-        $html .= '</p>';
-        if (!empty($d['planned_driver_dates'])) {
-            $pairs = [];
-            foreach ($d['planned_driver_dates'] as $pd) {
-                $pairs[] = '<a class="pc-link" href="' . $h(bakery_planning_link('driver_assignment', ['date' => $pd])) . '">' . $h(bakery_planning_date_short($pd)) . '</a>';
-            }
-            $html .= '<p class="pc-note">' . $h(bakery_t('planning_console.notice_planned_driver')) . ' ' . implode(' ', $pairs) . '</p>';
-        }
-    }
-
-    // Day actions
-    $dayActions = array_values(array_filter($otherActions, static function ($a) {
-        return $a['action'] !== 'save_route';
-    }));
-    if ($dayActions !== []) {
-        $html .= '<p class="pc-actions">';
-        foreach ($dayActions as $a) {
-            $html .= bakery_planning_render_action($a);
-        }
-        $html .= '</p>';
-    }
-
-    // History
-    $html .= '<h3>' . $h(bakery_t('planning_console.drawer_history', ['day' => $dayName])) . '</h3>';
+    // 2. What happened on this weekday: photos, amounts, outcome.
+    $html .= '<h3>' . $h(bakery_t('planning_console.drawer_history', ['day' => bakery_planning_day_param($dow, true)])) . '</h3>';
     if (empty($d['history'])) {
         $html .= '<p class="pc-note">' . $h(bakery_t('planning_console.history_none')) . '</p>';
     } else {
@@ -3642,18 +3841,22 @@ function bakery_planning_render_drawer(array $d, array $ctx = []): string
                 $html .= ' <span class="pc-tag">' . $h(bakery_t('planning_console.state_carry', ['date' => ''])) . '</span>';
             }
             $money = $hst['money'];
-            $html .= '<br><span>' . $h(bakery_t('planning_console.history_ordered', ['pieces' => (int)$hst['pcs'], 'amount' => bakery_planning_money_label($money['ordered'])])) . '</span>';
+            $amount = bakery_planning_money_label($money['ordered']);
+            if (!empty($money['ordered_partial'])) {
+                $amount .= ' (' . bakery_planning_t('planning_console.flag_unpriced', ['count' => (int)($hst['unpriced'] ?? 0)]) . ')';
+            }
+            $html .= '<br><span>' . $h(bakery_t('planning_console.history_ordered', ['pieces' => bakery_planning_n('pieces', (int)$hst['pcs']), 'amount' => $amount])) . '</span>';
             $html .= ' <span>' . $h($money['confirmed'] !== null ? bakery_t('planning_console.history_confirmed', ['amount' => bakery_route_summary_format_money($money['confirmed'])]) : bakery_t('planning_console.history_unconfirmed')) . '</span>';
             if ($money['cash'] !== null) {
                 $html .= ' <span>' . $h(bakery_t('planning_console.history_cash', ['amount' => bakery_route_summary_format_money($money['cash'])])) . '</span>';
             }
             if ($hst['kept'] !== null) {
-                $html .= ' <span>' . $h(bakery_t('planning_console.history_kept', ['kept' => (int)$hst['kept'], 'ordered' => (int)$hst['pcs']])) . '</span>';
+                $html .= ' <span>' . $h(bakery_t('planning_console.history_kept', ['kept' => bakery_planning_num((int)$hst['kept']), 'ordered' => bakery_planning_num((int)$hst['pcs'])])) . '</span>';
             }
             if ($hst['credits'] !== null && (int)$hst['credits'] > 0) {
-                $html .= ' <span>' . $h(bakery_t('planning_console.history_credits', ['count' => (int)$hst['credits']])) . '</span>';
+                $html .= ' <span>' . $h(bakery_planning_t('planning_console.history_credits', ['count' => (int)$hst['credits']])) . '</span>';
             }
-            $html .= ' <span>' . $h($hst['photos'] !== [] ? bakery_t('planning_console.history_photos', ['count' => count($hst['photos'])]) : bakery_t('planning_console.history_no_photo')) . '</span>';
+            $html .= ' <span>' . $h($hst['photos'] !== [] ? bakery_planning_t('planning_console.history_photos', ['count' => count($hst['photos'])]) : bakery_t('planning_console.history_no_photo')) . '</span>';
             if ($hst['money']['confirmed'] !== null) {
                 $html .= ' <a class="pc-link" href="' . $h(bakery_planning_link('invoice', ['daily_order_id' => (int)$hst['order_id']])) . '">' . $h(bakery_t('planning_console.link_invoice')) . '</a>';
             }
@@ -3665,10 +3868,158 @@ function bakery_planning_render_drawer(array $d, array $ctx = []): string
     if ($acc === null || $acc['pct'] === null) {
         $html .= '<p class="pc-note">' . $h(bakery_t('planning_console.acceptance_thin')) . '</p>';
     } else {
-        $html .= '<p>' . $h(bakery_t('planning_console.acceptance', ['pct' => (int)$acc['pct'], 'count' => (int)$acc['n']])) . '</p>';
+        $html .= '<p>' . $h(bakery_planning_t('planning_console.acceptance', ['pct' => (int)$acc['pct'], 'count' => (int)$acc['n']])) . '</p>';
         if ($acc['est_pct'] !== null && $acc['est_pct'] > 0) {
             $html .= '<p class="pc-note">' . $h(bakery_t('planning_console.acceptance_estimated', ['pct' => (int)$acc['est_pct']])) . '</p>';
         }
+    }
+
+    // 3. Route.
+    $html .= '<h3>' . $h(bakery_t('planning_console.drawer_route')) . '</h3><dl class="pc-route">';
+    $sd = $d['standing_driver'];
+    $html .= '<dt>' . $h(bakery_t('planning_console.standing_driver', ['day' => $dayParam])) . '</dt><dd>'
+        . bakery_planning_driver_chip($sd['id'] ?? null, $sd['name'] ?? null) . '</dd>';
+    $dd = $d['dated_driver'];
+    $html .= '<dt>' . $h(bakery_t('planning_console.dated_driver')) . '</dt><dd>' . bakery_planning_driver_chip($dd['id'] ?? null, $dd['name'] ?? null) . '</dd>';
+    $usual = $d['usual'] ?? [];
+    if (($usual['usual_driver_id'] ?? null) !== null) {
+        $html .= '<dt></dt><dd>' . $h(bakery_t('planning_console.usual_driver', [
+            'driver' => (string)$usual['usual_name'],
+            'visits' => (int)$usual['usual_visits'],
+            'total' => (int)($usual['total'] ?? 0),
+        ])) . '</dd>';
+    }
+    $html .= '</dl>';
+    if (!empty($d['removal'])) {
+        $r = $d['removal'];
+        $text = !empty($r['bot']) ? bakery_t('planning_console.removed_by_bot')
+            : (($r['by_name'] ?? null) !== null ? bakery_t('planning_console.removed_by', ['name' => (string)$r['by_name']]) : bakery_t('planning_console.removed_by_unknown'));
+        $html .= '<p class="pc-note">' . $h($text) . '</p>';
+    }
+    $routeActions = array_values(array_filter($otherActions, static function ($a) {
+        return $a['action'] === 'save_route';
+    }));
+    if ($routeActions !== []) {
+        $selId = 'pc-drv-' . $cid . '-' . $dow;
+        $html .= '<p class="pc-route-edit"><select id="' . $h($selId) . '" class="pc-select" aria-label="' . $h(bakery_t('planning_console.standing_driver', ['day' => $dayParam])) . '">';
+        $html .= '<option value="0">' . $h(bakery_t('planning_console.no_driver')) . '</option>';
+        foreach ($d['drivers'] ?? [] as $drv) {
+            if (!empty($drv['archived'])) {
+                continue;
+            }
+            $selected = (int)($sd['id'] ?? 0) === (int)$drv['id'] ? ' selected' : '';
+            $html .= '<option value="' . (int)$drv['id'] . '"' . $selected . '>' . $h($drv['name']) . '</option>';
+        }
+        $html .= '</select>';
+        $danger = '';
+        foreach ($routeActions as $a) {
+            if (($a['variant'] ?? '') === 'danger') {
+                $danger .= bakery_planning_render_action($a);
+                continue;
+            }
+            $extra = $a['label_key'] === 'planning_console.action_set_driver' ? ' data-pc-input="' . $h($selId) . '" data-pc-input-field="driver_id"' : '';
+            $html .= bakery_planning_render_action($a, $extra);
+        }
+        $html .= '</p>';
+        if ($danger !== '') {
+            // Kept apart from the select so it never reads as one of its values.
+            $html .= '<p class="pc-route-remove">' . $danger . '</p>';
+        }
+        if (!empty($d['planned_driver_dates'])) {
+            $pairs = [];
+            foreach ($d['planned_driver_dates'] as $pd) {
+                $pairs[] = '<a class="pc-link" href="' . $h(bakery_planning_link('driver_assignment', ['date' => $pd])) . '">' . $h(bakery_planning_date_short($pd)) . '</a>';
+            }
+            $html .= '<p class="pc-note">' . $h(bakery_t('planning_console.notice_planned_driver')) . ' ' . implode(' ', $pairs) . '</p>';
+        }
+    }
+
+    // 4. Products: one compact table, one pair of save buttons for the changed lines.
+    $html .= '<h3>' . $h(bakery_t('planning_console.drawer_lines')) . '</h3>';
+    $showDelivered = false;
+    foreach ($d['lines'] as $line) {
+        $showDelivered = $showDelivered || $line['delivered_qty'] !== null;
+    }
+    $html .= '<table class="pc-lines' . ($showDelivered ? ' pc-lines--delivered' : '') . '"><thead><tr><th>' . $h(bakery_t('planning_console.col_product')) . '</th><th>'
+        . $h(bakery_t('planning_console.col_standing', ['day' => $dayParam])) . '</th><th>' . $h(bakery_t('planning_console.col_dated')) . '</th>'
+        . ($showDelivered ? '<th>' . $h(bakery_t('planning_console.col_delivered')) . '</th>' : '') . '</tr></thead><tbody>';
+    $hasStandingInputs = false;
+    $hasDatedInputs = false;
+    $restoreDiffers = false;
+    $standingPositive = false;
+    $input = static function (string $id, string $field, int $pid, int $value, array $action, string $label, ?int $standingValue = null) use ($h): string {
+        return '<input type="number" min="0" step="1" inputmode="numeric" class="pc-qty" id="' . $h($id) . '"'
+            . ' value="' . $value . '" data-orig="' . $value . '" data-pc-line="' . $pid . '" data-pc-field="' . $h($field) . '"'
+            . ($standingValue !== null ? ' data-standing="' . $standingValue . '"' : '')
+            . ' data-pc-line-action="' . $h($action['action']) . '" data-pc-line-endpoint="' . $h($action['endpoint']) . '"'
+            . ' data-pc-payload="' . $h(json_encode($action['payload'], JSON_UNESCAPED_UNICODE)) . '"'
+            . ' aria-label="' . $h($label) . '">';
+    };
+    foreach ($d['lines'] as $pid => $line) {
+        $pid = (int)$pid;
+        $base = 'pc-q-' . $cid . '-' . preg_replace('/[^0-9]/', '', $date) . '-' . $pid;
+        $standingQty = $line['standing_qty'] === null ? 0 : (int)$line['standing_qty'];
+        $standingPositive = $standingPositive || $standingQty > 0;
+        $html .= '<tr data-pc-product="' . $h($line['name']) . '"><td>' . $h($line['name']) . '</td>';
+        if (isset($actionsByProduct[$pid]['save_order'])) {
+            $hasStandingInputs = true;
+            $html .= '<td>' . $input($base . '-s', 'standing', $pid, $standingQty, $actionsByProduct[$pid]['save_order'],
+                bakery_t('planning_console.col_standing', ['day' => $dayParam]) . ' ' . $line['name']) . '</td>';
+        } else {
+            $html .= '<td>' . $h($line['standing_qty'] === null ? '' : bakery_planning_num((int)$line['standing_qty'])) . '</td>';
+        }
+        if (isset($actionsByProduct[$pid]['set_dated_quantity'])) {
+            $hasDatedInputs = true;
+            if ($line['dated_qty'] === null ? $standingQty > 0 : (int)$line['dated_qty'] !== $standingQty) {
+                $restoreDiffers = true;
+            }
+            $html .= '<td>' . $input($base . '-d', 'dated', $pid, (int)($line['dated_qty'] ?? $line['standing_qty'] ?? 0), $actionsByProduct[$pid]['set_dated_quantity'],
+                bakery_t('planning_console.col_dated') . ' ' . $line['name'], $standingQty) . '</td>';
+        } else {
+            $html .= '<td>' . $h($line['dated_qty'] === null ? '' : bakery_planning_num((int)$line['dated_qty'])) . '</td>';
+        }
+        $delivered = $line['delivered_qty'] === null ? '' : bakery_planning_num((int)$line['delivered_qty']) . ($line['estimated'] ? ' (' . bakery_t('planning_console.estimated') . ')' : '');
+        $html .= ($showDelivered ? '<td>' . $h($delivered) . '</td>' : '') . '</tr>';
+    }
+    $html .= '</tbody></table>';
+    if ($hasStandingInputs || $hasDatedInputs) {
+        $html .= '<p class="pc-batch">';
+        if ($hasStandingInputs) {
+            $confirmParams = ['day' => bakery_planning_day_param($dow, true), 'customer' => (string)$cust['name']];
+            $html .= '<button type="button" class="pc-btn pc-btn--primary" data-pc-batch="standing"'
+                . ' data-confirm-one="' . $h(bakery_t('planning_console.confirm_standing_batch_one', ['count' => 1] + $confirmParams)) . '"'
+                . ' data-confirm-many="' . $h(bakery_t('planning_console.confirm_standing_batch', ['count' => '%COUNT%'] + $confirmParams)) . '">'
+                . $h(bakery_t('planning_console.action_save_standing', ['day' => $dayParam])) . '</button>';
+            $html .= '<button type="button" class="pc-btn" data-pc-zero="standing">' . $h(bakery_t('planning_console.action_zero_standing', ['day' => $dayParam])) . '</button>';
+        }
+        if ($hasDatedInputs) {
+            $html .= '<button type="button" class="pc-btn pc-btn--primary" data-pc-batch="dated">' . $h(bakery_t('planning_console.action_save_dated')) . '</button>';
+            // Every differing line goes back to its standing quantity (0 for lines not in standing),
+            // one set_dated_quantity per line. Offered only when a line differs.
+            if ($cell['order_id'] !== null && $standingPositive && $restoreDiffers) {
+                $html .= '<button type="button" class="pc-btn" data-pc-restore>' . $h(bakery_t('planning_console.action_restore_standing')) . '</button>';
+            }
+        }
+        $html .= '</p>';
+    }
+    $html .= bakery_planning_render_links([bakery_planning_link_pair('som', ['customer_id' => $cid, 'day' => $dow], 'planning_console.other_products')]);
+    // Generated dated orders keep their quantities when standing changes, the drawer's own date included.
+    $unchanged = array_values($d['unchanged_dates'] ?? []);
+    if ($unchanged !== []) {
+        $html .= '<p class="pc-note">' . $h(bakery_t('planning_console.notice_unchanged_days', ['dates' => implode(', ', array_map('bakery_planning_date_short', $unchanged))])) . '</p>';
+    }
+
+    // 5. Day actions.
+    $dayActions = array_values(array_filter($otherActions, static function ($a) {
+        return $a['action'] !== 'save_route';
+    }));
+    if ($dayActions !== []) {
+        $html .= '<p class="pc-actions">';
+        foreach ($dayActions as $a) {
+            $extra = !empty($a['none_text_key']) ? ' data-pc-none-text="' . $h(bakery_t((string)$a['none_text_key'])) . '"' : '';
+            $html .= bakery_planning_render_action($a, $extra);
+        }
+        $html .= '</p>';
     }
     $html .= bakery_planning_render_links($d['links'] ?? []);
     return $html . '</section>';
@@ -3676,7 +4027,7 @@ function bakery_planning_render_drawer(array $d, array $ctx = []): string
 
 function bakery_planning_insight_text(string $key, array $params): string
 {
-    return bakery_t($key, $params);
+    return bakery_planning_t($key, $params);
 }
 
 function bakery_planning_render_insight(array $item, array $ctx = []): string
@@ -3688,7 +4039,7 @@ function bakery_planning_render_insight(array $item, array $ctx = []): string
         . ($item['date'] !== null ? ' data-date="' . $h($item['date']) . '"' : '') . '>';
     $html .= '<p class="pc-ins__text">' . $h(bakery_planning_insight_text((string)$item['key'], $item['params'] ?? [])) . '</p>';
     foreach ($item['sub'] ?? [] as $sub) {
-        $html .= '<p class="pc-ins__sub">' . $h(bakery_t((string)$sub[0], $sub[1] ?? [])) . '</p>';
+        $html .= '<p class="pc-ins__sub">' . $h(bakery_planning_t((string)$sub[0], $sub[1] ?? [])) . '</p>';
     }
     $action = $item['action'] ?? null;
     if (is_array($action)) {
@@ -3697,8 +4048,14 @@ function bakery_planning_render_insight(array $item, array $ctx = []): string
                 'customer_id' => (int)$action['payload']['customer_id'],
                 'on' => (string)$action['payload']['on'],
             ]));
+            // Say what the click does and whom it opens, not just a date.
+            $on = (string)$action['payload']['on'];
+            $cust = trim((string)($item['params']['customer'] ?? ''));
+            $label = $cust === ''
+                ? bakery_planning_date_label($on)
+                : bakery_t((string)($action['label_key'] ?? 'planning_console.action_open_day'), ['customer' => $cust, 'date' => bakery_planning_date_label($on)]);
             $html .= '<p><a class="pc-btn" data-pc-open-drawer data-customer="' . (int)$action['payload']['customer_id'] . '" data-date="'
-                . $h($action['payload']['on']) . '" href="' . $h($href) . '">' . $h(bakery_planning_date_label((string)$action['payload']['on'])) . '</a></p>';
+                . $h($on) . '" href="' . $h($href) . '" aria-label="' . $h($label) . '">' . $h($label) . '</a></p>';
         } else {
             $html .= '<p>' . bakery_planning_render_action([
                 'action' => $action['kind'],
@@ -3868,13 +4225,13 @@ function bakery_planning_render_header(array $m, array $ctx = []): string
             $zoneNames[strtolower((string)$name)] = (string)$name;
         }
     }
-    $html .= '<label class="pc-field"><span>' . $h(bakery_t('planning_console.filter_zone_all')) . '</span><select name="zone">'
+    $html .= '<label class="pc-field"><span>' . $h(bakery_t('planning_console.filter_zone')) . '</span><select name="zone">'
         . '<option value="">' . $h(bakery_t('planning_console.filter_zone_all')) . '</option>';
     foreach ($zoneNames as $name) {
         $html .= '<option value="' . $h($name) . '"' . ((string)$req['zone'] === $name ? ' selected' : '') . '>' . $h($name) . '</option>';
     }
     $html .= '<option value="__none"' . ((string)$req['zone'] === '__none' ? ' selected' : '') . '>' . $h(bakery_t('planning_console.no_zone')) . '</option></select></label>';
-    $html .= '<label class="pc-field"><span>' . $h(bakery_t('planning_console.filter_driver_all')) . '</span><select name="driver">'
+    $html .= '<label class="pc-field"><span>' . $h(bakery_t('planning_console.filter_driver')) . '</span><select name="driver">'
         . '<option value="0">' . $h(bakery_t('planning_console.filter_driver_all')) . '</option>';
     foreach ($m['drivers'] ?? [] as $drv) {
         if (!empty($drv['archived']) && (int)$drv['id'] !== (int)$req['driver_id']) {
@@ -3903,14 +4260,16 @@ function bakery_planning_render_strip(array $m, array $ctx = []): string
     $html = '<section class="pc-strip" aria-label="' . $h(bakery_t('planning_console.date_label')) . '"><ol class="pc-strip__list">';
     foreach ($m['strip'] as $d => $s) {
         $d = (string)$d;
+        $isPast = !empty($s['is_past']);
+        $gap = $isPast && !empty($s['under_recorded']);
         $classes = ['pc-day'];
         if (!empty($s['is_today'])) {
             $classes[] = 'pc-day--today';
         }
-        if (!empty($s['is_past'])) {
+        if ($isPast) {
             $classes[] = 'pc-day--past';
         }
-        if (!empty($s['is_past']) && !empty($s['under_recorded'])) {
+        if ($gap) {
             $classes[] = 'pc-day--hatched';
         }
         if (in_array($d, $matrixDates, true)) {
@@ -3922,78 +4281,120 @@ function bakery_planning_render_strip(array $m, array $ctx = []): string
         $html .= '<li class="' . $h(implode(' ', $classes)) . '" data-pc-day="' . $h($d) . '">';
         $html .= '<a class="pc-day__link" data-pc-strip="' . $h($d) . '" href="' . $h(bakery_planning_self_link($m, ['date' => $d, 'span' => 'next'])) . '"'
             . (!empty($s['is_today']) ? ' aria-current="date"' : '') . '>';
+        // Line 1: the day.
         $html .= '<span class="pc-day__name">' . $h(bakery_planning_day_name((int)$s['dow'], true)) . ' <b>' . (int)substr($d, 8, 2) . '</b></span>';
 
-        $forecastOnly = (int)$s['orders_nc'] === 0 && $d >= $today;
+        $ordersNc = (int)$s['orders_nc'];
+        $stops = bakery_planning_n('stops', (int)$s['stops_nc']);
+        $pieces = bakery_planning_n('pieces', (int)$s['pcs']);
+        // A date the generator has not filled yet is still a forecast, even with a hand-made order.
+        $forecastOnly = $d >= $today && ($ordersNc === 0 || !empty($s['not_generated']));
+        $notRecordedShown = false;
+        // Line 2: volume. A recording gap never prints a bare 0 as the day's quantity.
         if ($forecastOnly) {
-            if ((int)$s['standing_pcs_forecast'] > 0) {
-                $html .= '<span class="pc-day__line">' . $h(bakery_t('planning_console.strip_pieces', ['count' => (int)$s['standing_pcs_forecast']])) . '</span>';
-            }
-            $html .= '<span class="pc-day__line pc-muted">' . $h(bakery_t('planning_console.strip_forecast')) . '</span>';
+            $html .= '<span class="pc-day__line pc-muted">' . $h(bakery_t('planning_console.strip_forecast_pieces', ['pieces' => bakery_planning_n('pieces', (int)$s['standing_pcs_forecast'])])) . '</span>';
+        } elseif ($gap && $ordersNc === 0) {
+            $html .= '<span class="pc-day__line pc-nr">' . $h(bakery_t('route_health.not_recorded')) . '</span>';
+            $notRecordedShown = true;
+        } elseif ($gap) {
+            $html .= '<span class="pc-day__line pc-muted">' . $h(bakery_t('planning_console.strip_recorded_partial', ['stops' => $stops, 'pieces' => $pieces])) . '</span>';
         } else {
-            $html .= '<span class="pc-day__line">' . $h(bakery_t('planning_console.strip_stops', ['count' => (int)$s['stops_nc']])) . '</span>';
-            $html .= '<span class="pc-day__line">' . $h(bakery_t('planning_console.strip_pieces', ['count' => (int)$s['pcs']])) . '</span>';
+            $html .= '<span class="pc-day__line">' . $h(bakery_t('planning_console.strip_volume', ['stops' => $stops, 'pieces' => $pieces])) . '</span>';
         }
+        // Line 3: against a typical day of this weekday.
         $typ = $s['typical'] ?? null;
         if (is_array($typ)) {
             if (!empty($typ['thin']) || $typ['pcs'] === null) {
                 $html .= '<span class="pc-day__line pc-muted">' . $h(bakery_t('planning_console.strip_typical_thin')) . '</span>';
             } else {
-                $line = bakery_t('planning_console.strip_typical', ['pieces' => (int)round((float)$typ['pcs'])]);
+                $typPcs = bakery_planning_num((int)round((float)$typ['pcs']));
                 if ($s['delta_pct'] !== null) {
                     $pct = (int)$s['delta_pct'];
-                    $arrow = abs($pct) >= (int)$th['trend_arrow_pct'] ? ($pct > 0 ? "\u{2191} " : "\u{2193} ") : '';
-                    $line .= ' ' . $arrow . bakery_t('planning_console.strip_vs_typical', ['pct' => ($pct > 0 ? '+' : '') . $pct]);
+                    $arrow = abs($pct) >= (int)$th['trend_arrow_pct'] ? ($pct > 0 ? "\u{2191}" : "\u{2193}") : '';
+                    $line = bakery_t('planning_console.strip_vs_typical', ['pct' => $arrow . ($pct > 0 ? '+' : '') . $pct, 'pieces' => $typPcs]);
+                } else {
+                    $line = bakery_t('planning_console.strip_typical', ['pieces' => $typPcs]);
                 }
                 $html .= '<span class="pc-day__line pc-day__typical">' . $h($line) . '</span>';
             }
         }
-        if ((int)$s['orders_nc'] > 0 && $s['ordered_value'] !== null) {
-            $html .= '<span class="pc-day__line">' . $h(bakery_t('planning_console.strip_ordered', ['amount' => bakery_planning_money_short((float)$s['ordered_value'])])) . '</span>';
-        }
-        if (!empty($s['is_past'])) {
-            if ((int)$s['stops_nc'] > 0 && $s['closed_nc'] !== null) {
-                $html .= '<span class="pc-day__line">' . $h(bakery_t('planning_console.strip_closed', ['closed' => (int)$s['closed_nc'], 'stops' => (int)$s['stops_nc']])) . '</span>';
-            } else {
-                $html .= '<span class="pc-day__line pc-nr">' . $h(bakery_t('route_health.not_recorded')) . '</span>';
+        // Line 4: money. Ahead: what was ordered. Past: what was confirmed and closed.
+        $unpriced = (int)$s['unpriced_lines'];
+        $moneyMark = static function (string $amount) use ($unpriced, $h): string {
+            if ($unpriced <= 0) {
+                return $h($amount);
             }
+            $note = bakery_planning_t('planning_console.flag_unpriced', ['count' => $unpriced]);
+            return '<span class="pc-floor" title="' . $h($note) . '">' . $h($amount) . '+<span class="pc-vh"> (' . $h($note) . ')</span></span>';
+        };
+        if (!$isPast) {
+            if (!$forecastOnly && $ordersNc > 0 && $s['ordered_value'] !== null) {
+                $html .= '<span class="pc-day__line">' . str_replace('%AMOUNT%', $moneyMark(bakery_planning_money_short((float)$s['ordered_value'])),
+                    $h(bakery_t('planning_console.strip_ordered', ['amount' => '%AMOUNT%']))) . '</span>';
+            }
+        } elseif ((int)$s['stops_nc'] > 0 && $s['closed_nc'] !== null) {
+            $closed = ['closed' => (int)$s['closed_nc'], 'stops' => (int)$s['stops_nc']];
+            $muted = $gap ? ' pc-muted' : '';
             if ($s['confirmed_value'] !== null && (float)$s['confirmed_value'] > 0) {
-                $html .= '<span class="pc-day__line">' . $h(bakery_t('planning_console.strip_confirmed', ['amount' => bakery_planning_money_short((float)$s['confirmed_value'])])) . '</span>';
+                $html .= '<span class="pc-day__line' . $muted . '">' . str_replace('%AMOUNT%', $moneyMark(bakery_planning_money_short((float)$s['confirmed_value'])),
+                    $h(bakery_t('planning_console.strip_past_money', ['amount' => '%AMOUNT%'] + $closed))) . '</span>';
+            } else {
+                $html .= '<span class="pc-day__line' . $muted . '">' . $h(bakery_t('planning_console.strip_closed', $closed)) . '</span>';
             }
+        } elseif (!$notRecordedShown) {
+            $html .= '<span class="pc-day__line pc-nr">' . $h(bakery_t('route_health.not_recorded')) . '</span>';
         }
+
+        // Chips: worst first, at most 2, the rest behind "+N". Past days keep only what
+        // happened (off-route open orders, carries, recording gaps); planning chips are for ahead.
         $flags = [];
-        if (!empty($s['not_generated'])) {
-            $flags[] = ['warn', bakery_t('planning_console.flag_not_generated')];
-        }
-        if ((int)$s['missing'] > 0 && empty($s['not_generated'])) {
-            $flags[] = ['warn', bakery_t('planning_console.flag_missing', ['count' => (int)$s['missing']])];
-        }
-        if ((int)$s['unrouted'] > 0) {
-            $flags[] = ['bad', bakery_t('planning_console.flag_unrouted', ['count' => (int)$s['unrouted']])];
-        }
-        if ((int)$s['routed_empty'] > 0) {
-            $flags[] = ['info', bakery_t('planning_console.flag_route_empty', ['count' => (int)$s['routed_empty']])];
+        if (!$isPast) {
+            if (!empty($s['not_generated'])) {
+                $flags[] = ['warn', bakery_t('planning_console.flag_not_generated')];
+            }
+            if ((int)$s['missing'] > 0 && empty($s['not_generated'])) {
+                $flags[] = ['warn', bakery_planning_t('planning_console.flag_missing', ['count' => (int)$s['missing']])];
+            }
+            if ((int)$s['unrouted'] > 0) {
+                $flags[] = ['bad', bakery_planning_t('planning_console.flag_unrouted', ['count' => (int)$s['unrouted']])];
+            }
+            if ((int)$s['routed_empty'] > 0) {
+                $flags[] = ['info', bakery_planning_t('planning_console.flag_route_empty', ['count' => (int)$s['routed_empty']])];
+            }
+            // The chip warns that generation will fill the full standing order.
+            if (!empty($s['holiday'])) {
+                $flags[] = ['warn', bakery_t('planning_console.flag_holiday')];
+            }
         }
         if ((int)$s['orders_carry'] > 0) {
-            $flags[] = ['carry', bakery_t('planning_console.flag_carry', ['count' => (int)$s['orders_carry']])];
+            $flags[] = ['carry', bakery_planning_t('planning_console.flag_carry', ['count' => (int)$s['orders_carry']])];
         }
         if ((int)$s['removed_open'] > 0) {
-            $flags[] = ['bad', bakery_t('planning_console.flag_removed_open', ['count' => (int)$s['removed_open']])];
+            $flags[] = ['bad', bakery_planning_t('planning_console.flag_removed_open', ['count' => (int)$s['removed_open']])];
         }
-        if ((int)$s['unpriced_lines'] > 0) {
-            $flags[] = ['warn', bakery_t('planning_console.flag_unpriced', ['count' => (int)$s['unpriced_lines']])];
-        }
-        // The chip warns that generation will fill the full standing order, so it only applies today and later.
-        if (!empty($s['holiday']) && empty($s['is_past'])) {
-            $flags[] = ['warn', bakery_t('planning_console.flag_holiday')];
-        }
-        if (!empty($s['is_past']) && !empty($s['under_recorded'])) {
+        if ($gap) {
             $flags[] = ['nr', bakery_t('planning_console.flag_under_recorded')];
         }
         if ($flags !== []) {
+            $rank = ['bad' => 0, 'nr' => 1, 'warn' => 2, 'carry' => 3, 'info' => 4];
+            $keyed = [];
+            foreach ($flags as $i => $f) {
+                $keyed[] = [$rank[$f[0]] ?? 5, $i, $f];
+            }
+            usort($keyed, static function ($a, $b) {
+                return [$a[0], $a[1]] <=> [$b[0], $b[1]];
+            });
+            $flags = array_column($keyed, 2);
+            $shown = array_slice($flags, 0, 2);
+            $rest = array_slice($flags, 2);
             $html .= '<span class="pc-day__flags">';
-            foreach ($flags as $f) {
+            foreach ($shown as $f) {
                 $html .= '<span class="pc-flag pc-flag--' . $h($f[0]) . '">' . $h($f[1]) . '</span>';
+            }
+            if ($rest !== []) {
+                $restText = implode(', ', array_column($rest, 1));
+                $html .= '<span class="pc-flag pc-flag--more" title="' . $h($restText) . '">+' . count($rest)
+                    . '<span class="pc-vh">: ' . $h($restText) . '</span></span>';
             }
             $html .= '</span>';
         }
@@ -4002,6 +4403,11 @@ function bakery_planning_render_strip(array $m, array $ctx = []): string
             $tpl = bakery_t('planning_console.carry_tonight', ['stops' => '%STOPS%', 'pieces' => '%PIECES%', 'date' => '%DATE%']);
             $html .= '<div class="pc-carry"><button type="button" class="pc-btn pc-btn--sm" data-pc-carry="' . $h($d) . '"'
                 . ' data-tpl-some="' . $h($tpl) . '" data-tpl-none="' . $h(bakery_t('planning_console.carry_tonight_none')) . '"'
+                . ' data-tpl-unavailable="' . $h(bakery_t('planning_console.carry_tonight_unavailable')) . '"'
+                . ' data-tpl-stops-one="' . $h(bakery_t('planning_console.n_stops_one', ['count' => '%N%'])) . '"'
+                . ' data-tpl-stops-many="' . $h(bakery_t('planning_console.n_stops_many', ['count' => '%N%'])) . '"'
+                . ' data-tpl-pieces-one="' . $h(bakery_t('planning_console.n_pieces_one', ['count' => '%N%'])) . '"'
+                . ' data-tpl-pieces-many="' . $h(bakery_t('planning_console.n_pieces_many', ['count' => '%N%'])) . '"'
                 . ' title="' . $h(bakery_t('planning_console.carry_tonight_note')) . '">'
                 . $h(bakery_t('planning_console.carry_tonight_button')) . '</button>'
                 . '<span class="pc-carry__out" data-pc-carry-out aria-live="polite"></span></div>';
@@ -4034,7 +4440,7 @@ function bakery_planning_render_state_chips(array $m): string
         'unrouted' => bakery_t('planning_console.state_unrouted'),
         'missing' => bakery_t('planning_console.state_missing'),
         'changed' => bakery_t('planning_console.state_changed'),
-        'carry' => bakery_t('planning_console.flag_carry', ['count' => $counts['carry']]),
+        'carry' => bakery_planning_t('planning_console.flag_carry', ['count' => $counts['carry']]),
         'route_empty' => bakery_t('planning_console.state_route_empty'),
         'not_recorded' => bakery_t('route_health.not_recorded'),
     ];
@@ -4064,7 +4470,7 @@ function bakery_planning_render_rowhead(array $row, array $m, array $ctx = []): 
     $D = (string)$m['req']['date'];
     $html = '<div class="pc-rh__top"><a class="pc-rh__name" href="' . $h(bakery_planning_link('hub', ['customer_id' => $cid, 'date' => $D])) . '">' . $h($c['name']) . '</a>';
     if ((int)$row['pcs_week'] > 0) {
-        $html .= '<span class="pc-rh__load">' . $h(bakery_t('planning_console.per_week', ['pieces' => (int)$row['pcs_week']])) . '</span>';
+        $html .= '<span class="pc-rh__load">' . $h(bakery_t('planning_console.per_week', ['pieces' => bakery_planning_num((int)$row['pcs_week'])])) . '</span>';
     }
     $icons = [
         'icon_lapsed' => 'planning_console.icon_lapsed',
@@ -4084,9 +4490,9 @@ function bakery_planning_render_rowhead(array $row, array $m, array $ctx = []): 
 
     $html .= '<div class="pc-rh__mid">' . bakery_planning_sparkline_svg($s['buckets'] ?? []);
     $partial = !empty($s['partial']) ? ' ' . bakery_t('planning_console.partial') : '';
-    $html .= '<span class="pc-rh__facts pc-rh__more">';
+    $html .= '<span class="pc-rh__facts pc-rh__more pc-rh__wide">';
     if (($s['typical_week'] ?? null) !== null) {
-        $html .= '<span>' . $h(bakery_t('planning_console.typical_week', ['pieces' => (int)round((float)$s['typical_week'])])) . '</span>';
+        $html .= '<span>' . $h(bakery_t('planning_console.typical_week', ['pieces' => bakery_planning_num((int)round((float)$s['typical_week']))])) . '</span>';
         $trend = $s['trend_pct'] ?? null;
         if ($trend !== null && abs((int)$trend) >= (int)$th['trend_arrow_pct']) {
             $html .= '<span class="pc-trend">' . $h(bakery_t((int)$trend > 0 ? 'planning_console.trend_up' : 'planning_console.trend_down', ['pct' => abs((int)$trend)])) . '</span>';
@@ -4128,7 +4534,7 @@ function bakery_planning_render_rowhead(array $row, array $m, array $ctx = []): 
     } else {
         $nd = $next['driver_id'] !== null ? (int)$next['driver_id'] : null;
         $html .= '<span>' . $h(bakery_t('planning_console.next_expected', ['date' => bakery_planning_date_label((string)$next['date'])])) . '</span>'
-            . '<span>' . $h(bakery_t('planning_console.strip_pieces', ['count' => (int)$next['pcs']])) . '</span>'
+            . '<span>' . $h(bakery_planning_n('pieces', (int)$next['pcs'])) . '</span>'
             . bakery_planning_driver_chip($nd, bakery_planning_driver_name($m, $nd))
             . '<span class="pc-tag pc-tag--' . $h(preg_replace('/[^a-z_]/', '', (string)$next['basis'])) . '">' . $h(bakery_planning_state_text(['state' => (string)$next['basis']])) . '</span>';
     }
@@ -4156,7 +4562,7 @@ function bakery_planning_render_matrix(array $m, array $ctx = []): string
     $html .= '<thead><tr><th scope="col" class="pc-corner">' . $h(bakery_t('planning_console.col_customer')) . '</th>';
     foreach ($dates as $d) {
         $html .= '<th scope="col" class="' . $colClass($d) . '" data-pc-col="' . $h($d) . '"><span class="pc-col__dow">'
-            . $h(bakery_planning_day_name(bakery_planning_dow($d), true)) . '</span> <span class="pc-col__date">' . $h(bakery_planning_date_short($d)) . '</span></th>';
+            . $h(bakery_planning_day_name(bakery_planning_dow($d), true)) . '</span> <span class="pc-col__date">' . $h(bakery_planning_date_compact($d)) . '</span></th>';
     }
     $html .= '</tr></thead>';
 
@@ -4170,7 +4576,7 @@ function bakery_planning_render_matrix(array $m, array $ctx = []): string
         $html .= '<tbody class="pc-zone" data-pc-zone="' . $h($zname) . '"' . ($color !== '' ? ' style="--pc-zone-color: ' . $h($color) . '"' : '') . '>';
         $html .= '<tr class="pc-zone__head"><th scope="rowgroup" class="pc-zone__label"><span class="pc-zone__bar" aria-hidden="true"></span>'
             . '<span class="pc-zone__name">' . $h(bakery_planning_zone_display($zname)) . '</span> '
-            . '<span class="pc-muted">' . $h(bakery_t('planning_console.zone_customers', ['count' => count($ids)])) . '</span></th>';
+            . '<span class="pc-muted">' . $h(bakery_planning_t('planning_console.zone_customers', ['count' => count($ids)])) . '</span></th>';
         foreach ($dates as $d) {
             $drv = [];
             foreach ($ids as $cid) {
@@ -4218,7 +4624,7 @@ function bakery_planning_render_matrix(array $m, array $ctx = []): string
             $over = !empty($f['over_max']);
             $html .= '<li class="pc-load__item' . ($over ? ' pc-load__item--over' : '') . '">'
                 . bakery_planning_driver_chip($did, bakery_planning_driver_name($m, $did))
-                . '<span>' . $h(bakery_t('planning_console.driver_load', ['stops' => (int)$f['stops'], 'pieces' => (int)$f['pcs']])) . '</span>';
+                . '<span>' . $h(bakery_t('planning_console.driver_load', ['stops' => bakery_planning_n('stops', (int)$f['stops']), 'pieces' => bakery_planning_n('pieces', (int)$f['pcs'])])) . '</span>';
             if ($over) {
                 $html .= '<span class="pc-flag pc-flag--bad">' . $h(bakery_t('planning_console.over_max_stops', ['max' => $maxStops])) . '</span>';
             }
@@ -4287,13 +4693,13 @@ function bakery_planning_render_zones(array $m, array $ctx = []): string
             foreach ($byDriver as $did => $n) {
                 $html .= bakery_planning_driver_chip((int)$did, bakery_planning_driver_name($m, (int)$did) . ' ' . "\u{00D7}" . (int)$n);
             }
-            $html .= '<span class="pc-zcell__line">' . $h(bakery_t('planning_console.driver_load', ['stops' => (int)$cell['standing_stops'], 'pieces' => (int)$cell['standing_pcs']])) . '</span>';
+            $html .= '<span class="pc-zcell__line">' . $h(bakery_t('planning_console.driver_load', ['stops' => bakery_planning_n('stops', (int)$cell['standing_stops']), 'pieces' => bakery_planning_n('pieces', (int)$cell['standing_pcs'])])) . '</span>';
             $actual = $cell['actual_per_week'];
             $html .= '<span class="pc-zcell__line pc-muted">' . $h($actual === null
                 ? bakery_t('route_health.not_recorded')
                 : bakery_t('planning_console.zones_actual', ['count' => rtrim(rtrim(number_format((float)$actual, 1), '0'), '.')])) . '</span>';
             if ((int)$cell['gap_no_route'] > 0) {
-                $html .= '<span class="pc-flag pc-flag--bad">' . $h(bakery_t('planning_console.zones_gap', ['count' => (int)$cell['gap_no_route']])) . '</span>';
+                $html .= '<span class="pc-flag pc-flag--bad">' . $h(bakery_planning_t('planning_console.zones_gap', ['count' => (int)$cell['gap_no_route']])) . '</span>';
             }
             $html .= '</a></td>';
         }
@@ -4302,31 +4708,117 @@ function bakery_planning_render_zones(array $m, array $ctx = []): string
     return $html . '</tbody></table></div>';
 }
 
+/** Short heading for each rule group in the rail. Every key is listed so the i18n checks see it. */
+function bakery_planning_rule_label(string $rule): string
+{
+    static $keys = [
+        'R1' => 'planning_console.rule_r1',
+        'R2' => 'planning_console.rule_r2',
+        'R3a' => 'planning_console.rule_r3a',
+        'R3b' => 'planning_console.rule_r3b',
+        'R4' => 'planning_console.rule_r4',
+        'T15' => 'planning_console.rule_t15',
+        'R5' => 'planning_console.rule_r5',
+        'T10' => 'planning_console.rule_t10',
+        'R6' => 'planning_console.rule_r6',
+        'R9' => 'planning_console.rule_r9',
+        'I9' => 'planning_console.rule_i9',
+        'R7' => 'planning_console.rule_r7',
+        'R8' => 'planning_console.rule_r8',
+        'T21' => 'planning_console.rule_t21',
+        'R10' => 'planning_console.rule_r10',
+        'NG' => 'planning_console.rule_ng',
+        'R11' => 'planning_console.rule_r11',
+        'R12' => 'planning_console.rule_r12',
+    ];
+    return isset($keys[$rule]) ? bakery_t($keys[$rule]) : $rule;
+}
+
+/**
+ * Severity groups, then one group per rule inside them: the 3 items with the most at stake
+ * show, the rest fold behind "Show N more". Rule groups with the most at stake come first.
+ *
+ * @return array<string,list<array{rule:string,items:list<array>,stake:int}>>
+ */
+function bakery_planning_rail_groups(array $insights): array
+{
+    $groups = ['high' => [], 'medium' => [], 'info' => []];
+    foreach ($insights as $item) {
+        $sev = (string)($item['severity'] ?? 'info');
+        $sev = isset($groups[$sev]) ? $sev : 'info';
+        $rule = (string)($item['rule'] ?? '');
+        $groups[$sev][$rule][] = $item;
+    }
+    $stakeOf = static function (array $item): int {
+        return (int)($item['n'] ?? 0);
+    };
+    $out = [];
+    foreach ($groups as $sev => $byRule) {
+        $list = [];
+        foreach ($byRule as $rule => $items) {
+            usort($items, static function ($a, $b) use ($stakeOf) {
+                $c = $stakeOf($b) <=> $stakeOf($a);
+                if ($c !== 0) {
+                    return $c;
+                }
+                $c = strcmp((string)($a['date'] ?? '9999'), (string)($b['date'] ?? '9999'));
+                if ($c !== 0) {
+                    return $c;
+                }
+                return strnatcasecmp((string)($a['params']['customer'] ?? ''), (string)($b['params']['customer'] ?? ''));
+            });
+            $list[] = ['rule' => (string)$rule, 'items' => $items, 'stake' => array_sum(array_map($stakeOf, $items))];
+        }
+        usort($list, static function ($a, $b) {
+            return [$b['stake'], count($b['items']), $a['rule']] <=> [$a['stake'], count($a['items']), $b['rule']];
+        });
+        $out[$sev] = $list;
+    }
+    return $out;
+}
+
 /** The "Needs attention" rail and the static owner cards. */
 function bakery_planning_render_rail(array $m, array $ctx = []): string
 {
     $h = 'bakery_planning_h';
+    $top = 3;
     $html = '<aside class="pc-rail" aria-labelledby="pc-rail-title"><h2 class="pc-h2" id="pc-rail-title">' . $h(bakery_t('planning_console.insights_title')) . '</h2>';
-    $groups = ['high' => [], 'medium' => [], 'info' => []];
-    foreach ($m['insights'] ?? [] as $item) {
-        $sev = (string)($item['severity'] ?? 'info');
-        $groups[isset($groups[$sev]) ? $sev : 'info'][] = $item;
-    }
+    $groups = bakery_planning_rail_groups($m['insights'] ?? []);
     if ($groups['high'] === [] && $groups['medium'] === [] && $groups['info'] === []) {
         $html .= '<p class="pc-muted">' . $h(bakery_t('planning_console.insights_none')) . '</p>';
     }
     $ctx['self_params'] = bakery_planning_self_params($m);
     $sevKeys = ['high' => 'planning_console.severity_high', 'medium' => 'planning_console.severity_medium', 'info' => 'planning_console.severity_info'];
-    foreach ($groups as $sev => $items) {
-        if ($items === []) {
+    foreach ($groups as $sev => $rules) {
+        if ($rules === []) {
             continue;
         }
-        $html .= '<details class="pc-rail__group pc-rail__group--' . $sev . '" data-pc-rail-group' . ($sev === 'high' ? ' open' : '') . '>'
-            . '<summary>' . $h(bakery_t($sevKeys[$sev])) . ' <span class="pc-chipbtn__n">' . count($items) . '</span></summary><ul class="pc-ins-list">';
-        foreach ($items as $item) {
-            $html .= bakery_planning_render_insight($item, $ctx);
+        $total = 0;
+        foreach ($rules as $g) {
+            $total += count($g['items']);
         }
-        $html .= '</ul></details>';
+        $html .= '<details class="pc-rail__group pc-rail__group--' . $sev . '" data-pc-rail-group' . ($sev === 'high' ? ' open' : '') . '>'
+            . '<summary>' . $h(bakery_t($sevKeys[$sev])) . ' <span class="pc-chipbtn__n">' . $total . '</span></summary>';
+        foreach ($rules as $g) {
+            $items = $g['items'];
+            $html .= '<section class="pc-rule" data-pc-rule="' . $h($g['rule']) . '"><h3 class="pc-rule__head">'
+                . $h(bakery_planning_rule_label($g['rule'])) . ' <span class="pc-chipbtn__n">' . count($items) . '</span></h3>'
+                . '<ul class="pc-ins-list">';
+            foreach (array_slice($items, 0, $top) as $item) {
+                $html .= bakery_planning_render_insight($item, $ctx);
+            }
+            $html .= '</ul>';
+            $rest = array_slice($items, $top);
+            if ($rest !== []) {
+                $html .= '<details class="pc-rail__more"><summary>' . $h(bakery_planning_t('planning_console.show_more', ['count' => count($rest)])) . '</summary><ul class="pc-ins-list">';
+                foreach ($rest as $item) {
+                    $html .= bakery_planning_render_insight($item, $ctx);
+                }
+                $html .= '</ul></details>';
+            }
+            $html .= '</section>';
+        }
+        $html .= '</details>';
     }
     $html .= '<details class="pc-rail__group pc-rail__group--owner" data-pc-rail-group><summary>' . $h(bakery_t('planning_console.owner_title')) . '</summary><ul class="pc-owner">';
     foreach ($m['owner_cards'] ?? [] as $key) {

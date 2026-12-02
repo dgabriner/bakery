@@ -61,6 +61,8 @@
   --pc-zone-color: var(--sf-border-strong);
   --pc-rowhead-w: 280px;
   --pc-col-w: 128px;
+  /* Side padding of the dark panel. The wide layout grows by it, so the 7 columns still fit. */
+  --pc-pad-x: 0px;
 
   color: var(--pc-text);
   font-family: var(--sf-font-sans);
@@ -117,15 +119,16 @@
     background: var(--pc-bg);
     border-radius: var(--sf-radius-lg);
     padding: var(--sf-space-3);
+    --pc-pad-x: var(--sf-space-3);
   }
 }
 
 /* Wide screens: use more than the 1200px shell, still without page scroll. */
 @media (min-width: 1280px) {
   .pc {
-    width: min(1600px, calc(100vw - 64px));
+    width: calc(min(1600px, calc(100vw - 64px)) + 2 * var(--pc-pad-x));
     max-width: none;
-    margin-left: calc(50% - min(800px, 50vw - 32px));
+    margin-left: calc(50% - min(800px, 50vw - 32px) - var(--pc-pad-x));
   }
 }
 
@@ -213,6 +216,30 @@
   padding: 0.35rem 0.6rem;
 }
 
+/* A destructive action: outlined in the danger color, never the primary fill. */
+.pc-btn--danger {
+  background: transparent;
+  border-color: var(--pc-state-missing-border);
+  color: var(--pc-state-bad-text);
+}
+
+.pc-btn--danger:hover:not(:disabled) {
+  border-color: var(--pc-state-bad-text);
+}
+
+/* Text for screen readers only (the "+N" chip and the unpriced money mark). */
+.pc-vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .pc-seg {
   display: inline-flex;
   flex-wrap: wrap;
@@ -234,6 +261,12 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Inside a narrow day cell a chip wraps instead of widening the column. */
+.pc-cell .pc-chip {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .pc-chip[data-palette="0"] { --pc-chip-color: var(--pc-driver-0); }
@@ -276,6 +309,13 @@
 .pc-flag--info { background: var(--pc-state-changed-bg); border-color: var(--pc-state-changed-border); color: var(--pc-state-changed-text); }
 .pc-flag--carry { background: var(--pc-state-carry-bg); border-color: var(--pc-state-carry-border); color: var(--pc-state-carry-text); }
 .pc-flag--nr { background: var(--pc-hatch); color: var(--pc-text-2); }
+.pc-flag--more { background: var(--pc-surface-muted); color: var(--pc-text-2); }
+
+/* A money figure that leaves out unpriced lines: a floor, marked with "+". */
+.pc-floor {
+  position: relative;
+  text-decoration: underline dotted;
+}
 
 .pc-tag--not_closed,
 .pc-tag--no_driver { color: var(--pc-state-missing-text); border-color: var(--pc-state-missing-border); }
@@ -493,6 +533,34 @@
   }
 }
 
+/* At 1280px and up the 7 day columns fit beside the rail: 220 + 7 x 100 = 920px of a 938px wrap.
+   The day heads wrap onto 2 lines, or their nowrap text would hold each column at ~128px. */
+@media (min-width: 1280px) {
+  .pc {
+    --pc-rowhead-w: 220px;
+    --pc-col-w: 100px;
+  }
+
+  .pc-body {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+
+  .pc-matrix thead th.pc-col {
+    white-space: normal;
+  }
+
+  .pc-col__date {
+    display: block;
+  }
+}
+
+/* The typical and kept facts need the wider row head. */
+@media (max-width: 1439px) {
+  .pc-rh__wide {
+    display: none;
+  }
+}
+
 /* ---------- State chips ---------- */
 .pc-chips {
   display: flex;
@@ -547,6 +615,27 @@
   border-radius: var(--sf-radius-md);
   background: var(--pc-surface);
   -webkit-overflow-scrolling: touch;
+}
+
+/* From 768px the customer matrix scrolls inside its own box, so the day heads stay on top,
+   the driver loads stay at the bottom and the side scrollbar is always in view. */
+@media (min-width: 768px) {
+  .pc-matrix-wrap[data-pc-matrix] {
+    max-height: calc(100vh - 140px);
+    overflow: auto;
+  }
+
+  .pc-matrix tfoot th,
+  .pc-matrix tfoot td {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+  }
+
+  /* The footer corner sticks left and bottom: above the footer day cells, like the head corner. */
+  .pc-matrix tfoot .pc-foot__label {
+    z-index: 3;
+  }
 }
 
 .pc-matrix,
@@ -746,6 +835,8 @@ thead .pc-col.is-today {
 
 .pc-spark__bar { fill: var(--pc-border-strong); }
 .pc-spark__kept { fill: var(--pc-text-2); }
+/* Kept on a week where only some stops were closed out: never drawn like a full week. */
+.pc-spark__kept--partial { fill: var(--pc-text-2); fill-opacity: 0.45; }
 .pc-spark__zero { fill: var(--pc-border-strong); }
 .pc-spark__na {
   fill: var(--pc-surface-inset);
@@ -789,6 +880,15 @@ thead .pc-col.is-today {
   color: inherit;
   opacity: 0.85;
   font-size: 0.68rem;
+  overflow-wrap: anywhere;
+}
+
+/* A neutral note on a forecast cell: standing pieces ahead with no standing driver. */
+.pc-cell__note {
+  color: var(--pc-text-2);
+  font-size: 0.66rem;
+  font-style: italic;
+  overflow-wrap: anywhere;
 }
 
 .pc-cell__marks {
@@ -879,10 +979,6 @@ thead .pc-col.is-today {
   color: var(--pc-muted);
 }
 
-.pc-cell--none .pc-cell__state {
-  opacity: 0.55;
-}
-
 /* A past cell with no outcome color of its own: neutral, never green. */
 .pc-cell--past {
   background: var(--pc-state-neutral-bg);
@@ -961,6 +1057,13 @@ thead .pc-col.is-today {
 /* ---------- Zones view ---------- */
 .pc-zones th[scope="col"] {
   min-width: 140px;
+}
+
+/* Zones view at 1280px: 7 weekday columns beside the rail, like the matrix. */
+@media (min-width: 1280px) {
+  .pc-zones th[scope="col"] {
+    min-width: 100px;
+  }
 }
 
 .pc-zrow .pc-zone__label {
@@ -1059,8 +1162,44 @@ thead .pc-col.is-today {
   opacity: 0.55;
 }
 
+.pc-rule {
+  margin: 0 0 var(--sf-space-3);
+}
+
+.pc-rule__head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: var(--sf-space-2) 0;
+  color: var(--pc-text-2);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.pc-rail__more > summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--sf-touch-min);
+  color: var(--pc-link);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pc-rail__more > .pc-ins-list {
+  margin-top: var(--sf-space-2);
+}
+
 .pc-ins p {
   margin: 0.2rem 0;
+}
+
+/* Rail buttons name the customer and the date, so they wrap inside the rail. */
+.pc-ins .pc-btn {
+  max-width: 100%;
+  white-space: normal;
+  justify-content: flex-start;
+  text-align: left;
 }
 
 .pc-ins__text {
@@ -1158,6 +1297,36 @@ thead .pc-col.is-today {
 .pc-drawer h3 {
   margin: var(--sf-space-4) 0 var(--sf-space-2);
   font-size: 0.95rem;
+}
+
+.pc-drawer__summary {
+  margin: 0 0 var(--sf-space-2);
+  color: var(--pc-text-2);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.pc-batch,
+.pc-route-remove {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sf-space-2);
+  margin: var(--sf-space-3) 0;
+}
+
+.pc-batch .pc-btn,
+.pc-route-remove .pc-btn {
+  white-space: normal;
+}
+
+.pc-qty.is-dirty {
+  border-color: var(--sf-primary);
+  box-shadow: 0 0 0 1px var(--sf-primary);
+}
+
+.pc-lines tr.is-failed td:first-child {
+  color: var(--pc-state-bad-text);
+  font-weight: 700;
 }
 
 .pc-lock {

@@ -5,6 +5,10 @@
  * Reads window.__PLANNING_CONSOLE__ (see bakery_planning_bootstrap). The only
  * URLs used are the four in boot.urls. POSTs go only to the allowlisted
  * actions below; includes/csrf.js adds the X-CSRF-Token header.
+ *
+ * Drawer quantities are saved as one batch per column: every changed line is
+ * posted in turn to the same writer a single line would use, then the drawer is
+ * refreshed once. Unsaved inputs are never thrown away without asking.
  */
 (function () {
   'use strict';
@@ -244,7 +248,10 @@
   }
 
   function openDrawer(customerId, on, trigger) {
-    if (!drawerEl) {
+    if (!drawerEl || batchRunning) {
+      return;
+    }
+    if (!drawerEl.hidden && !confirmLeave()) {
       return;
     }
     lastTrigger = trigger || null;
@@ -278,7 +285,10 @@
   }
 
   function closeDrawer() {
-    if (!drawerEl || drawerEl.hidden) {
+    if (!drawerEl || drawerEl.hidden || batchRunning) {
+      return;
+    }
+    if (!confirmLeave()) {
       return;
     }
     drawerSeq++;
@@ -290,6 +300,64 @@
     }
     lastTrigger = null;
   }
+
+  /* ---------------- drawer inputs: dirty state ---------------- */
+  var batchRunning = false;
+
+  function drawerBody() {
+    return drawerEl ? drawerEl.querySelector('[data-pc-drawer-body]') : null;
+  }
+
+  function lineInputs(field) {
+    var body = drawerBody();
+    if (!body) {
+      return [];
+    }
+    return Array.prototype.slice.call(body.querySelectorAll('input[data-pc-line][data-pc-field="' + cssEscape(field) + '"]'));
+  }
+
+  function isDirtyInput(input) {
+    return String(input.value).trim() !== String(input.getAttribute('data-orig'));
+  }
+
+  function dirtyInputs(field) {
+    return lineInputs(field).filter(isDirtyInput);
+  }
+
+  function drawerDirty() {
+    return dirtyInputs('standing').length > 0 || dirtyInputs('dated').length > 0;
+  }
+
+  function bodyText(attr) {
+    var body = drawerBody();
+    return (body && body.getAttribute(attr)) || '';
+  }
+
+  // True when nothing is unsaved, or the user agrees to drop it.
+  function confirmLeave() {
+    if (!drawerDirty()) {
+      return true;
+    }
+    return window.confirm(bodyText('data-pc-dirty-text'));
+  }
+
+  function markDirty(input) {
+    input.classList.toggle('is-dirty', isDirtyInput(input));
+  }
+
+  root.addEventListener('input', function (ev) {
+    var input = ev.target.closest ? ev.target.closest('input[data-pc-line]') : null;
+    if (input) {
+      markDirty(input);
+    }
+  });
+
+  window.addEventListener('beforeunload', function (ev) {
+    if (drawerEl && !drawerEl.hidden && drawerDirty()) {
+      ev.preventDefault();
+      ev.returnValue = '';
+    }
+  });
 
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
@@ -335,7 +403,8 @@
     }
   }
 
-  function refreshAfterSave(customerId, date) {
+  // keepDrawer: refresh only the matrix cell, so unsaved inputs in the drawer survive.
+  function refreshAfterSave(customerId, date, keepDrawer) {
     if (!customerId || !date) {
       return Promise.resolve();
     }
@@ -348,8 +417,8 @@
       if (cell && r.json.cell_html) {
         cell.outerHTML = r.json.cell_html;
       }
-      var body = drawerEl ? drawerEl.querySelector('[data-pc-drawer-body]') : null;
-      if (body && body.getAttribute('data-customer') === String(customerId) && body.getAttribute('data-date') === String(date)) {
+      var body = drawerBody();
+      if (!keepDrawer && body && body.getAttribute('data-customer') === String(customerId) && body.getAttribute('data-date') === String(date)) {
         drawerEl.innerHTML = r.json.html;
       }
     }).catch(function () {
@@ -404,6 +473,13 @@
       toast(failText(''), 'error');
       return;
     }
+    if (batchRunning) {
+      return;
+    }
+    // A single action refreshes the whole drawer afterwards: ask before dropping typed quantities.
+    if (drawerEl && drawerEl.contains(btn) && !confirmLeave()) {
+      return;
+    }
     var confirmText = btn.getAttribute('data-confirm');
     if (confirmText && !window.confirm(confirmText)) {
       return;
@@ -432,7 +508,8 @@
           return;
         }
         if (res.ok && json && json.success === true) {
-          toast(t.saved || '', 'ok');
+          var noneText = btn.getAttribute('data-pc-none-text');
+          toast(noneText && json.added === 0 ? noneText : (t.saved || ''), 'ok');
           var item = btn.closest('[data-pc-insight]');
           if (item) {
             item.classList.add('pc-ins--done');
@@ -450,7 +527,205 @@
     });
   });
 
+  /* ---------------- drawer batch saves ---------------- */
+  function formatCount(n) {
+    try {
+      return Number(n).toLocaleString('en-US');
+    } catch (e) {
+      return String(n);
+    }
+  }
+
+  function setBatchLock(on) {
+    batchRunning = on;
+    var body = drawerBody();
+    if (!body) {
+      return;
+    }
+    body.querySelectorAll('input[data-pc-line], [data-pc-batch], [data-pc-zero], [data-pc-restore], [data-pc-action], [data-pc-close]').forEach(function (el) {
+      el.disabled = on;
+    });
+    if (on) {
+      body.setAttribute('aria-busy', 'true');
+    } else {
+      body.removeAttribute('aria-busy');
+    }
+  }
+
+  function productName(input) {
+    var row = input.closest('tr');
+    return (row && row.getAttribute('data-pc-product')) || '';
+  }
+
+  function postOne(name, payload) {
+    var endpointKey = ACTIONS[name];
+    var body = new URLSearchParams();
+    Object.keys(payload).forEach(function (k) {
+      body.append(k, payload[k]);
+    });
+    return fetch(urls[endpointKey], {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      body: body
+    }).then(function (res) {
+      return res.json().catch(function () {
+        return null;
+      }).then(function (json) {
+        return { res: res, json: json };
+      });
+    });
+  }
+
+  // field: 'standing' (save_order, every future weekday) or 'dated' (set_dated_quantity, this day).
+  function runBatch(field) {
+    if (batchRunning) {
+      return;
+    }
+    var body = drawerBody();
+    if (!body) {
+      return;
+    }
+    var name = field === 'standing' ? 'save_order' : 'set_dated_quantity';
+    var endpointKey = ACTIONS[name];
+    if (!urls[endpointKey]) {
+      return;
+    }
+    var inputs = dirtyInputs(field);
+    if (!inputs.length) {
+      toast(bodyText('data-pc-none-text'), 'ok');
+      return;
+    }
+    var jobs = [];
+    for (var i = 0; i < inputs.length; i++) {
+      var input = inputs[i];
+      var raw = String(input.value).trim();
+      var payload = null;
+      try {
+        payload = JSON.parse(input.getAttribute('data-pc-payload') || '{}');
+      } catch (e) {
+        payload = null;
+      }
+      if (!/^\d+$/.test(raw) || !payload || payload.action !== name
+        || input.getAttribute('data-pc-line-action') !== name || input.getAttribute('data-pc-line-endpoint') !== endpointKey) {
+        toast(failText(productName(input)), 'error');
+        input.focus();
+        return;
+      }
+      payload.quantity = parseInt(raw, 10);
+      jobs.push({ input: input, payload: payload });
+    }
+    if (field === 'standing') {
+      var btn = body.querySelector('[data-pc-batch="standing"]');
+      var text = jobs.length === 1
+        ? (btn && btn.getAttribute('data-confirm-one'))
+        : (btn && btn.getAttribute('data-confirm-many') || '').split('%COUNT%').join(formatCount(jobs.length));
+      if (text && !window.confirm(text)) {
+        return;
+      }
+    }
+    var customerId = body.getAttribute('data-customer');
+    var date = body.getAttribute('data-date');
+    var other = field === 'standing' ? 'dated' : 'standing';
+    var saved = 0;
+    body.querySelectorAll('tr.is-failed').forEach(function (row) {
+      row.classList.remove('is-failed');
+    });
+    setBatchLock(true);
+    toast(t.saving || '', 'busy');
+    var chain = Promise.resolve(true);
+    jobs.forEach(function (job) {
+      chain = chain.then(function (ok) {
+        if (!ok) {
+          return false;
+        }
+        return postOne(name, job.payload).then(function (r) {
+          if (r.res.status === 401 || r.res.status === 403) {
+            toast(t.session_expired || '', 'error');
+            return false;
+          }
+          if (r.res.ok && r.json && r.json.success === true) {
+            // Saved: this line is no longer dirty, so a retry never posts it twice.
+            job.input.setAttribute('data-orig', String(job.payload.quantity));
+            markDirty(job.input);
+            saved++;
+            return true;
+          }
+          var row = job.input.closest('tr');
+          if (row) {
+            row.classList.add('is-failed');
+          }
+          toast(failText(productName(job.input) + ': ' + ((r.json && (r.json.error || r.json.message)) || r.res.status)), 'error');
+          return false;
+        }, function () {
+          var row = job.input.closest('tr');
+          if (row) {
+            row.classList.add('is-failed');
+          }
+          toast(t.network_error || '', 'error');
+          return false;
+        });
+      });
+    });
+    chain.then(function (allOk) {
+      setBatchLock(false);
+      if (!allOk) {
+        // Keep every unsaved input. Lines that did save still refresh the matrix cell.
+        if (saved > 0) {
+          refreshAfterSave(customerId, date, true);
+        }
+        return;
+      }
+      if (dirtyInputs(other).length > 0) {
+        toast(bodyText('data-pc-other-dirty-text'), 'ok');
+        return refreshAfterSave(customerId, date, true);
+      }
+      toast(t.saved || '', 'ok');
+      return refreshAfterSave(customerId, date, false);
+    });
+  }
+
+  root.addEventListener('click', function (ev) {
+    var batch = ev.target.closest('[data-pc-batch]');
+    if (batch) {
+      ev.preventDefault();
+      runBatch(batch.getAttribute('data-pc-batch') === 'standing' ? 'standing' : 'dated');
+      return;
+    }
+    // Fill every standing input with 0. Nothing is posted until the standing batch runs.
+    if (ev.target.closest('[data-pc-zero]')) {
+      ev.preventDefault();
+      lineInputs('standing').forEach(function (input) {
+        input.value = '0';
+        markDirty(input);
+      });
+      var first = lineInputs('standing')[0];
+      if (first) {
+        first.focus();
+      }
+      return;
+    }
+    // Put standing back: every differing line of this day goes back to its standing quantity.
+    if (ev.target.closest('[data-pc-restore]')) {
+      ev.preventDefault();
+      if (dirtyInputs('dated').length > 0 && !confirmLeave()) {
+        return;
+      }
+      lineInputs('dated').forEach(function (input) {
+        input.value = String(parseInt(input.getAttribute('data-standing') || '0', 10) || 0);
+        markDirty(input);
+      });
+      runBatch('dated');
+    }
+  });
+
   /* ---------------- carry tonight ---------------- */
+  function countPhrase(btn, kind, value) {
+    var n = parseInt(value, 10) || 0;
+    var tpl = btn.getAttribute('data-tpl-' + kind + (n === 1 ? '-one' : '-many')) || '%N%';
+    return tpl.split('%N%').join(formatCount(n));
+  }
+
   root.addEventListener('click', function (ev) {
     var btn = ev.target.closest('[data-pc-carry]');
     if (!btn || btn.disabled) {
@@ -480,7 +755,11 @@
           out.textContent = failText(json && json.error);
           return;
         }
-        if (json.ready !== true || !json.stops) {
+        if (json.ready !== true) {
+          out.textContent = btn.getAttribute('data-tpl-unavailable') || '';
+          return;
+        }
+        if (!json.stops) {
           out.textContent = btn.getAttribute('data-tpl-none') || '';
           return;
         }
@@ -493,8 +772,8 @@
           // keep the plain date
         }
         out.textContent = (btn.getAttribute('data-tpl-some') || '')
-          .split('%STOPS%').join(String(parseInt(json.stops, 10) || 0))
-          .split('%PIECES%').join(String(parseInt(json.pieces, 10) || 0))
+          .split('%STOPS%').join(countPhrase(btn, 'stops', json.stops))
+          .split('%PIECES%').join(countPhrase(btn, 'pieces', json.pieces))
           .split('%DATE%').join(when);
       });
     }).catch(function () {

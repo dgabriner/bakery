@@ -179,7 +179,8 @@ $c = $cellOf(['order' => $mkOrder(['assignment_id' => null, 'driver_id' => null,
 assert_eq('unrouted', $c['state'], 'dated order with pieces and no assignment is unrouted');
 assert_true($c['driver_id'] === null && $c['ghost_driver_id'] === 4, 'standing driver shows as a ghost, dated beats standing');
 $c = $cellOf(['standing_route_driver' => null]);
-assert_eq('unrouted', $c['state'], 'standing pieces with no route and no order is unrouted');
+assert_eq('missing', $c['state'], 'standing pieces with no route and no order on a generated date is missing, never "order with no driver"');
+assert_true(!empty($c['marks']['no_route']) && $c['order_id'] === null, 'it carries the neutral no-standing-driver note, and no order');
 $c = $cellOf([]);
 assert_eq('missing', $c['state'], 'no dated order inside the horizon is missing');
 assert_true($c['driver_id'] === 4, 'no order uses the standing driver');
@@ -576,6 +577,342 @@ if ($page === false) {
     assert_true(strpos($page, 'includes/planning_console.js') !== false && strpos($page, "bakery_asset_href('css/planning_console.css')") !== false, 'page loads its JS and CSS assets');
 }
 
+echo "\n=== A16 review fixes (no DB) ===\n";
+$h16 = static function ($v): string {
+    return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+};
+
+// F1: a date the generator has not filled yet, or past the horizon, is a neutral forecast.
+$c = $cellOf(['not_generated' => true]);
+assert_true($c['state'] === 'forecast' && empty($c['attention']) && $c['driver_id'] === 4, 'F1: not generated, standing and a route: forecast with the standing driver, no attention');
+$c = $cellOf(['not_generated' => true, 'standing_route_driver' => null]);
+assert_true($c['state'] === 'forecast' && empty($c['attention']) && !empty($c['marks']['no_route']), 'F1: not generated, standing and no route: forecast with the no-standing-driver note, not unrouted');
+assert_true(strpos(bakery_planning_render_cell($c), bakery_planning_h(bakery_t('planning_console.state_unrouted'))) === false, 'F1: that cell never says "order with no driver"');
+$c = $cellOf(['not_generated' => true, 'standing_qty' => []]);
+assert_true($c['state'] === 'none' && empty($c['attention']) && $c['driver_id'] === null && $c['ghost_driver_id'] === 4, 'F1: an on-demand route stop on a date not generated yet is neutral, driver as a ghost');
+$c = $cellOf(['date' => '2026-12-10', 'standing_route_driver' => null]);
+assert_true($c['state'] === 'forecast' && empty($c['attention']), 'F1: past the horizon, standing with no route is forecast, never unrouted');
+$c = $cellOf(['date' => '2026-12-10', 'standing_qty' => []]);
+assert_true($c['state'] === 'none' && empty($c['attention']), 'F1: past the horizon, an on-demand route stop with no order is neutral, never route_empty');
+$c = $cellOf(['not_generated' => true, 'order' => $mkOrder(), 'lines' => [$line(1, 10)]]);
+assert_eq('matches', $c['state'], 'F1: a hand-made order on a date not generated yet still shows as itself');
+$c = $cellOf([]);
+assert_true($c['state'] === 'missing' && !empty($c['attention']), 'F1: a generated date with no order for a standing customer is still missing');
+// Series: one hand-made order does not flip a whole date to generated.
+$ngDate = '2026-12-05'; // Saturday, inside the horizon
+$ngIdx = ['pcs' => [], 'active' => [], 'customers_by_dow' => [6 => 10]];
+for ($i = 1; $i <= 10; $i++) {
+    $ngIdx['pcs'][100 + $i] = [6 => 10];
+}
+$s0 = bakery_planning_series([], [$ngDate], $ngIdx, [], $T0, '2026-12-07');
+assert_true($s0[$ngDate]['not_generated'] === true && $s0[$ngDate]['missing'] === 10, 'F1: 0 of 10 expected orders is not generated');
+$s1 = bakery_planning_series([$mkOrder(['id' => 1, 'customer_id' => 101, 'order_date' => $ngDate])], [$ngDate], $ngIdx, [], $T0, '2026-12-07');
+assert_true($s1[$ngDate]['not_generated'] === true, 'F1: 1 manual order of 10 expected keeps the date not generated');
+$s1b = bakery_planning_series([$mkOrder(['id' => 1, 'customer_id' => 999, 'order_date' => $ngDate]), $mkOrder(['id' => 2, 'customer_id' => 998, 'order_date' => $ngDate])], [$ngDate], $ngIdx, [], $T0, '2026-12-07');
+assert_true($s1b[$ngDate]['not_generated'] === true, 'F1: one-off orders from customers with no standing do not count as generation');
+$genOrders = [];
+for ($i = 1; $i <= 8; $i++) {
+    $genOrders[] = $mkOrder(['id' => $i, 'customer_id' => 100 + $i, 'order_date' => $ngDate]);
+}
+$s8 = bakery_planning_series($genOrders, [$ngDate], $ngIdx, [], $T0, '2026-12-07');
+assert_true($s8[$ngDate]['not_generated'] === false && $s8[$ngDate]['missing'] === 2, 'F1: 8 of 10 expected orders is generated, 2 missing');
+assert_true(!bakery_planning_is_not_generated(10, 2, 0.2) && bakery_planning_is_not_generated(10, 1, 0.2) && !bakery_planning_is_not_generated(0, 0, 0.2), 'F1: the not-generated threshold edges');
+// Drawer actions on such a date: no create_dated_order; a generated missing date keeps it.
+$mkDrawer = static function (array $cell, array $lines, array $over = []) use ($T0): array {
+    return array_merge([
+        'cell' => $cell,
+        'customer' => ['id' => 9, 'name' => 'Fixture', 'is_active' => 1],
+        'date' => $cell['date'],
+        'dow' => bakery_planning_dow($cell['date']),
+        'today' => $T0,
+        'lines' => $lines,
+        'can_undo_skip' => false,
+        'standing_driver' => ['id' => 4, 'name' => 'Marcos'],
+        'dated_driver' => null,
+        'usual' => [],
+        'drivers' => [4 => ['id' => 4, 'name' => 'Marcos'], 1 => ['id' => 1, 'name' => 'Sergio']],
+        'order' => null,
+        'history' => [],
+        'acceptance' => null,
+        'removal' => null,
+        'unchanged_dates' => [],
+        'planned_driver_dates' => [],
+        'links' => [],
+    ], $over);
+};
+$lineRow = static function (int $pid, ?int $standing, ?int $dated, string $name = 'Bread'): array {
+    return ['product_id' => $pid, 'name' => $name, 'standing_qty' => $standing, 'dated_qty' => $dated, 'delivered_qty' => null, 'estimated' => false];
+};
+$dNg = $mkDrawer($cellOf(['not_generated' => true]), [1 => $lineRow(1, 10, null)]);
+$dNg['actions'] = bakery_planning_drawer_actions($dNg);
+assert_true(!in_array('create_dated_order', array_column($dNg['actions'], 'action'), true), 'F1: the drawer offers no create_dated_order on a date not generated yet');
+$dMiss = $mkDrawer($cellOf([]), [1 => $lineRow(1, 10, null)]);
+assert_true(in_array('create_dated_order', array_column(bakery_planning_drawer_actions($dMiss), 'action'), true), 'F1: a generated date with a missing order still offers create_dated_order');
+
+// F2: kept is drawn against the pieces of the same closed stops.
+$wkOrders = [];
+$wkStart = bakery_planning_add_days($T0, -7);
+for ($i = 0; $i < 7; $i++) {
+    $d = bakery_planning_add_days($wkStart, $i);
+    $closed = $i < 2;
+    $wkOrders[$d] = $mkOrder(['order_date' => $d, 'pcs' => 400, 'delivered_pieces' => $closed ? 300 : null, 'credits_taken_back' => $closed ? 50 : null, 'delivery_confirmed_at' => $closed ? $d . ' 10:00:00' : null]);
+}
+$sumWk = bakery_planning_row_summary($wkOrders, [], [], [1 => 400, 2 => 400, 3 => 400, 4 => 400, 5 => 400, 6 => 400, 7 => 400], [], $T0, $th, false, $T0);
+$b0 = $sumWk['buckets'][0];
+assert_true($b0['ordered'] === 2800 && $b0['kept'] === 500 && $b0['ordered_confirmed'] === 800 && $b0['kept_n'] === 2 && $b0['stops_n'] === 7, 'F2: a week with 2 of 7 stops closed keeps kept and the closed pieces apart (' . json_encode($b0) . ')');
+$svgWk = bakery_planning_sparkline_svg([0 => $b0]);
+// Week bar is 22 high; kept 500 of 800 closed pieces is 14, not 500 / 2800 x 22 = 4.
+assert_true(preg_match('/class="pc-spark__kept pc-spark__kept--partial"[^>]*height="14"/', $svgWk) === 1, 'F2: the inner bar is kept over the closed pieces and marked partial');
+assert_true(strpos($svgWk, $h16(bakery_t('planning_console.sparkline_bar_partial', ['date' => bakery_planning_date_short($b0['from']), 'pieces' => '2,800', 'kept' => '500', 'confirmed' => '800', 'stops' => bakery_planning_n('closed_stops', 2)]))) !== false, 'F2: the tooltip says kept of the closed pieces on 2 closed stops');
+$svgFull = bakery_planning_sparkline_svg($sum['buckets']);
+assert_true(strpos($svgFull, 'pc-spark__kept') !== false && strpos($svgFull, 'pc-spark__kept--partial') === false, 'F2: a fully closed week is not marked partial');
+
+// F3: a past "matches" cell with no outcome is never green and never says "same as standing".
+$c = $cellOf(['date' => '2026-11-30', 'standing_qty' => [], 'order' => $mkOrder(['order_date' => '2026-11-30', 'assignment_id' => null, 'driver_id' => null, 'delivery_status' => null, 'pcs' => 0]), 'lines' => [$line(1, 0)]]);
+assert_true($c['state'] === 'matches' && $c['outcome'] === null && $c['today'] === $T0, 'F3: fixture is a past matches cell with no outcome, and the cell knows today');
+assert_true(strpos(bakery_planning_cell_class($c), 'pc-cell--matches') === false && strpos(bakery_planning_cell_class($c), 'pc-cell--past') !== false, 'F3: it gets the past class, never the green matches class');
+assert_eq(bakery_t('planning_console.state_none'), bakery_planning_state_text($c), 'F3: its label is "no delivery", not "same as standing"');
+
+// F4: no order is never "order with no driver".
+$c = $cellOf(['date' => '2026-11-30', 'customer' => ['id' => 9, 'name' => 'Fixture', 'is_active' => 0], 'standing_route_driver' => null]);
+assert_true($c['state'] === 'none' && empty($c['attention']) && $c['eff_qty'] === 0, 'F4: an inactive customer with standing and no order on a past date is none with 0 pieces, no attention');
+$c = $cellOf(['date' => '2026-11-30', 'standing_route_driver' => null]);
+assert_true($c['state'] === 'none' && empty($c['attention']), 'F4: an active customer with no standing driver and no order on a past date is none, never unrouted');
+$c = $cellOf(['date' => '2026-12-03', 'standing_route_driver' => null]);
+assert_true($c['state'] !== 'unrouted' && $c['order_id'] === null, 'F4: an active customer ahead with no route and no order is not unrouted');
+
+// F5: unpriced lines are not $0.
+$m5 = bakery_planning_money($mkOrder(['ordered_value' => 0.0, 'n_lines' => 1, 'unpriced_lines' => 1]), true);
+assert_true($m5['ordered'] === null && $m5['ordered_partial'] === false, 'F5: an order whose only line is unpriced has no ordered value, not $0');
+$m5b = bakery_planning_money($mkOrder(['ordered_value' => 12.0, 'n_lines' => 2, 'unpriced_lines' => 1]), true);
+assert_true($m5b['ordered'] === 12.0 && $m5b['ordered_partial'] === true, 'F5: a partly priced order keeps its figure, marked partial');
+assert_eq(bakery_t('route_health.not_recorded'), bakery_planning_money_label($m5['ordered']), 'F5: the label for it is not recorded');
+$mkInsightModel = static function (array $orders) use ($T0): array {
+    return [
+        'D' => $T0, 'today' => $T0,
+        'customers' => [25 => ['id' => 25, 'name' => 'Special', 'is_active' => 1]],
+        'drivers' => [4 => ['id' => 4, 'name' => 'Marcos']],
+        'standing' => ['pcs' => [], 'route' => [], 'route_rows' => [], 'dups' => [], 'route_order_null' => 0, 'qty' => []],
+        'orders' => $orders, 'series' => [], 'usual' => [], 'photo_days' => [], 'summaries' => [], 'max_stops' => 15, 'zone_of' => [], 'absence' => [],
+    ];
+};
+$tinyOrders = static function (array $over) use ($mkOrder, $T0): array {
+    $out = [];
+    for ($k = 1; $k <= 5; $k++) {
+        $d = bakery_planning_add_days($T0, -7 * $k);
+        $out[] = $mkOrder(['id' => 900 + $k, 'customer_id' => 25, 'order_date' => $d, 'pcs' => 1] + $over);
+    }
+    return $out;
+};
+$ids5 = array_column(bakery_planning_insights($mkInsightModel($tinyOrders(['ordered_value' => 0.0, 'unpriced_lines' => 1])), $th), 'id');
+assert_true(!in_array('I9-25', $ids5, true), 'F5: stops whose lines have no price never make an I9 "$0 per stop" item');
+$ids5b = array_column(bakery_planning_insights($mkInsightModel($tinyOrders(['ordered_value' => 3.0, 'unpriced_lines' => 0])), $th), 'id');
+assert_true(in_array('I9-25', $ids5b, true), 'F5: priced small stops still make I9');
+
+// F6 and the strip cards: a recording gap never prints a bare 0; at most 2 chips plus "+N".
+$stripDay = static function (array $over): array {
+    return array_merge([
+        'dow' => 1, 'orders_nc' => 0, 'orders_nc_pcs' => 0, 'stops_nc' => 0, 'pcs' => 0, 'standing_pcs_forecast' => 0,
+        'typical' => ['pcs' => 6304.0, 'thin' => false, 'n_used' => 8], 'delta_pct' => null, 'ordered_value' => null,
+        'closed_nc' => 0, 'confirmed_value' => 0.0, 'unpriced_lines' => 0, 'not_generated' => false, 'missing' => 0,
+        'unrouted' => 0, 'routed_empty' => 0, 'orders_carry' => 0, 'removed_open' => 0, 'holiday' => false,
+        'under_recorded' => false, 'is_past' => true, 'is_today' => false, 'after_horizon' => false,
+    ], $over);
+};
+$mStrip = [
+    'today' => $T0, 'dates' => [], 'th' => $th,
+    'req' => ['date' => $T0, 'span' => 'next', 'view' => 'matrix', 'zone' => '', 'driver_id' => 0],
+    'strip' => [
+        '2026-11-16' => $stripDay(['under_recorded' => true, 'orders_carry' => 8]),
+        '2026-11-14' => $stripDay(['dow' => 6, 'under_recorded' => true, 'orders_nc' => 1, 'orders_nc_pcs' => 1, 'stops_nc' => 1, 'pcs' => 18, 'ordered_value' => 13.0, 'closed_nc' => 0]),
+        '2026-11-25' => $stripDay(['dow' => 3, 'orders_nc' => 26, 'orders_nc_pcs' => 26, 'stops_nc' => 26, 'pcs' => 10350, 'ordered_value' => 4040.0, 'closed_nc' => 12,
+            'confirmed_value' => 1280.0, 'unrouted' => 2, 'routed_empty' => 2, 'orders_carry' => 18, 'removed_open' => 4, 'unpriced_lines' => 1, 'delta_pct' => -7]),
+        '2026-12-03' => $stripDay(['dow' => 4, 'is_past' => false, 'orders_nc' => 20, 'orders_nc_pcs' => 20, 'stops_nc' => 20, 'pcs' => 5000, 'ordered_value' => 3000.0,
+            'closed_nc' => null, 'confirmed_value' => null, 'unrouted' => 1, 'routed_empty' => 3, 'missing' => 2, 'orders_carry' => 1, 'removed_open' => 1]),
+    ],
+];
+$stripHtml = bakery_planning_render_strip($mStrip, []);
+$liOfA = static function (string $html, string $d): string {
+    return preg_match('/<li class="[^"]*" data-pc-day="' . preg_quote($d, '/') . '">(.*?)<\/li>/s', $html, $lm) === 1 ? $lm[1] : '';
+};
+$li16 = $liOfA($stripHtml, '2026-11-16');
+assert_true(strpos($li16, $h16(bakery_planning_n('stops', 0))) === false && strpos($li16, $h16(bakery_planning_n('pieces', 0))) === false, 'F6: a gap day with no orders prints neither 0 stops nor 0 pcs');
+assert_eq(1, substr_count($li16, $h16(bakery_t('route_health.not_recorded'))), 'F6: it says not recorded once');
+$li14 = $liOfA($stripHtml, '2026-11-14');
+assert_true(strpos($li14, $h16(bakery_t('planning_console.strip_recorded_partial', ['stops' => bakery_planning_n('stops', 1), 'pieces' => bakery_planning_n('pieces', 18)]))) !== false, 'F6: a gap day with some orders shows them as a partial record');
+$li25 = $liOfA($stripHtml, '2026-11-25');
+$li03 = $liOfA($stripHtml, '2026-12-03');
+assert_true(strpos($li25, '10,350') !== false && strpos($li25, '6,304') !== false, 'strip: pieces carry a thousands separator');
+assert_true(substr_count($li25, 'class="pc-flag ') === 2 && strpos($li25, 'pc-flag--more') === false, 'strip: a past day keeps only its 2 past chips (off route, carry)');
+assert_true(substr_count($li03, 'class="pc-flag ') === 3 && strpos($li03, 'pc-flag--more') !== false, 'strip: a day ahead shows at most 2 chips and a +N chip');
+assert_true(strpos($li25, 'pc-flag--bad') !== false && strpos($li25, $h16(bakery_planning_t('planning_console.flag_unrouted', ['count' => 2]))) === false, 'strip: a past day keeps the off-route chip first and drops the planning chips');
+assert_true(strpos($li25, 'pc-floor') !== false, 'strip: an unpriced line marks the money as a floor');
+assert_true(substr_count($li25, 'pc-day__line') <= 4, 'strip: a card has at most 4 lines under the day');
+assert_true(strpos($li25, '$1,280') !== false && strpos($li25, '12/26') !== false, 'strip: a past day shows confirmed money and closed stops on one line');
+assert_true(strpos($li03, '$3,000') !== false && strpos($li03, 'pc-flag--more') !== false, 'strip: a day ahead shows ordered money and folds extra chips');
+
+// WS-1: "put standing back" restores quantities, the writer is offered only for absent lines.
+$cChanged = $cellOf(['order' => $mkOrder(['pcs' => 11]), 'lines' => [$line(1, 11)]]);
+$dChanged = $mkDrawer($cChanged, [1 => $lineRow(1, 10, 11)], ['order' => $mkOrder(['pcs' => 11])]);
+$dChanged['actions'] = bakery_planning_drawer_actions($dChanged);
+assert_true($cChanged['state'] === 'changed' && !in_array('apply_standing_to_dated', array_column($dChanged['actions'], 'action'), true), 'WS-1: a changed quantity on an existing line does not offer the add-only writer');
+$drChanged = bakery_planning_render_drawer($dChanged, []);
+assert_true(strpos($drChanged, 'data-pc-restore') !== false && preg_match('/data-pc-field="dated"[^>]*data-standing="10"/', $drChanged) === 1, 'WS-1: it offers "put standing back", which sets each dated line to its standing quantity');
+$dAbsent = $mkDrawer($cChanged, [1 => $lineRow(1, 10, 11), 2 => $lineRow(2, 5, null, 'Roll')], ['order' => $mkOrder(['pcs' => 11])]);
+$absentActions = bakery_planning_drawer_actions($dAbsent);
+$applyRow = array_values(array_filter($absentActions, static function ($a) {
+    return $a['action'] === 'apply_standing_to_dated';
+}));
+assert_true(count($applyRow) === 1 && $applyRow[0]['label_key'] === 'planning_console.action_add_missing_standing', 'WS-1: a standing product with no dated line offers "add the missing standing lines"');
+$dSame = $mkDrawer($cellOf(['order' => $mkOrder(), 'lines' => [$line(1, 10)]]), [1 => $lineRow(1, 10, 10)], ['order' => $mkOrder()]);
+$dSame['actions'] = bakery_planning_drawer_actions($dSame);
+assert_true(strpos(bakery_planning_render_drawer($dSame, []), 'data-pc-restore') === false, 'WS-1: nothing to put back when every line matches standing');
+
+// WS-2: an order that is out or delivered stays locked on a skipped or paused day.
+assert_eq('lock_advanced', bakery_planning_lock(['date' => $tomorrow, 'skip' => true, 'order_id' => 1, 'order_status' => 'ready'], $cust, $T0), 'WS-2: a ready order on a skipped day is lock_advanced');
+assert_eq('lock_advanced', bakery_planning_lock(['date' => $tomorrow, 'paused' => true, 'order_id' => 1, 'order_status' => 'pending', 'assignment_status' => 'in_transit'], $cust, $T0), 'WS-2: an order in transit on a paused day is lock_advanced');
+$cAdv = $cellOf(['absence' => ['skip' => true], 'order' => $mkOrder(['status' => 'ready']), 'lines' => [$line(1, 0)]]);
+$dAdv = $mkDrawer($cAdv, [1 => $lineRow(1, 10, 0)], ['can_undo_skip' => true]);
+assert_true(!in_array('undo_skip_dated_day', array_column(bakery_planning_drawer_actions($dAdv), 'action'), true), 'WS-2: no undo skip for an advanced order');
+$cSkip = $cellOf(['absence' => ['skip' => true], 'order' => $mkOrder(), 'lines' => [$line(1, 0)]]);
+$dSkip = $mkDrawer($cSkip, [1 => $lineRow(1, 10, 0)], ['can_undo_skip' => true]);
+assert_true(in_array('undo_skip_dated_day', array_column(bakery_planning_drawer_actions($dSkip), 'action'), true), 'WS-2: a pending skipped order still offers undo skip');
+
+// WS-3: the drawer's own generated date is named among the days that keep their quantities.
+$dOwn = $dSame;
+$dOwn['unchanged_dates'] = [$tomorrow];
+assert_true(strpos(bakery_planning_render_drawer($dOwn, []), $h16(bakery_t('planning_console.notice_unchanged_days', ['dates' => bakery_planning_date_short($tomorrow)]))) !== false, 'WS-3: the unchanged-days note names the drawer date itself');
+
+// c: drawer order and the single save pair.
+$drOrder = bakery_planning_render_drawer($dChanged, []);
+$posHist = strpos($drOrder, $h16(bakery_t('planning_console.drawer_history', ['day' => bakery_planning_day_param(bakery_planning_dow($tomorrow), true)])));
+$posRoute = strpos($drOrder, '<h3>' . $h16(bakery_t('planning_console.drawer_route')));
+$posLines = strpos($drOrder, '<h3>' . $h16(bakery_t('planning_console.drawer_lines')));
+assert_true($posHist !== false && $posRoute !== false && $posLines !== false && $posHist < $posRoute && $posRoute < $posLines, 'c: the drawer shows history, then route, then products');
+assert_eq(0, preg_match_all('/data-pc-action="(save_order|set_dated_quantity)"/', $drOrder), 'c: no per-row save buttons');
+assert_true(substr_count($drOrder, 'data-pc-batch="standing"') === 1 && substr_count($drOrder, 'data-pc-batch="dated"') === 1, 'c: one save pair for the changed lines');
+assert_true(preg_match_all('/<input [^>]*data-orig="\d+"[^>]*data-pc-line="1"/', $drOrder) === 2, 'c: each line has a standing and a dated input carrying data-orig');
+assert_true(strpos($drOrder, 'data-confirm-many=') !== false && strpos($drOrder, '%COUNT%') !== false && strpos($drOrder, 'data-pc-zero="standing"') !== false, 'c: one batch confirm and the set-to-0 helper');
+assert_true(strpos($drOrder, 'pc-drawer__summary') !== false, 'c: the drawer opens with a summary line');
+
+// i: removing the standing route is a labelled, danger-styled action.
+$routeRemove = array_values(array_filter(bakery_planning_drawer_actions($dSame), static function ($a) {
+    return $a['action'] === 'save_route' && (int)$a['payload']['driver_id'] === 0;
+}));
+assert_true(count($routeRemove) === 1 && $routeRemove[0]['label_key'] === 'planning_console.action_remove_route' && ($routeRemove[0]['variant'] ?? '') === 'danger', 'i: the remove-route action has its own label and the danger variant');
+assert_true(strpos(bakery_planning_render_drawer($dSame, []), 'pc-btn pc-btn--danger') !== false, 'i: it renders as a danger button');
+
+// a: rail drawer buttons say what they open.
+$insDrawer = bakery_planning_insight('R3a', 'R3a-9-2', 'high', 'planning_console.ins_gap_no_route', ['customer' => 'Amigos ', 'pieces' => 10, 'day' => 'Tuesday'], ['customer_id' => 9, 'date' => '2026-12-08', 'action' => bakery_planning_action_drawer(9, '2026-12-08') + ['label_key' => 'planning_console.action_review_drop']]);
+$insHtml = bakery_planning_render_insight($insDrawer, []);
+$wantLabel = $h16(bakery_t('planning_console.action_review_drop', ['customer' => 'Amigos', 'date' => bakery_planning_date_label('2026-12-08')]));
+assert_true(strpos($insHtml, '>' . $wantLabel . '</a>') !== false && strpos($insHtml, 'aria-label="' . $wantLabel . '"') !== false, 'a: the rail drawer button names the action and the customer');
+
+// b: rail grouped by rule, 3 shown per rule, the rest folded.
+$railItems = [];
+for ($i = 1; $i <= 5; $i++) {
+    $railItems[] = bakery_planning_insight('R4', 'R4-' . $i, 'high', 'planning_console.ins_removed_open', ['customer' => 'C' . $i, 'date' => 'x', 'pieces' => $i * 10], ['n' => $i * 10]);
+}
+$railItems[] = bakery_planning_insight('R1', 'R1-1', 'high', 'planning_console.ins_closeout', ['driver' => 'D', 'closed' => 1, 'stops' => 10], ['n' => 10]);
+$railHtml = bakery_planning_render_rail(['insights' => $railItems, 'owner_cards' => [], 'req' => $mStrip['req']], []);
+assert_eq(6, substr_count($railHtml, 'data-pc-insight='), 'b: every insight is still in the rail');
+$beforeMore = preg_replace('/<details class="pc-rail__more">.*?<\/details>/s', '', $railHtml);
+assert_eq(4, substr_count($beforeMore, 'data-pc-insight='), 'b: 3 R4 items and the 1 R1 item show outside the fold');
+assert_true(strpos($railHtml, $h16(bakery_planning_t('planning_console.show_more', ['count' => 2]))) !== false && strpos($railHtml, $h16(bakery_t('planning_console.rule_r4'))) !== false, 'b: the rule group has a heading and a "show 2 more" fold');
+assert_true(strpos($beforeMore, 'data-pc-insight="R4-5"') !== false && strpos($beforeMore, 'data-pc-insight="R4-1"') === false, 'b: the items with the most at stake show first');
+assert_true(preg_match('/<details class="pc-rail__more"[^>]*data-pc-rail-group/', $railHtml) !== 1, 'b: the inner fold is not a severity group');
+
+// l: quiet cells print no state word.
+$noneHtml = bakery_planning_render_cell($cellOf(['standing_qty' => [], 'standing_route_driver' => null]));
+$inactHtml = bakery_planning_render_cell($cellOf(['customer' => ['id' => 9, 'name' => 'Fixture', 'is_active' => 0]]));
+assert_true(strpos($noneHtml, 'pc-cell__state') === false && strpos($noneHtml, 'aria-label="Fixture, ' . $h16(bakery_planning_date_label($tomorrow)) . ', ' . $h16(bakery_t('planning_console.state_none'))) !== false, 'l: a none cell has no state word, the state stays in its aria-label');
+assert_true(strpos($inactHtml, 'pc-cell__state') === false && strpos($inactHtml, $h16(bakery_t('planning_console.state_inactive'))) !== false, 'l: an inactive cell has no state word, the state stays in its aria-label');
+assert_true(strpos(bakery_planning_render_cell($cellOf(['order' => $mkOrder(['pcs' => 8]), 'lines' => [$line(1, 8)]])), 'pc-cell__state') !== false, 'l: an exception still prints its state');
+
+// d: count strings pick the singular, in English and Spanish.
+$unpricedMark = bakery_planning_render_cell($cellOf(['order' => $mkOrder(['unpriced_lines' => 3]), 'lines' => [$line(1, 10)]]));
+assert_true(strpos($unpricedMark, $h16(bakery_planning_t('planning_console.flag_unpriced', ['count' => 3]))) !== false, 'd: the unpriced mark carries the real line count');
+$singularCheck = static function (string $locale) use ($h16): array {
+    $_SESSION['locale'] = $locale;
+    bakery_reset_locale_cache();
+    $texts = [
+        bakery_planning_n('stops', 1), bakery_planning_n('pieces', 1), bakery_planning_n('visits', 1), bakery_planning_n('orders', 1),
+        bakery_planning_t('planning_console.flag_unpriced', ['count' => 1]),
+        bakery_planning_t('planning_console.flag_route_empty', ['count' => 1]),
+        bakery_planning_t('planning_console.flag_carry', ['count' => 1]),
+        bakery_planning_t('planning_console.ins_unpriced', ['count' => 1, 'date' => 'x']),
+        bakery_planning_t('planning_console.zone_customers', ['count' => 1]),
+        bakery_planning_t('planning_console.history_photos', ['count' => 1]),
+        bakery_t('planning_console.driver_load', ['stops' => bakery_planning_n('stops', 1), 'pieces' => bakery_planning_n('pieces', 40)]),
+        bakery_t('planning_console.ins_light_route', ['driver' => 'Juan', 'stops' => bakery_planning_n('stops', 1), 'day' => bakery_planning_day_param(3)]),
+        bakery_t('planning_console.ins_fill_rate', ['with' => 1, 'total' => bakery_planning_n('visits', 1)]),
+    ];
+    return $texts;
+};
+$enTexts = implode(' | ', $singularCheck('en'));
+assert_true(preg_match('/\b1 (stops|lines|pcs|visits|orders|customers|photos|route stops|unverified carries)\b/', $enTexts) !== 1, 'd: English count 1 is singular: ' . $enTexts);
+$esTexts = implode(' | ', $singularCheck('es'));
+assert_true(preg_match('/\b1 (paradas|líneas|piezas|visitas|pedidos|clientes|fotos|pendientes)\b/u', $esTexts) !== 1, 'd: Spanish count 1 is singular: ' . $esTexts);
+assert_true(strpos($esTexts, '1 parada') !== false && strpos($esTexts, '1 línea sin precio') !== false && strpos($esTexts, 'miércoles') !== false, 'd: Spanish reads 1 parada, 1 línea sin precio and a lower-case weekday');
+
+// j: Spanish dates and weekdays read as Spanish.
+assert_eq('24 de octubre', bakery_planning_date_short('2026-10-24'), 'j: Spanish short date is "24 de octubre"');
+assert_eq('mié 2 de diciembre', bakery_planning_date_label('2026-12-02'), 'j: Spanish date label is "mié 2 de diciembre"');
+assert_eq('7 dic', bakery_planning_date_compact('2026-12-07'), 'j: Spanish column date is "7 dic"');
+assert_true(bakery_planning_day_param(6, true) === 'sábados' && bakery_planning_day_param(7, true) === 'domingos' && bakery_planning_day_param(4, true) === 'jueves' && bakery_planning_day_param(6) === 'sábado', 'j: Spanish weekday params are lower case, with sábados and domingos in the plural');
+$esSpark = bakery_planning_sparkline_svg([0 => ['from' => '2026-10-07', 'to' => '2026-10-13', 'ordered' => 0, 'kept' => null, 'hatched' => false]]);
+assert_true(strpos($esSpark, 'Sin registro se quedaron') === false && strpos($esSpark, 'Semana del 7 de octubre') !== false, 'j: the Spanish sparkline title for an unknown kept reads as Spanish');
+$_SESSION['locale'] = 'en';
+bakery_reset_locale_cache();
+assert_eq('Wed December 2', bakery_planning_date_label('2026-12-02'), 'j: English date label is unchanged');
+$enSpark = bakery_planning_sparkline_svg([0 => ['from' => '2026-10-07', 'to' => '2026-10-13', 'ordered' => 5, 'kept' => null, 'hatched' => false]]);
+assert_true(strpos($enSpark, 'Not recorded kept') === false && strpos($enSpark, $h16(bakery_t('planning_console.sparkline_bar_no_kept', ['date' => 'October 7', 'pieces' => '5']))) !== false, 'j: the English sparkline title for an unknown kept says kept not recorded');
+
+// k: the carry button says what it does; the result line carries the condition.
+$mCarry = $mStrip;
+$mCarry['carry_today'] = true;
+$mCarry['strip'] = [$T0 => $stripDay(['is_past' => false, 'is_today' => true, 'closed_nc' => null, 'confirmed_value' => null])];
+$carryHtml = bakery_planning_render_strip($mCarry, []);
+assert_true(strpos($carryHtml, '>' . $h16(bakery_t('planning_console.carry_tonight_button')) . '</button>') !== false && strpos($carryHtml, 'data-tpl-unavailable=') !== false && strpos($carryHtml, 'data-tpl-stops-one=') !== false, 'k: the carry button is an action, with singular templates and a not-ready text');
+
+// m: filter labels name the field, the first option says "all".
+$mHead = ['req' => $mStrip['req'] + ['q' => ''], 'today' => $T0, 'trust' => null, 'zone_catalog' => [], 'zone_names' => [], 'drivers' => []];
+$headHtml = bakery_planning_render_header($mHead, []);
+assert_true(strpos($headHtml, '<span>' . $h16(bakery_t('planning_console.filter_zone')) . '</span>') !== false && substr_count($headHtml, $h16(bakery_t('planning_console.filter_zone_all'))) === 1, 'm: the zone filter is labelled Zone, "All zones" is only the first option');
+assert_true(strpos($headHtml, '<span>' . $h16(bakery_t('planning_console.filter_driver')) . '</span>') !== false && substr_count($headHtml, $h16(bakery_t('planning_console.filter_driver_all'))) === 1, 'm: the driver filter is labelled Driver');
+
+// e, h: CSS fits 7 columns beside the rail at 1280px and keeps the day heads and loads in view.
+$css = (string)@file_get_contents($root . '/css/planning_console.css');
+$p1024 = strpos($css, "@media (min-width: 1024px) {\n  .pc-body {");
+$p1280 = strpos($css, "@media (min-width: 1280px) {\n  .pc {\n    --pc-rowhead-w: 220px;");
+assert_true($p1024 !== false && $p1280 !== false && $p1280 > $p1024 && strpos($css, 'grid-template-columns: minmax(0, 1fr) 260px;') !== false && strpos($css, '.pc-matrix thead th.pc-col {') !== false, 'e: the 1280px 7-column rule comes after the 1024px rail rule and lets the day heads wrap');
+assert_true(strpos($css, ".pc-matrix-wrap[data-pc-matrix] {\n    max-height: calc(100vh - 140px);") !== false && strpos($css, '.pc-matrix tfoot .pc-foot__label {') !== false, 'h: the matrix scrolls in its own box so the day heads and the driver loads stick');
+assert_true(strpos($css, '.pc-cell--none .pc-cell__state') === false && strpos($css, '.pc-btn--danger') !== false, 'l, i: no dead none-label rule; a danger button style exists');
+
+// Every singular key has its plural base, in both languages, with the same placeholders.
+$enAll = require $root . '/lang/en.php';
+$esAll = require $root . '/lang/es.php';
+$phs = static function (string $s): array {
+    preg_match_all('/:([a-z_]+)/', $s, $pm);
+    $p = array_values(array_unique($pm[1]));
+    sort($p);
+    return $p;
+};
+$oneOk = true;
+foreach ($enAll as $k => $v) {
+    if (strpos((string)$k, 'planning_console.') !== 0 || substr((string)$k, -4) !== '_one') {
+        continue;
+    }
+    $base = substr((string)$k, 0, -4);
+    $many = isset($enAll[$base]) ? $base : $base . '_many';
+    $ok = isset($esAll[$k], $enAll[$many], $esAll[$many]) && $phs((string)$v) === $phs((string)$enAll[$many]) && $phs((string)$esAll[$k]) === $phs((string)$esAll[$many]);
+    if (!$ok) {
+        echo "  singular key mismatch: $k\n";
+    }
+    $oneOk = $oneOk && $ok;
+}
+assert_true($oneOk, 'every planning_console *_one key has its plural in en and es with the same placeholders');
+
 /* =====================================================================
  * B. DB checks on bakerysf_test (fixtures in March 2099)
  * ===================================================================== */
@@ -839,7 +1176,13 @@ echo "\n=== B2 dated beats standing ===\n";
 $cA = $rows[$A]['cells'];
 assert_true($cA['2099-03-11']['state'] === 'changed' && $cA['2099-03-11']['dated_pcs'] === 150 && $cA['2099-03-11']['standing_pcs'] === 187, 'standing 187 vs dated 150 is changed with dated 150');
 assert_true($cA['2099-03-13']['state'] === 'skipped' && $cA['2099-03-13']['eff_qty'] === 0, 'dated 0 with fill_blocked is skipped with 0 effective pieces');
-assert_eq('missing', $cA['2099-03-12']['state'], 'no dated order inside the horizon is missing');
+// The March 2099 fixture dates hold almost no dated orders, so they read as not generated yet.
+assert_true(!empty($model['strip']['2099-03-12']['not_generated']), 'a horizon date with no generated orders is not generated');
+assert_true($cA['2099-03-12']['state'] === 'forecast' && empty($cA['2099-03-12']['attention']), 'no dated order on a date not generated yet is a neutral forecast, never missing');
+$dNgA = bakery_planning_drawer($db, $A, '2099-03-12', $T);
+assert_true(($dNgA['cell']['state'] ?? '') === 'forecast' && !in_array('create_dated_order', array_column($dNgA['actions'] ?? [], 'action'), true), 'the drawer agrees: forecast and no create_dated_order on a date not generated yet');
+$ngIds = array_column($model['insights'], 'id');
+assert_true(in_array('NG-2099-03-12', $ngIds, true), 'the rail keeps the not-generated item for that date');
 if ($hasSkips) {
     assert_true($cA['2099-03-14']['state'] === 'skipped' && $cA['2099-03-14']['lock'] === 'lock_skipped', 'a skip row gives skipped and lock_skipped');
 }
@@ -1197,7 +1540,13 @@ if ($renderThrew === null) {
         if ((int)$sAgg['stops_nc'] === 0) {
             $pastOk = $pastOk && strpos($li, 'pc-nr') !== false;
         } else {
-            $pastOk = $pastOk && strpos($li, htmlspecialchars(bakery_t('planning_console.strip_closed', ['closed' => (int)$sAgg['closed_nc'], 'stops' => (int)$sAgg['stops_nc']]), ENT_QUOTES, 'UTF-8')) !== false;
+            $closedArgs = ['closed' => (int)$sAgg['closed_nc'], 'stops' => (int)$sAgg['stops_nc']];
+            $pastOk = $pastOk && (strpos($li, htmlspecialchars(bakery_t('planning_console.strip_closed', $closedArgs), ENT_QUOTES, 'UTF-8')) !== false
+                || strpos($li, (int)$sAgg['closed_nc'] . '/' . (int)$sAgg['stops_nc']) !== false);
+        }
+        if (!empty($sAgg['under_recorded']) && (int)$sAgg['orders_nc'] === 0) {
+            $pastOk = $pastOk && strpos($li, '>' . htmlspecialchars(bakery_planning_n('stops', 0), ENT_QUOTES, 'UTF-8')) === false
+                && strpos($li, htmlspecialchars(bakery_planning_n('pieces', 0), ENT_QUOTES, 'UTF-8')) === false;
         }
     }
     $pastOk = $pastOk && $pastN === 7;
