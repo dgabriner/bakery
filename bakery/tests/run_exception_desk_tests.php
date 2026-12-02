@@ -42,8 +42,9 @@ function desk_assert(bool $condition, string $message): void
 }
 
 $managerPage = (string)file_get_contents($root . '/manager.php');
+// Since P8 both roles get the desk from the Missed tab card (includes/manager_phone.php).
 desk_assert(
-    strpos($managerPage, 'bakery_exception_desk_render') !== false,
+    strpos((string)file_get_contents($root . '/includes/manager_phone.php'), 'bakery_exception_desk_render') !== false,
     'Manager Mode inserts the shared desk renderer'
 );
 desk_assert(

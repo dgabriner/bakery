@@ -115,9 +115,12 @@ The test checks `source` only for `live` and `fix` rows: the file must exist and
 | sheet_close | sheet | What came back in this van? | includes/manager_phone.php::bakery_manager_phone_driver_load_state | No load row means no Loaded 0, no balance and no default returned count; shows Cargas no registradas | route_closeout.php POST | manager | yes | no | live |
 | manager_pulse | my_route | Is anything on fire while I drive? | includes/manager_phone.php::bakery_manager_phone_pulse | Shows nothing on error; never builds the command center; counts only failed and unassigned stops, so nothing found is a neutral line, never green | manager.php?date&view=chosen | manager | yes | no | live |
 | exception_workshop | admin | Bulk triage of exceptions | includes/exception_workshop.php::bakery_exception_workshop_render | Completing work never hides a still-true fact | manager.php filters | administrator | yes | no | live |
-| recovery | admin | Failed-stop recovery cases | manager.php::inline | Same as missed_buckets | recovery forms | administrator | yes | no | fix (P8) |
-| route_planning | admin | Unassigned by zone and driver load | includes/manager_mode.php::bakery_manager_route_plan | Capacity column retired (it is a constant string) | driver_assignment.php | administrator | yes | no | fix (P8) |
-| deploy_board | admin | Staging to Live promotion | manager.php::inline | Not a day metric | approve_live POST | administrator | collapsed | no | fix (P8) |
+| recovery | admin | Failed-stop recovery cases | manager.php::inline | Same as missed_buckets | recovery forms | administrator | yes | no | live |
+| route_planning | admin | Unassigned by zone and driver load | includes/manager_mode.php::bakery_manager_route_plan | Capacity column retired (it is a constant string) | driver_assignment.php | administrator | yes | no | live |
+| driver_board | admin | Stops, open, delivered and failed per driver, with the route tools | manager.php::inline | Counts assignment rows, which are always recorded; a driver with no stops says No route | driver.php?driver_id&date and the route tool links | administrator | yes | no | live |
+| baker_activity | admin | Which baker pages were opened, and when? | manager.php::inline | Not recorded when the login audit has no row; the section says so when the audit tables are missing | none | administrator | yes | no | live |
+| workflow_audit | admin | What was recorded today? | manager.php::inline | Lists recorded events only; an empty day says so | operational_timeline.php?context=day&date | administrator | yes | no | live |
+| deploy_board | admin | Staging to Live promotion | manager.php::inline | Not a day metric | approve_live POST | administrator | collapsed | no | live |
 <!-- cards:end -->
 
 Where each live card renders (after P4): Today is `bakery_manager_phone_render_today` (`includes/manager_phone.php:1114`), Routes is `bakery_manager_phone_render_routes` (`:1259`), Kitchen is `bakery_manager_phone_render_kitchen` (`:1522`), Missed is `bakery_manager_phone_render_missed` (`:1694`) and the sheets are `bakery_manager_phone_render_sheet` (`:1773`). The manager strip on her own route is `bakery_manager_phone_pulse_html` (`:851`), printed by `driver.php:795-797`. The workshop renderer is `bakery_exception_workshop_render` (`includes/exception_workshop.php:639`). The idle-driver loud border is `$loud` at `includes/manager_phone.php:1319`.
@@ -322,6 +325,18 @@ The order follows the judges' graft: the driving-manager bridge comes before the
   - `?date`, `?view` and `?sheet` behave as before.
   - The deploy suites mapped to `manager.php` stay green.
 
+- **Done (P8):**
+  - `bakery_manager_card_registry()` (`includes/manager_phone.php`) lists every row of the Card registry, in order, with tab, roles, default, critical and the render function. `run_manager_phone_tests` fails when the registry and this table differ on id, order, tab, roles, default or critical, or when a render function is missing. Each tab (`bakery_manager_phone_render_today`, `_routes`, `_kitchen`, `_missed`) now prints its cards through `bakery_manager_phone_render_cards`, one `bakery_manager_phone_card_<id>` function per top-level card, with shared values from `bakery_manager_phone_<tab>_vars`. To reorder a card, move its row here and its line in the registry. The manager's four views render the same as before (whitespace-normalized output from P7 and P8 is identical on the snapshot), apart from the new Personalizar row at the bottom.
+  - Both roles render the same cards. `bakery_manager_is_phone_workspace()` decides only the nav shell and the viewer role. Administrators get an in-page Today / Routes / Kitchen / Missed strip (`bakery_manager_phone_tabs_html`, `nav.manager_*` keys), Daily Run and Daily Brief links in the header, and no manager adjust bar. Their own cards print below the view, in registry order and gated by the registry: attention queue (`exception_workshop`), recovery, route planning (Capacity column retired), driver board, baker app activity and workflow audit. The Staging to Live board is last, inside a collapsed `<details>` that opens after a promotion is queued. Its markup and the POST block are byte-identical to before. The driver board, baker activity and workflow audit were not on the retire list, so they stay as administrator cards with their own rows.
+  - Retired from the administrator page: the scorecard, the bake-to-dispatch handoff cards, the 720px desk fallback (the desk now comes from the Missed tab), "What is going to production", "Packing readiness", "Manager tool suite", the "Production → packing → dispatch" tiles with `bakery_manager_handoff_board` (it read draft plans as production), and "What the manager owns".
+  - Personalizar is a GET form at the bottom of the page. It sets the `bakery_manager_cards` cookie and redirects back to the same date and view (`bakery_manager_card_prefs_handle_request`, before any output). It writes no database row. `bakery_manager_card_prefs_parse` drops unknown ids and never hides or folds a critical card or the deploy board. Cards printed inside another card (driver cash, route close, proof photos, plan source) can be hidden but not folded. A saved default tab applies only when the URL names no view; `?view`, `?date` and `?sheet` behave as before.
+  - `?annotate=1` prints each card's id and its place in this spec above the card, for administrators only. It adds no form and changes nothing else. The manager role ignores it.
+  - At 900px and wider the cards lay out in two columns; the header, tabs, alerts, Next card, driver board, adjust bar and administrator section span both. `manager.php` is in both administrator focused-mode allowlists.
+  - **Not done in P8, on purpose:**
+    - The queue still reads command-center exceptions, not Daily Run blockers. Daily Run adds blockers without an exception `type` (for example "Production still in progress"). Feeding them to the desk would put new cards on the Missed tab and the bell, and that overlaps P5, which still waits for the owner.
+    - The `$options` pass-through to the exception desk (section 6) is not done either.
+    - The per-driver count query in `manager.php` still feeds `driverRows`.
+
 ## 6. What gets consolidated or retired
 
 | Item | Where (main) | Packet |
@@ -337,10 +352,10 @@ The order follows the judges' graft: the driving-manager bridge comes before the
 | Duplicate production_fg_shortfall rows and mismatched route_unreconciled severity | dashboard_command_center.php:428 and 692, daily_run.php:947 and 1162 | P5 |
 | Exception desk re-queries | includes/exception_desk.php:554-563 (pass `$options`) | P5 or P8 |
 | Route Health and Driver Reports links on the phone | includes/manager_phone.php:810, 813 | P6 (done) |
-| `bakery_manager_handoff_board` (reads draft plans as production) | includes/manager_mode.php:237-275 | P8 |
+| `bakery_manager_handoff_board` (reads draft plans as production) | includes/manager_mode.php:237-275 | P8 (done) |
 | Per-driver count query | manager.php:276-308 (replaced by `bakery_manager_phone_driver_stops`) | P8 |
-| Desktop duplicate sections | manager.php:1027-1060, 1070-1139, 1211-1256, 1257-1290, 1318-1335, 1390-1398, 1473 onward | P8 |
-| Constant Capacity column | includes/manager_mode.php:223 | P8 |
+| Desktop duplicate sections | manager.php:1027-1060, 1070-1139, 1211-1256, 1257-1290, 1318-1335, 1390-1398, 1473 onward | P8 (done) |
+| Constant Capacity column | includes/manager_mode.php:223 | P8 (done) |
 
 **Out of scope, recorded so they are not forgotten:**
 - The bell runs the command center for today, tomorrow and assigned dates on every admin or manager page (`bakery_ops_exceptions_for_date`, `includes/operational_exceptions.php:681-687`). It is a separate request, so the P2 memo does not help it. P5 makes its content honest; its cost is not addressed.
@@ -408,7 +423,7 @@ Each item says what is being asked and the default this series uses until the ow
 - [ ] P5 Quiet the perpetual alarms (waiting for owner decision)
 - [x] P6 Routes cash and proof truth (branch `claude/manager-p6-routes-truth`, stacked on P4; PR link added when pushed)
 - [x] P7 Kitchen on the bake day (branch `claude/manager-p7-kitchen-bake-day`, stacked on P6; PR link added when pushed)
-- [ ] P8 Card registry, both roles
+- [x] P8 Card registry, both roles (branch `claude/manager-p8-card-registry`, stacked on P7; PR link added when pushed)
 
 ## 11. Background (kept from the old deep dive)
 
