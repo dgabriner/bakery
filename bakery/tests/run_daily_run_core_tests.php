@@ -665,7 +665,8 @@ assert_true(strpos($dsManagerSrc, 'bakery_daily_run_command_center(') !== false,
 assert_true(strpos($dsBriefSrc, 'bakery_dashboard_command_center(') === false, 'Daily Brief has no direct command-center build');
 assert_true(strpos($dsBriefSrc, 'bakery_daily_run_command_center(') !== false, 'Daily Brief reads the command center through Daily Run');
 assert_true(strpos($dsRunSrc, 'bakery_daily_run_build($db, $date, true)') !== false, 'closeout builds the day fresh');
-$dsPhoneBranch = strpos($dsManagerSrc, 'if (bakery_manager_is_phone_workspace()) {');
+// Since P8 both roles build the same phone ctx; only administrators enter this block.
+$dsPhoneBranch = strpos($dsManagerSrc, 'if (!bakery_manager_is_phone_workspace()) {');
 $dsPostBlock = strpos($dsManagerSrc, "if (\$_SERVER['REQUEST_METHOD'] === 'POST') {");
 $dsMemoOff = strpos($dsManagerSrc, 'bakery_daily_run_memo_disable();');
 $dsCsrf = strpos($dsManagerSrc, 'bakery_require_csrf();');
@@ -685,7 +686,8 @@ assert_true(
         && strpos($dsManagerSrc, "'driverRows' => \$driverRows") !== false,
     'the phone ctx still carries driverRows from the per-driver query'
 );
-foreach (['bakery_manager_handoff_board(', 'bakery_operational_timeline_fetch('] as $dsAdminOnly) {
+assert_true(strpos($dsManagerSrc, 'bakery_manager_handoff_board(') === false, 'the draft-reading handoff board is retired (P8)');
+foreach (['bakery_operational_timeline_fetch('] as $dsAdminOnly) {
     $dsPos = strpos($dsManagerSrc, $dsAdminOnly);
     assert_true(
         $dsPhoneBranch !== false && $dsPos !== false && $dsPos > $dsPhoneBranch,

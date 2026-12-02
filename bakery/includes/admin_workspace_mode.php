@@ -75,6 +75,8 @@ function bakery_admin_workspace_mode_pages(string $mode): array
     ];
     if ($mode === 'driver') {
         return array_values(array_unique(array_merge($shared, [
+            // Bakery Manager renders the same cards for both roles (manager views P8).
+            'manager.php',
             'route_manager.php',
             'route_summary.php',
             'route_health.php',
@@ -106,6 +108,7 @@ function bakery_admin_workspace_mode_pages(string $mode): array
         ])));
     }
     return array_values(array_unique(array_merge($shared, [
+        'manager.php',
         'standing_orders_manager.php',
         'standing_orders_manager_api.php',
         'standing_routes.php',

@@ -278,9 +278,19 @@ function bakery_manager_phone_missed_score(array $missed, bool $runFinished, boo
 function bakery_manager_phone_build(PDO $db, array $base): array
 {
     $date = (string)($base['date'] ?? date('Y-m-d'));
-    $view = bakery_manager_phone_view((string)($base['view'] ?? ($_GET['view'] ?? 'today')));
+    // Personalizar (a browser cookie) may pick the tab when the URL names none; ?view always wins.
+    $cardPrefs = is_array($base['card_prefs'] ?? null) ? $base['card_prefs'] : bakery_manager_card_prefs_from_request();
+    $defaultView = $cardPrefs['default_tab'] !== '' ? $cardPrefs['default_tab'] : 'today';
+    $view = bakery_manager_phone_view((string)($base['view'] ?? ($_GET['view'] ?? $defaultView)));
     $sheet = bakery_manager_phone_sheet((string)($base['sheet'] ?? ($_GET['sheet'] ?? '')));
     $ctx = $base;
+    $ctx['card_prefs'] = $cardPrefs;
+    $ctx['viewer_role'] = (string)($base['viewer_role'] ?? bakery_manager_card_viewer_role());
+    // ?annotate=1 is read-only and only for administrators.
+    $ctx['annotate'] = $ctx['viewer_role'] === 'administrator' && (string)($_GET['annotate'] ?? '') === '1';
+    // Viewers without the manager nav (administrators) get the four tabs in the page.
+    $ctx['show_tabs'] = !bakery_manager_is_phone_workspace();
+    $ctx['show_prefs'] = true;
     $ctx['view'] = $view;
     $ctx['sheet'] = $sheet;
     $ctx['driver_stops'] = bakery_manager_phone_driver_stops($db, $date);
@@ -1257,6 +1267,343 @@ function bakery_manager_phone_status_label(string $status): string
     return $key !== '' ? bakery_t($key) : $status;
 }
 
+/**
+ * The card registry: every card on manager.php, in the order of the Card
+ * registry table in docs/MANAGER_MODE_DEEP_DIVE.md (section 4). The tabs print
+ * their cards in this order, Personalizar and ?annotate=1 key on these ids,
+ * and run_manager_phone_tests checks id, order and default against the spec
+ * table. To reorder or retire a card, edit the spec row, then this list.
+ *
+ * Keys: tab (today, routes, kitchen, missed, sheet, my_route, admin), roles,
+ * default (yes or collapsed), critical (a preference never hides or collapses
+ * it), and render (the function that prints a top-level card on its tab, or ''
+ * for a card printed inside another card, a sheet, another page or the
+ * administrator section of manager.php).
+ *
+ * @return list<array{id:string,tab:string,roles:list<string>,default:string,critical:bool,render:string}>
+ */
+function bakery_manager_card_registry(): array
+{
+    $both = ['manager', 'administrator'];
+    $card = static function (string $id, string $tab, array $roles, string $render = '', string $default = 'yes', bool $critical = false): array {
+        return ['id' => $id, 'tab' => $tab, 'roles' => $roles, 'default' => $default, 'critical' => $critical, 'render' => $render];
+    };
+    return [
+        $card('next', 'today', $both, 'bakery_manager_phone_card_next', 'yes', true),
+        $card('my_route', 'today', ['manager'], 'bakery_manager_phone_card_my_route'),
+        $card('pickups', 'today', $both, 'bakery_manager_phone_card_pickups'),
+        $card('scores', 'today', $both, 'bakery_manager_phone_card_scores'),
+        $card('tomorrow', 'today', $both, 'bakery_manager_phone_card_tomorrow'),
+        $card('unassigned', 'routes', $both, 'bakery_manager_phone_card_unassigned'),
+        $card('driver_missions', 'routes', $both, 'bakery_manager_phone_card_driver_missions'),
+        $card('driver_cash', 'routes', $both),
+        $card('driver_closeout', 'routes', $both),
+        $card('driver_proof', 'routes', $both),
+        $card('kitchen_head', 'kitchen', $both, 'bakery_manager_phone_card_kitchen_head'),
+        $card('kitchen_plan', 'kitchen', $both),
+        $card('kitchen_bake', 'kitchen', $both, 'bakery_manager_phone_card_kitchen_bake'),
+        $card('kitchen_pack', 'kitchen', $both, 'bakery_manager_phone_card_kitchen_pack'),
+        $card('short_products', 'kitchen', $both, 'bakery_manager_phone_card_short_products'),
+        $card('bakers', 'kitchen', $both, 'bakery_manager_phone_card_bakers'),
+        $card('exception_desk', 'missed', $both, 'bakery_manager_phone_card_exception_desk', 'yes', true),
+        $card('missed_buckets', 'missed', $both, 'bakery_manager_phone_card_missed_buckets', 'yes', true),
+        $card('adjust_bar', 'sheet', ['manager']),
+        $card('sheet_move', 'sheet', ['manager']),
+        $card('sheet_qty', 'sheet', ['manager']),
+        $card('sheet_skip', 'sheet', ['manager']),
+        $card('sheet_close', 'sheet', ['manager']),
+        $card('manager_pulse', 'my_route', ['manager']),
+        $card('exception_workshop', 'admin', ['administrator']),
+        $card('recovery', 'admin', ['administrator']),
+        $card('route_planning', 'admin', ['administrator']),
+        $card('driver_board', 'admin', ['administrator']),
+        $card('baker_activity', 'admin', ['administrator']),
+        $card('workflow_audit', 'admin', ['administrator']),
+        $card('deploy_board', 'admin', ['administrator'], '', 'collapsed'),
+    ];
+}
+
+/** @return array<string,array{id:string,tab:string,roles:list<string>,default:string,critical:bool,render:string}> */
+function bakery_manager_card_registry_by_id(): array
+{
+    $byId = [];
+    foreach (bakery_manager_card_registry() as $card) {
+        $byId[$card['id']] = $card;
+    }
+    return $byId;
+}
+
+const BAKERY_MANAGER_CARD_COOKIE = 'bakery_manager_cards';
+
+/**
+ * Cards a person may hide or collapse with Personalizar: the cards their role
+ * sees on the four tabs and the administrator section, minus critical cards,
+ * sheets, the My Route strip and the deploy board (always collapsed).
+ *
+ * @return list<string>
+ */
+function bakery_manager_card_personal_ids(string $role): array
+{
+    $ids = [];
+    foreach (bakery_manager_card_registry() as $card) {
+        if ($card['critical'] || $card['default'] === 'collapsed' || !in_array($role, $card['roles'], true)) {
+            continue;
+        }
+        if (!in_array($card['tab'], ['today', 'routes', 'kitchen', 'missed', 'admin'], true)) {
+            continue;
+        }
+        $ids[] = $card['id'];
+    }
+    return $ids;
+}
+
+/**
+ * Whether Personalizar can fold a card: a top-level tab card or an
+ * administrator card. A card printed inside another card can only be hidden.
+ */
+function bakery_manager_card_foldable(array $card): bool
+{
+    return $card['render'] !== '' || $card['tab'] === 'admin';
+}
+
+/**
+ * Read a Personalizar cookie. Unknown ids are dropped, critical cards are never
+ * hidden or collapsed, and an unknown default tab is ignored. The cookie is
+ * per browser and presentation only; nothing is written to the database.
+ *
+ * @return array{hidden:list<string>,collapsed:list<string>,default_tab:string}
+ */
+function bakery_manager_card_prefs_parse(?string $raw): array
+{
+    $prefs = ['hidden' => [], 'collapsed' => [], 'default_tab' => ''];
+    $decoded = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+    if (!is_array($decoded)) {
+        return $prefs;
+    }
+    $byId = bakery_manager_card_registry_by_id();
+    foreach (['hidden' => 'h', 'collapsed' => 'c'] as $key => $short) {
+        foreach ((array)($decoded[$short] ?? []) as $id) {
+            $id = (string)$id;
+            $card = $byId[$id] ?? null;
+            if ($card === null || $card['critical'] || $card['default'] === 'collapsed' || in_array($id, $prefs[$key], true)) {
+                continue;
+            }
+            if ($key === 'collapsed' && !bakery_manager_card_foldable($card)) {
+                continue;
+            }
+            $prefs[$key][] = $id;
+        }
+    }
+    $tab = (string)($decoded['t'] ?? '');
+    $prefs['default_tab'] = in_array($tab, bakery_manager_phone_views(), true) ? $tab : '';
+    return $prefs;
+}
+
+/**
+ * The cookie value for a set of choices, after the same validation the parser
+ * applies, so a stored cookie never carries an unknown or critical id.
+ *
+ * @param list<string> $hidden
+ * @param list<string> $collapsed
+ */
+function bakery_manager_card_prefs_encode(array $hidden, array $collapsed, string $defaultTab): string
+{
+    $clean = bakery_manager_card_prefs_parse((string)json_encode([
+        'h' => array_values(array_map('strval', $hidden)),
+        'c' => array_values(array_map('strval', $collapsed)),
+        't' => $defaultTab,
+    ]));
+    return (string)json_encode(['h' => $clean['hidden'], 'c' => $clean['collapsed'], 't' => $clean['default_tab']]);
+}
+
+/** @return array{hidden:list<string>,collapsed:list<string>,default_tab:string} */
+function bakery_manager_card_prefs_from_request(): array
+{
+    return bakery_manager_card_prefs_parse(isset($_COOKIE[BAKERY_MANAGER_CARD_COOKIE]) ? (string)$_COOKIE[BAKERY_MANAGER_CARD_COOKIE] : null);
+}
+
+/**
+ * Save or reset Personalizar from its GET form, then send the browser back to
+ * the same date and view. Returns true when it redirected. Cookie only.
+ */
+function bakery_manager_card_prefs_handle_request(string $date): bool
+{
+    $action = is_string($_GET['cards'] ?? null) ? $_GET['cards'] : '';
+    if (!in_array($action, ['save', 'reset'], true) || headers_sent()) {
+        return false;
+    }
+    $options = ['path' => '/', 'samesite' => 'Lax', 'httponly' => true];
+    if ($action === 'reset') {
+        setcookie(BAKERY_MANAGER_CARD_COOKIE, '', ['expires' => time() - 3600] + $options);
+    } else {
+        $role = bakery_manager_card_viewer_role();
+        $allowed = bakery_manager_card_personal_ids($role);
+        $hidden = array_values(array_intersect(array_filter((array)($_GET['hide'] ?? []), 'is_string'), $allowed));
+        $collapsed = array_values(array_diff(array_intersect(array_filter((array)($_GET['collapse'] ?? []), 'is_string'), $allowed), $hidden));
+        setcookie(
+            BAKERY_MANAGER_CARD_COOKIE,
+            bakery_manager_card_prefs_encode($hidden, $collapsed, (is_string($_GET['tab'] ?? null) ? $_GET['tab'] : '')),
+            ['expires' => time() + 86400 * 365] + $options
+        );
+    }
+    $view = bakery_manager_phone_view(is_string($_GET['view'] ?? null) ? $_GET['view'] : 'today');
+    header('Location: ' . bakery_manager_phone_href($date, $view));
+    return true;
+}
+
+/** The viewer's role for the registry: manager, otherwise administrator. */
+function bakery_manager_card_viewer_role(): string
+{
+    return bakery_manager_is_phone_workspace() ? 'manager' : 'administrator';
+}
+
+/**
+ * Whether a card prints for this ctx: the viewer's role is on the card and
+ * Personalizar does not hide it. Critical cards always print.
+ */
+function bakery_manager_card_shown(array $ctx, string $id): bool
+{
+    $card = bakery_manager_card_registry_by_id()[$id] ?? null;
+    if ($card === null) {
+        return false;
+    }
+    $role = (string)($ctx['viewer_role'] ?? 'manager');
+    if (!in_array($role, $card['roles'], true)) {
+        return false;
+    }
+    if ($card['critical']) {
+        return true;
+    }
+    return !in_array($id, (array)($ctx['card_prefs']['hidden'] ?? []), true);
+}
+
+/** Whether Personalizar folds this card into a closed row. Critical cards never fold. */
+function bakery_manager_card_collapsed(array $ctx, string $id): bool
+{
+    $card = bakery_manager_card_registry_by_id()[$id] ?? null;
+    if ($card === null || $card['critical']) {
+        return false;
+    }
+    return $card['default'] === 'collapsed' || in_array($id, (array)($ctx['card_prefs']['collapsed'] ?? []), true);
+}
+
+/**
+ * The ?annotate=1 label for a card: its id and its row in the living spec.
+ * Printed only for an administrator; it is read-only and changes nothing else.
+ */
+function bakery_manager_card_annotation(array $ctx, string $id): string
+{
+    if (empty($ctx['annotate']) || ($ctx['viewer_role'] ?? '') !== 'administrator') {
+        return '';
+    }
+    return '<p class="manager-card-annotate" data-card-annotate="' . bakery_manager_phone_h($id) . '">'
+        . bakery_manager_phone_h(bakery_t('ux.manager.annotate_source', ['id' => $id]))
+        . '</p>';
+}
+
+/**
+ * Wrapper for a card printed outside the tab loop (the administrator cards in
+ * manager.php): its ?annotate=1 label and, when folded, an open <details>.
+ */
+function bakery_manager_card_open(array $ctx, string $id): string
+{
+    $html = bakery_manager_card_annotation($ctx, $id);
+    if (bakery_manager_card_collapsed($ctx, $id)) {
+        $html .= '<details class="manager-card-folded" data-card="' . bakery_manager_phone_h($id) . '"><summary>'
+            . bakery_manager_phone_h(bakery_manager_card_label($id)) . '</summary>';
+    }
+    return $html;
+}
+
+function bakery_manager_card_close(array $ctx, string $id): string
+{
+    return bakery_manager_card_collapsed($ctx, $id) ? '</details>' : '';
+}
+
+/** Card name for Personalizar and folded rows. */
+function bakery_manager_card_label(string $id): string
+{
+    $key = 'ux.manager.card_' . $id;
+    $label = bakery_t($key);
+    return $label !== $key ? $label : $id;
+}
+
+/**
+ * Print one tab's cards in registry order, skipping cards the viewer's role or
+ * Personalizar hides, folding collapsed cards, and adding ?annotate=1 labels.
+ */
+function bakery_manager_phone_render_cards(array $ctx, string $tab): void
+{
+    $varsFn = 'bakery_manager_phone_' . $tab . '_vars';
+    $v = function_exists($varsFn) ? $varsFn($ctx) : [];
+    foreach (bakery_manager_card_registry() as $card) {
+        if ($card['tab'] !== $tab || $card['render'] === '' || !function_exists($card['render'])) {
+            continue;
+        }
+        if (!bakery_manager_card_shown($ctx, $card['id'])) {
+            continue;
+        }
+        echo bakery_manager_card_annotation($ctx, $card['id']);
+        if (bakery_manager_card_collapsed($ctx, $card['id'])) {
+            echo '<details class="manager-card-folded" data-card="' . bakery_manager_phone_h($card['id']) . '"><summary>'
+                . bakery_manager_phone_h(bakery_manager_card_label($card['id'])) . '</summary>';
+            ($card['render'])($ctx, $v);
+            echo '</details>';
+            continue;
+        }
+        ($card['render'])($ctx, $v);
+    }
+}
+
+/** In-page Today, Routes, Kitchen and Missed links for viewers without the manager nav. */
+function bakery_manager_phone_tabs_html(array $ctx): string
+{
+    $date = (string)$ctx['date'];
+    $view = (string)$ctx['view'];
+    $html = '<nav class="manager-phone__tabs" aria-label="' . bakery_manager_phone_h(bakery_t('nav.manager_workspace_aria')) . '">';
+    foreach (bakery_manager_phone_views() as $tab) {
+        $active = $tab === $view;
+        $html .= '<a class="manager-phone__tab' . ($active ? ' is-active' : '') . '" href="'
+            . bakery_manager_phone_h(bakery_manager_phone_href($date, $tab)) . '"' . ($active ? ' aria-current="page"' : '') . '>'
+            . bakery_manager_phone_h(bakery_t('nav.manager_' . $tab)) . '</a>';
+    }
+    return $html . '</nav>';
+}
+
+/** The Personalizar form: a GET form that sets a browser cookie, never a DB row. */
+function bakery_manager_phone_prefs_html(array $ctx): string
+{
+    $role = (string)($ctx['viewer_role'] ?? 'manager');
+    $prefs = is_array($ctx['card_prefs'] ?? null) ? $ctx['card_prefs'] : ['hidden' => [], 'collapsed' => [], 'default_tab' => ''];
+    $h = 'bakery_manager_phone_h';
+    $html = '<details class="manager-phone__prefs" data-card-prefs><summary>' . $h(bakery_t('ux.manager.personalize')) . '</summary>'
+        . '<form method="get" action="" class="manager-phone__prefs-form">'
+        . '<input type="hidden" name="date" value="' . $h((string)$ctx['date']) . '">'
+        . '<input type="hidden" name="view" value="' . $h((string)$ctx['view']) . '">'
+        . '<p class="manager-phone__cadence">' . $h(bakery_t('ux.manager.personalize_hint')) . '</p>'
+        . '<table class="manager-phone__prefs-table"><thead><tr><th>' . $h(bakery_t('ux.manager.card')) . '</th><th>'
+        . $h(bakery_t('ux.manager.hide')) . '</th><th>' . $h(bakery_t('ux.manager.collapse')) . '</th></tr></thead><tbody>';
+    $byId = bakery_manager_card_registry_by_id();
+    foreach (bakery_manager_card_personal_ids($role) as $id) {
+        $foldable = bakery_manager_card_foldable($byId[$id]);
+        $html .= '<tr><td>' . $h(bakery_manager_card_label($id)) . '</td>'
+            . '<td><input type="checkbox" name="hide[]" value="' . $h($id) . '"' . (in_array($id, $prefs['hidden'], true) ? ' checked' : '')
+            . ' aria-label="' . $h(bakery_t('ux.manager.hide') . ': ' . bakery_manager_card_label($id)) . '"></td>'
+            . '<td>' . ($foldable ? '<input type="checkbox" name="collapse[]" value="' . $h($id) . '"' . (in_array($id, $prefs['collapsed'], true) ? ' checked' : '')
+            . ' aria-label="' . $h(bakery_t('ux.manager.collapse') . ': ' . bakery_manager_card_label($id)) . '">' : '') . '</td></tr>';
+    }
+    $html .= '</tbody></table><label>' . $h(bakery_t('ux.manager.default_tab')) . ' <select name="tab"><option value="">'
+        . $h(bakery_t('nav.manager_today')) . '</option>';
+    foreach (['routes', 'kitchen', 'missed'] as $tab) {
+        $html .= '<option value="' . $tab . '"' . ($prefs['default_tab'] === $tab ? ' selected' : '') . '>' . $h(bakery_t('nav.manager_' . $tab)) . '</option>';
+    }
+    $html .= '</select></label><div class="manager-phone__prefs-actions">'
+        . '<button class="manager-phone__btn manager-phone__btn--primary" type="submit" name="cards" value="save">' . $h(bakery_t('common.save')) . '</button>'
+        . '<button class="manager-phone__btn" type="submit" name="cards" value="reset">' . $h(bakery_t('ux.manager.reset')) . '</button>'
+        . '</div></form></details>';
+    return $html;
+}
+
 function bakery_manager_phone_render(array $ctx): void
 {
     $date = (string)$ctx['date'];
@@ -1288,7 +1635,14 @@ function bakery_manager_phone_render(array $ctx): void
       <a href="<?php echo $h(bakery_manager_phone_href($ctx['nextDate'], $view)); ?>"><?php bakery_te('common.next'); ?></a>
     </nav>
     <p class="manager-phone__when"><?php echo $h((string)$ctx['dateDisplay']); ?></p>
+    <?php if (($ctx['viewer_role'] ?? '') === 'administrator'): ?>
+      <p class="manager-phone__hero-links">
+        <a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'daily_run.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('nav.item.daily_run'); ?></a>
+        <a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'daily_brief.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('nav.item.daily_brief'); ?></a>
+      </p>
+    <?php endif; ?>
   </header>
+  <?php if (!empty($ctx['show_tabs'])) { echo bakery_manager_phone_tabs_html($ctx); } ?>
 
   <?php if (!empty($ctx['error'])): ?>
     <div class="sf-alert sf-alert--warning" role="alert"><?php echo $h($ctx['error']); ?></div>
@@ -1301,13 +1655,18 @@ function bakery_manager_phone_render(array $ctx): void
   <?php if ($view === 'routes') { bakery_manager_phone_render_routes($ctx); } ?>
   <?php if ($view === 'kitchen') { bakery_manager_phone_render_kitchen($ctx); } ?>
   <?php if ($view === 'missed') { bakery_manager_phone_render_missed($ctx); } ?>
+  <?php if (isset($ctx['admin_html']) && is_string($ctx['admin_html'])) { echo $ctx['admin_html']; } ?>
 
+  <?php if (bakery_manager_card_shown($ctx, 'adjust_bar')): ?>
+  <?php echo bakery_manager_card_annotation($ctx, 'adjust_bar'); ?>
   <nav class="manager-phone__adjust" aria-label="<?php bakery_te('manager_phone.adjust_aria'); ?>">
     <button type="button" class="manager-phone__adjust-btn manager-phone__adjust-btn--photo" data-open-store-photo data-date="<?php echo $h($date); ?>">&#128247; <?php bakery_te('store_photo.fab'); ?></button>
     <a class="manager-phone__adjust-btn" data-sheet="move" href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'move'])); ?>"><?php bakery_te('manager_phone.move_stop'); ?></a>
     <a class="manager-phone__adjust-btn" data-sheet="qty" href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'qty'])); ?>"><?php bakery_te('manager_phone.change_qty'); ?></a>
     <a class="manager-phone__adjust-btn" data-sheet="skip" href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'skip'])); ?>"><?php bakery_te('manager_phone.skip_stop'); ?></a>
   </nav>
+  <?php endif; ?>
+  <?php if (!empty($ctx['show_prefs'])) { echo bakery_manager_phone_prefs_html($ctx); } ?>
 </main>
 <?php
     if ($sheet !== '') {
@@ -1316,6 +1675,16 @@ function bakery_manager_phone_render(array $ctx): void
 }
 
 function bakery_manager_phone_render_today(array $ctx): void
+{
+    bakery_manager_phone_render_cards($ctx, 'today');
+}
+
+/**
+ * Values the Today cards share, computed once per tab render.
+ *
+ * @return array<string,mixed>
+ */
+function bakery_manager_phone_today_vars(array $ctx): array
 {
     $date = (string)$ctx['date'];
     $h = 'bakery_manager_phone_h';
@@ -1354,6 +1723,29 @@ function bakery_manager_phone_render_today(array $ctx): void
             $whyText = trim($whyText . ' ' . bakery_t('ux.manager.why_skipped'));
         }
     }
+    return [
+        'date' => $date,
+        'h' => $h,
+        'action' => $action,
+        'ordersCell' => $ordersCell,
+        'stopsKnown' => $stopsKnown,
+        'assignmentsExist' => $assignmentsExist,
+        'assignedStops' => $assignedStops,
+        'unassigned' => $unassigned,
+        'pendingOpen' => $pendingOpen,
+        'missedScore' => $missedScore,
+        'missingDaily' => $missingDaily,
+        'unavailable' => $unavailable,
+        'whyKey' => $whyKey,
+        'whyText' => $whyText,
+        'headline' => $headline,
+    ];
+}
+
+/** Card `next` (today tab). See the Card registry. */
+function bakery_manager_phone_card_next(array $ctx, array $v): void
+{
+    ['h' => $h, 'action' => $action, 'whyKey' => $whyKey, 'whyText' => $whyText, 'headline' => $headline] = $v;
     ?>
   <section class="manager-phone__next manager-phone__next--<?php echo $h($action['tone']); ?>">
     <span><?php bakery_te('manager_phone.next'); ?></span>
@@ -1372,6 +1764,14 @@ function bakery_manager_phone_render_today(array $ctx): void
     <?php endif; ?>
     <a class="manager-phone__btn manager-phone__btn--primary" href="<?php echo $h($action['href']); ?>"><?php bakery_te('manager_phone.open'); ?></a>
   </section>
+  <?php
+}
+
+/** Card `my_route` (today tab). See the Card registry. */
+function bakery_manager_phone_card_my_route(array $ctx, array $v): void
+{
+    ['h' => $h] = $v;
+    ?>
   <?php $myRoute = is_array($ctx['my_route'] ?? null) ? $ctx['my_route'] : null; ?>
   <?php if ($myRoute !== null): ?>
     <?php
@@ -1390,6 +1790,14 @@ function bakery_manager_phone_render_today(array $ctx): void
       <strong><?php if ($myRoute['left'] > 0): ?><?php echo $h(bakery_t('ux.manager.my_route_left', ['n' => number_format($myRoute['left'])])); ?> · <?php endif; ?><?php echo $h($myRouteNow); ?></strong>
     </a>
   <?php endif; ?>
+  <?php
+}
+
+/** Card `pickups` (today tab). See the Card registry. */
+function bakery_manager_phone_card_pickups(array $ctx, array $v): void
+{
+    ['date' => $date, 'h' => $h] = $v;
+    ?>
   <?php $pickups = (int)($ctx['counter_pending'] ?? 0); ?>
   <?php if ($pickups > 0): ?>
     <a class="manager-phone__pickups" href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'counter_orders.php?' . http_build_query(['view' => 'pending', 'date' => $date])); ?>">
@@ -1397,7 +1805,14 @@ function bakery_manager_phone_render_today(array $ctx): void
       <strong><?php echo htmlspecialchars(bakery_t('manager_phone.pickups_waiting', ['count' => number_format($pickups)]), ENT_QUOTES, 'UTF-8'); ?></strong>
     </a>
   <?php endif; ?>
+  <?php
+}
 
+/** Card `scores` (today tab). See the Card registry. */
+function bakery_manager_phone_card_scores(array $ctx, array $v): void
+{
+    ['date' => $date, 'h' => $h, 'ordersCell' => $ordersCell, 'stopsKnown' => $stopsKnown, 'assignmentsExist' => $assignmentsExist, 'assignedStops' => $assignedStops, 'unassigned' => $unassigned, 'pendingOpen' => $pendingOpen, 'missedScore' => $missedScore, 'missingDaily' => $missingDaily, 'unavailable' => $unavailable] = $v;
+    ?>
   <section class="manager-phone__scores" aria-label="<?php bakery_te('manager_phone.scorecard'); ?>">
     <a class="manager-phone__score<?php echo $missingDaily > 0 ? ' is-loud' : ''; ?>" href="<?php echo $h(bakery_ops_link_daily_orders($date, $missingDaily > 0 ? ['review' => 'missing'] : [], 'manager')); ?>">
       <span><?php bakery_te('manager_phone.orders'); ?></span>
@@ -1435,7 +1850,14 @@ function bakery_manager_phone_render_today(array $ctx): void
       <?php endif; ?>
     </a>
   </section>
+  <?php
+}
 
+/** Card `tomorrow` (today tab). See the Card registry. */
+function bakery_manager_phone_card_tomorrow(array $ctx, array $v): void
+{
+    ['date' => $date, 'h' => $h] = $v;
+    ?>
   <?php if ($date === (string)$ctx['today'] && is_array($ctx['tomorrow'] ?? null)): ?>
     <?php
       $tr = $ctx['tomorrow'];
@@ -1462,6 +1884,16 @@ function bakery_manager_phone_render_today(array $ctx): void
 
 function bakery_manager_phone_render_routes(array $ctx): void
 {
+    bakery_manager_phone_render_cards($ctx, 'routes');
+}
+
+/**
+ * Values the Routes cards share, computed once per tab render.
+ *
+ * @return array<string,mixed>
+ */
+function bakery_manager_phone_routes_vars(array $ctx): array
+{
     $date = (string)$ctx['date'];
     $h = 'bakery_manager_phone_h';
     $plan = $ctx['routePlan'] ?? [];
@@ -1473,6 +1905,20 @@ function bakery_manager_phone_render_routes(array $ctx): void
             $restoreByDriver[(int)$restoreGroup['driver_id']] = $restoreGroup;
         }
     }
+    return [
+        'date' => $date,
+        'h' => $h,
+        'plan' => $plan,
+        'unassignedCount' => $unassignedCount,
+        'driverStops' => $driverStops,
+        'restoreByDriver' => $restoreByDriver,
+    ];
+}
+
+/** Card `unassigned` (routes tab). See the Card registry. */
+function bakery_manager_phone_card_unassigned(array $ctx, array $v): void
+{
+    ['date' => $date, 'h' => $h, 'plan' => $plan, 'unassignedCount' => $unassignedCount] = $v;
     ?>
   <?php if ($unassignedCount > 0): ?>
     <section class="manager-phone__panel manager-phone__panel--loud">
@@ -1495,8 +1941,15 @@ function bakery_manager_phone_render_routes(array $ctx): void
       <a class="manager-phone__btn manager-phone__btn--primary" href="<?php echo $h(bakery_ops_link_driver_assignment($date, ['filter' => 'unassigned'], 'manager')); ?>"><?php bakery_te('manager_phone.assign_these'); ?></a>
     </section>
   <?php endif; ?>
+  <?php
+}
 
-  <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager_review.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.delivery_review'); ?></a></p>
+/** Card `driver_missions` (routes tab). See the Card registry. */
+function bakery_manager_phone_card_driver_missions(array $ctx, array $v): void
+{
+    ['date' => $date, 'h' => $h, 'driverStops' => $driverStops, 'restoreByDriver' => $restoreByDriver] = $v;
+    ?>
+  <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager_review.php?from=' . rawurlencode($date) . '&to=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.delivery_review'); ?></a></p>
   <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'route_photo_journey.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.journey'); ?></a></p>
   <section class="manager-phone__drivers" aria-label="<?php bakery_te('manager_phone.driver_board'); ?>">
     <?php if (empty($ctx['driverRows'])): ?>
@@ -1509,6 +1962,7 @@ function bakery_manager_phone_render_routes(array $ctx): void
           : ($db instanceof PDO ? bakery_manager_phone_route_facts($db, $date) : ['closeout' => null, 'turnins' => null, 'proof_customers' => null]);
       $closeoutByDriver = is_array($facts['closeout'] ?? null) ? $facts['closeout'] : [];
       $closeoutKnown = is_array($facts['closeout'] ?? null);
+      $turninsAvailable = is_array($facts['turnins'] ?? null);
       $turninsByDriver = is_array($facts['turnins'] ?? null) ? $facts['turnins'] : [];
       $proofCustomers = is_array($facts['proof_customers'] ?? null) ? $facts['proof_customers'] : null;
       $sortedDrivers = bakery_manager_phone_sort_drivers_by_mission($ctx['driverRows'] ?? [], $driverStops);
@@ -1525,8 +1979,9 @@ function bakery_manager_phone_render_routes(array $ctx): void
         $loadedUnits = (int)($closeout['loaded_units'] ?? 0);
         // Close route and its van math need a load row for this driver.
         $hasLoad = !empty($closeout['load_id']);
-        $needsClose = !empty($closeout['needs_closeout']) && $hasLoad;
-        $loadsNotRecorded = $closeoutKnown && !$hasLoad && $mission['total'] > 0;
+        $closeoutShown = bakery_manager_card_shown($ctx, 'driver_closeout');
+        $needsClose = !empty($closeout['needs_closeout']) && $hasLoad && $closeoutShown;
+        $loadsNotRecorded = $closeoutKnown && !$hasLoad && $mission['total'] > 0 && $closeoutShown;
         $isClosed = !empty($closeout['is_reconciled']);
         $openMission = in_array($mission['phase'], ['in_progress', 'not_started'], true);
         $currentName = (string)($mission['current']['customer_name'] ?? '');
@@ -1618,7 +2073,7 @@ function bakery_manager_phone_render_routes(array $ctx): void
           $credits = bakery_manager_phone_driver_credits($stops);
           $proof = bakery_manager_phone_driver_proof($stops, $proofCustomers);
         ?>
-        <?php if ($cash['show']): ?>
+        <?php if ($cash['show'] && bakery_manager_card_shown($ctx, 'driver_cash')): ?>
           <?php
             $cashSummary = $cash['summary'];
             $turnin = $cash['turnin'];
@@ -1633,6 +2088,9 @@ function bakery_manager_phone_render_routes(array $ctx): void
                 $turninLine = trim((string)$turnin['recorded_by']) !== ''
                     ? bakery_t('ux.manager.turnin_recorded_by', $turninParams + ['name' => (string)$turnin['recorded_by']])
                     : bakery_t('ux.manager.turnin_recorded', $turninParams);
+            } elseif (empty($turninsAvailable)) {
+                // cod_turnins table missing: unknown, not "not recorded".
+                $turninLine = bakery_t('ux.manager.unavailable');
             } else {
                 $turninLine = bakery_t('ux.manager.turnin_not_recorded');
             }
@@ -1646,7 +2104,8 @@ function bakery_manager_phone_render_routes(array $ctx): void
             <?php if ((int)$cashSummary['prepaid_stop_count'] > 0): ?>
               <p class="manager-phone__cash-note"><?php echo $h(bakery_t('ux.manager.cash_prepaid_excluded', ['n' => number_format((int)$cashSummary['prepaid_stop_count'])])); ?></p>
             <?php endif; ?>
-            <p class="manager-phone__cash-note" data-turnin="<?php echo $turnin !== null ? 'recorded' : 'not_recorded'; ?>"><?php echo $h($turninLine); ?></p>
+            <p class="manager-phone__cash-note" data-turnin="<?php echo $turnin !== null ? 'recorded' : (empty($turninsAvailable) ? 'unavailable' : 'not_recorded'); ?>"><?php echo $h($turninLine); ?></p>
+            <?php if (!empty($turninsAvailable)): ?>
             <form method="post" class="manager-phone__cod-turnin">
               <?php echo bakery_csrf_field(); ?>
               <input type="hidden" name="manager_mutation" value="phone_cod_turnin">
@@ -1657,19 +2116,20 @@ function bakery_manager_phone_render_routes(array $ctx): void
               </label>
               <button class="manager-phone__btn" type="submit"><?php bakery_te('manager_phone.cod_turnin_save', [], 'Record turn-in'); ?></button>
             </form>
+            <?php endif; ?>
           </details>
         <?php endif; ?>
         <?php if ($credits['credits'] > 0): ?>
           <p class="manager-phone__counts"><?php echo $h(bakery_t('ux.manager.credits_taken_back', ['n' => number_format($credits['credits'])])); ?></p>
         <?php endif; ?>
-        <?php if ($proof !== null): ?>
+        <?php if ($proof !== null && bakery_manager_card_shown($ctx, 'driver_proof')): ?>
           <p class="manager-phone__counts" data-proof="<?php echo $proof['available'] ? 'counted' : 'unavailable'; ?>"><?php
             echo $h($proof['available']
                 ? bakery_t('ux.manager.proof_count', ['with' => number_format($proof['with_proof']), 'delivered' => number_format($proof['delivered'])])
                 : bakery_t('ux.manager.proof_unavailable'));
           ?></p>
         <?php endif; ?>
-        <?php if ($loadedUnits > 0): ?>
+        <?php if ($loadedUnits > 0 && $closeoutShown): ?>
           <p class="manager-phone__counts"><?php echo number_format($loadedUnits); ?> <?php bakery_te('manager_phone.loaded_units'); ?></p>
         <?php elseif ($loadsNotRecorded): ?>
           <p class="manager-phone__counts manager-phone__counts--muted" data-loads="not_recorded"><?php bakery_te('ux.manager.loads_not_recorded'); ?></p>
@@ -1827,6 +2287,16 @@ function bakery_manager_phone_kitchen_action(array $ctx): array
 
 function bakery_manager_phone_render_kitchen(array $ctx): void
 {
+    bakery_manager_phone_render_cards($ctx, 'kitchen');
+}
+
+/**
+ * Values the Kitchen cards share, computed once per tab render.
+ *
+ * @return array<string,mixed>
+ */
+function bakery_manager_phone_kitchen_vars(array $ctx): array
+{
     $date = (string)$ctx['date'];
     $h = 'bakery_manager_phone_h';
     $summary = $ctx['productionSummary'] ?? [];
@@ -1869,6 +2339,33 @@ function bakery_manager_phone_render_kitchen(array $ctx): void
             : bakery_t('manager_phone.plan_committed_at', ['time' => $committedTime]);
     }
     $coverChanges = is_array($ctx['cover_changes'] ?? null) ? $ctx['cover_changes'] : [];
+    return [
+        'date' => $date,
+        'h' => $h,
+        'summary' => $summary,
+        'pack' => $pack,
+        'target' => $target,
+        'produced' => $produced,
+        'remaining' => $remaining,
+        'percent' => $percent,
+        'bakeState' => $bakeState,
+        'packState' => $packState,
+        'bakeKnown' => $bakeKnown,
+        'packKnown' => $packKnown,
+        'shorts' => $shorts,
+        'cadence' => $cadence,
+        'planCommitsReady' => $planCommitsReady,
+        'planCommit' => $planCommit,
+        'driftCount' => $driftCount,
+        'committedAtLabel' => $committedAtLabel,
+        'coverChanges' => $coverChanges,
+    ];
+}
+
+/** Card `kitchen_head` (kitchen tab). See the Card registry. */
+function bakery_manager_phone_card_kitchen_head(array $ctx, array $v): void
+{
+    ['date' => $date, 'h' => $h, 'cadence' => $cadence, 'planCommitsReady' => $planCommitsReady, 'planCommit' => $planCommit, 'driftCount' => $driftCount, 'committedAtLabel' => $committedAtLabel, 'coverChanges' => $coverChanges] = $v;
     ?>
   <section class="manager-phone__kitchen-head" data-kitchen-head data-bake-date="<?php echo $h($cadence['bake_date']); ?>">
     <?php if ($cadence['bake_date'] !== ''): ?>
@@ -1878,8 +2375,11 @@ function bakery_manager_phone_render_kitchen(array $ctx): void
       ])); ?></strong></p>
     <?php endif; ?>
     <?php
+      // Families need their own line when they bake on different days OR cover
+      // different days (e.g. Pan Dulce covers only Wednesday while Sour Flour
+      // covers Wed to Fri from the same Tuesday bake).
       $distinctBakes = array_unique(array_map(static function (array $leg): string {
-          return (string)$leg['bake_date'];
+          return (string)$leg['bake_date'] . '|' . implode(',', (array)$leg['cover_dates']);
       }, $cadence['legs']));
     ?>
     <?php if (count($distinctBakes) > 1): ?>
@@ -1897,7 +2397,7 @@ function bakery_manager_phone_render_kitchen(array $ctx): void
     <?php endif; ?>
     <p class="manager-phone__cadence"><?php bakery_te('ux.manager.kitchen_cadence'); ?></p>
   </section>
-  <?php if ($planCommitsReady): ?>
+  <?php if ($planCommitsReady && bakery_manager_card_shown($ctx, 'kitchen_plan')): ?>
     <div class="manager-phone__chips" data-plan-source="<?php echo $planCommit !== null ? 'committed' : 'orders'; ?>">
       <?php if ($planCommit === null): ?>
         <span class="manager-phone__chip"><?php bakery_te('ux.manager.plan_from_orders'); ?></span>
@@ -1928,6 +2428,14 @@ function bakery_manager_phone_render_kitchen(array $ctx): void
       </ul>
     </section>
   <?php endif; ?>
+  <?php
+}
+
+/** Card `kitchen_bake` (kitchen tab). See the Card registry. */
+function bakery_manager_phone_card_kitchen_bake(array $ctx, array $v): void
+{
+    ['date' => $date, 'h' => $h, 'summary' => $summary, 'target' => $target, 'produced' => $produced, 'remaining' => $remaining, 'percent' => $percent, 'bakeState' => $bakeState, 'bakeKnown' => $bakeKnown, 'packKnown' => $packKnown] = $v;
+    ?>
   <section class="manager-phone__panel" data-stage-state="<?php echo $h($bakeState['state']); ?>">
     <h2><?php bakery_te('manager_phone.bake'); ?></h2>
     <?php if ($bakeState['state'] === 'not_recorded'): ?>
@@ -1976,7 +2484,14 @@ function bakery_manager_phone_render_kitchen(array $ctx): void
       <a class="manager-phone__btn" href="<?php echo $h($centerHref); ?>"><?php bakery_te('nav.item.production_center'); ?></a>
     <?php endif; ?>
   </section>
+  <?php
+}
 
+/** Card `kitchen_pack` (kitchen tab). See the Card registry. */
+function bakery_manager_phone_card_kitchen_pack(array $ctx, array $v): void
+{
+    ['date' => $date, 'h' => $h, 'pack' => $pack, 'packState' => $packState] = $v;
+    ?>
   <section class="manager-phone__panel" data-stage-state="<?php echo $h($packState['state']); ?>">
     <h2><?php bakery_te('manager_phone.pack'); ?></h2>
     <?php if ($packState['state'] === 'not_recorded'): ?>
@@ -1998,7 +2513,14 @@ function bakery_manager_phone_render_kitchen(array $ctx): void
     <?php endif; ?>
     <a class="manager-phone__btn manager-phone__btn--primary" href="<?php echo $h(bakery_ops_link_pack_list($date, ['view' => 'product'], 'manager')); ?>"><?php bakery_te('manager_phone.open_pack'); ?></a>
   </section>
+  <?php
+}
 
+/** Card `short_products` (kitchen tab). See the Card registry. */
+function bakery_manager_phone_card_short_products(array $ctx, array $v): void
+{
+    ['h' => $h, 'shorts' => $shorts] = $v;
+    ?>
   <?php if ($shorts): ?>
     <section class="manager-phone__panel">
       <h2><?php bakery_te('manager_phone.short_products'); ?></h2>
@@ -2012,7 +2534,14 @@ function bakery_manager_phone_render_kitchen(array $ctx): void
       </ul>
     </section>
   <?php endif; ?>
+  <?php
+}
 
+/** Card `bakers` (kitchen tab). See the Card registry. */
+function bakery_manager_phone_card_bakers(array $ctx, array $v): void
+{
+    ['h' => $h] = $v;
+    ?>
   <?php if (!empty($ctx['bakerRows'])): ?>
     <section class="manager-phone__panel">
       <h2><?php bakery_te('manager_phone.bakers'); ?></h2>
@@ -2041,12 +2570,36 @@ function bakery_manager_phone_missed_route_href(string $date, int $driverId): st
 
 function bakery_manager_phone_render_missed(array $ctx): void
 {
+    bakery_manager_phone_render_cards($ctx, 'missed');
+}
+
+/**
+ * Values the Missed cards share, computed once per tab render.
+ *
+ * @return array<string,mixed>
+ */
+function bakery_manager_phone_missed_vars(array $ctx): array
+{
     $date = (string)$ctx['date'];
     $h = 'bakery_manager_phone_h';
     $missed = $ctx['missed'] ?? ['failed' => [], 'pending' => [], 'unassigned' => []];
     $db = $ctx['db'] ?? null;
     $runFinished = !empty($ctx['run_finished']);
     $pendingKey = $runFinished ? 'manager_phone.bucket_pending' : 'manager_phone.bucket_still_out';
+    return [
+        'date' => $date,
+        'h' => $h,
+        'missed' => $missed,
+        'db' => $db,
+        'runFinished' => $runFinished,
+        'pendingKey' => $pendingKey,
+    ];
+}
+
+/** Card `exception_desk` (missed tab). See the Card registry. */
+function bakery_manager_phone_card_exception_desk(array $ctx, array $v): void
+{
+    ['date' => $date, 'db' => $db] = $v;
     ?>
   <p class="manager-phone__cadence"><?php bakery_te('manager_phone.missed_intro'); ?></p>
 
@@ -2056,7 +2609,14 @@ function bakery_manager_phone_render_missed(array $ctx): void
         'untracked_types' => bakery_manager_phone_untracked_exception_types(is_array($ctx['recording'] ?? null) ? $ctx['recording'] : []),
     ]); ?>
   <?php endif; ?>
+  <?php
+}
 
+/** Card `missed_buckets` (missed tab). See the Card registry. */
+function bakery_manager_phone_card_missed_buckets(array $ctx, array $v): void
+{
+    ['date' => $date, 'h' => $h, 'missed' => $missed, 'runFinished' => $runFinished, 'pendingKey' => $pendingKey] = $v;
+    ?>
   <section class="manager-phone__panel<?php echo $missed['failed'] ? ' manager-phone__panel--loud' : ''; ?>">
     <h2><?php echo htmlspecialchars(bakery_t('manager_phone.bucket_failed', ['count' => count($missed['failed'])]), ENT_QUOTES, 'UTF-8'); ?></h2>
     <?php if (!$missed['failed']): ?>

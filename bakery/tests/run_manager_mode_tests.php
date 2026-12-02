@@ -43,19 +43,29 @@ manager_mode_assert(
 );
 
 $page = file_get_contents(dirname(__DIR__) . '/manager.php');
+$phone = file_get_contents(dirname(__DIR__) . '/includes/manager_phone.php');
 $css = file_get_contents(dirname(__DIR__) . '/css/manager.css');
+$phoneCss = file_get_contents(dirname(__DIR__) . '/css/manager_phone.css');
+// Since P8 both roles render the registry cards (bakery_manager_card_registry in
+// includes/manager_phone.php); administrators add their own cards below.
 manager_mode_assert($page !== false && strpos($page, 'Manager attention queue') !== false, 'Manager page exposes an exception queue');
 manager_mode_assert($page !== false && strpos($page, 'Driver board') !== false, 'Manager page exposes driver oversight');
-manager_mode_assert($page !== false && strpos($page, 'Route closeout') !== false, 'Manager page links delivery reconciliation');
-manager_mode_assert($page !== false && strpos($page, 'What is going to production') !== false, 'Manager page exposes production handoff visibility');
-manager_mode_assert($page !== false && strpos($page, 'Packing readiness') !== false, 'Manager page exposes packing progress visibility');
+manager_mode_assert($phone !== false && strpos($phone, 'route_closeout.php') !== false, 'Manager views link delivery reconciliation (the Routes close sheet posts to route_closeout.php)');
 manager_mode_assert($page !== false && strpos($page, 'Baker app activity') !== false, 'Manager page exposes baker workflow activity');
-manager_mode_assert($page !== false && strpos($page, 'Manager tool suite') !== false, 'Manager page links the workflow adjustment tools');
 manager_mode_assert($page !== false && strpos($page, 'Recent workflow audit') !== false, 'Manager page exposes workflow audit records');
 manager_mode_assert($page !== false && strpos($page, 'Route planning') !== false, 'Manager page exposes route planning');
 manager_mode_assert($page !== false && strpos($page, 'Failed-stop recovery') !== false, 'Manager page exposes failed-stop recovery');
 manager_mode_assert($page !== false && strpos($page, 'bakery_manager_exception_save') !== false, 'Manager page uses shared exception work service');
-manager_mode_assert($css !== false && strpos($css, '.manager-scorecard') !== false, 'Manager page has responsive workspace styling');
-manager_mode_assert($css !== false && strpos($css, '.manager-handoff-board') !== false, 'Manager page styles the bake-to-dispatch handoff board');
+foreach (['next', 'scores', 'driver_missions', 'kitchen_bake', 'kitchen_pack', 'missed_buckets', 'exception_desk', 'exception_workshop', 'recovery', 'route_planning', 'driver_board', 'baker_activity', 'workflow_audit', 'deploy_board'] as $cardId) {
+    manager_mode_assert($phone !== false && strpos($phone, "\$card('" . $cardId . "',") !== false, 'card registry lists ' . $cardId);
+}
+foreach (['exception_workshop', 'recovery', 'route_planning', 'driver_board', 'baker_activity', 'workflow_audit'] as $adminCard) {
+    manager_mode_assert($page !== false && strpos($page, "bakery_manager_card_shown(\$phoneCtx, '" . $adminCard . "')") !== false, 'administrator card ' . $adminCard . ' is gated by the registry');
+}
+foreach (['What is going to production', 'Packing readiness', 'Manager tool suite', 'What the manager owns', 'manager-scorecard'] as $retired) {
+    manager_mode_assert($page !== false && strpos($page, $retired) === false, 'duplicate desktop section retired: ' . $retired);
+}
+manager_mode_assert($css !== false && strpos($css, '.manager-section') !== false, 'administrator cards keep their section styling');
+manager_mode_assert($phoneCss !== false && strpos($phoneCss, '@media (min-width: 900px)') !== false && strpos($phoneCss, 'grid-template-columns: repeat(2, minmax(0, 1fr))') !== false, 'Manager views use a two-column grid at 900px and wider');
 
 exit($failed === 0 ? 0 : 1);
