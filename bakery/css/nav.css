@@ -26,18 +26,19 @@
 }
 
 .bakery-nav__brand {
-  color: var(--sf-nav-text, #f4fbf9);
+  color: var(--sf-nav-text, #f7f3ea);
   flex: 0 0 auto;
   font-family: var(--sf-font-serif);
-  font-size: 1.05rem;
+  font-size: 1.08rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.045em;
   text-decoration: none;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.22);
   white-space: nowrap;
 }
 
 .bakery-nav__brand:hover {
-  color: #ffe7b0;
+  color: var(--sf-nav-highlight, #f3d7a4);
 }
 
 .bakery-nav__mode {
@@ -62,7 +63,7 @@
   font-size: 0.78rem;
   font-weight: 750;
   line-height: 1.1;
-  min-height: 36px;
+  min-height: var(--sf-touch-min);
   padding: 0.3rem 0.7rem;
 }
 
@@ -76,8 +77,8 @@
 .bakery-nav__mode-btn--active,
 .bakery-nav__mode-btn--active:hover,
 .bakery-nav__mode-btn--active:focus-visible {
-  background: #fff;
-  color: #143532;
+  background: var(--sf-nav-highlight, #f3d7a4);
+  color: var(--sf-brand, #12332f);
 }
 
 .bakery-nav__mode .bakery-nav__label-short {
@@ -1207,6 +1208,25 @@
   body.workspace-baker,
   body.workspace-cashier {
     padding-bottom: calc(62px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* The manager alert bell floats above the bottom bar (min-height 44px plus an
+     8px gap). Reserve that strip so it never covers a tap target at scroll end. */
+  body.workspace-manager {
+    --sf-manager-bar-h: calc(64px + env(safe-area-inset-bottom, 0px));
+    --sf-manager-bell-reserve: 56px;
+    padding-bottom: calc(92px + var(--sf-manager-bell-reserve) + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Manager "view as driver" (driver.php under the manager bar): lift the sticky
+     docks above the bar and the bell, and keep the last stop clear of them. */
+  body.workspace-manager.driver-workflow-page .route-sticky-dock,
+  body.workspace-manager.driver-workflow-page .route-adjust-dock {
+    bottom: calc(var(--sf-manager-bar-h) + var(--sf-manager-bell-reserve));
+  }
+
+  body.workspace-manager.driver-workflow-page.route-has-sticky-dock {
+    padding-bottom: calc(var(--sf-manager-bar-h) + var(--sf-manager-bell-reserve) + var(--driver-dock-h, 72px) + 8px);
   }
 
   .bakery-nav--focused {

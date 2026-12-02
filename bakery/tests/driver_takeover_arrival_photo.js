@@ -155,6 +155,7 @@ const document = {
     (documentListeners[type] = documentListeners[type] || []).push(fn);
   },
   removeEventListener: function () {},
+  dispatchEvent: function () {},
   querySelector: function (selector) {
     const panel = /\[data-step-panel="([^"]+)"\]/.exec(selector || '');
     if (panel) return register('panel-' + panel[1]);
@@ -242,6 +243,7 @@ const sandbox = {
   sessionStorage: sessionStorage,
   location: location,
   confirm: function () { return true; },
+  CustomEvent: function CustomEvent(type) { this.type = type; },
   addEventListener: function (type, fn) {
     (windowListeners[type] = windowListeners[type] || []).push(fn);
   },
