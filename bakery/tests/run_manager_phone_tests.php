@@ -895,7 +895,7 @@ foreach (['en', 'es'] as $renderLocale) {
     );
     manager_phone_assert(
         strpos($p6Html, 'route_health.php') === false && strpos($p6Html, 'driver_reports.php') === false
-            && strpos($p6Html, 'delivery_manager_review.php?date=2099-08-07') !== false,
+            && strpos($p6Html, 'delivery_manager_review.php?from=2099-08-07&amp;to=2099-08-07') !== false,
         "[{$renderLocale}] Routes drops Route Health and Driver Reports and dates the Delivery review link"
     );
 }
@@ -1018,9 +1018,17 @@ foreach (['en', 'es'] as $renderLocale) {
         "[{$renderLocale}] Kitchen header names the delivery date and the bake date"
     );
     manager_phone_assert(
-        strpos($p7Html, 'data-covers') !== false
+        (strpos($p7Html, 'data-covers') !== false || strpos($p7Html, 'data-bake-leg=') !== false)
             && strpos($p7Html, bakery_manager_phone_h(bakery_manager_phone_day_label('2099-08-10'))) !== false,
         "[{$renderLocale}] a Friday bake lists the days it covers"
+    );
+    $p7Legs = bakery_manager_phone_kitchen_cadence($p7Saturday)['legs'];
+    $p7Sigs = array_unique(array_map(static function (array $leg): string {
+        return (string)$leg['bake_date'] . '|' . implode(',', (array)$leg['cover_dates']);
+    }, $p7Legs));
+    manager_phone_assert(
+        count($p7Sigs) <= 1 || substr_count($p7Html, 'data-bake-leg=') === count($p7Legs),
+        "[{$renderLocale}] families that cover different days get their own cover line"
     );
     manager_phone_assert(
         strpos($p7Html, bakery_manager_phone_h(bakery_t('manager_phone.cadence'))) === false

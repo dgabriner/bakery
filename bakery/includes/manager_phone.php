@@ -1428,7 +1428,7 @@ function bakery_manager_card_prefs_from_request(): array
  */
 function bakery_manager_card_prefs_handle_request(string $date): bool
 {
-    $action = (string)($_GET['cards'] ?? '');
+    $action = is_string($_GET['cards'] ?? null) ? $_GET['cards'] : '';
     if (!in_array($action, ['save', 'reset'], true) || headers_sent()) {
         return false;
     }
@@ -1438,15 +1438,15 @@ function bakery_manager_card_prefs_handle_request(string $date): bool
     } else {
         $role = bakery_manager_card_viewer_role();
         $allowed = bakery_manager_card_personal_ids($role);
-        $hidden = array_values(array_intersect((array)($_GET['hide'] ?? []), $allowed));
-        $collapsed = array_values(array_diff(array_intersect((array)($_GET['collapse'] ?? []), $allowed), $hidden));
+        $hidden = array_values(array_intersect(array_filter((array)($_GET['hide'] ?? []), 'is_string'), $allowed));
+        $collapsed = array_values(array_diff(array_intersect(array_filter((array)($_GET['collapse'] ?? []), 'is_string'), $allowed), $hidden));
         setcookie(
             BAKERY_MANAGER_CARD_COOKIE,
-            bakery_manager_card_prefs_encode($hidden, $collapsed, (string)($_GET['tab'] ?? '')),
+            bakery_manager_card_prefs_encode($hidden, $collapsed, (is_string($_GET['tab'] ?? null) ? $_GET['tab'] : '')),
             ['expires' => time() + 86400 * 365] + $options
         );
     }
-    $view = bakery_manager_phone_view((string)($_GET['view'] ?? 'today'));
+    $view = bakery_manager_phone_view(is_string($_GET['view'] ?? null) ? $_GET['view'] : 'today');
     header('Location: ' . bakery_manager_phone_href($date, $view));
     return true;
 }
@@ -1949,7 +1949,7 @@ function bakery_manager_phone_card_driver_missions(array $ctx, array $v): void
 {
     ['date' => $date, 'h' => $h, 'driverStops' => $driverStops, 'restoreByDriver' => $restoreByDriver] = $v;
     ?>
-  <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager_review.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.delivery_review'); ?></a></p>
+  <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager_review.php?from=' . rawurlencode($date) . '&to=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.delivery_review'); ?></a></p>
   <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'route_photo_journey.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.journey'); ?></a></p>
   <section class="manager-phone__drivers" aria-label="<?php bakery_te('manager_phone.driver_board'); ?>">
     <?php if (empty($ctx['driverRows'])): ?>
@@ -1962,6 +1962,7 @@ function bakery_manager_phone_card_driver_missions(array $ctx, array $v): void
           : ($db instanceof PDO ? bakery_manager_phone_route_facts($db, $date) : ['closeout' => null, 'turnins' => null, 'proof_customers' => null]);
       $closeoutByDriver = is_array($facts['closeout'] ?? null) ? $facts['closeout'] : [];
       $closeoutKnown = is_array($facts['closeout'] ?? null);
+      $turninsAvailable = is_array($facts['turnins'] ?? null);
       $turninsByDriver = is_array($facts['turnins'] ?? null) ? $facts['turnins'] : [];
       $proofCustomers = is_array($facts['proof_customers'] ?? null) ? $facts['proof_customers'] : null;
       $sortedDrivers = bakery_manager_phone_sort_drivers_by_mission($ctx['driverRows'] ?? [], $driverStops);
@@ -2087,6 +2088,9 @@ function bakery_manager_phone_card_driver_missions(array $ctx, array $v): void
                 $turninLine = trim((string)$turnin['recorded_by']) !== ''
                     ? bakery_t('ux.manager.turnin_recorded_by', $turninParams + ['name' => (string)$turnin['recorded_by']])
                     : bakery_t('ux.manager.turnin_recorded', $turninParams);
+            } elseif (empty($turninsAvailable)) {
+                // cod_turnins table missing: unknown, not "not recorded".
+                $turninLine = bakery_t('ux.manager.unavailable');
             } else {
                 $turninLine = bakery_t('ux.manager.turnin_not_recorded');
             }
@@ -2100,7 +2104,8 @@ function bakery_manager_phone_card_driver_missions(array $ctx, array $v): void
             <?php if ((int)$cashSummary['prepaid_stop_count'] > 0): ?>
               <p class="manager-phone__cash-note"><?php echo $h(bakery_t('ux.manager.cash_prepaid_excluded', ['n' => number_format((int)$cashSummary['prepaid_stop_count'])])); ?></p>
             <?php endif; ?>
-            <p class="manager-phone__cash-note" data-turnin="<?php echo $turnin !== null ? 'recorded' : 'not_recorded'; ?>"><?php echo $h($turninLine); ?></p>
+            <p class="manager-phone__cash-note" data-turnin="<?php echo $turnin !== null ? 'recorded' : (empty($turninsAvailable) ? 'unavailable' : 'not_recorded'); ?>"><?php echo $h($turninLine); ?></p>
+            <?php if (!empty($turninsAvailable)): ?>
             <form method="post" class="manager-phone__cod-turnin">
               <?php echo bakery_csrf_field(); ?>
               <input type="hidden" name="manager_mutation" value="phone_cod_turnin">
@@ -2111,6 +2116,7 @@ function bakery_manager_phone_card_driver_missions(array $ctx, array $v): void
               </label>
               <button class="manager-phone__btn" type="submit"><?php bakery_te('manager_phone.cod_turnin_save', [], 'Record turn-in'); ?></button>
             </form>
+            <?php endif; ?>
           </details>
         <?php endif; ?>
         <?php if ($credits['credits'] > 0): ?>
@@ -2369,8 +2375,11 @@ function bakery_manager_phone_card_kitchen_head(array $ctx, array $v): void
       ])); ?></strong></p>
     <?php endif; ?>
     <?php
+      // Families need their own line when they bake on different days OR cover
+      // different days (e.g. Pan Dulce covers only Wednesday while Sour Flour
+      // covers Wed to Fri from the same Tuesday bake).
       $distinctBakes = array_unique(array_map(static function (array $leg): string {
-          return (string)$leg['bake_date'];
+          return (string)$leg['bake_date'] . '|' . implode(',', (array)$leg['cover_dates']);
       }, $cadence['legs']));
     ?>
     <?php if (count($distinctBakes) > 1): ?>
