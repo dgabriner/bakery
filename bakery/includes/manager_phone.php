@@ -358,6 +358,10 @@ function bakery_manager_phone_build(PDO $db, array $base): array
     }
     $ctx['counter_pending'] = bakery_manager_phone_counter_pending($db, $date);
     $ctx['next_action'] = bakery_manager_phone_next_action($ctx);
+    if (!array_key_exists('own_driver_id', $ctx)) {
+        $ctx['own_driver_id'] = bakery_manager_phone_own_driver_id($db);
+    }
+    $ctx['my_route'] = bakery_manager_phone_own_route_card($ctx, (int)$ctx['own_driver_id']);
     return $ctx;
 }
 
@@ -726,6 +730,160 @@ function bakery_manager_phone_missed(PDO $db, string $date, array $routePlan): a
     return $out;
 }
 
+/**
+ * The signed-in manager's own driver profile id, or 0. Only the manager role
+ * gets the "Your route" card; an administrator who drives does not (spec 9.8).
+ */
+function bakery_manager_phone_own_driver_id(PDO $db): int
+{
+    $user = function_exists('bakery_current_user') ? bakery_current_user() : null;
+    if ((string)($user['role_slug'] ?? '') !== 'manager') {
+        return 0;
+    }
+    require_once __DIR__ . '/staff_driver_profile.php';
+    return bakery_staff_own_driver_id($db, $user);
+}
+
+/**
+ * Pure: the "Your route" card for a manager who also drives. Null hides the
+ * card (no driver profile). Counts come from the phone's own stop rows.
+ *
+ * @param array<string,mixed> $ctx
+ * @return array{driver_id:int,phase:string,total:int,done:int,left:int,current_name:string,href:string}|null
+ */
+function bakery_manager_phone_own_route_card(array $ctx, int $ownDriverId): ?array
+{
+    if ($ownDriverId <= 0) {
+        return null;
+    }
+    require_once __DIR__ . '/staff_driver_profile.php';
+    $date = (string)($ctx['date'] ?? date('Y-m-d'));
+    $stops = is_array($ctx['driver_stops'][$ownDriverId] ?? null) ? $ctx['driver_stops'][$ownDriverId] : [];
+    $mission = bakery_manager_phone_mission_from_stops($stops);
+    return [
+        'driver_id' => $ownDriverId,
+        'phase' => (string)$mission['phase'],
+        'total' => (int)$mission['total'],
+        'done' => (int)$mission['done_count'],
+        'left' => (int)$mission['left_count'],
+        'current_name' => (string)($mission['current']['customer_name'] ?? ''),
+        'href' => bakery_staff_my_route_href(defined('BASE_URL') ? BASE_URL : '', $date),
+    ];
+}
+
+/**
+ * Pure: turn the pulse counts into the strip's view, tone and link. The view
+ * follows the ladder's first two steps (failed stops, then unassigned stops
+ * once any assignment exists); otherwise Today, where the full ladder runs.
+ *
+ * @return array{date:string,failed:int,unassigned:int,assignments_exist:bool,view:string,tone:string,href:string}
+ */
+function bakery_manager_phone_pulse_from_counts(string $date, int $failed, int $unassigned, bool $assignmentsExist): array
+{
+    $failed = max(0, $failed);
+    $unassigned = max(0, $unassigned);
+    if ($failed > 0) {
+        $view = 'missed';
+    } elseif ($unassigned > 0 && $assignmentsExist) {
+        $view = 'routes';
+    } else {
+        $view = 'today';
+    }
+    return [
+        'date' => $date,
+        'failed' => $failed,
+        'unassigned' => $unassigned,
+        'assignments_exist' => $assignmentsExist,
+        'view' => $view,
+        'tone' => $view === 'today' ? 'neutral' : 'attention',
+        'href' => bakery_manager_phone_href($date, $view),
+    ];
+}
+
+/**
+ * Cheap read for the manager strip on her own route (driver.php). Two
+ * SELECTs with the same filters as the Missed tab: failed stops and
+ * unassigned stops for the date. It never builds the command center or
+ * Daily Run. Any error returns null, and the strip prints nothing.
+ *
+ * @return array{date:string,failed:int,unassigned:int,assignments_exist:bool,view:string,tone:string,href:string}|null
+ */
+function bakery_manager_phone_pulse(PDO $db, string $date): ?array
+{
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+        return null;
+    }
+    try {
+        $origin = function_exists('bakery_sfb_ops_origin_clause') ? bakery_sfb_ops_origin_clause('c', $db) : '';
+        $assigned = $db->prepare(
+            "SELECT COUNT(*) AS assigned,
+                    COALESCE(SUM(COALESCE(doa.delivery_status, 'pending') = 'failed'), 0) AS failed
+             FROM daily_order_assignments doa
+             JOIN daily_orders do ON do.id = doa.daily_order_id
+             JOIN customers c ON c.id = do.customer_id
+             {$origin}
+             WHERE doa.delivery_date = ?"
+        );
+        $assigned->execute([$date]);
+        $row = $assigned->fetch(PDO::FETCH_ASSOC) ?: [];
+        $unassigned = $db->prepare(
+            "SELECT COUNT(*)
+             FROM daily_orders do
+             JOIN customers c ON c.id = do.customer_id
+             {$origin}
+             LEFT JOIN daily_order_assignments doa ON doa.daily_order_id = do.id AND doa.delivery_date = ?
+             WHERE do.order_date = ? AND doa.id IS NULL"
+        );
+        $unassigned->execute([$date, $date]);
+        return bakery_manager_phone_pulse_from_counts(
+            $date,
+            (int)($row['failed'] ?? 0),
+            (int)$unassigned->fetchColumn(),
+            (int)($row['assigned'] ?? 0) > 0
+        );
+    } catch (Throwable $e) {
+        error_log('manager pulse: ' . $e->getMessage());
+        return null;
+    }
+}
+
+/** Pure: the one-line strip markup, dismissable with <details>. Null prints nothing. */
+function bakery_manager_phone_pulse_html(?array $pulse): string
+{
+    if ($pulse === null) {
+        return '';
+    }
+    $h = 'bakery_manager_phone_h';
+    $parts = [];
+    if ((int)$pulse['failed'] > 0) {
+        $parts[] = bakery_t('ux.manager.pulse_failed', ['n' => number_format((int)$pulse['failed'])]);
+    }
+    if ((int)$pulse['unassigned'] > 0) {
+        $parts[] = bakery_t('ux.manager.pulse_unassigned', ['n' => number_format((int)$pulse['unassigned'])]);
+    }
+    // Only failed and unassigned stops are counted here, so "nothing" is neutral, never green.
+    $text = $parts === [] ? bakery_t('ux.manager.pulse_quiet') : implode(' · ', $parts);
+    $tone = (string)$pulse['tone'] === 'attention' ? 'attention' : 'neutral';
+    return '<style>'
+        . '.manager-pulse{margin:8px 0;padding:0 12px;border:1px solid #d5e0dc;border-radius:12px;background:#f4f7f5;color:#22302a;line-height:1.3}'
+        . '.manager-pulse--attention{border-color:#e0b07c;background:#fff6ec}'
+        . '.manager-pulse summary{float:left;margin-right:8px;padding:12px 0;min-height:44px;box-sizing:border-box;font-weight:700;cursor:pointer;list-style:none}'
+        . '.manager-pulse summary::-webkit-details-marker{display:none}'
+        . '.manager-pulse:not([open]){display:inline-block}'
+        . '.manager-pulse__link{display:block;padding:12px 0;min-height:44px;box-sizing:border-box;color:inherit;font-weight:600;text-decoration:underline;overflow-wrap:anywhere}'
+        . '</style>'
+        . '<details class="manager-pulse manager-pulse--' . $tone . '" open data-manager-pulse>'
+        . '<summary>' . $h(bakery_t('ux.manager.pulse_label')) . '</summary>'
+        . '<a class="manager-pulse__link" href="' . $h((string)$pulse['href']) . '">' . $h($text) . '</a>'
+        . '</details>';
+}
+
+/** The strip for driver.php. Callers gate on the manager role and driving as self first. */
+function bakery_manager_phone_pulse_strip(PDO $db, string $date): string
+{
+    return bakery_manager_phone_pulse_html(bakery_manager_phone_pulse($db, $date));
+}
+
 /** @return list<array<string,mixed>> */
 function bakery_manager_phone_movable_stops(PDO $db, string $date): array
 {
@@ -1010,6 +1168,24 @@ function bakery_manager_phone_render_today(array $ctx): void
     <?php endif; ?>
     <a class="manager-phone__btn manager-phone__btn--primary" href="<?php echo $h($action['href']); ?>"><?php bakery_te('manager_phone.open'); ?></a>
   </section>
+  <?php $myRoute = is_array($ctx['my_route'] ?? null) ? $ctx['my_route'] : null; ?>
+  <?php if ($myRoute !== null): ?>
+    <?php
+      if ($myRoute['phase'] === 'empty') {
+          $myRouteNow = bakery_t('manager_phone.mission_no_stops');
+      } elseif ($myRoute['phase'] === 'done') {
+          $myRouteNow = bakery_t('manager_phone.mission_done');
+      } elseif ($myRoute['current_name'] !== '') {
+          $myRouteNow = bakery_t($myRoute['phase'] === 'in_progress' ? 'manager_phone.mission_now' : 'manager_phone.mission_next', ['stop' => $myRoute['current_name']]);
+      } else {
+          $myRouteNow = bakery_t('manager_phone.mission_not_started');
+      }
+    ?>
+    <a class="manager-phone__myroute" href="<?php echo $h($myRoute['href']); ?>" data-my-route>
+      <span><?php bakery_te('ux.manager.my_route_title'); ?><?php if ($myRoute['total'] > 0): ?> · <?php echo $h($myRoute['done'] . ' / ' . $myRoute['total']); ?><?php endif; ?></span>
+      <strong><?php if ($myRoute['left'] > 0): ?><?php echo $h(bakery_t('ux.manager.my_route_left', ['n' => number_format($myRoute['left'])])); ?> · <?php endif; ?><?php echo $h($myRouteNow); ?></strong>
+    </a>
+  <?php endif; ?>
   <?php $pickups = (int)($ctx['counter_pending'] ?? 0); ?>
   <?php if ($pickups > 0): ?>
     <a class="manager-phone__pickups" href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'counter_orders.php?' . http_build_query(['view' => 'pending', 'date' => $date])); ?>">
@@ -1306,7 +1482,7 @@ function bakery_manager_phone_render_routes(array $ctx): void
             <a class="manager-phone__btn manager-phone__btn--primary" href="<?php echo $h(bakery_manager_phone_href($date, 'routes', ['sheet' => 'close', 'driver_id' => $id])); ?>"><?php bakery_te('manager_phone.close_route'); ?></a>
           <?php endif; ?>
           <a class="manager-phone__btn" href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'route_photo_journey.php?date=' . rawurlencode($date) . '&driver_id=' . $id); ?>"><?php bakery_te('manager_phone.journey'); ?></a>
-          <a class="manager-phone__btn" href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'driver.php?driver_id=' . $id . '&date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.open_route'); ?></a>
+          <a class="manager-phone__btn" href="<?php echo $h(is_array($ctx['my_route'] ?? null) && (int)$ctx['my_route']['driver_id'] === $id ? (string)$ctx['my_route']['href'] : (defined('BASE_URL') ? BASE_URL : '') . 'driver.php?driver_id=' . $id . '&date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.open_route'); ?></a>
         </div>
       </article>
     <?php endforeach; ?>

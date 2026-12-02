@@ -6340,5 +6340,13 @@ return [
     'ux.manager.why_in_progress' => ':n paradas siguen en ruta.',
     'ux.manager.why_clear' => 'Nada de lo registrado necesita tu atención ahora.',
     'ux.manager.why_skipped' => 'Se omiten los pasos que nadie registra.',
+    'ux.manager.my_route_title' => 'Tu ruta',
+    'ux.manager.my_route_left' => 'quedan :n',
+    'ux.manager.pulse_label' => 'Gerente',
+    'ux.manager.pulse_failed' => 'Fallidas: :n',
+    'ux.manager.pulse_unassigned' => ':n paradas sin chofer',
+    'ux.manager.pulse_quiet' => 'Sin paradas fallidas ni sin chofer',
+    'ux.manager.open_home' => 'Abrir modo gerente',
+    'ux.manager.overflow_home' => 'más situaciones en modo gerente',
 
 ];

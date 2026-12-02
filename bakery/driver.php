@@ -792,6 +792,9 @@ document.body.classList.add('driver-route-prep');
         </div>
         <?php endif; ?>
     </header>
+<?php if ((string)($routeUser['role_slug'] ?? '') === 'manager' && !empty($staffDrivingAsSelf)) { // Manager who drives: one-line pulse. Role gate first, so drivers and admins print nothing.
+    try { require_once __DIR__ . '/includes/manager_phone.php'; echo bakery_manager_phone_pulse_strip($db, (string)$selectedDate); } catch (Throwable $e) { error_log('manager pulse: ' . $e->getMessage()); }
+} ?>
 
     <div class="now-strip" id="nowStrip">
         <button type="button" class="now-strip-date" id="nowStripDate" aria-controls="routeDateDisclosure" aria-expanded="false" aria-label="<?php echo htmlspecialchars(bakery_t('nav.choose_route_date'), ENT_QUOTES, 'UTF-8'); ?>">

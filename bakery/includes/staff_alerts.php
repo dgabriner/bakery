@@ -72,14 +72,32 @@ function bakery_staff_alerts_rank(array $alerts): array
 }
 
 /**
+ * The viewer's role home (manager.php for a manager), never a page their role
+ * cannot open. Falls back to index.php when the role helper is not loaded.
+ *
+ * @param array<string, mixed>|null $user bakery_current_user() shape
+ */
+function bakery_staff_alerts_home_path(?array $user): string
+{
+    $role = (string)($user['role_slug'] ?? '');
+    $home = function_exists('bakery_role_home') ? (string)bakery_role_home($role) : 'index.php';
+    return $home !== '' ? $home : 'index.php';
+}
+
+/**
  * Server-rendered shell for the nav bell. The badge and panel fill in from
  * staff_alerts_api.php via includes/staff_alerts.js; without JS or when the
  * endpoint is unavailable the button stays hidden.
+ *
+ * @param array<string, mixed>|null $user Defaults to the signed-in user
  */
-function bakery_staff_alerts_nav_html(): string
+function bakery_staff_alerts_nav_html(?array $user = null): string
 {
     if (!defined('BASE_URL')) {
         return '';
+    }
+    if ($user === null && function_exists('bakery_current_user')) {
+        $user = bakery_current_user();
     }
     $t = static function (string $key, string $fallback): string {
         return function_exists('bakery_t') ? (string)bakery_t($key) : $fallback;
@@ -87,7 +105,13 @@ function bakery_staff_alerts_nav_html(): string
     $endpoint = htmlspecialchars(BASE_URL . 'staff_alerts_api.php?action=summary', ENT_QUOTES, 'UTF-8');
     $aria = htmlspecialchars($t('nav.alerts_aria', 'Needs attention'), ENT_QUOTES, 'UTF-8');
     $panelTitle = htmlspecialchars($t('alerts.panel_title', 'Needs attention'), ENT_QUOTES, 'UTF-8');
-    $viewAll = htmlspecialchars($t('alerts.view_all', 'Open Operations Dashboard'), ENT_QUOTES, 'UTF-8');
+    // The footer opens the viewer's own home. The dashboard label stays only where home is the dashboard.
+    $homePath = bakery_staff_alerts_home_path($user);
+    $viewAll = htmlspecialchars(
+        $homePath === 'index.php' ? $t('alerts.view_all', 'Open Operations Dashboard') : $t('ux.manager.open_home', 'Open Manager Mode'),
+        ENT_QUOTES,
+        'UTF-8'
+    );
 
     return '<div class="bakery-nav__alerts js-staff-alerts" data-endpoint="' . $endpoint . '">'
         . '<button type="button" class="bakery-nav__alerts-toggle" aria-expanded="false"'
@@ -101,7 +125,7 @@ function bakery_staff_alerts_nav_html(): string
         . '<div class="bakery-nav__alerts-panel" id="staffAlertsPanel" hidden>'
         . '<p class="bakery-nav__alerts-title">' . $panelTitle . '</p>'
         . '<ul class="bakery-nav__alerts-list"></ul>'
-        . '<a class="bakery-nav__alerts-footer" href="' . htmlspecialchars(BASE_URL . 'index.php', ENT_QUOTES, 'UTF-8') . '">' . $viewAll . '</a>'
+        . '<a class="bakery-nav__alerts-footer" href="' . htmlspecialchars(BASE_URL . $homePath, ENT_QUOTES, 'UTF-8') . '">' . $viewAll . '</a>'
         . '</div>'
         . '</div>';
 }
@@ -241,15 +265,16 @@ function bakery_staff_alerts_collect(PDO $db, ?array $user, ?string $today = nul
 
     $maxAlerts = 12;
     if (count($alerts) > $maxAlerts) {
+        $homePath = bakery_staff_alerts_home_path($user);
         $overflow = [
             'key' => 'overflow',
             'date' => '',
             'severity' => 'info',
             'title' => '+' . (count($alerts) - $maxAlerts),
             'detail' => function_exists('bakery_t')
-                ? (string)bakery_t('alerts.overflow_detail')
+                ? (string)bakery_t($homePath === 'index.php' ? 'alerts.overflow_detail' : 'ux.manager.overflow_home')
                 : 'more situations on the dashboard',
-            'href' => (defined('BASE_URL') ? BASE_URL : '') . 'index.php',
+            'href' => (defined('BASE_URL') ? BASE_URL : '') . $homePath,
             'assigned' => false,
             'acknowledged' => false,
             'due_at' => '',

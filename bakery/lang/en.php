@@ -6343,5 +6343,13 @@ return [
     'ux.manager.why_in_progress' => ':n stops are still on the road.',
     'ux.manager.why_clear' => 'Nothing recorded needs you right now.',
     'ux.manager.why_skipped' => 'Steps nobody records are skipped.',
+    'ux.manager.my_route_title' => 'Your route',
+    'ux.manager.my_route_left' => ':n left',
+    'ux.manager.pulse_label' => 'Manager',
+    'ux.manager.pulse_failed' => ':n failed',
+    'ux.manager.pulse_unassigned' => ':n stops with no driver',
+    'ux.manager.pulse_quiet' => 'No failed or unassigned stops',
+    'ux.manager.open_home' => 'Open Manager Mode',
+    'ux.manager.overflow_home' => 'more situations in Manager Mode',
 
 ];
