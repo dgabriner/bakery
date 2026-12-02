@@ -18,6 +18,7 @@ function bakery_ops_return_targets(): array
         'daily_brief' => 'daily_brief.php',
         'manager' => 'manager.php',
         'today' => 'today.php',
+        'planning' => 'planning_console.php',
     ];
 }
 
@@ -30,6 +31,7 @@ function bakery_ops_return_labels(): array
         'daily_brief' => 'Daily Brief',
         'manager' => 'Manager Mode',
         'today' => function_exists('bakery_t') ? bakery_t('today.return_label') : 'Today',
+        'planning' => function_exists('bakery_t') ? bakery_t('planning_console.return_label') : 'Planning Console',
     ];
 }
 

@@ -435,6 +435,7 @@ $navClockReturn = (string)($_SERVER['REQUEST_URI'] ?? '');
               ['href' => 'daily_brief.php?date=' . rawurlencode($navManagerDate), 'label' => bakery_t('nav.item.daily_brief')],
               ['href' => 'index.php?date=' . rawurlencode($navManagerDate), 'label' => bakery_t('nav.item.index')],
               ['href' => 'daily_orders.php?date=' . rawurlencode($navManagerDate), 'label' => bakery_t('nav.item.daily_orders')],
+              ['href' => 'planning_console.php?date=' . rawurlencode($navManagerDate), 'label' => bakery_t('nav.item.planning_console')],
               ['href' => 'special_orders.php?date=' . rawurlencode($navManagerDate), 'label' => bakery_t('nav.item.special_orders')],
               ['href' => 'cashier_shop_photos.php?date=' . rawurlencode($navManagerDate), 'label' => bakery_t('nav.item.cashier_shop_photos')],
           ],
