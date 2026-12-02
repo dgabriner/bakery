@@ -372,184 +372,20 @@ if (function_exists('bakery_route_missing_standing_by_driver')) {
 // Recording state per step, decided by whether a ledger row exists for the
 // date (production movement, pack check, driver load), never by its value.
 $recording = bakery_manager_phone_recording($db, $selectedDate);
-$productionSummary['recording'] = $recording['production'];
-$packingSummary['recording'] = $recording['pack'];
 
 /*
- * Production and packing stay read-only here. The manager board combines the
- * canonical planning, production, and packing records without introducing a
- * second operational state or a second way to post inventory.
+ * Production and packing stay read-only here. One helper builds made, packed
+ * and the bake target for the date: the committed plan, otherwise live demand
+ * (never saved drafts). Both the phone Kitchen and the administrator desktop
+ * read it, without a second operational state or a second way to post inventory.
  */
-try {
-    $demand = bakery_operating_demand_by_product($db, $selectedDate);
-    $demandByProduct = array_map('intval', (array)($demand['by_product'] ?? []));
-    $productionSummary['has_daily'] = !empty($demand['has_daily']);
-    $productionSummary['demand'] = array_sum($demandByProduct);
-    $productionSummary['plan_available'] = table_exists($db, 'production_plan_items');
-    $productionSummary['inventory_available'] = table_exists($db, 'product_inventory_days');
-
-    // The bake target is the committed plan once the date is committed, and
-    // live demand before that. Saved Production Center drafts are not the
-    // baker's sheet (product context §3), so the Kitchen view and the phone's
-    // "bake" next step must not read them; Daily Run and Daily Production use
-    // the same rule through bakery_production_bake_list().
-    $plannedByProduct = [];
-    if ($productionSummary['plan_available'] && function_exists('bakery_production_plan_committed_quantities')) {
-        $committedMap = bakery_production_plan_committed_quantities($db, $selectedDate);
-        if (is_array($committedMap)) {
-            foreach ($committedMap as $plannedProductId => $plannedQty) {
-                $plannedByProduct[(int)$plannedProductId] = (int)$plannedQty;
-            }
-        }
-    }
-
-    $inventoryByProduct = [];
-    if ($productionSummary['inventory_available']) {
-        $inventoryStmt = $db->prepare(
-            'SELECT product_id, produced_quantity, available_quantity, loaded_quantity
-             FROM product_inventory_days WHERE delivery_date = ?'
-        );
-        $inventoryStmt->execute([$selectedDate]);
-        foreach ($inventoryStmt->fetchAll(PDO::FETCH_ASSOC) as $inventory) {
-            $inventoryByProduct[(int)$inventory['product_id']] = $inventory;
-        }
-    }
-
-    $productIds = array_values(array_unique(array_merge(
-        array_keys($demandByProduct),
-        array_keys($plannedByProduct),
-        array_keys($inventoryByProduct)
-    )));
-    if ($productIds) {
-        $placeholders = implode(',', array_fill(0, count($productIds), '?'));
-        $productStmt = $db->prepare(
-            "SELECT p.id, p.name, COALESCE(dt.name, '') AS dough_type_name
-             FROM products p
-             LEFT JOIN dough_types dt ON dt.id = p.dough_type_id
-             WHERE p.id IN ({$placeholders})"
-        );
-        $productStmt->execute($productIds);
-        foreach ($productStmt->fetchAll(PDO::FETCH_ASSOC) as $product) {
-            $productId = (int)$product['id'];
-            $demandQuantity = (int)($demandByProduct[$productId] ?? 0);
-            $hasPlan = array_key_exists($productId, $plannedByProduct);
-            $plannedQuantity = $hasPlan ? (int)$plannedByProduct[$productId] : null;
-            $targetQuantity = $hasPlan ? $plannedQuantity : $demandQuantity;
-            $inventory = $inventoryByProduct[$productId] ?? [];
-            $producedQuantity = (int)($inventory['produced_quantity'] ?? 0);
-            $availableQuantity = (int)($inventory['available_quantity'] ?? 0);
-            $loadedQuantity = (int)($inventory['loaded_quantity'] ?? 0);
-            $remainingQuantity = max(0, $targetQuantity - $producedQuantity);
-            $planGap = $hasPlan ? max(0, $demandQuantity - $plannedQuantity) : 0;
-
-            $productionRows[] = [
-                'product_id' => $productId,
-                'product_name' => (string)$product['name'],
-                'dough_type_name' => (string)$product['dough_type_name'],
-                'demand_quantity' => $demandQuantity,
-                'planned_quantity' => $plannedQuantity,
-                'target_quantity' => $targetQuantity,
-                'produced_quantity' => $producedQuantity,
-                'available_quantity' => $availableQuantity,
-                'loaded_quantity' => $loadedQuantity,
-                'remaining_quantity' => $remainingQuantity,
-                'plan_gap' => $planGap,
-            ];
-            $productionSummary['target'] += $targetQuantity;
-            $productionSummary['produced'] += min($producedQuantity, $targetQuantity);
-            $productionSummary['remaining'] += $remainingQuantity;
-            if ($hasPlan) {
-                $productionSummary['planned_products']++;
-            }
-        }
-    }
-    usort($productionRows, static function (array $a, array $b): int {
-        if ($a['remaining_quantity'] !== $b['remaining_quantity']) {
-            return $b['remaining_quantity'] <=> $a['remaining_quantity'];
-        }
-        return strcasecmp($a['product_name'], $b['product_name']);
-    });
-} catch (Throwable $e) {
-    error_log('manager production handoff: ' . $e->getMessage());
-    if ($managerError === null) {
-        $managerError = 'Production handoff data is unavailable. Open Daily Production for the current bake sheet.';
-    }
-}
-
-try {
-    $packingLines = bakery_operating_demand_lines($db, $selectedDate);
-    $packingLineMap = [];
-    foreach ($packingLines as $line) {
-        $customerId = (int)($line['customer_id'] ?? 0);
-        $productId = (int)($line['product_id'] ?? 0);
-        $quantity = (int)($line['quantity'] ?? 0);
-        if ($customerId <= 0 || $productId <= 0 || $quantity <= 0) {
-            continue;
-        }
-        $lineKey = "c{$customerId}_p{$productId}";
-        $packingLineMap[$lineKey] = [
-            'product_id' => $productId,
-            'product_name' => (string)($line['product_name'] ?? ('Product #' . $productId)),
-            'quantity' => $quantity,
-        ];
-    }
-
-    $packingChecks = [];
-    $packingSummary['tracking_available'] = table_exists($db, 'pack_progress');
-    if ($packingSummary['tracking_available']) {
-        $packStmt = $db->prepare(
-            'SELECT pp.line_key, pp.checked_at, COALESCE(u.display_name, \'Packing staff\') AS checked_by
-             FROM pack_progress pp
-             LEFT JOIN users u ON u.id = pp.checked_by_user_id
-             WHERE pp.pack_date = ?'
-        );
-        $packStmt->execute([$selectedDate]);
-        foreach ($packStmt->fetchAll(PDO::FETCH_ASSOC) as $check) {
-            $packingChecks[(string)$check['line_key']] = $check;
-        }
-    }
-
-    foreach ($packingLineMap as $lineKey => $line) {
-        $productId = $line['product_id'];
-        if (!isset($packingProducts[$productId])) {
-            $packingProducts[$productId] = [
-                'product_name' => $line['product_name'],
-                'required_lines' => 0,
-                'checked_lines' => 0,
-                'required_units' => 0,
-                'checked_units' => 0,
-            ];
-        }
-        $isChecked = isset($packingChecks[$lineKey]);
-        $packingSummary['required_lines']++;
-        $packingSummary['required_units'] += $line['quantity'];
-        $packingProducts[$productId]['required_lines']++;
-        $packingProducts[$productId]['required_units'] += $line['quantity'];
-        if ($isChecked) {
-            $packingSummary['checked_lines']++;
-            $packingSummary['checked_units'] += $line['quantity'];
-            $packingProducts[$productId]['checked_lines']++;
-            $packingProducts[$productId]['checked_units'] += $line['quantity'];
-            $checkedAt = (string)($packingChecks[$lineKey]['checked_at'] ?? '');
-            if ($checkedAt !== '' && ($packingSummary['last_checked_at'] === null || $checkedAt > $packingSummary['last_checked_at'])) {
-                $packingSummary['last_checked_at'] = $checkedAt;
-                $packingSummary['last_checked_by'] = (string)($packingChecks[$lineKey]['checked_by'] ?? 'Packing staff');
-            }
-        }
-    }
-    $packingSummary['percent'] = $packingSummary['required_lines'] > 0
-        ? (int)round(($packingSummary['checked_lines'] / $packingSummary['required_lines']) * 100)
-        : 0;
-    uasort($packingProducts, static function (array $a, array $b): int {
-        $aOpen = $a['required_lines'] - $a['checked_lines'];
-        $bOpen = $b['required_lines'] - $b['checked_lines'];
-        if ($aOpen !== $bOpen) {
-            return $bOpen <=> $aOpen;
-        }
-        return strcasecmp($a['product_name'], $b['product_name']);
-    });
-} catch (Throwable $e) {
-    error_log('manager packing handoff: ' . $e->getMessage());
+$kitchenState = bakery_production_kitchen_state($db, $selectedDate);
+$productionRows = $kitchenState['production_rows'];
+$productionSummary = $kitchenState['production_summary'] + ['recording' => $recording['production']];
+$packingProducts = $kitchenState['packing_products'];
+$packingSummary = $kitchenState['packing_summary'] + ['recording' => $recording['pack']];
+if ($kitchenState['errors']['production'] !== null && $managerError === null) {
+    $managerError = 'Production handoff data is unavailable. Open Daily Production for the current bake sheet.';
 }
 
 /* Managers can see baker workflow use without exposing the broader administrator-only login history. */

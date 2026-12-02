@@ -67,7 +67,8 @@ $assert($catalogJourney !== false && $catalogReports !== false && $catalogReport
 $managerJourney = strpos($manager, 'route_photo_journey.php');
 $managerReports = strpos($manager, 'driver_reports.php');
 $assert($managerJourney !== false && $managerReports !== false && $managerReports > $managerJourney, 'manager page button follows the photo journey button');
-$assert(strpos($phone, 'driver_reports.php') !== false, 'phone manager page links driver reports');
+// P6: the phone Routes tab dropped its Driver Reports link; the page stays in the nav.
+$assert(strpos($phone, 'driver_reports.php') === false, 'phone Routes tab no longer links driver reports (manager views P6)');
 $assert(strpos($pageSrc, 'bakery_driver_reports_access_status') !== false, 'page checks the role gate');
 $assert(strpos($pageSrc, 'name="driver_id"') === false && strpos($pageSrc, 'bakery_is_driver_route_role') === false, 'the page does not scope a manager to one driver');
 $assert(stripos($pageSrc, 'method="post"') === false && stripos($pageSrc, "method='post'") === false, 'the page is read only');
