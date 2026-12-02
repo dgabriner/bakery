@@ -1251,5 +1251,204 @@ manager_phone_assert(
     'spec packet log marks P5 as waiting for owner decision'
 );
 
+/*
+ * Card registry, one page for both roles (P8, no DB). The registry matches the
+ * spec table on id, order, tab, roles, default and critical; each tab prints
+ * its cards in registry order; Personalizar is a validated cookie; ?annotate=1
+ * is administrator-only; administrators get the four tabs in the page.
+ */
+$p8Registry = bakery_manager_card_registry();
+$p8SpecRows = [];
+foreach (manager_phone_spec_table($spec)['rows'] ?? [] as $p8Row) {
+    if (count($p8Row['cells']) === count(MANAGER_SPEC_COLUMNS)) {
+        $p8SpecRows[] = array_combine(MANAGER_SPEC_COLUMNS, $p8Row['cells']);
+    }
+}
+manager_phone_assert(
+    array_column($p8Registry, 'id') === array_column($p8SpecRows, 'id'),
+    'registry ids and order match the spec Card registry table'
+);
+$p8Mismatch = [];
+foreach ($p8Registry as $p8I => $p8Card) {
+    $p8Spec = $p8SpecRows[$p8I] ?? null;
+    if ($p8Spec === null) {
+        $p8Mismatch[] = $p8Card['id'];
+        continue;
+    }
+    $p8SpecRoles = array_map('trim', explode(',', $p8Spec['roles']));
+    if ($p8Spec['tab'] !== $p8Card['tab'] || $p8Spec['default'] !== $p8Card['default']
+        || ($p8Spec['critical'] === 'yes') !== $p8Card['critical'] || $p8SpecRoles !== $p8Card['roles']) {
+        $p8Mismatch[] = $p8Card['id'];
+    }
+}
+manager_phone_assert($p8Mismatch === [], 'registry tab, roles, default and critical match the spec' . ($p8Mismatch ? ' (' . implode(', ', $p8Mismatch) . ')' : ''));
+$p8Missing = [];
+foreach ($p8Registry as $p8Card) {
+    if ($p8Card['render'] !== '' && !function_exists($p8Card['render'])) {
+        $p8Missing[] = $p8Card['render'];
+    }
+}
+manager_phone_assert($p8Missing === [], 'every registry renderer is callable');
+foreach (['today', 'routes', 'kitchen', 'missed'] as $p8Tab) {
+    $p8Rendered = array_filter($p8Registry, static function (array $c) use ($p8Tab): bool {
+        return $c['tab'] === $p8Tab && $c['render'] !== '';
+    });
+    manager_phone_assert($p8Rendered !== [], 'the ' . $p8Tab . ' tab prints at least one registry card');
+}
+$p8ManagerCtx = ['viewer_role' => 'manager', 'card_prefs' => ['hidden' => [], 'collapsed' => [], 'default_tab' => '']];
+$p8AdminCtx = ['viewer_role' => 'administrator', 'card_prefs' => ['hidden' => [], 'collapsed' => [], 'default_tab' => '']];
+$p8AdminOnlyLeak = [];
+foreach ($p8Registry as $p8Card) {
+    if ($p8Card['roles'] === ['administrator'] && bakery_manager_card_shown($p8ManagerCtx, $p8Card['id'])) {
+        $p8AdminOnlyLeak[] = $p8Card['id'];
+    }
+}
+manager_phone_assert($p8AdminOnlyLeak === [], 'the manager role never gets administrator-only cards');
+manager_phone_assert(
+    !bakery_manager_card_shown($p8AdminCtx, 'my_route') && !bakery_manager_card_shown($p8AdminCtx, 'adjust_bar')
+        && bakery_manager_card_shown($p8AdminCtx, 'recovery') && bakery_manager_card_shown($p8AdminCtx, 'next'),
+    'administrators get the shared cards and their own, not the driving-manager cards'
+);
+
+$p8Prefs = bakery_manager_card_prefs_parse(json_encode(['h' => ['scores', 'next', 'bogus', 'missed_buckets'], 'c' => ['tomorrow', 'exception_desk', 'deploy_board', '<x>'], 't' => 'kitchen']));
+manager_phone_assert(
+    $p8Prefs === ['hidden' => ['scores'], 'collapsed' => ['tomorrow'], 'default_tab' => 'kitchen'],
+    'the Personalizar parser rejects unknown ids and never hides or folds critical cards'
+);
+manager_phone_assert(
+    bakery_manager_card_prefs_parse('not json') === ['hidden' => [], 'collapsed' => [], 'default_tab' => '']
+        && bakery_manager_card_prefs_parse(json_encode(['t' => 'deploy']))['default_tab'] === '',
+    'a broken cookie or an unknown default tab is ignored'
+);
+manager_phone_assert(
+    json_decode(bakery_manager_card_prefs_encode(['scores', 'next', 'nope'], ['bakers'], 'routes'), true) === ['h' => ['scores'], 'c' => ['bakers'], 't' => 'routes'],
+    'a saved Personalizar cookie carries only validated ids'
+);
+manager_phone_assert(
+    bakery_manager_card_prefs_parse(json_encode(['c' => ['driver_cash', 'kitchen_plan', 'recovery']]))['collapsed'] === ['recovery'],
+    'a card printed inside another card can be hidden but not folded'
+);
+foreach (['manager', 'administrator'] as $p8Role) {
+    $p8Personal = bakery_manager_card_personal_ids($p8Role);
+    manager_phone_assert(
+        !array_intersect($p8Personal, ['next', 'exception_desk', 'missed_buckets', 'deploy_board', 'sheet_move', 'manager_pulse']),
+        $p8Role . ' Personalizar never offers critical cards, sheets, the strip or the deploy board'
+    );
+}
+
+$p8Base = array_replace($recordedCtx, ['view' => 'today', 'next_action' => bakery_manager_phone_next_action($recordedCtx)]);
+ob_start();
+bakery_manager_phone_render_today(array_replace($p8Base, ['viewer_role' => 'manager', 'card_prefs' => ['hidden' => ['scores'], 'collapsed' => [], 'default_tab' => '']]));
+$p8Hidden = (string)ob_get_clean();
+manager_phone_assert(
+    strpos($p8Hidden, 'manager-phone__scores') === false && strpos($p8Hidden, 'manager-phone__next') !== false,
+    'a hidden card does not print; the Next card still does'
+);
+ob_start();
+bakery_manager_phone_render_today(array_replace($p8Base, ['viewer_role' => 'manager', 'card_prefs' => ['hidden' => [], 'collapsed' => ['scores'], 'default_tab' => '']]));
+$p8Folded = (string)ob_get_clean();
+manager_phone_assert(
+    preg_match('/<details class="manager-card-folded" data-card="scores"><summary>[^<]+<\/summary>\s*<section class="manager-phone__scores"/', $p8Folded) === 1,
+    'a folded card prints inside a closed details row'
+);
+ob_start();
+bakery_manager_phone_render_today($p8Base);
+$p8Plain = (string)ob_get_clean();
+manager_phone_assert(
+    strpos($p8Plain, 'manager-phone__next') < strpos($p8Plain, 'manager-phone__scores'),
+    'Today prints its cards in registry order'
+);
+ob_start();
+bakery_manager_phone_render_today(array_replace($p8Base, ['viewer_role' => 'administrator', 'annotate' => true]));
+$p8Annotated = (string)ob_get_clean();
+ob_start();
+bakery_manager_phone_render_today(array_replace($p8Base, ['viewer_role' => 'manager', 'annotate' => true]));
+$p8ManagerAnnotated = (string)ob_get_clean();
+manager_phone_assert(
+    strpos($p8Annotated, 'data-card-annotate="next"') !== false && strpos($p8Annotated, 'data-card-annotate="scores"') !== false
+        && strpos($p8ManagerAnnotated, 'data-card-annotate') === false,
+    '?annotate=1 labels each card with its id for administrators and is ignored for the manager role'
+);
+manager_phone_assert(
+    strpos($p8Annotated, '<form') === false && strpos($p8Annotated, 'method="post"') === false,
+    'annotate adds no form or write to the page'
+);
+
+$p8Page = array_replace($p8Base, [
+    'previousDate' => '2099-08-06', 'nextDate' => '2099-08-08', 'today' => '2099-08-07', 'dateDisplay' => 'Friday',
+    'sheet' => '', 'error' => null, 'notice' => null,
+]);
+ob_start();
+bakery_manager_phone_render(array_replace($p8Page, ['viewer_role' => 'administrator', 'show_tabs' => true, 'show_prefs' => true]));
+$p8AdminPage = (string)ob_get_clean();
+$p8TabLinks = 0;
+foreach (bakery_manager_phone_views() as $p8View) {
+    if (strpos($p8AdminPage, bakery_manager_phone_h(bakery_manager_phone_href('2099-08-07', $p8View))) !== false) {
+        $p8TabLinks++;
+    }
+}
+manager_phone_assert(
+    strpos($p8AdminPage, 'manager-phone__tabs') !== false && $p8TabLinks === 4,
+    'the administrator render has the in-page tab strip with all four view links'
+);
+manager_phone_assert(
+    strpos($p8AdminPage, 'manager-phone__adjust') === false && strpos($p8AdminPage, 'data-card-prefs') !== false,
+    'administrators get Personalizar and no manager adjust bar'
+);
+ob_start();
+bakery_manager_phone_render(array_replace($p8Page, ['viewer_role' => 'manager', 'show_tabs' => false, 'show_prefs' => true]));
+$p8ManagerPage = (string)ob_get_clean();
+manager_phone_assert(
+    strpos($p8ManagerPage, 'manager-phone__tabs') === false && strpos($p8ManagerPage, 'manager-phone__adjust') !== false,
+    'the manager keeps the nav tabs and the adjust bar, with no duplicate in-page tabs'
+);
+manager_phone_assert(
+    preg_match('/<form method="get"[^>]*class="manager-phone__prefs-form"/', $p8ManagerPage) === 1
+        && preg_match('/class="manager-phone__prefs-form"[^>]*method="post"/', $p8ManagerPage) !== 1,
+    'Personalizar is a GET form that sets a cookie, never a POST'
+);
+
+$p8Manager = (string)file_get_contents($root . '/manager.php');
+manager_phone_assert(strpos($p8Manager, 'bakery_manager_handoff_board') === false, 'the handoff board that read draft plans is gone');
+foreach (['manager-scorecard', 'What is going to production', 'Packing readiness', 'Manager tool suite', 'What the manager owns', 'handoff-board-title'] as $p8Retired) {
+    manager_phone_assert(strpos($p8Manager, $p8Retired) === false, 'retired desktop section is gone: ' . $p8Retired);
+}
+$p8Deploy = strpos($p8Manager, '<details class="manager-deploy-board"');
+$p8Approve = strpos($p8Manager, 'name="manager_mutation" value="approve_live"');
+manager_phone_assert(
+    $p8Deploy !== false && $p8Approve !== false && $p8Approve > $p8Deploy
+        && $p8Deploy > strpos($p8Manager, "bakery_manager_card_shown(\$phoneCtx, 'workflow_audit')"),
+    'the deploy board sits last, inside a collapsed details, with its approve form'
+);
+$p8PrefsHandler = strpos($p8Manager, 'bakery_manager_card_prefs_handle_request(');
+manager_phone_assert(
+    $p8PrefsHandler !== false && $p8PrefsHandler < strpos($p8Manager, "require_once 'includes/header.php';"),
+    'Personalizar saves its cookie before any output'
+);
+$p8Workspace = (string)file_get_contents($root . '/includes/admin_workspace_mode.php');
+manager_phone_assert(
+    substr_count($p8Workspace, "'manager.php',") >= 2,
+    'manager.php is in both administrator focused-mode allowlists'
+);
+foreach ([
+    'ux.manager.annotate_source', 'ux.manager.personalize', 'ux.manager.personalize_hint', 'ux.manager.card', 'ux.manager.hide',
+    'ux.manager.collapse', 'ux.manager.default_tab', 'ux.manager.reset', 'ux.manager.admin_section', 'ux.manager.deploy_board_summary',
+] as $p8Key) {
+    $enText = (string)($en[$p8Key] ?? '');
+    $esText = (string)($es[$p8Key] ?? '');
+    manager_phone_assert(
+        $enText !== '' && $esText !== '' && $enText !== $esText
+            && strpos($enText . $esText, "\u{2014}") === false && strpos($enText . $esText, "\u{2013}") === false,
+        $p8Key . ' exists in en and es, is translated and has no en or em dash'
+    );
+}
+foreach (array_merge(bakery_manager_card_personal_ids('manager'), bakery_manager_card_personal_ids('administrator')) as $p8Id) {
+    $p8LabelKey = 'ux.manager.card_' . $p8Id;
+    manager_phone_assert(
+        (string)($en[$p8LabelKey] ?? '') !== '' && (string)($es[$p8LabelKey] ?? '') !== '' && $en[$p8LabelKey] !== $es[$p8LabelKey],
+        $p8LabelKey . ' names the card in en and es'
+    );
+}
+
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);
