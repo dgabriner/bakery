@@ -15,6 +15,7 @@ require_once __DIR__ . '/sfb_origin.php';
 require_once __DIR__ . '/product_inventory.php';
 require_once __DIR__ . '/route_manager_cash.php';
 require_once __DIR__ . '/cod_turnins.php';
+require_once __DIR__ . '/payment_terms.php';
 
 function bakery_manager_is_phone_workspace(): bool
 {
@@ -310,6 +311,11 @@ function bakery_manager_phone_build(PDO $db, array $base): array
         $ctx['recording'] = bakery_manager_phone_recording($db, $date);
     }
     // The move and skip lists only show inside their sheets, so load them only then.
+    // Closeout board, turn-ins and proof photos only show on the Routes tab.
+    $ctx['route_facts'] = $view === 'routes' ? bakery_manager_phone_route_facts($db, $date) : null;
+    $ctx['close_load_state'] = $sheet === 'close'
+        ? bakery_manager_phone_driver_load_state($db, $date, (int)($_GET['driver_id'] ?? 0))
+        : null;
     $ctx['movable_stops'] = $sheet === 'move' ? bakery_manager_phone_movable_stops($db, $date) : [];
     $ctx['skip_stops'] = $sheet === 'skip' ? bakery_manager_phone_skip_stops($db, $date) : [];
     $ctx['qty_matches'] = [];
@@ -519,12 +525,32 @@ function bakery_manager_phone_driver_stops(PDO $db, string $date): array
         return [];
     }
     $origin = function_exists('bakery_sfb_ops_origin_clause') ? bakery_sfb_ops_origin_clause('c', $db) : '';
+    $has = static function (string $table, string $column) use ($db): bool {
+        return function_exists('column_exists') && column_exists($db, $table, $column);
+    };
+    // Cash columns match route_manager_fetch_deliveries, so the phone and Route
+    // Manager compute cash from the same row shape (bakery_manager_phone_shape_stop).
+    $hasConfirmed = $has('daily_orders', 'delivery_confirmed_at');
+    $hasSquare = $has('daily_orders', 'square_invoice_id');
+    $paymentSql = function_exists('bakery_payment_terms_pan_dulce_collection_sql')
+        ? bakery_payment_terms_pan_dulce_collection_sql($db)
+        : "COALESCE(c.payment_collection, 'cod')";
+    $cashStatusSql = route_manager_cash_delivered_status_sql($hasConfirmed);
+    $squareSql = $hasSquare
+        ? 'do.square_invoice_id, do.square_status, do.square_paid_at'
+        : 'NULL AS square_invoice_id, NULL AS square_status, NULL AS square_paid_at';
+    $overrideSql = $has('daily_orders', 'cod_square_override_reason') ? 'do.cod_square_override_reason' : 'NULL AS cod_square_override_reason';
+    $confirmedSql = $hasConfirmed ? 'do.delivery_confirmed_at' : 'NULL AS delivery_confirmed_at';
+    $creditsSql = $has('daily_orders', 'credits_taken_back') ? 'do.credits_taken_back' : 'NULL AS credits_taken_back';
     $stmt = $db->prepare(
-        "SELECT doa.driver_id, do.id AS daily_order_id, c.name AS customer_name,
+        "SELECT doa.driver_id, do.id AS daily_order_id, c.id AS customer_id, c.name AS customer_name,
                 COALESCE(doa.delivery_status, 'pending') AS delivery_status, doa.route_order,
                 doa.scheduled_delivery_time, doa.actual_delivery_time,
-                do.amount_collected, COALESCE(c.payment_collection, 'cod') AS payment_collection,
-                do.delivery_order_total, do.total_amount
+                {$cashStatusSql} AS cash_delivery_status,
+                do.amount_collected, {$paymentSql} AS payment_collection,
+                do.delivery_order_total, do.total_amount,
+                (SELECT COALESCE(SUM(doi.line_total), 0) FROM daily_order_items doi WHERE doi.daily_order_id = do.id) AS order_total_estimate,
+                {$squareSql}, {$overrideSql}, {$confirmedSql}, {$creditsSql}
          FROM daily_order_assignments doa
          JOIN daily_orders do ON do.id = doa.daily_order_id
          JOIN customers c ON c.id = do.customer_id
@@ -535,9 +561,196 @@ function bakery_manager_phone_driver_stops(PDO $db, string $date): array
     $stmt->execute([$date]);
     $byDriver = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        $byDriver[(int)$row['driver_id']][] = $row;
+        $byDriver[(int)$row['driver_id']][] = bakery_manager_phone_shape_stop($row);
     }
     return $byDriver;
+}
+
+/**
+ * One phone stop row with Route Manager's cash keys (square_prepaid,
+ * cod_override_reason, normalized payment and amount) from the shared shaper.
+ * delivery_status stays the raw assignment status the scores and Missed tab
+ * count; cash_delivery_status carries Route Manager's delivered rule for cash
+ * and proof.
+ *
+ * @param array<string,mixed> $row
+ * @return array<string,mixed>
+ */
+function bakery_manager_phone_shape_stop(array $row): array
+{
+    $shaped = route_manager_cash_shape_row($row) + $row;
+    if (!isset($shaped['cash_delivery_status']) || (string)$shaped['cash_delivery_status'] === '') {
+        $shaped['cash_delivery_status'] = (string)($row['delivery_status'] ?? 'pending');
+    }
+    return $shaped;
+}
+
+/**
+ * Cash for one driver, computed by route_manager_compute_cash_summary on the
+ * same rows Route Manager uses (its delivered rule replaces the raw status).
+ * The panel shows only when the driver has COD stops or a recorded turn-in.
+ *
+ * @param list<array<string,mixed>> $stops Rows from bakery_manager_phone_driver_stops
+ * @param array{amount:float,recorded_at:string,recorded_by:string}|null $turnin
+ * @return array{show:bool,summary:array<string,mixed>,turnin:?array}
+ */
+function bakery_manager_phone_driver_cash(array $stops, ?array $turnin): array
+{
+    $rows = [];
+    foreach ($stops as $stop) {
+        if (!is_array($stop)) {
+            continue;
+        }
+        $stop = bakery_manager_phone_shape_stop($stop);
+        $stop['delivery_status'] = (string)$stop['cash_delivery_status'];
+        $rows[] = $stop;
+    }
+    $summary = route_manager_compute_cash_summary($rows, $turnin !== null ? (float)$turnin['amount'] : null);
+    return [
+        'show' => (int)$summary['cod_stop_count'] > 0 || $turnin !== null,
+        'summary' => $summary,
+        'turnin' => $turnin,
+    ];
+}
+
+/**
+ * Credits taken back, from confirmed stops only. daily_orders.credits_taken_back
+ * defaults to 0, so an unconfirmed stop's 0 is not a recorded fact.
+ *
+ * @param list<array<string,mixed>> $stops
+ * @return array{confirmed:int,credits:int}
+ */
+function bakery_manager_phone_driver_credits(array $stops): array
+{
+    $confirmed = 0;
+    $credits = 0;
+    foreach ($stops as $stop) {
+        if (!is_array($stop) || trim((string)($stop['delivery_confirmed_at'] ?? '')) === '') {
+            continue;
+        }
+        $confirmed++;
+        $credits += max(0, (int)($stop['credits_taken_back'] ?? 0));
+    }
+    return ['confirmed' => $confirmed, 'credits' => $credits];
+}
+
+/**
+ * Proof photos for one driver's delivered stops, by the confirm-gate rule
+ * (bakery_delivery_is_proof_photo_type: Before, After or Receipt for that store
+ * and date). Delivery Review and Route Summary count proof differently; the
+ * label names the rule. Null when the driver has no delivered stop.
+ *
+ * @param list<array<string,mixed>> $stops
+ * @param array<int,bool>|null $proofCustomers Customer ids with a proof photo, or null when photos are unavailable
+ * @return array{available:bool,delivered:int,with_proof:int}|null
+ */
+function bakery_manager_phone_driver_proof(array $stops, ?array $proofCustomers): ?array
+{
+    $delivered = 0;
+    $withProof = 0;
+    foreach ($stops as $stop) {
+        if (!is_array($stop)) {
+            continue;
+        }
+        $status = (string)($stop['cash_delivery_status'] ?? ($stop['delivery_status'] ?? ''));
+        if ($status !== 'delivered') {
+            continue;
+        }
+        $delivered++;
+        if ($proofCustomers !== null && !empty($proofCustomers[(int)($stop['customer_id'] ?? 0)])) {
+            $withProof++;
+        }
+    }
+    if ($delivered === 0) {
+        return null;
+    }
+    return ['available' => $proofCustomers !== null, 'delivered' => $delivered, 'with_proof' => $withProof];
+}
+
+/**
+ * Facts the Routes tab reads for every driver card, loaded once per request
+ * and only for the Routes tab: the closeout board, COD turn-ins with who and
+ * when, and which stores have a proof photo. A missing table gives null.
+ *
+ * @return array{closeout:?array<int,array<string,mixed>>,turnins:?array<int,array<string,mixed>>,proof_customers:?array<int,bool>}
+ */
+function bakery_manager_phone_route_facts(PDO $db, string $date): array
+{
+    $facts = ['closeout' => null, 'turnins' => null, 'proof_customers' => null];
+    try {
+        if (function_exists('bakery_inventory_closeout_ready') && bakery_inventory_closeout_ready($db)) {
+            $facts['closeout'] = [];
+            foreach (bakery_inventory_closeout_board($db, $date) as $row) {
+                $facts['closeout'][(int)$row['driver_id']] = $row;
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('manager phone closeout board: ' . $e->getMessage());
+        $facts['closeout'] = null;
+    }
+    try {
+        if (function_exists('bakery_cod_turnins_ready') && bakery_cod_turnins_ready($db)) {
+            $stmt = $db->prepare(
+                "SELECT ct.driver_id, ct.amount, ct.recorded_at, COALESCE(u.display_name, '') AS recorded_by
+                 FROM cod_turnins ct
+                 LEFT JOIN users u ON u.id = ct.recorded_by_user_id
+                 WHERE ct.turnin_date = ?"
+            );
+            $stmt->execute([$date]);
+            $facts['turnins'] = [];
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $facts['turnins'][(int)$row['driver_id']] = [
+                    'amount' => round((float)$row['amount'], 2),
+                    'recorded_at' => (string)($row['recorded_at'] ?? ''),
+                    'recorded_by' => (string)($row['recorded_by'] ?? ''),
+                ];
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('manager phone turn-ins: ' . $e->getMessage());
+        $facts['turnins'] = null;
+    }
+    try {
+        if (function_exists('table_exists') && table_exists($db, 'driver_photos')) {
+            if (!function_exists('bakery_delivery_is_proof_photo_type')) {
+                require_once __DIR__ . '/delivery_proof.php';
+            }
+            $stmt = $db->prepare('SELECT DISTINCT customer_id, photo_type FROM driver_photos WHERE delivery_date = ?');
+            $stmt->execute([$date]);
+            $facts['proof_customers'] = [];
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                if (bakery_delivery_is_proof_photo_type((string)($row['photo_type'] ?? ''))) {
+                    $facts['proof_customers'][(int)$row['customer_id']] = true;
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('manager phone proof photos: ' . $e->getMessage());
+        $facts['proof_customers'] = null;
+    }
+    return $facts;
+}
+
+/**
+ * Whether one driver has a load row for the date: recorded, not_recorded or
+ * unavailable. The close sheet does van math only when it is recorded.
+ */
+function bakery_manager_phone_driver_load_state(PDO $db, string $date, int $driverId): string
+{
+    if ($driverId <= 0) {
+        return 'not_recorded';
+    }
+    try {
+        if (!function_exists('table_exists') || !table_exists($db, 'driver_loads')) {
+            return 'unavailable';
+        }
+        $stmt = $db->prepare('SELECT 1 FROM driver_loads WHERE driver_id = ? AND delivery_date = ? LIMIT 1');
+        $stmt->execute([$driverId, $date]);
+        return $stmt->fetchColumn() !== false ? 'recorded' : 'not_recorded';
+    } catch (Throwable $e) {
+        error_log('manager phone driver load: ' . $e->getMessage());
+        return 'unavailable';
+    }
 }
 
 /**
@@ -1292,22 +1505,21 @@ function bakery_manager_phone_render_routes(array $ctx): void
     </section>
   <?php endif; ?>
 
-  <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'route_health.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.route_health'); ?></a></p>
-  <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager_review.php'); ?>"><?php bakery_te('manager_phone.delivery_review'); ?></a></p>
+  <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager_review.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.delivery_review'); ?></a></p>
   <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'route_photo_journey.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.journey'); ?></a></p>
-  <p class="manager-phone__cadence"><a class="manager-phone__btn" href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'driver_reports.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.driver_reports'); ?></a></p>
   <section class="manager-phone__drivers" aria-label="<?php bakery_te('manager_phone.driver_board'); ?>">
     <?php if (empty($ctx['driverRows'])): ?>
       <p class="manager-phone__cadence"><?php bakery_te('manager_phone.no_drivers'); ?></p>
     <?php endif; ?>
     <?php
-      $closeoutByDriver = [];
       $db = $ctx['db'] ?? null;
-      if ($db instanceof PDO && function_exists('bakery_inventory_closeout_ready') && bakery_inventory_closeout_ready($db)) {
-          foreach (bakery_inventory_closeout_board($db, $date) as $row) {
-              $closeoutByDriver[(int)$row['driver_id']] = $row;
-          }
-      }
+      $facts = is_array($ctx['route_facts'] ?? null)
+          ? $ctx['route_facts']
+          : ($db instanceof PDO ? bakery_manager_phone_route_facts($db, $date) : ['closeout' => null, 'turnins' => null, 'proof_customers' => null]);
+      $closeoutByDriver = is_array($facts['closeout'] ?? null) ? $facts['closeout'] : [];
+      $closeoutKnown = is_array($facts['closeout'] ?? null);
+      $turninsByDriver = is_array($facts['turnins'] ?? null) ? $facts['turnins'] : [];
+      $proofCustomers = is_array($facts['proof_customers'] ?? null) ? $facts['proof_customers'] : null;
       $sortedDrivers = bakery_manager_phone_sort_drivers_by_mission($ctx['driverRows'] ?? [], $driverStops);
     ?>
     <?php foreach ($sortedDrivers as $driver): ?>
@@ -1316,10 +1528,14 @@ function bakery_manager_phone_render_routes(array $ctx): void
         $failed = (int)$driver['failed'];
         $stops = $driverStops[$id] ?? [];
         $mission = bakery_manager_phone_mission_from_stops($stops);
-        $loud = $failed > 0 || $mission['phase'] === 'empty';
+        // An idle driver with no stops is neutral; only failed stops are loud.
+        $loud = $failed > 0;
         $closeout = $closeoutByDriver[$id] ?? null;
         $loadedUnits = (int)($closeout['loaded_units'] ?? 0);
-        $needsClose = !empty($closeout['needs_closeout']);
+        // Close route and its van math need a load row for this driver.
+        $hasLoad = !empty($closeout['load_id']);
+        $needsClose = !empty($closeout['needs_closeout']) && $hasLoad;
+        $loadsNotRecorded = $closeoutKnown && !$hasLoad && $mission['total'] > 0;
         $isClosed = !empty($closeout['is_reconciled']);
         $openMission = in_array($mission['phase'], ['in_progress', 'not_started'], true);
         $currentName = (string)($mission['current']['customer_name'] ?? '');
@@ -1407,66 +1623,65 @@ function bakery_manager_phone_render_routes(array $ctx): void
           </details>
         <?php endif; ?>
         <?php
-          $codCollected = null;
-          $codTurnedIn = null;
-          $dbPhone = $ctx['db'] ?? null;
-          if ($dbPhone instanceof PDO && function_exists('route_manager_compute_cash_summary')) {
-              $stopsForCash = $driverStops[$id] ?? [];
-              if (!function_exists('bakery_cod_turnin_get') && is_readable(__DIR__ . '/cod_turnins.php')) {
-                  require_once __DIR__ . '/cod_turnins.php';
-              }
-              if (function_exists('bakery_cod_turnin_get')) {
-                  $codTurnedIn = bakery_cod_turnin_get($dbPhone, $id, $date);
-              }
-              if ($stopsForCash !== [] && isset($stopsForCash[0]['payment_collection'])) {
-                  $cash = route_manager_compute_cash_summary($stopsForCash, $codTurnedIn);
-                  $codCollected = $cash['cash_on_hand'];
-                  $codTurnedIn = $cash['cash_turned_in'];
-              } elseif ($codTurnedIn !== null || (int)$driver['delivered'] > 0) {
-                  $codCollected = 0.0;
-                  foreach ($stopsForCash as $stopRow) {
-                      if (($stopRow['delivery_status'] ?? '') === 'delivered'
-                          && isset($stopRow['amount_collected']) && $stopRow['amount_collected'] !== '' && $stopRow['amount_collected'] !== null) {
-                          $codCollected += (float)$stopRow['amount_collected'];
-                      }
-                  }
-                  $codCollected = round($codCollected, 2);
-              }
-          }
+          $cash = bakery_manager_phone_driver_cash($stops, isset($turninsByDriver[$id]) ? $turninsByDriver[$id] : null);
+          $credits = bakery_manager_phone_driver_credits($stops);
+          $proof = bakery_manager_phone_driver_proof($stops, $proofCustomers);
         ?>
-        <?php if ($codCollected !== null || $codTurnedIn !== null): ?>
+        <?php if ($cash['show']): ?>
+          <?php
+            $cashSummary = $cash['summary'];
+            $turnin = $cash['turnin'];
+            $cashLine = bakery_t('ux.manager.cash_recorded', ['amount' => number_format((float)$cashSummary['collected_recorded'], 2)]);
+            if ((int)$cashSummary['cash_unrecorded_count'] > 0) {
+                $cashLine .= ' · ' . bakery_t('ux.manager.cash_unrecorded_stops', ['n' => number_format((int)$cashSummary['cash_unrecorded_count'])]);
+            }
+            if ($turnin !== null) {
+                $turninTs = strtotime((string)$turnin['recorded_at']);
+                $turninTime = $turninTs ? bakery_manager_phone_format_clock_timestamp($turninTs) : '';
+                $turninParams = ['time' => $turninTime, 'amount' => number_format((float)$turnin['amount'], 2)];
+                $turninLine = trim((string)$turnin['recorded_by']) !== ''
+                    ? bakery_t('ux.manager.turnin_recorded_by', $turninParams + ['name' => (string)$turnin['recorded_by']])
+                    : bakery_t('ux.manager.turnin_recorded', $turninParams);
+            } else {
+                $turninLine = bakery_t('ux.manager.turnin_not_recorded');
+            }
+          ?>
           <details class="manager-phone__cash-details">
             <summary><?php bakery_te('manager_phone.cod_section'); ?></summary>
-            <p class="manager-phone__counts manager-phone__counts--cash">
-              <?php
-                $collectedLabel = number_format((float)($codCollected ?? 0), 2);
-                if ($codTurnedIn !== null) {
-                    $cashLine = bakery_t('manager_phone.cod_collected_vs_turned_in', [
-                        'collected' => $collectedLabel,
-                        'turned_in' => number_format((float)$codTurnedIn, 2),
-                    ], 'COD $:collected collected · $:turned_in turned in');
-                } else {
-                    $cashLine = bakery_t('manager_phone.cod_collected_turnin_missing', [
-                        'collected' => $collectedLabel,
-                    ], 'COD $:collected collected. Turn-in not recorded yet.');
-                }
-                echo htmlspecialchars($cashLine, ENT_QUOTES, 'UTF-8');
-              ?>
-            </p>
+            <p class="manager-phone__counts manager-phone__counts--cash" data-cash-recorded="<?php echo $h(number_format((float)$cashSummary['collected_recorded'], 2, '.', '')); ?>"><?php echo $h($cashLine); ?></p>
+            <?php if ((int)$cashSummary['cash_unrecorded_count'] > 0): ?>
+              <p class="manager-phone__cash-note"><?php echo $h(bakery_t('ux.manager.cash_estimated', ['amount' => number_format((float)$cashSummary['collected_estimated'], 2)])); ?></p>
+            <?php endif; ?>
+            <?php if ((int)$cashSummary['prepaid_stop_count'] > 0): ?>
+              <p class="manager-phone__cash-note"><?php echo $h(bakery_t('ux.manager.cash_prepaid_excluded', ['n' => number_format((int)$cashSummary['prepaid_stop_count'])])); ?></p>
+            <?php endif; ?>
+            <p class="manager-phone__cash-note" data-turnin="<?php echo $turnin !== null ? 'recorded' : 'not_recorded'; ?>"><?php echo $h($turninLine); ?></p>
             <form method="post" class="manager-phone__cod-turnin">
               <?php echo bakery_csrf_field(); ?>
               <input type="hidden" name="manager_mutation" value="phone_cod_turnin">
               <input type="hidden" name="view" value="routes">
               <input type="hidden" name="driver_id" value="<?php echo $id; ?>">
               <label><?php bakery_te('manager_phone.cod_turnin_amount', [], 'Turned in $'); ?>
-                <input type="number" step="0.01" min="0" name="amount" value="<?php echo htmlspecialchars($codTurnedIn !== null ? number_format((float)$codTurnedIn, 2, '.', '') : number_format((float)($codCollected ?? 0), 2, '.', ''), ENT_QUOTES, 'UTF-8'); ?>">
+                <input type="number" step="0.01" min="0" name="amount" inputmode="decimal" required>
               </label>
               <button class="manager-phone__btn" type="submit"><?php bakery_te('manager_phone.cod_turnin_save', [], 'Record turn-in'); ?></button>
             </form>
           </details>
         <?php endif; ?>
+        <?php if ($credits['credits'] > 0): ?>
+          <p class="manager-phone__counts"><?php echo $h(bakery_t('ux.manager.credits_taken_back', ['n' => number_format($credits['credits'])])); ?></p>
+        <?php endif; ?>
+        <?php if ($proof !== null): ?>
+          <p class="manager-phone__counts" data-proof="<?php echo $proof['available'] ? 'counted' : 'unavailable'; ?>"><?php
+            echo $h($proof['available']
+                ? bakery_t('ux.manager.proof_count', ['with' => number_format($proof['with_proof']), 'delivered' => number_format($proof['delivered'])])
+                : bakery_t('ux.manager.proof_unavailable'));
+          ?></p>
+        <?php endif; ?>
         <?php if ($loadedUnits > 0): ?>
           <p class="manager-phone__counts"><?php echo number_format($loadedUnits); ?> <?php bakery_te('manager_phone.loaded_units'); ?></p>
+        <?php elseif ($loadsNotRecorded): ?>
+          <p class="manager-phone__counts manager-phone__counts--muted" data-loads="not_recorded"><?php bakery_te('ux.manager.loads_not_recorded'); ?></p>
         <?php endif; ?>
         <?php if ($isClosed): ?>
           <p class="manager-phone__cadence"><?php bakery_te('manager_phone.route_closed'); ?></p>
@@ -1862,13 +2077,22 @@ function bakery_manager_phone_render_sheet(array $ctx): void
                 break;
             }
         }
-        $lines = ($db instanceof PDO && $closeDriverId > 0 && function_exists('bakery_inventory_closeout_lines'))
+        // No load row means no Loaded 0, no balance and no default returned count.
+        $closeLoadState = is_string($ctx['close_load_state'] ?? null)
+            ? (string)$ctx['close_load_state']
+            : ($db instanceof PDO ? bakery_manager_phone_driver_load_state($db, $date, $closeDriverId) : 'unavailable');
+        $lines = ($closeLoadState === 'recorded' && $db instanceof PDO && $closeDriverId > 0 && function_exists('bakery_inventory_closeout_lines'))
             ? bakery_inventory_closeout_lines($db, $date, $closeDriverId)
             : [];
       ?>
       <h2><?php bakery_te('manager_phone.close_route'); ?></h2>
       <p class="manager-phone__cadence"><?php echo $h($driverName !== '' ? $driverName : ('#' . $closeDriverId)); ?></p>
-      <?php if ($closeDriverId <= 0 || $lines === []): ?>
+      <?php if ($closeDriverId > 0 && $closeLoadState === 'not_recorded'): ?>
+        <p class="manager-phone__metric manager-phone__metric--muted" data-loads="not_recorded"><?php bakery_te('ux.manager.loads_not_recorded'); ?></p>
+      <?php elseif ($closeDriverId > 0 && $closeLoadState === 'unavailable'): ?>
+        <p class="manager-phone__metric manager-phone__metric--muted">-</p>
+        <p><?php bakery_te('ux.manager.unavailable'); ?></p>
+      <?php elseif ($closeDriverId <= 0 || $lines === []): ?>
         <p><?php bakery_te('manager_phone.close_route_empty'); ?></p>
       <?php else: ?>
         <form method="post" action="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'route_closeout.php'); ?>" class="manager-phone-sheet__form manager-phone-sheet__close">
