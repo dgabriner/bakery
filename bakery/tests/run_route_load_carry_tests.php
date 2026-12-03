@@ -352,6 +352,11 @@ $assert(($cleared['warnings'] ?? []) === [], 'raising both limits clears the fla
 $assert($assignmentCount($marcosStops[0]['order_id'] > 0 ? (int)$db->query('SELECT customer_id FROM daily_orders WHERE id = ' . (int)$marcosStops[0]['order_id'])->fetchColumn() : 0, '2026-10-23') === 1, 'the warning leaves the first stop in place');
 bakery_route_load_save_settings($db, $savedSettings);
 
+// Each source day below is a recorded route: the driver closed at least one stop.
+foreach (['2026-10-20', '2026-10-22', '2026-10-23', '2026-10-25'] as $anchorDate) {
+    $insertStop($insertCustomer('Anchor ' . $anchorDate), $anchorDate, $driver, 90, $panId, 2, 2.25, 'delivered');
+}
+
 $openThu = $insertCustomer('Open Thu');
 $insertStop($openThu, '2026-10-22', $driver, 3, $panId, 4, 2.25, 'pending');
 $counts = bakery_pan_carry_forward_day($db, '2026-10-22');
@@ -386,6 +391,33 @@ $insertStop($friOnly, '2026-10-23', $driver, 30, $panId, 5, 2.25, 'pending');
 bakery_pan_carry_forward_day($db, '2026-10-23');
 $assert(bakery_pan_carry_next_service_date($db, '2026-10-23') === '2026-10-24', 'Friday rolls to Saturday');
 $assert($assignmentCount($friOnly, '2026-10-24') === 1 && $panQty($friOnly, '2026-10-24') === 5, 'a Friday miss is on Saturday');
+$assert(bakery_pan_carry_find($db, '2026-10-23', $openThu) === null, 'a carried stop left open is not carried a second time');
+$assert($assignmentCount($openThu, '2026-10-24') === 0, 'a carried stop left open gets no Saturday stop');
+
+// A driver who recorded nothing that day: open stops mean no close-out, not a missed store.
+$quietDriver = $insertDriver('Quiet');
+$quietStore = $insertCustomer('Quiet Route');
+$insertStop($quietStore, '2026-10-22', $quietDriver, 1, $panId, 4, 2.25, 'pending');
+$quietStore2 = $insertCustomer('Quiet Route 2');
+$insertStop($quietStore2, '2026-10-22', $quietDriver, 2, $panId, 4, 2.25, 'in_transit');
+bakery_pan_carry_forward_day($db, '2026-10-22');
+foreach ([$quietStore, $quietStore2] as $quietId) {
+    $assert(bakery_pan_carry_find($db, '2026-10-22', $quietId) === null, 'a stop on a route with nothing recorded is not carried');
+    $assert($assignmentCount($quietId, '2026-10-23') === 0, 'a route with nothing recorded adds no Friday stop');
+}
+$confirmedStore = $insertCustomer('Quiet Confirmed');
+$confirmedStop = $insertStop($confirmedStore, '2026-10-22', $quietDriver, 3, $panId, 2, 2.25, 'pending');
+$db->prepare('UPDATE daily_orders SET delivery_confirmed_at = ? WHERE id = ?')->execute(['2026-10-22 10:00:00', $confirmedStop['order_id']]);
+bakery_pan_carry_forward_day($db, '2026-10-22');
+$assert((string)(bakery_pan_carry_find($db, '2026-10-22', $quietStore)['outcome'] ?? '') === 'carried', 'one confirmed delivery makes the route recorded, so its open stop carries');
+
+// The overnight window never adds a stop to a day that has passed.
+$lateStore = $insertCustomer('Late Close');
+$insertStop($lateStore, '2026-10-20', $driver, 7, $panId, 4, 2.25, 'pending');
+bakery_pan_carry_forward_day($db, '2026-10-20', '2026-10-27');
+$assert(bakery_pan_carry_find($db, '2026-10-20', $lateStore) === null && $assignmentCount($lateStore, '2026-10-21') === 0, 'a carry whose target date has passed is not placed');
+bakery_pan_carry_forward_day($db, '2026-10-20', '2026-10-21');
+$assert($assignmentCount($lateStore, '2026-10-21') === 1, 'the same carry is placed while its target date is today');
 
 $sunday = $insertCustomer('Open Sun');
 $insertStop($sunday, '2026-10-25', $driver, 2, $panId, 7, 2.25, 'rescheduled');
