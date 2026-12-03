@@ -50,6 +50,16 @@ $db = require __DIR__ . '/harness.php';
 $GLOBALS['db'] = $db;
 require_once $root . '/includes/planning_console.php';
 
+// A warning or notice from console code is a failure: a missing key would read as 0 or as
+// "not recorded" on the page and nobody would see it.
+$GLOBALS['PC_PHP_WARNINGS'] = [];
+set_error_handler(static function (int $no, string $msg, string $file = '', int $line = 0): bool {
+    if ((error_reporting() & $no) && strpos(str_replace('\\', '/', $file), '/includes/planning_console.php') !== false) {
+        $GLOBALS['PC_PHP_WARNINGS'][] = $msg . ' @' . basename($file) . ':' . $line;
+    }
+    return false;
+});
+
 $_SESSION['user_id'] = 1;
 $_SESSION['user_email'] = 'planning-console@example.test';
 $_SESSION['user_display_name'] = 'Planning Console';
@@ -444,7 +454,7 @@ foreach (array_keys(bakery_planning_link_targets()) as $target) {
     }
 }
 sort($withReturn);
-assert_eq(['billing', 'closeout', 'daily_orders', 'driver_assignment', 'hub'], $withReturn, 'return=planning only on the 5 targets that honor it');
+assert_eq(['billing', 'closeout', 'daily_orders', 'driver_assignment', 'hub', 'pack_list', 'production', 'production_center'], $withReturn, 'return=planning only on the 8 targets that honor it');
 $retiredSrc = (string)file_get_contents($root . '/tests/run_retired_pages_tests.php');
 preg_match_all("/'([a-z_]+\\.php)' => '[a-z_]+\\.php'/", $retiredSrc, $rm);
 $retiredPages = array_values(array_unique($rm[1]));
@@ -907,7 +917,7 @@ assert_true(strpos($headHtml, '<span>' . $h16(bakery_t('planning_console.filter_
 assert_true(strpos($headHtml, '<span>' . $h16(bakery_t('planning_console.filter_driver')) . '</span>') !== false && substr_count($headHtml, $h16(bakery_t('planning_console.filter_driver_all'))) === 1, 'm: the driver filter is labelled Driver');
 
 // e, h: CSS fits 7 columns beside the rail at 1280px and keeps the day heads and loads in view.
-$css = (string)@file_get_contents($root . '/css/planning_console.css');
+$css = str_replace("\r\n", "\n", (string)@file_get_contents($root . '/css/planning_console.css'));
 $p1024 = strpos($css, "@media (min-width: 1024px) {\n  .pc-body {");
 $p1280 = strpos($css, "@media (min-width: 1280px) {\n  .pc {\n    --pc-rowhead-w: 220px;");
 assert_true($p1024 !== false && $p1280 !== false && $p1280 > $p1024 && strpos($css, 'grid-template-columns: minmax(0, 1fr) 260px;') !== false && strpos($css, '.pc-matrix thead th.pc-col {') !== false, 'e: the 1280px 7-column rule comes after the 1024px rail rule and lets the day heads wrap');
@@ -937,6 +947,1098 @@ foreach ($enAll as $k => $v) {
     $oneOk = $oneOk && $ok;
 }
 assert_true($oneOk, 'every planning_console *_one key has its plural in en and es with the same placeholders');
+
+echo "\n=== A17 v2 lenses: request, windows, links, rail ===\n";
+assert_eq(['today', 'week', 'plan', 'kitchen', 'results'], bakery_planning_lenses(), 'five lenses, in bar order');
+assert_eq('today', bakery_planning_parse_request([], $T0)['lens'], 'no lens opens the today lens');
+foreach (['evil', '', 'WEEK', ['x']] as $bad) {
+    assert_eq('today', bakery_planning_parse_request(['lens' => $bad], $T0)['lens'], 'unknown lens falls back to today: ' . json_encode($bad));
+}
+foreach (bakery_planning_lenses() as $l) {
+    assert_eq($l, bakery_planning_parse_request(['lens' => $l], $T0)['lens'], "lens $l is kept");
+}
+$wPlan = bakery_planning_window($T0, 'next', $T0, 'plan');
+assert_true($wPlan['plan_from'] === '2026-11-30' && $wPlan['plan_to'] === '2026-12-27', 'plan grid is 4 weeks from the Monday of D');
+assert_true($wPlan['model_to'] >= $wPlan['plan_to'] && $wPlan['series_to'] >= $wPlan['plan_to'], 'plan reads orders and the series to the end of its grid');
+$wKit = bakery_planning_window($T0, 'next', $T0, 'kitchen');
+assert_true($wKit['lines_from'] === $T0 && $wKit['lines_to'] === '2026-12-10', 'kitchen reads lines to D+9 (a Friday run on D+6 covers Monday)');
+$wRes = bakery_planning_window($T0, 'next', $T0, 'results');
+assert_eq('2026-09-07', $wRes['model_from'], 'results start on the Monday 12 weeks before D\'s week');
+assert_eq(bakery_planning_date_range($T0, '2026-12-07'), bakery_planning_window($T0, 'last', $T0, 'today')['matrix_dates'], 'only the week lens has a last-7-days span');
+$mLink = ['lens' => 'plan', 'req' => ['date' => $T0, 'span' => 'last', 'view' => 'zones', 'zone' => '', 'driver_id' => 0, 'state' => 'carry', 'q' => 'Casa']];
+$hPlan = bakery_planning_self_link($mLink);
+assert_true(strpos($hPlan, 'lens=plan') !== false && strpos($hPlan, 'q=Casa') !== false, 'self link keeps the lens and the search');
+assert_true(strpos($hPlan, 'span=') === false && strpos($hPlan, 'view=') === false && strpos($hPlan, 'state=') === false, 'span, view and state belong to the week lens only');
+$hWeek = bakery_planning_self_link(['lens' => 'week'] + $mLink);
+assert_true(strpos($hWeek, 'lens=week') !== false && strpos($hWeek, 'span=last') !== false && strpos($hWeek, 'view=zones') !== false && strpos($hWeek, 'state=carry') !== false, 'week self link keeps span, view and state');
+$hToday = bakery_planning_self_link(['lens' => 'today'] + $mLink);
+assert_true(strpos($hToday, 'lens=') === false, 'the today lens is the default and leaves lens out of its links');
+assert_true(strpos(bakery_planning_self_link($mLink, ['lens' => 'week', 'date' => '2026-12-04']), 'date=2026-12-04') !== false, 'a card can open the week lens at its date');
+assert_eq([], bakery_planning_lens_rules('kitchen'), 'kitchen has no rail');
+assert_eq(null, bakery_planning_lens_rules('week'), 'week shows every rule');
+assert_true(in_array('R1', bakery_planning_lens_rules('today'), true) && !in_array('R5', bakery_planning_lens_rules('today'), true), 'today shows close-out, not lapsing');
+assert_true(!in_array('R2', bakery_planning_lens_rules('results'), true) && in_array('R9', bakery_planning_lens_rules('results'), true), 'results shows the history rules');
+$insFix = [
+    bakery_planning_insight('R3a', 'a', 'medium', 'k', [], ['date' => '2026-12-02']),
+    bakery_planning_insight('R3a', 'b', 'medium', 'k', [], ['date' => '2026-12-03']),
+    bakery_planning_insight('R5', 'c', 'medium', 'k'),
+    bakery_planning_insight('R1', 'd', 'high', 'k', [], ['date' => '2026-11-30']),
+];
+assert_eq(['a', 'd'], array_column(bakery_planning_lens_insights($insFix, 'today', $T0), 'id'), 'today keeps date rules up to D+1 and drops other rules');
+assert_eq(['a', 'b', 'c', 'd'], array_column(bakery_planning_lens_insights($insFix, 'week', $T0), 'id'), 'week keeps every insight');
+assert_eq([], bakery_planning_lens_insights($insFix, 'kitchen', $T0), 'kitchen keeps none');
+
+echo "\n=== A18 v2 lenses: planned state and confirm text ===\n";
+$c = $cellOf(['date' => '2026-12-09', 'order' => $mkOrder(['order_date' => '2026-12-09', 'assignment_id' => null, 'driver_id' => null, 'delivery_status' => null]), 'lines' => [$line(1, 10)]]);
+assert_eq('planned', $c['state'], 'an order past the horizon with no driver yet routes to its standing driver: planned');
+$c = $cellOf(['order' => $mkOrder(['assignment_id' => null, 'driver_id' => null, 'delivery_status' => null]), 'lines' => [$line(1, 10)]]);
+assert_eq('unrouted', $c['state'], 'on a generated date the same order is unrouted');
+$c = $cellOf(['date' => '2026-12-09', 'standing_route_driver' => null, 'order' => $mkOrder(['order_date' => '2026-12-09', 'assignment_id' => null, 'driver_id' => null, 'delivery_status' => null]), 'lines' => [$line(1, 10)]]);
+assert_eq('unrouted', $c['state'], 'past the horizon with no standing driver it stays unrouted');
+assert_eq(bakery_t('planning_console.state_planned'), bakery_planning_state_text(['state' => 'planned'] + $c), 'planned has its own words');
+foreach (['en' => $en, 'es' => $es] as $lc => $cat) {
+    assert_true(isset($cat['planning_console.confirm_standing_ahead']) && strpos($cat['planning_console.confirm_standing_ahead'], ':day') !== false, "$lc: the standing confirm says which weekday and that generated days keep their quantity");
+}
+
+echo "\n=== A19 v2 lenses: demand rule ===\n";
+$dW = '2026-12-02'; // Wednesday, generated
+$mkO = static function (int $id, int $cid, string $d, int $pcs, array $o = []) use ($mkOrder): array {
+    return $mkOrder(array_merge(['id' => $id, 'customer_id' => $cid, 'order_date' => $d, 'pcs' => $pcs, 'n_lines' => $pcs > 0 ? 1 : 0], $o));
+};
+$dOrders = [
+    $mkO(1, 1, $dW, 30),
+    $mkO(3, 3, $dW, 12, ['carry_id' => 5, 'carry_source_date' => '2026-12-01']),
+    $mkO(4, 4, $dW, 0, ['n_lines' => 0, 'assignment_id' => 802, 'driver_id' => 1]),
+    $mkO(5, 5, $dW, 0, ['n_lines' => 2]),
+    $mkO(6, 6, $dW, 4, ['assignment_id' => null, 'driver_id' => null, 'delivery_status' => null]),
+];
+$dCore = [
+    'customers' => [1 => ['id' => 1], 2 => ['id' => 2], 3 => ['id' => 3], 4 => ['id' => 4], 5 => ['id' => 5], 6 => ['id' => 6], 7 => ['id' => 7]],
+    'orders_idx' => bakery_planning_index_orders($dOrders),
+    'lines_by_order' => [1 => [$line(10, 20), $line(11, 10)], 6 => [$line(11, 4)]],
+    'lines_from' => $dW,
+    'lines_to' => '2026-12-10',
+    'standing' => [
+        'qty' => [1 => [3 => [10 => 5]], 2 => [3 => [10 => 8]], 4 => [3 => [10 => 6]], 5 => [3 => [10 => 9]], 7 => [3 => [10 => 7]]],
+        'pcs' => [1 => [3 => 5], 2 => [3 => 8], 4 => [3 => 6], 5 => [3 => 9], 7 => [3 => 7]],
+        'route' => [2 => [3 => 4], 4 => [3 => 4]],
+        'active' => [7 => false],
+    ],
+    'absence' => [],
+    'series' => [$dW => ['not_generated' => false], '2026-11-25' => ['not_generated' => false]],
+];
+$dm = bakery_planning_demand_for_date($dCore, $dW, $T0, '2026-12-07');
+assert_eq('committed', $dm['basis'], 'a generated date is on the books');
+assert_eq([10 => 26, 11 => 14], (function ($p) { ksort($p); return $p; })($dm['products']), 'dated lines beat standing; the empty shell adds its standing; the emptied order adds nothing');
+assert_eq(34, $dm['dated_pcs'], 'dated pieces are the dated orders only');
+assert_eq([10 => 6], $dm['forecast_products'], 'the empty shell is the only standing on a generated date');
+assert_true($dm['missing'] === 1 && $dm['missing_pcs'] === 8, 'standing with no order on a generated date is missing, not baked');
+assert_true($dm['carry_orders'] === 1 && $dm['carry_pcs'] === 12 && !isset($dm['by_customer'][3]), 'carried copies are apart and out of the totals');
+assert_true($dm['shell'] === 1 && $dm['shell_pcs'] === 6 && $dm['by_customer'][4]['basis'] === 'shell', 'an empty shell counts standing, labelled apart');
+assert_true(!isset($dm['by_customer'][5]), 'an order emptied to 0 wins over standing');
+assert_true($dm['unrouted'] === 1 && $dm['unrouted_pcs'] === 4 && $dm['by_customer'][6]['routed'] === false, 'an order with no driver is still baked, flagged unrouted');
+assert_true(!isset($dm['by_customer'][7]), 'an inactive customer never forecasts');
+$dCore['series'][$dW]['not_generated'] = true;
+$dmNg = bakery_planning_demand_for_date($dCore, $dW, $T0, '2026-12-07');
+assert_true($dmNg['basis'] === 'forecast' && $dmNg['missing'] === 0 && $dmNg['by_customer'][2]['basis'] === 'forecast', 'a date the generator has not filled forecasts standing instead of missing');
+$dmF = bakery_planning_demand_for_date($dCore, '2026-12-09', $T0, '2026-12-07');
+assert_true($dmF['basis'] === 'forecast' && $dmF['dated_pcs'] === 0 && $dmF['forecast_pcs'] === 5 + 8 + 6 + 9, 'past the horizon every active standing customer forecasts');
+assert_true($dmF['by_customer'][1]['routed'] === false && $dmF['by_customer'][2]['driver_id'] === 4, 'forecast stops take the standing driver');
+$dmP = bakery_planning_demand_for_date($dCore, '2026-11-25', $T0, '2026-12-07');
+assert_true($dmP['basis'] === 'past' && $dmP['forecast_pcs'] === 0 && $dmP['missing'] === 0, 'a past date never forecasts and never calls anyone missing');
+
+echo "\n=== A20 v2 lenses: bands, own max, reliability, bake runs ===\n";
+$wedSeries = [];
+$wedOrders = [];
+for ($k = 1; $k <= 9; $k++) {
+    $d = bakery_planning_add_days($dW, -7 * $k);
+    $wedSeries[$d] = ['orders_nc' => 10, 'pcs' => 100, 'standing_pcs_forecast' => 100, 'under_recorded' => $k === 2];
+}
+$wedSeries['2026-11-24'] = ['orders_nc' => 5, 'pcs' => 50, 'standing_pcs_forecast' => 50, 'under_recorded' => false];
+assert_eq(['2026-11-25', '2026-11-11', '2026-11-04'], bakery_planning_clean_dates($wedSeries, $dW, 3, 3), 'clean dates skip the under-recorded week and other weekdays');
+$riderPcs = [1 => 10, 3 => 20, 4 => 30, 5 => 40];
+foreach ($riderPcs as $k => $pcs) {
+    $d = bakery_planning_add_days($dW, -7 * $k);
+    $wedOrders[] = $mkO(100 + $k, 9, $d, $pcs);
+    $wedOrders[] = $mkO(200 + $k, 1, $d, 500);
+    $wedOrders[] = $mkO(300 + $k, 8, $d, 70, ['carry_id' => 9]);
+}
+$wedOrders[] = $mkO(400, 9, bakery_planning_add_days($dW, -14), 999);
+$band = bakery_planning_extras_band($wedOrders, $dCore['standing'], $wedSeries, 3, $dW, $th);
+assert_eq(4, $band['n'], 'the band reads the last 4 clean same weekdays');
+assert_eq(25, $band['pcs'], 'the band is the median of off-standing pieces (standing customers and carries left out)');
+assert_true(isset($band['riders'][9]) && $band['riders'][9]['hits'] === 4 && !isset($band['riders'][8]), 'riders are off-standing customers seen at least twice, never carries');
+$ownOrders = [
+    $mkO(1, 1, '2026-11-25', 5), $mkO(2, 2, '2026-11-25', 5), $mkO(3, 3, '2026-11-25', 5),
+    $mkO(9, 9, '2026-11-25', 5, ['carry_id' => 1]), $mkO(10, 10, '2026-11-25', 5, ['assignment_id' => null, 'driver_id' => null]),
+    $mkO(11, 4, '2026-11-11', 5, ['driver_id' => 1]),
+];
+for ($i = 0; $i < 5; $i++) {
+    $ownOrders[] = $mkO(20 + $i, 20 + $i, '2026-11-18', 5);
+}
+for ($i = 0; $i < 6; $i++) {
+    $ownOrders[] = $mkO(40 + $i, 40 + $i, '2026-09-30', 5);
+}
+$own = bakery_planning_driver_own_max($ownOrders, $wedSeries, $dW, $th);
+assert_eq(['max' => 3, 'days' => 1], $own[4], 'own max counts routed non-carry stops on clean days in the last 56 (under-recorded and older days out)');
+assert_eq(['max' => 1, 'days' => 1], $own[1], 'each driver has their own max');
+$relSeries = static function (int $actual) use ($dW, $th): array {
+    $s = [];
+    for ($k = 1; $k <= (int)$th['typical_dates']; $k++) {
+        $s[bakery_planning_add_days($dW, -7 * $k)] = ['orders_nc' => 10, 'pcs' => $actual, 'standing_pcs_forecast' => 100, 'under_recorded' => false];
+    }
+    return $s;
+};
+assert_eq('firm', bakery_planning_reliability($relSeries(101), 3, $dW, $th)['word'], 'within 3% is firm');
+assert_eq('usually', bakery_planning_reliability($relSeries(105), 3, $dW, $th)['word'], 'within 8% usually holds');
+assert_eq('extras', bakery_planning_reliability($relSeries(120), 3, $dW, $th)['word'], 'beyond 8% extras are likely');
+$thin = array_slice($relSeries(100), 0, (int)$th['typical_min'] - 1, true);
+assert_eq(null, bakery_planning_reliability($thin, 3, $dW, $th)['word'], 'too few clean weeks gives no word');
+assert_eq([5 => '2026-11-30'], bakery_planning_new_customers([$mkO(1, 5, '2026-11-30', 3), $mkO(2, 6, '2026-11-01', 3), $mkO(3, 6, '2026-11-30', 3), $mkO(4, 7, '2026-11-30', 0)], '2026-09-08', '2026-11-03'), 'new means a first order on or after the cut-off');
+$runOrders = [$mkO(1, 1, '2026-12-05', 13), $mkO(2, 1, '2026-12-07', 4), $mkO(3, 2, '2026-12-05', 9, ['carry_id' => 3])];
+$runM = [
+    'today' => $T0,
+    'horizon_end' => '2026-12-07',
+    'lens_data' => ['products' => [
+        10 => ['id' => 10, 'name' => 'Concha', 'dough' => 'Sweet', 'line' => 'Pan Dulce', 'line_sort' => 1, 'family' => 'daily'],
+        20 => ['id' => 20, 'name' => 'Country', 'dough' => 'Levain', 'line' => 'Sour Flour', 'line_sort' => 2, 'family' => 'sour_flour'],
+    ]],
+    'core' => [
+        'customers' => [1 => ['id' => 1], 2 => ['id' => 2]],
+        'orders_idx' => bakery_planning_index_orders($runOrders),
+        'lines_by_order' => [1 => [$line(10, 10), $line(20, 3)], 2 => [$line(10, 4)], 3 => [$line(10, 9)]],
+        'lines_from' => '2026-12-04',
+        'lines_to' => '2026-12-10',
+        'standing' => ['qty' => [], 'pcs' => [], 'route' => [], 'active' => []],
+        'absence' => [],
+        'series' => ['2026-12-05' => ['not_generated' => false], '2026-12-06' => ['not_generated' => false], '2026-12-07' => ['not_generated' => false]],
+    ],
+];
+$runs = bakery_planning_kitchen_runs($runM, '2026-12-04', '2026-12-04');
+assert_eq(2, count($runs), 'Friday bakes one daily run and one Sour Flour run');
+assert_true($runs[0]['family'] === 'daily' && $runs[0]['covers'] === ['2026-12-05', '2026-12-06', '2026-12-07'] && $runs[0]['pcs'] === 14, 'the Friday daily run covers Saturday to Monday, carries out');
+assert_true($runs[1]['family'] === 'sour_flour' && $runs[1]['covers'] === ['2026-12-05', '2026-12-06'] && $runs[1]['pcs'] === 3, 'the Friday Sour Flour run covers Saturday and Sunday, its own products only');
+assert_true($runs[0]['basis'] === 'committed' && $runs[0]['groups'][0]['line'] === 'Pan Dulce', 'runs carry their basis and pieces by line');
+assert_true(bakery_planning_kitchen_runs($runM, '2026-12-05', '2026-12-05') === [], 'no run bakes on a Saturday');
+
+echo "\n=== A-today cockpit: yesterday closed, on the road, tomorrow ready, tonight's bake, next 7 days (no DB) ===\n";
+// A hand-built model: today and D are Wed 2 Dec 2026, generation has filled through Fri 4 Dec.
+// Driver 5 and customer 2 are named like an injection. Customer 4 has a carried copy on Tue 1 Dec.
+$tdToday = '2026-12-02';
+$tdHorizon = '2026-12-04';
+$tdOrder = static function (array $row): array {
+    return bakery_planning_normalize_order($row + [
+        'status' => 'pending', 'standing_fill_blocked' => 0, 'ordered_value' => 0, 'unpriced_lines' => 0,
+        'assignment_id' => null, 'driver_id' => null, 'carry_id' => null, 'removal_id' => null, 'n_lines' => 1,
+    ]);
+};
+$tdOrders = [
+    // Tue 1 Dec (D-1): driver 5 closed one of two, driver 6 closed none, one carried copy.
+    $tdOrder(['id' => 201, 'customer_id' => 1, 'order_date' => '2026-12-01', 'pcs' => 10, 'ordered_value' => 20, 'assignment_id' => 1, 'driver_id' => 5,
+        'delivery_status' => 'delivered', 'delivery_confirmed_at' => '2026-12-01 10:00:00', 'delivery_order_total' => 50.5]),
+    $tdOrder(['id' => 202, 'customer_id' => 2, 'order_date' => '2026-12-01', 'pcs' => 5, 'ordered_value' => 10, 'assignment_id' => 2, 'driver_id' => 5]),
+    $tdOrder(['id' => 203, 'customer_id' => 3, 'order_date' => '2026-12-01', 'pcs' => 7, 'ordered_value' => 14, 'assignment_id' => 3, 'driver_id' => 6]),
+    $tdOrder(['id' => 204, 'customer_id' => 4, 'order_date' => '2026-12-01', 'pcs' => 9, 'ordered_value' => 18, 'assignment_id' => 4, 'driver_id' => 6,
+        'carry_id' => 77, 'carry_source_date' => '2026-11-30']),
+    // Wed 2 Dec (D): driver 6 has two stops against an own max of one; customer 2 has no driver.
+    $tdOrder(['id' => 205, 'customer_id' => 1, 'order_date' => '2026-12-02', 'pcs' => 10, 'ordered_value' => 24, 'assignment_id' => 5, 'driver_id' => 5]),
+    $tdOrder(['id' => 206, 'customer_id' => 2, 'order_date' => '2026-12-02', 'pcs' => 4, 'ordered_value' => 8]),
+    $tdOrder(['id' => 210, 'customer_id' => 3, 'order_date' => '2026-12-02', 'pcs' => 2, 'ordered_value' => 4, 'assignment_id' => 10, 'driver_id' => 6]),
+    $tdOrder(['id' => 211, 'customer_id' => 4, 'order_date' => '2026-12-02', 'pcs' => 3, 'ordered_value' => 6, 'assignment_id' => 11, 'driver_id' => 6]),
+    // Thu 3 Dec (D+1): one unpriced line, one empty routed order, one order with no driver.
+    $tdOrder(['id' => 207, 'customer_id' => 1, 'order_date' => '2026-12-03', 'pcs' => 8, 'ordered_value' => 0, 'unpriced_lines' => 1, 'assignment_id' => 7, 'driver_id' => 5]),
+    $tdOrder(['id' => 208, 'customer_id' => 3, 'order_date' => '2026-12-03', 'pcs' => 0, 'n_lines' => 0, 'assignment_id' => 8, 'driver_id' => 6]),
+    $tdOrder(['id' => 209, 'customer_id' => 2, 'order_date' => '2026-12-03', 'pcs' => 3, 'ordered_value' => 6]),
+];
+$tdLines = [];
+foreach ([205 => 10, 206 => 4, 210 => 2, 211 => 3, 207 => 8, 209 => 3] as $tdOid => $tdQ) {
+    $tdLines[$tdOid] = [['daily_order_id' => $tdOid, 'product_id' => 10, 'quantity' => $tdQ, 'unit_price' => null, 'line_total' => null]];
+}
+$tdStanding = bakery_planning_index_standing([
+    ['customer_id' => 1, 'dow' => 3, 'product_id' => 10, 'quantity' => 10],
+    ['customer_id' => 1, 'dow' => 4, 'product_id' => 10, 'quantity' => 8],
+    ['customer_id' => 2, 'dow' => 3, 'product_id' => 10, 'quantity' => 4],
+    ['customer_id' => 3, 'dow' => 4, 'product_id' => 10, 'quantity' => 6],
+    ['customer_id' => 4, 'dow' => 6, 'product_id' => 10, 'quantity' => 20],
+], [
+    ['id' => 1, 'customer_id' => 1, 'dow' => 3, 'driver_id' => 5, 'route_order' => 1],
+    ['id' => 2, 'customer_id' => 1, 'dow' => 4, 'driver_id' => 5, 'route_order' => 1],
+    ['id' => 3, 'customer_id' => 3, 'dow' => 4, 'driver_id' => 6, 'route_order' => 1],
+    ['id' => 4, 'customer_id' => 4, 'dow' => 6, 'driver_id' => 6, 'route_order' => 1],
+]);
+$tdCustomers = [];
+foreach ([1, 2, 3, 4] as $tdCid) {
+    $tdCustomers[$tdCid] = ['id' => $tdCid, 'name' => $tdCid === 2 ? '<b>"x\'' : 'Store ' . $tdCid, 'is_active' => 1, 'zone_label' => ''];
+    $tdStanding['active'][$tdCid] = true;
+}
+$tdDrivers = [5 => ['id' => 5, 'name' => '<b>"x\''], 6 => ['id' => 6, 'name' => 'Ana']];
+$tdIdx = bakery_planning_index_orders($tdOrders);
+$tdSeries = bakery_planning_series($tdOrders, bakery_planning_date_range('2026-11-01', '2026-12-15'), $tdStanding, [], $tdToday, $tdHorizon);
+$tdSeries['2026-11-19']['under_recorded'] = true;
+$tdMatrix = bakery_planning_date_range('2026-12-02', '2026-12-08');
+$tdRows = [];
+foreach ($tdCustomers as $tdCid => $tdC) {
+    $tdCells = [];
+    foreach ($tdMatrix as $tdD) {
+        $tdDow = bakery_planning_dow($tdD);
+        $tdO = $tdIdx[$tdCid][$tdD] ?? null;
+        $tdCells[$tdD] = bakery_planning_cell([
+            'customer' => $tdC, 'date' => $tdD, 'dow' => $tdDow, 'today' => $tdToday, 'horizon_end' => $tdHorizon,
+            'not_generated' => !empty($tdSeries[$tdD]['not_generated']),
+            'standing_qty' => $tdStanding['qty'][$tdCid][$tdDow] ?? [],
+            'standing_route_driver' => $tdStanding['route'][$tdCid][$tdDow] ?? null,
+            'order' => $tdO, 'lines' => $tdO !== null ? ($tdLines[(int)$tdO['id']] ?? []) : [],
+            'absence' => [], 'photo_day' => null, 'drivers' => $tdDrivers,
+        ]);
+    }
+    $tdRows[$tdCid] = ['customer' => $tdC, 'cells' => $tdCells, 'summary' => null];
+}
+// Footers the way the build makes them: every cell with a driver, not skipped, inactive, carried or empty.
+$tdFooters = array_fill_keys($tdMatrix, []);
+foreach ($tdRows as $tdRow) {
+    foreach ($tdRow['cells'] as $tdD => $tdCell) {
+        if ($tdCell['driver_id'] === null || in_array($tdCell['state'], ['skipped', 'inactive', 'carry', 'none'], true)) {
+            continue;
+        }
+        $tdF = &$tdFooters[$tdD][(int)$tdCell['driver_id']];
+        $tdF = $tdF ?? ['stops' => 0, 'pcs' => 0, 'over_max' => false, 'finish' => null, 'over_time' => false];
+        $tdF['stops']++;
+        $tdF['pcs'] += (int)$tdCell['eff_qty'];
+        unset($tdF);
+    }
+}
+$tdFooters['2026-12-02'][5]['finish'] = '1:30 PM';
+$tdM = [
+    'req' => bakery_planning_parse_request(['lens' => 'today', 'date' => $tdToday], $tdToday),
+    'lens' => 'today',
+    'today' => $tdToday,
+    'horizon_end' => $tdHorizon,
+    'window' => ['model_to' => '2026-12-08'],
+    'th' => bakery_planning_thresholds(),
+    'drivers' => $tdDrivers,
+    'core' => [
+        'customers' => $tdCustomers,
+        'orders' => $tdOrders,
+        'orders_idx' => $tdIdx,
+        'lines_by_order' => $tdLines,
+        'lines_from' => '2026-12-02',
+        'lines_to' => '2026-12-08',
+        'standing' => $tdStanding,
+        'absence' => [],
+        'series' => $tdSeries,
+        'photo_days' => [1 => ['2026-12-01' => ['n' => 2, 'n_after' => 1, 'n_before' => 1, 'n_pod' => 1]]],
+        'rows_all' => $tdRows,
+    ],
+    'strip' => $tdSeries,
+    'footers' => $tdFooters,
+    'carry_today' => true,
+    'lens_data' => ['products' => [
+        10 => ['id' => 10, 'name' => 'Concha', 'dough' => 'Concha', 'line' => 'Pan Dulce', 'line_sort' => 1, 'family' => 'daily'],
+    ]],
+];
+
+assert_eq(['value' => null, 'partial' => false, 'unpriced' => 2], bakery_planning_today_ordered_value(['ordered_value' => 0.0, 'unpriced_lines' => 2]), 'today: an order with every line unpriced has no value, never $0');
+assert_eq(['value' => null, 'partial' => false, 'unpriced' => 0], bakery_planning_today_ordered_value(['ordered_value' => null]), 'today: a date with no priced order has no value');
+assert_eq(['value' => 12.5, 'partial' => true, 'unpriced' => 1], bakery_planning_today_ordered_value(['ordered_value' => 12.5, 'unpriced_lines' => 1]), 'today: some unpriced lines make the stored value a floor');
+
+$tdModel = bakery_planning_today_model($tdM);
+assert_eq('2026-12-03', $tdModel['built_through'], 'today: orders built through the last generated date with orders');
+assert_eq(null, bakery_planning_today_built_through($tdSeries, $tdHorizon, '2026-11-24'), 'today: no built-through line when the loaded orders stop before the horizon');
+
+// 1. Yesterday closed?
+$tdC = $tdModel['closed'];
+$tdByDriver = [];
+foreach ($tdC['drivers'] as $tdR) {
+    $tdByDriver[(int)$tdR['driver_id']] = $tdR;
+}
+assert_eq([3, 1], [$tdC['stops'], $tdC['closed']], 'today: yesterday counts routed stops with the carried copy left out (3, not 4)');
+assert_eq([1, 9], [$tdC['carry_orders'], $tdC['carry_pcs']], 'today: the carried copy is counted apart');
+assert_eq([2, 1, 1, 1], [$tdByDriver[5]['stops'], $tdByDriver[5]['closed'], $tdByDriver[5]['open'], $tdByDriver[5]['confirmed']], 'today: driver 5 closed one of two');
+assert_eq(50.5, $tdByDriver[5]['confirmed_value'], 'today: confirmed money is the stored confirmed total, not the ordered value');
+assert_true($tdByDriver[5]['photo_day'] && $tdByDriver[5]['photo_stops'] === 1, 'today: a stop with photos makes a photo day');
+assert_eq(['not_recorded', 'warn', 0], [$tdByDriver[6]['state'], $tdByDriver[6]['tone'], $tdByDriver[6]['closed']], 'today: a driver with stops and nothing closed is not recorded, in warn');
+assert_true($tdByDriver[6]['confirmed_value'] === null && $tdByDriver[6]['photo_day'] === false, 'today: no confirmed money stays null, never $0');
+assert_eq('not_yet', bakery_planning_today_closed($tdM, '2026-12-02')['state'], 'today: a day not over yet has nothing to close');
+assert_eq('not_recorded', bakery_planning_today_closed($tdM, '2026-11-19')['state'], 'today: an under-recorded day with no stops is not recorded, never 0');
+
+// 2. Today on the road.
+$tdRoad = $tdModel['road'];
+$tdRd = [];
+foreach ($tdRoad['drivers'] as $tdR) {
+    $tdRd[(int)$tdR['driver_id']] = $tdR;
+}
+assert_eq('committed', $tdRoad['basis'], 'today: D with orders on the books is committed');
+assert_eq([3, 15], [$tdRoad['stops'], $tdRoad['pcs']], 'today: stops and pieces are routed dated orders only');
+assert_eq([1, 4], [$tdRoad['unrouted'], $tdRoad['unrouted_pcs']], 'today: the order with no driver is counted apart');
+assert_eq([2, 5, 1, true, 'warn'], [$tdRd[6]['stops'], $tdRd[6]['pcs'], $tdRd[6]['own_max'], $tdRd[6]['above_own_max'], $tdRd[6]['state']], 'today: two stops above an own max of one is flagged');
+assert_eq([1, 2, false, 'ok', 0, '1:30 PM'], [$tdRd[5]['stops'], $tdRd[5]['own_max'], $tdRd[5]['above_own_max'], $tdRd[5]['state'], $tdRd[5]['closed'], $tdRd[5]['finish']], 'today: a driver under their own max, nothing closed yet today, finish from the footer');
+assert_true($tdRoad['carry_button'], 'today: the carry estimate is offered on today');
+$tdSum = 0;
+foreach ($tdRoad['drivers'] as $tdR) {
+    $tdSum += $tdR['stops'] + $tdR['standing_stops'];
+}
+$tdFootSum = 0;
+foreach ($tdFooters['2026-12-02'] as $tdF) {
+    $tdFootSum += $tdF['stops'];
+}
+assert_eq($tdFootSum, $tdSum, 'today: driver cards add up to the footer, dated and standing kept apart');
+
+// 3. Tomorrow ready?
+$tdReady = $tdModel['ready'];
+assert_eq(['committed', 3, 11], [$tdReady['basis'], $tdReady['orders'], $tdReady['pcs']], 'today: tomorrow counts its dated orders');
+assert_eq([6.0, true, 1], [$tdReady['ordered_value'], $tdReady['ordered_partial'], $tdReady['unpriced_lines']], 'today: ordered money is the stored value, a floor with an unpriced line');
+assert_eq([1, 3, 0, 0], [$tdReady['unrouted'], $tdReady['unrouted_pcs'], $tdReady['routed_empty'], $tdReady['missing']], 'today: tomorrow names unrouted orders; an empty order is not a stop with no pieces');
+assert_eq([1, 6, []], [$tdReady['shell'], $tdReady['shell_pcs'], $tdReady['who']['route_empty']], 'today: the empty order is listed apart with its standing pieces, as in the bake section');
+assert_eq(['check', 1], [$tdReady['answer'], $tdReady['checks']], 'today: one thing to check tomorrow (route stops with no pieces are listed, not counted)');
+assert_eq(2, count($tdReady['drivers']), 'today: two drivers have stops tomorrow');
+
+// 4. Tonight's bake.
+$tdBake = $tdModel['bake'];
+assert_eq(1, count($tdBake['runs']), 'today: Wednesday bakes one daily run');
+$tdRun = $tdBake['runs'][0];
+assert_eq(['daily', ['2026-12-03']], [$tdRun['family'], $tdRun['covers']], 'today: the Wednesday run covers Thursday');
+assert_eq([11, 0, 6, 3], [$tdRun['dated_pcs'], $tdRun['forecast_pcs'], $tdRun['shell_pcs'], $tdRun['unrouted_pcs']], 'today: dated, forecast and empty-order pieces stay apart; unrouted named');
+assert_eq([['line' => 'Pan Dulce', 'dated' => 11, 'forecast' => 0, 'shell' => 6]], $tdRun['lines'], 'today: pieces by line keep their basis');
+assert_eq(['2026-12-03'], bakery_production_cadence_cover_dates(BAKERY_PRODUCTION_CADENCE_DAILY, $tdToday), 'today: the carry note reads the daily run\'s cover dates');
+
+// Week totals: each part names its own dates; the strip is split at today, not at a fixed 7.
+$wtHtml = bakery_planning_render_week_totals($tdM);
+assert_true(strpos($wtHtml, bakery_planning_h(bakery_planning_date_short('2026-11-25'))) !== false && strpos($wtHtml, bakery_planning_h(bakery_planning_date_short('2026-12-08'))) !== false, 'week totals: D = today reads D-7..D-1 and D..D+6 by name');
+$wtFuture = $tdM;
+$wtFuture['req'] = bakery_planning_parse_request(['lens' => 'week', 'date' => '2026-12-09'], $tdToday);
+$wtDated = 0;
+foreach (bakery_planning_date_range('2026-12-02', '2026-12-15') as $wtD) {
+    $wtDated += bakery_planning_demand_for_date($tdM['core'], $wtD, $tdToday, $tdHorizon)['dated_pcs'];
+}
+$wtFutureHtml = bakery_planning_render_week_totals($wtFuture);
+assert_true(strpos($wtFutureHtml, bakery_planning_h(bakery_planning_date_short('2026-11-25'))) === false && substr_count($wtFutureHtml, 'pc-totals__part') >= 1, 'week totals: a future D has no recorded part');
+assert_true(strpos($wtFutureHtml, bakery_planning_h(bakery_planning_n('pieces', $wtDated))) !== false && strpos($wtFutureHtml, bakery_planning_h(bakery_planning_date_short('2026-12-15'))) !== false, 'week totals: a future D counts dated pieces by the demand rule through D+6');
+
+// History figures: before today, unless the loaded orders end sooner.
+assert_eq('2026-12-02', bakery_planning_history_before(['today' => '2026-12-02', 'window' => ['model_to' => '2026-12-08']]), 'history: read before today');
+assert_eq('2026-11-10', bakery_planning_history_before(['today' => '2026-12-02', 'window' => ['model_to' => '2026-11-09']]), 'history: a D far back stops where its loaded orders stop');
+assert_eq('2026-12-02', bakery_planning_history_before(['today' => '2026-12-02']), 'history: no window reads before today');
+
+// 5. Next 7 days.
+$tdWeek = $tdModel['week'];
+assert_eq(7, count($tdWeek), 'today: seven day cards');
+assert_eq(['committed', 19, 3], [$tdWeek[0]['basis'], $tdWeek[0]['pcs'], $tdWeek[0]['stops']], 'today: a committed day shows dated pieces and stops');
+assert_eq('unrouted', $tdWeek[0]['flags'][0]['kind'], 'today: a day with an order with no driver is flagged');
+assert_eq(['forecast', 20, 1], [$tdWeek[3]['basis'], $tdWeek[3]['pcs'], $tdWeek[3]['stops']], 'today: a day after the horizon is the standing forecast');
+$tdFlagsOk = true;
+foreach ($tdWeek as $tdDay) {
+    $tdFlagsOk = $tdFlagsOk && count($tdDay['flags']) <= 2;
+}
+assert_true($tdFlagsOk, 'today: at most two flags a day');
+$tdHandM = $tdM;
+$tdHandOrders = array_merge($tdOrders, [$tdOrder(['id' => 212, 'customer_id' => 4, 'order_date' => '2026-12-05', 'pcs' => 7, 'ordered_value' => 14, 'assignment_id' => 12, 'driver_id' => 6])]);
+$tdHandM['core']['orders'] = $tdHandOrders;
+$tdHandM['core']['orders_idx'] = bakery_planning_index_orders($tdHandOrders);
+$tdHandWeek = bakery_planning_today_week($tdHandM, $tdToday);
+assert_eq(['forecast', 0, 7, 1], [$tdHandWeek[3]['basis'], $tdHandWeek[3]['pcs'], $tdHandWeek[3]['book_pcs'], $tdHandWeek[3]['stops']], 'today: a forecast day with a hand order counts it on the books, not its customer\'s standing');
+$tdPastWeek = bakery_planning_today_week($tdM, '2026-11-20');
+assert_true($tdPastWeek[0]['not_recorded'] && $tdPastWeek[0]['pcs'] === null && $tdPastWeek[0]['stops'] === null, 'today: a past day with nothing recorded is not recorded, never 0');
+
+// Render.
+$tdHtml = bakery_planning_render_lens_today($tdM);
+$tdEsc = bakery_planning_h('<b>"x\'');
+assert_true(strpos($tdHtml, '<b>"x\'') === false, 'today: a customer or driver name with markup is never output raw');
+assert_true(substr_count($tdHtml, $tdEsc) >= 3, 'today: the driver and the customer names are escaped');
+assert_true(strpos($tdHtml, ' style="') === false && stripos($tdHtml, '<style') === false && stripos($tdHtml, '<script') === false, 'today: no style attribute, style or script tag');
+assert_true(preg_match('/\son[a-z]+=/i', $tdHtml) !== 1, 'today: no inline event handler');
+assert_true(strpos($tdHtml, bakery_planning_h(bakery_t('planning_console.not_recorded'))) !== false, 'today: a driver with nothing closed says not recorded');
+assert_true(strpos($tdHtml, 'pc-meter--nr') !== false && strpos($tdHtml, '0%') === false, 'today: not recorded is a hatched bar, never 0%');
+assert_true(strpos($tdHtml, '$0') === false, 'today: no $0 anywhere');
+assert_true(strpos($tdHtml, '$51') !== false && strpos($tdHtml, '$6+') !== false, 'today: stored confirmed and ordered money are shown');
+assert_true(strpos($tdHtml, bakery_planning_h(bakery_planning_n('pieces', 17))) === false, 'today: committed and empty-order pieces are never blended (11 + 6)');
+assert_true(strpos($tdHtml, 'pc-basis--forecast') !== false && strpos($tdHtml, 'pc-basis--committed') !== false && strpos($tdHtml, 'pc-basis--past') !== false, 'today: numbers carry their basis chip');
+assert_true(strpos($tdHtml, '<span class="pc-approx">≈</span>' . bakery_planning_h(bakery_planning_n('pieces', 20))) !== false, 'today: forecast pieces carry the approx mark');
+assert_true(strpos($tdHtml, bakery_planning_h(bakery_t('planning_console.over_own_max', ['max' => '1']))) !== false, 'today: above own max is shown');
+assert_true(strpos($tdHtml, bakery_planning_h(bakery_t('planning_console.built_through', ['date' => bakery_planning_date_label('2026-12-03')]))) !== false, 'today: the built-through line is shown');
+assert_true(strpos($tdHtml, 'data-pc-carry="2026-12-02"') !== false, 'today: the carry button is on today');
+foreach ([
+    'closeout for the driver' => bakery_planning_link('closeout', ['date' => '2026-12-01', 'driver_id' => 6]),
+    'route summary for the driver' => bakery_planning_link('route_summary', ['date' => '2026-12-01', 'driver_id' => 6]),
+    'driver assignment on D' => bakery_planning_link('driver_assignment', ['date' => '2026-12-02']),
+    'daily orders on D+1' => bakery_planning_link('daily_orders', ['date' => '2026-12-03']),
+    'kitchen lens on D' => bakery_planning_self_link($tdM, ['lens' => 'kitchen', 'date' => '2026-12-02']),
+    'production on the first covered date' => bakery_planning_link('production', ['date' => '2026-12-03']),
+    'pack list on the first covered date' => bakery_planning_link('pack_list', ['date' => '2026-12-03']),
+    'mix today on D' => bakery_planning_link('baker_mix', ['date' => '2026-12-02']),
+    'week lens at a day card' => bakery_planning_self_link($tdM, ['lens' => 'week', 'date' => '2026-12-05']),
+    'manager routes' => bakery_planning_link('manager', ['view' => 'routes', 'date' => '2026-12-02']),
+    'manager missed' => bakery_planning_link('manager', ['view' => 'missed', 'date' => '2026-12-02']),
+    'daily run' => bakery_planning_link('daily_run', ['date' => '2026-12-02']),
+] as $tdWhat => $tdHref) {
+    assert_true($tdHref !== '' && strpos($tdHtml, bakery_planning_h($tdHref)) !== false, 'today: links to ' . $tdWhat);
+}
+assert_true(preg_match_all('/data-w="(\d+)"/', $tdHtml, $tdW) > 0 && array_filter($tdW[1], static function ($w) {
+    return (int)$w % 5 !== 0 || (int)$w > 100;
+}) === [], 'today: meter widths are 5-point steps');
+$tdRoadF = $tdModel['road'];
+$tdRoadF['basis'] = 'forecast';
+$tdRoadF['no_route'] = 2;
+$tdRoadF['no_route_pcs'] = 9;
+assert_true(strpos(bakery_planning_today_render_road($tdM, $tdRoadF), '<span class="pc-approx">≈</span>' . bakery_planning_h(bakery_planning_n('pieces', 9))) !== false, 'today: standing pieces on no route on a forecast day carry the forecast mark');
+$tdFuture = $tdM;
+$tdFuture['req']['date'] = '2026-12-03';
+assert_true(strpos(bakery_planning_render_lens_today($tdFuture), 'data-pc-carry') === false, 'today: no carry button on a day that is not today');
+
+echo "\n=== A-plan four weeks: basis apart, carries out, stored prices, band beside (no DB) ===\n";
+// A hand-built model. Today and D are Thu 24 Dec 2026 (a holiday); generation has filled
+// through Tue 29 Dec, and Wed 30 Dec is still empty (not generated). The grid runs Mon 21 Dec
+// to Sun 17 Jan. Customer 1 and driver 5 carry an injection-shaped name.
+$plToday = '2026-12-24';
+$plEvil = '<b>"x\'';
+$plOrderId = 500;
+$plOrder = static function (array $row) use (&$plOrderId): array {
+    $plOrderId++;
+    return bakery_planning_normalize_order($row + [
+        'id' => $plOrderId, 'status' => 'pending', 'standing_fill_blocked' => 0, 'ordered_value' => 0, 'unpriced_lines' => 0,
+        'n_lines' => 1, 'assignment_id' => null, 'driver_id' => null, 'carry_id' => null, 'removal_id' => null,
+    ]);
+};
+$plOrders = [];
+// Clean Wednesdays: customer 1 on standing, customer 9 rides along with no standing order.
+foreach (['2026-11-25', '2026-12-02', '2026-12-09', '2026-12-16'] as $plI => $plD) {
+    $plOrders[] = $plOrder(['customer_id' => 1, 'order_date' => $plD, 'pcs' => 10, 'ordered_value' => 15, 'assignment_id' => 10 + $plI, 'driver_id' => 5]);
+    $plOrders[] = $plOrder(['customer_id' => 9, 'order_date' => $plD, 'pcs' => 20, 'ordered_value' => 30, 'assignment_id' => 20 + $plI, 'driver_id' => 5]);
+}
+$plOrders[] = $plOrder(['customer_id' => 1, 'order_date' => '2026-12-21', 'pcs' => 10, 'ordered_value' => 15, 'assignment_id' => 30, 'driver_id' => 5, 'delivery_confirmed_at' => '2026-12-21 09:00:00']);
+// Tue 22 Dec: nothing recorded. Wed 23 Dec: one of two standing customers recorded (under-recorded).
+$plOrders[] = $plOrder(['customer_id' => 1, 'order_date' => '2026-12-23', 'pcs' => 10, 'ordered_value' => 15, 'assignment_id' => 31, 'driver_id' => 5]);
+// Thu 24 Dec: one line with no stored price, so no money rather than $0.
+$plOrders[] = $plOrder(['customer_id' => 1, 'order_date' => '2026-12-24', 'pcs' => 10, 'ordered_value' => 0, 'unpriced_lines' => 1, 'assignment_id' => 32, 'driver_id' => 5]);
+// Fri 25 Dec: a carried copy for customer 4 (50 pcs) sits beside customer 1's order.
+$plOrders[] = $plOrder(['customer_id' => 1, 'order_date' => '2026-12-25', 'pcs' => 10, 'ordered_value' => 15, 'assignment_id' => 33, 'driver_id' => 5]);
+$plOrders[] = $plOrder(['customer_id' => 4, 'order_date' => '2026-12-25', 'pcs' => 50, 'ordered_value' => 75, 'assignment_id' => 34, 'driver_id' => 5, 'carry_id' => 77, 'carry_source_date' => '2026-12-24']);
+// Sat 26 Dec: an order with no lines yet (standing is used). Sun 27 Dec: an order emptied to 0.
+$plOrders[] = $plOrder(['customer_id' => 1, 'order_date' => '2026-12-26', 'pcs' => 0, 'n_lines' => 0, 'assignment_id' => 35, 'driver_id' => 5]);
+$plOrders[] = $plOrder(['customer_id' => 1, 'order_date' => '2026-12-27', 'pcs' => 0, 'n_lines' => 2, 'assignment_id' => 36, 'driver_id' => 5]);
+// Mon 28 Dec: a new customer (10) with no driver. Tue 29 Dec: standing as usual.
+$plOrders[] = $plOrder(['customer_id' => 1, 'order_date' => '2026-12-28', 'pcs' => 10, 'ordered_value' => 15, 'assignment_id' => 37, 'driver_id' => 5]);
+$plOrders[] = $plOrder(['customer_id' => 10, 'order_date' => '2026-12-28', 'pcs' => 5, 'ordered_value' => 10]);
+$plOrders[] = $plOrder(['customer_id' => 1, 'order_date' => '2026-12-29', 'pcs' => 10, 'ordered_value' => 15, 'assignment_id' => 38, 'driver_id' => 5]);
+$plLinesByOrder = [];
+foreach ($plOrders as $plO) {
+    if ($plO['order_date'] < '2026-12-24' || $plO['order_date'] > '2026-12-30') {
+        continue;
+    }
+    $plPid = (int)$plO['customer_id'] === 10 ? 11 : 10;
+    $plLinesByOrder[$plO['id']] = $plO['n_lines'] === 0 ? [] : [['daily_order_id' => $plO['id'], 'product_id' => $plPid, 'quantity' => $plO['pcs']]];
+}
+$plStandingLines = [
+    ['customer_id' => 2, 'dow' => 3, 'product_id' => 20, 'quantity' => 4],
+    ['customer_id' => 2, 'dow' => 3, 'product_id' => 11, 'quantity' => 6],
+    ['customer_id' => 7, 'dow' => 5, 'product_id' => 10, 'quantity' => 5],
+    ['customer_id' => 8, 'dow' => 5, 'product_id' => 11, 'quantity' => 5],
+];
+$plRoutes = [
+    ['id' => 101, 'customer_id' => 3, 'dow' => 4, 'driver_id' => 6, 'route_order' => 1],
+    ['id' => 102, 'customer_id' => 7, 'dow' => 5, 'driver_id' => 5, 'route_order' => 2],
+    ['id' => 103, 'customer_id' => 8, 'dow' => 5, 'driver_id' => 5, 'route_order' => 3],
+];
+for ($plDw = 1; $plDw <= 7; $plDw++) {
+    $plStandingLines[] = ['customer_id' => 1, 'dow' => $plDw, 'product_id' => 10, 'quantity' => 10];
+    $plRoutes[] = ['id' => $plDw, 'customer_id' => 1, 'dow' => $plDw, 'driver_id' => 5, 'route_order' => 1];
+}
+$plStanding = bakery_planning_index_standing($plStandingLines, $plRoutes);
+$plCustomers = [];
+foreach ([1, 2, 3, 4, 7, 8, 9, 10] as $plCid) {
+    $plCustomers[$plCid] = ['id' => $plCid, 'name' => $plCid === 1 ? $plEvil : 'Store ' . $plCid, 'is_active' => 1];
+    $plStanding['active'][$plCid] = true;
+}
+$plWin = bakery_planning_window($plToday, 'next', $plToday, 'plan');
+$plHorizon = '2026-12-30';
+$plSeries = bakery_planning_series($plOrders, bakery_planning_date_range($plWin['model_from'], $plWin['plan_to']), $plStanding, [], $plToday, $plHorizon);
+$plM = [
+    'req' => bakery_planning_parse_request(['lens' => 'plan', 'date' => $plToday], $plToday),
+    'lens' => 'plan',
+    'today' => $plToday,
+    'horizon_end' => $plHorizon,
+    'window' => $plWin,
+    'th' => bakery_planning_thresholds(),
+    'max_stops' => 15,
+    'drivers' => [5 => ['id' => 5, 'name' => $plEvil], 6 => ['id' => 6, 'name' => 'Driver 6']],
+    'insights' => [
+        ['rule' => 'R5', 'customer_id' => 2, 'key' => 'planning_console.ins_lapsed_never', 'params' => ['customer' => 'Store 2', 'pieces' => 10], 'gate' => true, 'date' => null],
+        ['rule' => 'R5', 'customer_id' => 7, 'key' => 'planning_console.ins_lapsed_never', 'params' => ['customer' => 'Store 7', 'pieces' => 5], 'gate' => true, 'date' => null],
+    ],
+    'core' => [
+        'customers' => $plCustomers,
+        'orders' => $plOrders,
+        'orders_idx' => bakery_planning_index_orders($plOrders),
+        'lines_by_order' => $plLinesByOrder,
+        'lines_from' => '2026-12-24',
+        'lines_to' => '2026-12-30',
+        'standing' => $plStanding,
+        'absence' => [],
+        'series' => $plSeries,
+    ],
+    'lens_data' => [
+        // 'price' stands in for a catalog price: the lens must never read it.
+        'products' => [
+            10 => ['id' => 10, 'name' => 'Concha', 'dough' => 'Concha', 'line' => 'Pan Dulce', 'line_sort' => 1, 'family' => BAKERY_PRODUCTION_CADENCE_DAILY, 'price' => 99.0],
+            11 => ['id' => 11, 'name' => 'Bolillo', 'dough' => 'Bolillo', 'line' => 'Traditional', 'line_sort' => 3, 'family' => BAKERY_PRODUCTION_CADENCE_DAILY, 'price' => 99.0],
+            20 => ['id' => 20, 'name' => 'Bagel', 'dough' => 'Bagel', 'line' => 'Sour Flour', 'line_sort' => 2, 'family' => BAKERY_PRODUCTION_CADENCE_SOUR_FLOUR, 'price' => 99.0],
+        ],
+        // Stored line prices: customer 2 has none for product 20, customer 8 none at all.
+        'last_prices' => [1 => [10 => 1.5], 2 => [11 => 2.0], 7 => [10 => 1.0]],
+    ],
+];
+assert_eq('2026-12-21', $plWin['plan_from'], 'plan: the grid starts on the Monday of D\'s week');
+assert_eq('2027-01-17', $plWin['plan_to'], 'plan: the grid is 28 dates');
+
+$plPm = bakery_planning_plan_model($plM);
+$plDay = [];
+foreach ($plPm['days'] as $plDayRow) {
+    $plDay[$plDayRow['date']] = $plDayRow;
+}
+assert_eq(28, count($plPm['days']), 'plan: 28 day cards');
+assert_eq(['past', 'past', 'past', 'committed', 'committed', 'committed', 'committed', 'committed', 'committed', 'forecast', 'forecast'],
+    array_column(array_slice($plPm['days'], 0, 11), 'basis'), 'plan: past, then on the books through the last generated date, then forecast (a horizon date not generated is forecast)');
+assert_true($plDay['2026-12-30']['not_generated'], 'plan: Wed 30 Dec is flagged not generated');
+
+// "Not recorded" is never 0; under-recorded days are hatched.
+assert_true($plDay['2026-12-22']['not_recorded'] && $plDay['2026-12-22']['under_recorded'], 'plan: a past day with nothing recorded is not recorded');
+assert_true(!$plDay['2026-12-23']['not_recorded'] && $plDay['2026-12-23']['under_recorded'], 'plan: a past day with too few orders is under-recorded, not empty');
+$plCard = bakery_planning_plan_render_day($plM, $plDay['2026-12-22']);
+assert_true(strpos($plCard, bakery_planning_h(bakery_t('planning_console.not_recorded'))) !== false, 'plan: the not-recorded card says Not recorded');
+assert_true(strpos($plCard, bakery_planning_h(bakery_planning_n('pieces', 0))) === false && strpos($plCard, 'pc-card--hatched') !== false, 'plan: the not-recorded card shows no 0 and is hatched');
+// Routed stops with nothing closed in the app read "not recorded", never "0 of N closed".
+$plCard = bakery_planning_plan_render_day($plM, $plDay['2026-12-23']);
+assert_true(strpos($plCard, bakery_planning_h(bakery_t('planning_console.plan_closed_nr'))) !== false
+    && strpos($plCard, bakery_planning_h(bakery_t('planning_console.strip_closed', ['closed' => 0, 'stops' => 1]))) === false,
+    'plan: a past day whose stops were never closed says closing is not recorded, not 0 closed');
+$plCard = bakery_planning_plan_render_day($plM, $plDay['2026-12-21']);
+assert_true(strpos($plCard, bakery_planning_h(bakery_t('planning_console.strip_closed', ['closed' => 1, 'stops' => 1]))) !== false, 'plan: a past day with a closed stop shows closed of stops');
+
+// Carries are out of every total and shown apart.
+assert_eq(10, $plDay['2026-12-25']['books_pcs'], 'plan: Fri 25 Dec on the books leaves the carried copy out');
+assert_eq([1, 50], [$plDay['2026-12-25']['carry_orders'], $plDay['2026-12-25']['carry_pcs']], 'plan: the carried copy is counted apart');
+assert_eq(1, $plDay['2026-12-25']['stops'], 'plan: a carried stop is not a stop');
+assert_eq(2, $plDay['2026-12-25']['missing'], 'plan: standing customers with no dated order on a generated date are missing');
+
+// Stored prices only: unpriced lines are not $0, forecast money is the last stored price.
+assert_eq(null, $plDay['2026-12-24']['books_money'], 'plan: an order whose lines have no stored price shows no money, not $0');
+assert_eq(1, $plDay['2026-12-24']['books_unpriced_lines'], 'plan: the unpriced line is counted');
+assert_eq(15.0, $plDay['2026-12-25']['books_money'], 'plan: on the books money is the stored ordered value');
+assert_eq([20, 20.0, 5], [$plDay['2027-01-08']['forecast_pcs'], $plDay['2027-01-08']['forecast_money'], $plDay['2027-01-08']['forecast_unpriced_pcs']],
+    'plan: forecast ≈$ uses the last stored price per customer and product; pieces with none are counted, never priced from the catalog');
+assert_eq(['money' => 0.0, 'priced_pcs' => 0, 'unpriced_pcs' => 7], bakery_planning_plan_price([10 => 7], []), 'plan: no stored price means unpriced pieces and no money');
+
+// Dated beats standing per customer; dated and forecast pieces stay apart.
+assert_eq([0, 10, 10], [$plDay['2026-12-26']['books_pcs'], $plDay['2026-12-26']['forecast_pcs'], $plDay['2026-12-26']['shell_pcs']], 'plan: an order with no lines yet counts its standing, apart from the dated pieces');
+assert_eq([0, 0], [$plDay['2026-12-27']['books_pcs'], $plDay['2026-12-27']['forecast_pcs']], 'plan: an order emptied to 0 beats standing');
+assert_eq([15, 0, 1], [$plDay['2026-12-28']['books_pcs'], $plDay['2026-12-28']['forecast_pcs'], $plDay['2026-12-28']['no_driver']], 'plan: Mon 28 Dec counts the new customer and flags its missing driver');
+
+// The extras band sits beside a forecast and is never added to it.
+assert_eq([20, 20, 1], [$plDay['2026-12-30']['forecast_pcs'], $plDay['2026-12-30']['band'], $plDay['2026-12-30']['no_driver']], 'plan: Wed 30 Dec forecast 20, band 20 beside it, one customer with no driver');
+assert_eq(27.0, $plDay['2026-12-30']['forecast_money'], 'plan: Wed 30 Dec ≈$ = 10 x 1.50 + 6 x 2.00');
+assert_eq(4, $plDay['2026-12-30']['forecast_unpriced_pcs'], 'plan: Wed 30 Dec counts the 4 pieces with no stored price');
+assert_eq(null, $plDay['2026-12-25']['band'], 'plan: no band on a day that is on the books');
+
+// Holidays and holiday bakes.
+assert_true($plDay['2026-12-24']['holiday'] && $plDay['2026-12-31']['holiday'] && $plDay['2027-01-01']['holiday'], 'plan: Dec 24, Dec 31 and Jan 1 are holiday deliveries');
+assert_eq(['2026-12-24'], array_column($plDay['2026-12-25']['holiday_bakes'], 'bake_date'), 'plan: Fri 25 Dec is baked on Thu 24 Dec, a holiday');
+assert_eq(['2026-12-25'], array_column($plDay['2026-12-26']['holiday_bakes'], 'bake_date'), 'plan: Sat 26 Dec is baked on Fri 25 Dec');
+assert_eq([], $plDay['2026-12-27']['holiday_bakes'], 'plan: a day with nothing to bake has no holiday bake flag');
+
+// A driver above their own max (2 stops on a clean day) is flagged; max_stops is only a reference.
+assert_eq([5, 3, 2, true], [$plDay['2027-01-08']['drivers'][0]['driver_id'], $plDay['2027-01-08']['drivers'][0]['stops'], $plDay['2027-01-08']['drivers'][0]['own_max'], $plDay['2027-01-08']['drivers'][0]['over']],
+    'plan: Fri 8 Jan driver 5 has 3 standing stops against an own max of 2');
+assert_eq(0, $plDay['2026-12-21']['over'], 'plan: a past day never flags a driver');
+
+// Week rows: recorded, on the books and forecast stay apart, with their own money.
+$plW = $plPm['weeks'];
+assert_eq(4, count($plW), 'plan: four week rows');
+assert_eq([20, 30.0, 2, true], [$plW[0]['recorded_pcs'], $plW[0]['recorded_money'], $plW[0]['under_days'], $plW[0]['hatched']], 'plan: week 1 recorded side, hatched for two under-recorded days');
+assert_eq([20, 15.0, 1, 10, 15.0, 0], [$plW[0]['books_pcs'], $plW[0]['books_money'], $plW[0]['books_unpriced_lines'], $plW[0]['forecast_pcs'], $plW[0]['forecast_money'], $plW[0]['band_pcs']], 'plan: week 1 on the books and forecast apart, carry left out');
+assert_eq([25, 40.0, 70, 92.0, 9, 20], [$plW[1]['books_pcs'], $plW[1]['books_money'], $plW[1]['forecast_pcs'], $plW[1]['forecast_money'], $plW[1]['forecast_unpriced_pcs'], $plW[1]['band_pcs']], 'plan: week 2 keeps two numbers and the band apart');
+assert_eq([0, null, 90, 122.0, 9, 20], [$plW[2]['books_pcs'], $plW[2]['books_money'], $plW[2]['forecast_pcs'], $plW[2]['forecast_money'], $plW[2]['forecast_unpriced_pcs'], $plW[2]['band_pcs']], 'plan: a forecast-only week has no money on the books');
+assert_true(!array_key_exists('pcs', $plW[1]) && !array_key_exists('total_pcs', $plW[1]), 'plan: a week row has no blended total');
+$plHead = $plPm['head'];
+assert_eq([6, 45, 55.0, 19, 260, 351.0, 27, 60, 50], [$plHead['books_days'], $plHead['books_pcs'], $plHead['books_money'], $plHead['forecast_days'], $plHead['forecast_pcs'],
+    $plHead['forecast_money'], $plHead['forecast_unpriced_pcs'], $plHead['band_pcs'], $plHead['carry_pcs']], 'plan: the headline keeps on the books, forecast, band and carries apart');
+assert_eq('2026-12-29', $plPm['built_through'], 'plan: orders built through the last generated date');
+
+// Coming up: one list in date order, each item with a basis.
+$plUp = array_map(static function ($it) {
+    return $it['date'] . ' ' . $it['kind'] . ' ' . $it['basis'];
+}, $plPm['upcoming']);
+assert_eq([
+    '2026-12-24 holiday committed', '2026-12-24 holiday_bake committed', '2026-12-24 route_empty committed',
+    '2026-12-25 holiday committed', '2026-12-25 holiday_bake committed', '2026-12-25 differs committed', '2026-12-25 lapsing committed',
+    '2026-12-27 differs committed',
+    '2026-12-28 new committed',
+    '2026-12-30 no_driver forecast', '2026-12-30 riders forecast', '2026-12-30 lapsing forecast',
+    '2026-12-31 holiday forecast', '2026-12-31 holiday_bake forecast',
+    '2027-01-01 holiday forecast', '2027-01-01 holiday_bake forecast',
+], $plUp, 'plan: coming up lists holidays, holiday bakes, differences, lapsing, new customers, no driver, route-only stops and riders in date order');
+$plUpBy = [];
+foreach ($plPm['upcoming'] as $plIt) {
+    $plUpBy[$plIt['date'] . ' ' . $plIt['kind']] = $plIt;
+}
+assert_eq([['2026-12-26', '2026-12-27', '2026-12-28'], 15, 10], [$plUpBy['2026-12-25 holiday_bake']['covers'], $plUpBy['2026-12-25 holiday_bake']['books_pcs'], $plUpBy['2026-12-25 holiday_bake']['forecast_pcs']],
+    'plan: the Fri 25 Dec bake covers Sat to Mon, on the books and forecast apart');
+assert_eq(['missing' => 2, 'empty' => 0, 'changed' => 0], $plUpBy['2026-12-25 differs']['counts'], 'plan: Fri 25 Dec two standing customers have no dated order');
+assert_eq(['missing' => 0, 'empty' => 1, 'changed' => 0], $plUpBy['2026-12-27 differs']['counts'], 'plan: an emptied order differs; an order with no lines yet does not');
+assert_eq('missing', $plUpBy['2026-12-25 lapsing']['rows'][0]['next']['state'], 'plan: a lapsing customer whose next standing day has no dated order says so');
+assert_eq(['forecast', 10], [$plUpBy['2026-12-30 lapsing']['rows'][0]['next']['state'], $plUpBy['2026-12-30 lapsing']['rows'][0]['next']['pcs']], 'plan: a lapsing customer on a forecast day shows standing pieces');
+assert_eq('2026-12-25', $plUpBy['2026-12-31 holiday']['builds_on'], 'plan: a forecast holiday says when generation reaches it');
+assert_eq([9 => ['hits' => 4, 'pcs' => 20]], array_map(static function ($r) {
+    return ['hits' => $r['hits'], 'pcs' => $r['pcs']];
+}, array_column($plUpBy['2026-12-30 riders']['rows'], null, 'customer_id')), 'plan: customer 9 rides along on Wednesdays');
+assert_eq(10, $plUpBy['2026-12-28 new']['customer_id'], 'plan: customer 10 is new');
+
+// Standing book and driver load.
+$plBook = $plPm['book'];
+assert_eq([2, 1, 20, ['Pan Dulce' => 10, 'Sour Flour' => 4, 'Traditional' => 6], 27.0, 4, 10, null, 'extras'],
+    [$plBook['rows'][3]['customers'], $plBook['rows'][3]['stops'], $plBook['rows'][3]['pcs'], (static function (array $a): array {
+        ksort($a);
+        return $a;
+    })($plBook['rows'][3]['by_line']), $plBook['rows'][3]['money'],
+        $plBook['rows'][3]['unpriced_pcs'], $plBook['rows'][3]['no_route_pcs'], $plBook['rows'][3]['next_date'], $plBook['rows'][3]['reliability']],
+    'plan: standing book Wednesday by line, ≈$ at stored price, no-route pieces, no generated copy yet, extras likely');
+assert_eq([2, 1, '2026-12-24', 0], [$plBook['rows'][4]['stops'], $plBook['rows'][4]['route_empty'], $plBook['rows'][4]['next_date'], $plBook['rows'][4]['gap']], 'plan: standing book Thursday has a route stop with no pieces and matches its dated copy');
+assert_eq(['2026-12-25', 10, -10], [$plBook['rows'][5]['next_date'], $plBook['rows'][5]['next_pcs'], $plBook['rows'][5]['gap']], 'plan: the next dated Friday leaves the carry out of its pieces');
+assert_eq(null, $plBook['rows'][1]['reliability'], 'plan: one clean Monday is too few to call');
+assert_eq([4, 10, 90, 122.0], [$plBook['total']['customers'], $plBook['total']['stops'], $plBook['total']['pcs'], $plBook['total']['money']], 'plan: standing week totals');
+$plLoad = $plPm['load'];
+assert_eq([5, [1 => 1, 2 => 1, 3 => 1, 4 => 1, 5 => 3, 6 => 1, 7 => 1], 2, [5]],
+    [$plLoad['drivers'][0]['driver_id'], $plLoad['drivers'][0]['stops'], $plLoad['drivers'][0]['own_max'], $plLoad['drivers'][0]['over']], 'plan: driver load flags Friday above driver 5\'s own max');
+assert_eq([6, null, 1], [$plLoad['drivers'][1]['driver_id'], $plLoad['drivers'][1]['own_max'], $plLoad['drivers'][1]['route_only'][4]], 'plan: a driver with no clean history has no own max; route-only stops are counted apart');
+assert_eq(1, $plLoad['no_driver'][3], 'plan: one Wednesday standing customer has no driver');
+
+// Renderer: escaped names, no inline style or script, forecast marked, band never added.
+$plHtml = bakery_planning_render_lens_plan($plM);
+assert_true(strpos($plHtml, $plEvil) === false && strpos($plHtml, '<b>"x') === false, 'plan: a customer or driver name is never output raw');
+assert_true(strpos($plHtml, bakery_planning_h($plEvil)) !== false, 'plan: the escaped name is shown');
+assert_true(strpos($plHtml, ' style="') === false && stripos($plHtml, '<style') === false && stripos($plHtml, '<script') === false && preg_match('/\son[a-z]+=/i', $plHtml) !== 1,
+    'plan: no inline style, script or event handler');
+assert_true(strpos($plHtml, bakery_planning_h(bakery_planning_plan_approx(bakery_planning_n('pieces', 260)))) !== false, 'plan: the forecast headline carries ≈');
+assert_true(strpos($plHtml, bakery_planning_n('pieces', 320)) === false && strpos($plHtml, bakery_planning_n('pieces', 305)) === false,
+    'plan: the forecast is never shown with the band (320) or the books (305) added in');
+assert_true(strpos($plHtml, bakery_planning_h(bakery_planning_t('planning_console.band_extras', ['count' => bakery_planning_num(20)]))) !== false, 'plan: the band is shown beside the forecast');
+assert_true(strpos($plHtml, 'pc-basis--forecast') !== false && strpos($plHtml, 'pc-basis--committed') !== false && strpos($plHtml, 'pc-basis--past') !== false, 'plan: every basis has its chip');
+assert_true(strpos($plHtml, bakery_planning_h(bakery_planning_self_link($plM, ['lens' => 'week', 'date' => '2027-01-08']))) !== false, 'plan: a day card opens the week lens at its date');
+assert_true(strpos($plHtml, '$99') === false && strpos($plHtml, '99.00') === false, 'plan: no catalog price reaches the page');
+
+echo "\n=== A-kitchen bake runs, recorded side, product x day (no DB) ===\n";
+// A hand-built model: today and D are Tue 1 Dec 2026, generation has filled through Fri 4 Dec.
+// Product 10 is named like an injection; customer 2 has a carried copy on Wed 2 Dec.
+$kToday = '2026-12-01';
+$kOrder = static function (array $row): array {
+    return bakery_planning_normalize_order($row + [
+        'status' => 'pending', 'standing_fill_blocked' => 0, 'ordered_value' => 0, 'unpriced_lines' => 0,
+        'assignment_id' => null, 'driver_id' => null, 'carry_id' => null, 'removal_id' => null,
+    ]);
+};
+$kOrders = [
+    $kOrder(['id' => 101, 'customer_id' => 1, 'order_date' => '2026-12-02', 'pcs' => 9, 'n_lines' => 2, 'assignment_id' => 1, 'driver_id' => 5]),
+    $kOrder(['id' => 102, 'customer_id' => 2, 'order_date' => '2026-12-02', 'pcs' => 4, 'n_lines' => 1, 'assignment_id' => 2, 'driver_id' => 5, 'carry_id' => 77, 'carry_source_date' => '2026-12-01']),
+    $kOrder(['id' => 103, 'customer_id' => 3, 'order_date' => '2026-12-03', 'pcs' => 4, 'n_lines' => 1]),
+    $kOrder(['id' => 104, 'customer_id' => 4, 'order_date' => '2026-12-05', 'pcs' => 6, 'n_lines' => 1]),
+    // Saturday extras history: customer 9 has no standing order.
+    $kOrder(['id' => 105, 'customer_id' => 9, 'order_date' => '2026-11-28', 'pcs' => 10, 'n_lines' => 1, 'assignment_id' => 3, 'driver_id' => 5]),
+    $kOrder(['id' => 106, 'customer_id' => 9, 'order_date' => '2026-11-21', 'pcs' => 30, 'n_lines' => 1, 'assignment_id' => 4, 'driver_id' => 5]),
+];
+$kLines = [
+    101 => [['daily_order_id' => 101, 'product_id' => 10, 'quantity' => 7], ['daily_order_id' => 101, 'product_id' => 20, 'quantity' => 2]],
+    102 => [['daily_order_id' => 102, 'product_id' => 10, 'quantity' => 4]],
+    103 => [['daily_order_id' => 103, 'product_id' => 11, 'quantity' => 4]],
+    104 => [['daily_order_id' => 104, 'product_id' => 10, 'quantity' => 6]],
+];
+$kStandingLines = [['customer_id' => 1, 'dow' => 3, 'product_id' => 10, 'quantity' => 5]];
+$kRoutes = [['id' => 1, 'customer_id' => 1, 'dow' => 3, 'driver_id' => 5, 'route_order' => 1]];
+for ($kDw = 1; $kDw <= 7; $kDw++) {
+    $kStandingLines[] = ['customer_id' => 2, 'dow' => $kDw, 'product_id' => 10, 'quantity' => 3];
+    $kRoutes[] = ['id' => 10 + $kDw, 'customer_id' => 2, 'dow' => $kDw, 'driver_id' => 5, 'route_order' => 1];
+}
+$kStanding = bakery_planning_index_standing($kStandingLines, $kRoutes);
+$kCustomers = [];
+foreach ([1, 2, 3, 4, 9] as $kCid) {
+    $kCustomers[$kCid] = ['id' => $kCid, 'name' => $kCid === 1 ? '<b>"x\'' : 'Store ' . $kCid, 'is_active' => 1];
+    $kStanding['active'][$kCid] = true;
+}
+$kSeries = [];
+foreach (array_merge(['2026-11-21', '2026-11-28'], bakery_planning_date_range('2026-12-01', '2026-12-15')) as $kD) {
+    $kSeries[$kD] = ['orders_nc' => 0, 'under_recorded' => false, 'not_generated' => false, 'standing_pcs_forecast' => 0, 'pcs' => 0];
+}
+$kSeries['2026-11-21']['orders_nc'] = 1;
+$kSeries['2026-11-28']['orders_nc'] = 1;
+$kSeries['2026-12-02']['orders_nc'] = 1;
+$kSeries['2026-12-03']['orders_nc'] = 1;
+$kM = [
+    'req' => bakery_planning_parse_request(['lens' => 'kitchen', 'date' => $kToday], $kToday),
+    'lens' => 'kitchen',
+    'today' => $kToday,
+    'horizon_end' => '2026-12-04',
+    'th' => bakery_planning_thresholds(),
+    'drivers' => [5 => ['id' => 5, 'name' => '<b>"x\'']],
+    'core' => [
+        'customers' => $kCustomers,
+        'orders' => $kOrders,
+        'orders_idx' => bakery_planning_index_orders($kOrders),
+        'lines_by_order' => $kLines,
+        'lines_from' => '2026-12-01',
+        'lines_to' => '2026-12-10',
+        'standing' => $kStanding,
+        'absence' => [],
+        'series' => $kSeries,
+    ],
+    'lens_data' => [
+        'products' => [
+            10 => ['id' => 10, 'name' => '<b>"x\'', 'dough_id' => 1, 'dough' => 'Concha', 'line_id' => 1, 'line' => 'Pan Dulce', 'line_sort' => 1, 'family' => 'daily'],
+            11 => ['id' => 11, 'name' => 'Bolillo', 'dough_id' => 2, 'dough' => 'Bolillo', 'line_id' => 3, 'line' => 'Traditional', 'line_sort' => 3, 'family' => 'daily'],
+            20 => ['id' => 20, 'name' => 'Bagel', 'dough_id' => 3, 'dough' => 'Bagel', 'line_id' => 2, 'line' => 'Sour Flour', 'line_sort' => 2, 'family' => 'sour_flour'],
+        ],
+        'kitchen_records' => [
+            '2026-12-02' => ['committed_at' => '2026-11-30 14:05:00', 'committed_units' => 50, 'made' => 8, 'counted' => null, 'loaded' => null],
+            '2026-12-03' => ['committed_at' => null, 'committed_units' => null, 'made' => null, 'counted' => null, 'loaded' => null],
+            // Only negative adjustments: a sum below 0 is not a count.
+            '2026-12-04' => ['committed_at' => null, 'committed_units' => null, 'made' => 0, 'counted' => null, 'loaded' => -466],
+        ],
+    ],
+];
+
+assert_eq(['book' => 5, 'forecast' => 2], bakery_planning_kitchen_split(['basis' => 'committed', 'dated_pcs' => 5, 'forecast_pcs' => 2]), 'kitchen: an empty order on a generated date is the forecast side, never on the books');
+assert_eq(['book' => 5, 'forecast' => 2], bakery_planning_kitchen_split(['basis' => 'forecast', 'dated_pcs' => 5, 'forecast_pcs' => 2]), 'kitchen: a forecast date keeps dated and standing pieces apart');
+
+$kModel = bakery_planning_kitchen_model($kM);
+$kRuns = [];
+foreach ($kModel['runs'] as $kR) {
+    $kRuns[$kR['bake_date'] . '/' . $kR['family']] = $kR;
+}
+assert_eq(['2026-12-01/daily', '2026-12-01/sour_flour', '2026-12-02/daily', '2026-12-03/daily', '2026-12-04/daily', '2026-12-04/sour_flour', '2026-12-06/sour_flour', '2026-12-07/daily'],
+    array_keys($kRuns), 'kitchen: runs for bake days D..D+6 in bake-date order, both families');
+assert_eq(['2026-12-05', '2026-12-06', '2026-12-07'], $kRuns['2026-12-04/daily']['covers'], 'kitchen: the Friday daily run covers Saturday, Sunday and Monday');
+assert_eq(7, $kRuns['2026-12-01/daily']['book_pcs'], 'kitchen: carried copies stay out of the run total (7, not 11)');
+assert_eq(2, $kRuns['2026-12-01/sour_flour']['book_pcs'], 'kitchen: Sour Flour pieces go to the Sour Flour run');
+assert_eq(4, $kRuns['2026-12-02/daily']['book_pcs'], 'kitchen: a generated date leaves standing with no order out');
+assert_eq(4, $kRuns['2026-12-02/daily']['unrouted_pcs'], 'kitchen: pieces with no driver are named, inside the total');
+assert_eq('mixed', $kRuns['2026-12-04/daily']['basis'], 'kitchen: a run over a hand order and standing is mixed');
+assert_eq(6, $kRuns['2026-12-04/daily']['book_pcs'], 'kitchen: mixed run keeps the dated pieces on the books');
+assert_eq(9, $kRuns['2026-12-04/daily']['forecast_pcs'], 'kitchen: mixed run keeps standing as forecast, band not added');
+assert_eq(['pcs' => 20, 'n' => 2], $kRuns['2026-12-04/daily']['days']['2026-12-05']['band'], 'kitchen: the Saturday band is the median of clean Saturdays');
+assert_eq(null, $kRuns['2026-12-04/sour_flour']['days']['2026-12-05']['band'], 'kitchen: the band sits on the daily run only');
+assert_eq('forecast', $kRuns['2026-12-07/daily']['basis'], 'kitchen: a run after the horizon is a forecast');
+assert_eq(['book' => 0, 'forecast' => 3], [
+    'book' => $kRuns['2026-12-07/daily']['book_pcs'],
+    'forecast' => $kRuns['2026-12-07/daily']['forecast_pcs'],
+], 'kitchen: a forecast run has no pieces on the books');
+assert_eq(['2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08'], array_keys($kModel['days']), 'kitchen: delivery days are the dates the runs cover');
+assert_eq(4, $kModel['days']['2026-12-02']['carry_pcs'], 'kitchen: carried pieces are shown apart on their date');
+assert_eq(9, $kModel['days']['2026-12-02']['book'], 'kitchen: the date total leaves the carry out');
+assert_eq([1, 3], [$kModel['days']['2026-12-03']['missing'], $kModel['days']['2026-12-03']['missing_pcs']], 'kitchen: standing with no order on a generated date is counted as missing');
+assert_eq(8, $kModel['days']['2026-12-02']['record']['made'], 'kitchen: a recorded figure is kept');
+assert_true($kModel['days']['2026-12-02']['record']['counted'] === null, 'kitchen: an unrecorded count stays null, never 0');
+assert_true($kModel['days']['2026-12-03']['record']['made'] === null, 'kitchen: a date with nothing recorded stays null, never 0');
+assert_true($kModel['days']['2026-12-04']['record']['made'] === null && $kModel['days']['2026-12-04']['record']['loaded'] === null, 'kitchen: a recorded sum of 0 or below reads as not recorded, never 0');
+assert_true($kModel['days']['2026-12-06']['record']['made'] === null, 'kitchen: a date with no record row stays null, never 0');
+assert_eq(['mixed', 'forecast', 'committed', 'past'], [
+    bakery_planning_kitchen_side_basis('forecast', 6, 9),
+    bakery_planning_kitchen_side_basis('forecast', 0, 9),
+    bakery_planning_kitchen_side_basis('forecast', 6, 0),
+    bakery_planning_kitchen_side_basis('past', 6, 0),
+], 'kitchen: a chip names the sides it sits beside');
+assert_eq('mixed', $kModel['days']['2026-12-05']['chip'], 'kitchen: a forecast day with a hand order on the books reads part forecast');
+assert_eq('committed', $kRuns['2026-12-01/daily']['book_basis'], 'kitchen: pieces on the books carry the on-the-books chip');
+assert_eq(['book' => 9, 'forecast' => 0], $kModel['table']['cols']['2026-12-02']['cell'], 'kitchen: the table column leaves the carry out');
+assert_eq(4, $kModel['table']['carry_total'], 'kitchen: carries get their own row in the table');
+assert_eq(['book' => 19, 'forecast' => 9], $kModel['table']['total'], 'kitchen: the table keeps committed and forecast totals apart');
+assert_eq('2026-12-03', $kModel['built_through'], 'kitchen: orders built through the last generated date');
+
+$kHtml = bakery_planning_render_lens_kitchen($kM);
+assert_true(strpos($kHtml, '<b>"x\'') === false, 'kitchen: a product name with markup is never output raw');
+assert_true(strpos($kHtml, bakery_planning_h('<b>"x\'')) !== false, 'kitchen: a product name with markup is escaped');
+assert_true(strpos($kHtml, ' style="') === false && stripos($kHtml, '<style') === false && stripos($kHtml, '<script') === false, 'kitchen: no style attribute, style or script tag');
+assert_true(preg_match('/\son[a-z]+=/i', $kHtml) !== 1, 'kitchen: no inline event handler');
+assert_true(strpos($kHtml, '$') === false, 'kitchen: no money in the kitchen lens, so never a catalog price');
+assert_true(strpos($kHtml, bakery_planning_h(bakery_t('planning_console.not_recorded'))) !== false, 'kitchen: an unrecorded figure says not recorded');
+assert_true(strpos($kHtml, bakery_planning_h(bakery_t('planning_console.recorded_of', ['done' => '8', 'total' => '9']))) !== false, 'kitchen: a recorded figure reads as X recorded of Y');
+assert_true(strpos($kHtml, bakery_planning_h(bakery_planning_n('pieces', 15))) === false, 'kitchen: committed and forecast pieces are never blended (6 + 9)');
+assert_true(strpos($kHtml, bakery_planning_h(bakery_planning_kitchen_approx(9, true))) !== false, 'kitchen: forecast pieces carry the approx mark');
+assert_true(strpos($kHtml, bakery_planning_h(bakery_planning_t('planning_console.band_extras', ['count' => '20']))) !== false, 'kitchen: the extras band shows beside the forecast');
+assert_true(strpos($kHtml, 'pc-basis--forecast') !== false && strpos($kHtml, 'pc-basis--committed') !== false, 'kitchen: numbers carry their basis chip');
+assert_true(strpos($kHtml, bakery_planning_h(bakery_t('planning_console.kitchen_carry_row'))) !== false, 'kitchen: the carry row is shown apart');
+assert_true(strpos($kHtml, bakery_planning_h(bakery_planning_link('production', ['date' => '2026-12-05']))) !== false, 'kitchen: Daily Production links by delivery date');
+assert_true(strpos($kHtml, bakery_planning_h(bakery_planning_link('baker_mix', ['date' => '2026-12-05']))) !== false, 'kitchen: Mix Today links by delivery date');
+assert_true(strpos($kHtml, bakery_planning_h(bakery_planning_link('production_center', ['date' => '2026-12-05']))) !== false, 'kitchen: Production Center links by the first covered date');
+assert_true(preg_match_all('/data-w="(\d+)"/', $kHtml, $kW) > 0 && array_filter($kW[1], static function ($w) {
+    return (int)$w % 5 !== 0 || (int)$w > 100;
+}) === [], 'kitchen: meter widths are 5-point steps');
+assert_true(strpos($kHtml, '"pc-section"aria') === false, 'kitchen: attributes are separated');
+
+// Today is Sun 6 Dec: the Friday run covers a past Saturday and two days on the books. kitchen_runs
+// calls that "mixed", but nothing in it is a forecast, so the card is not drawn as one.
+$kM2 = $kM;
+$kM2['today'] = '2026-12-06';
+$kM2['horizon_end'] = '2026-12-12';
+$kM2['req'] = bakery_planning_parse_request(['lens' => 'kitchen', 'date' => '2026-12-04'], '2026-12-06');
+$kOrders2 = array_merge($kOrders, [$kOrder(['id' => 107, 'customer_id' => 3, 'order_date' => '2026-12-06', 'pcs' => 5, 'n_lines' => 1, 'assignment_id' => 7, 'driver_id' => 5])]);
+$kM2['core']['orders'] = $kOrders2;
+$kM2['core']['orders_idx'] = bakery_planning_index_orders($kOrders2);
+$kM2['core']['lines_by_order'][107] = [['daily_order_id' => 107, 'product_id' => 11, 'quantity' => 5]];
+$kRun2 = null;
+foreach (bakery_planning_kitchen_model($kM2)['runs'] as $kR) {
+    if ($kR['bake_date'] === '2026-12-04' && $kR['family'] === 'daily') {
+        $kRun2 = $kR;
+    }
+}
+assert_eq(['mixed', 11, 0, 'committed'], [$kRun2['basis'], $kRun2['book_pcs'], $kRun2['forecast_pcs'], $kRun2['book_basis']], 'kitchen: a run over a past day and days on the books has no forecast pieces');
+$kCard2 = bakery_planning_kitchen_render_run($kM2, $kRun2);
+assert_true(strpos($kCard2, 'pc-card--forecast') === false && strpos($kCard2, 'pc-basis--forecast') === false, 'kitchen: a run with no forecast pieces is never drawn as a forecast');
+
+echo "\n=== A-results weeks, closing, cash, drivers, customers (no DB) ===\n";
+// A hand-built model: today and D are Wed 2 Dec 2026, results_weeks is 3, so the lens reads the
+// weeks of 9, 16 and 23 Nov plus 30 Nov so far. Customers 1 and 2 stand every day.
+// 9 Nov: routed, nothing closed. 16 Nov: two days with one order only (under-recorded).
+// 23 Nov: customer 1 closed by driver 5 with cash on 4 days, an unpriced line, a carried copy.
+$rsToday = '2026-12-02';
+$rsName = '<b>"x\'';
+$rsOrder = static function (array $row): array {
+    return bakery_planning_normalize_order($row + [
+        'status' => 'pending', 'standing_fill_blocked' => 0, 'n_lines' => 1, 'ordered_value' => 15, 'unpriced_lines' => 0,
+        'assignment_id' => null, 'driver_id' => null, 'delivery_status' => null, 'carry_id' => null, 'removal_id' => null,
+    ]);
+};
+$rsOrders = [];
+$rsId = 1000;
+foreach (bakery_planning_date_range('2026-11-09', '2026-12-02') as $rsD) {
+    foreach ([1, 2] as $rsCid) {
+        if ($rsCid === 2 && in_array($rsD, ['2026-11-16', '2026-11-17'], true)) {
+            continue;
+        }
+        $rsId++;
+        $rsRow = ['id' => $rsId, 'customer_id' => $rsCid, 'order_date' => $rsD, 'pcs' => 10, 'assignment_id' => $rsId, 'driver_id' => $rsCid === 1 ? 5 : 6];
+        if ($rsD < '2026-11-16') {
+            $rsRow['driver_id'] = 6;
+        } elseif ($rsCid === 1) {
+            $rsRow += ['delivery_status' => 'delivered', 'delivery_confirmed_at' => $rsD . ' 09:00:00', 'delivery_order_total' => 15,
+                'delivered_pieces' => 10, 'credits_taken_back' => 2];
+            if ($rsD >= '2026-11-23' && $rsD <= '2026-11-26') {
+                $rsRow['amount_collected'] = 15;
+            }
+        }
+        if ($rsCid === 2 && $rsD === '2026-11-24') {
+            $rsRow['ordered_value'] = 0;
+            $rsRow['unpriced_lines'] = 1;
+        }
+        if ($rsD === $rsToday) {
+            $rsRow['pcs'] = 999;
+        }
+        $rsOrders[] = $rsOrder($rsRow);
+    }
+}
+// A carried copy for customer 3: out of every total, out of the driver's stops.
+$rsOrders[] = $rsOrder(['id' => 1999, 'customer_id' => 3, 'order_date' => '2026-11-27', 'pcs' => 5, 'assignment_id' => 1999, 'driver_id' => 5,
+    'delivery_status' => 'delivered', 'delivery_confirmed_at' => '2026-11-27 10:00:00', 'delivery_order_total' => 50, 'amount_collected' => 50,
+    'credits_taken_back' => 9, 'carry_id' => 77, 'carry_source_date' => '2026-11-26']);
+$rsStandingLines = [];
+$rsRoutes = [];
+for ($rsDw = 1; $rsDw <= 7; $rsDw++) {
+    foreach ([1, 2] as $rsCid) {
+        $rsStandingLines[] = ['customer_id' => $rsCid, 'dow' => $rsDw, 'product_id' => 10, 'quantity' => 10];
+        $rsRoutes[] = ['id' => $rsCid * 10 + $rsDw, 'customer_id' => $rsCid, 'dow' => $rsDw, 'driver_id' => $rsCid === 1 ? 5 : 6, 'route_order' => 1];
+    }
+}
+$rsStanding = bakery_planning_index_standing($rsStandingLines, $rsRoutes);
+$rsCustomers = [
+    1 => ['id' => 1, 'name' => $rsName, 'is_active' => 1],
+    2 => ['id' => 2, 'name' => 'Store 2', 'is_active' => 1],
+    3 => ['id' => 3, 'name' => 'Store 3', 'is_active' => 1],
+    4 => ['id' => 4, 'name' => 'Closed shop', 'is_active' => 0],
+];
+$rsTh = ['results_weeks' => 3] + bakery_planning_thresholds();
+$rsSeries = bakery_planning_series($rsOrders, bakery_planning_date_range('2026-11-09', '2026-12-15'), $rsStanding, [], $rsToday, '2026-12-08');
+$rsBucket = static function (int $ordered): array {
+    return ['ordered' => $ordered, 'hatched' => false];
+};
+$rsTrend = [];
+foreach (bakery_planning_date_range('2026-11-09', '2026-12-01') as $rsD) {
+    $rsTrend[$rsD] = ['Pan Dulce' => 15, $rsName => 5];
+}
+$rsM = [
+    'req' => bakery_planning_parse_request(['lens' => 'results', 'date' => $rsToday], $rsToday),
+    'lens' => 'results',
+    'today' => $rsToday,
+    'horizon_end' => '2026-12-08',
+    'window' => ['model_from' => '2026-11-09'],
+    'th' => $rsTh,
+    'drivers' => [5 => ['id' => 5, 'name' => $rsName], 6 => ['id' => 6, 'name' => 'Ana']],
+    'core' => [
+        'customers' => $rsCustomers,
+        'orders' => $rsOrders,
+        'orders_idx' => bakery_planning_index_orders($rsOrders),
+        'standing' => $rsStanding,
+        'series' => $rsSeries,
+        'typical' => bakery_planning_typical($rsSeries, $rsStanding['customers_by_dow'], $rsToday, $rsTh, $rsToday),
+        'photo_days' => [],
+        'rows_all' => [
+            1 => ['customer' => $rsCustomers[1], 'summary' => ['trend_pct' => -40, 'typical_week' => 100.0,
+                'buckets' => [0 => $rsBucket(60), 1 => $rsBucket(60), 2 => $rsBucket(100), 3 => $rsBucket(100)],
+                'next' => ['date' => '2026-12-03', 'pcs' => 10, 'driver_id' => 5, 'basis' => 'matches']]],
+            2 => ['customer' => $rsCustomers[2], 'summary' => ['trend_pct' => 10, 'typical_week' => 70.0, 'buckets' => [],
+                'next' => ['date' => '2026-12-03', 'pcs' => 10, 'driver_id' => null, 'basis' => 'missing']]],
+            3 => ['customer' => $rsCustomers[3], 'summary' => ['trend_pct' => null, 'typical_week' => null, 'buckets' => [],
+                'next' => ['date' => '2026-12-10', 'pcs' => 12, 'driver_id' => 5, 'basis' => 'forecast']]],
+            4 => ['customer' => $rsCustomers[4], 'summary' => ['trend_pct' => -50, 'typical_week' => 70.0, 'buckets' => [], 'next' => null]],
+        ],
+    ],
+    'lens_data' => [
+        // A catalog figure in the meta must never reach a money cell.
+        'products' => [10 => ['id' => 10, 'name' => 'Concha', 'line' => 'Pan Dulce', 'line_sort' => 1, 'price' => 99.0]],
+        'line_trend' => $rsTrend,
+    ],
+    'insights' => [
+        bakery_planning_insight('R5', 'R5-1', 'medium', 'planning_console.ins_lapsed', ['customer' => $rsName, 'pieces' => 70, 'date' => 'October 1'], ['customer_id' => 1, 'gate' => true]),
+        bakery_planning_insight('R5', 'R5-3', 'medium', 'planning_console.ins_lapsed', ['customer' => 'Store 3', 'pieces' => 50, 'date' => 'October 9'], ['customer_id' => 3, 'gate' => true]),
+        bakery_planning_insight('R5', 'R5-2', 'medium', 'planning_console.ins_lapsed_unknown', ['customer' => 'Store 2', 'pieces' => 70], ['customer_id' => 2, 'gate' => false]),
+        bakery_planning_insight('R6', 'R6-2-5', 'medium', 'planning_console.ins_sell_through', ['customer' => 'Store 2', 'day' => 'Friday', 'pct' => 40,
+            'ordered' => 90, 'count' => 9, 'suggest' => 5], ['customer_id' => 2, 'date' => '2026-12-04']),
+        bakery_planning_insight('R1', 'R1-6', 'high', 'planning_console.ins_closeout', ['driver' => 'Ana', 'closed' => 0, 'stops' => 14], ['driver_id' => 6]),
+    ],
+];
+
+$rsModel = bakery_planning_results_model($rsM);
+$rsW = $rsModel['weeks'];
+assert_eq(['2026-11-09', '2026-11-16', '2026-11-23', '2026-11-30'], array_keys($rsW), 'results: the weeks before D\'s week, then D\'s week');
+assert_eq(['partial', 2, 4, 40], [$rsW['2026-11-30']['state'], $rsW['2026-11-30']['days_recorded'], $rsW['2026-11-30']['orders'], $rsW['2026-11-30']['pcs']],
+    'results: D\'s week counts only the days before today (the 999 pieces today stay out)');
+assert_eq([true, 2, false], [$rsW['2026-11-16']['hatched'], $rsW['2026-11-16']['under_days'], $rsW['2026-11-16']['clean']],
+    'results: a week with 2 under-recorded days is hatched and not clean');
+assert_eq(['not_recorded', null, null], [$rsW['2026-11-09']['closed_state'], $rsW['2026-11-09']['closed_pct'], $rsW['2026-11-09']['confirmed_value']],
+    'results: stops with nothing closed are not recorded, never 0% and never $0 confirmed');
+assert_true($rsW['2026-11-09']['credits_pcs'] === null && $rsW['2026-11-09']['cash_value'] === null, 'results: no closed stop means no door credits or cash figure, never 0');
+assert_eq([140, 1, 5], [$rsW['2026-11-23']['pcs'], $rsW['2026-11-23']['orders_carry'], $rsW['2026-11-23']['pcs_carry']], 'results: the carried copy is counted apart, out of the pieces');
+assert_eq([14, 7, 50], [$rsW['2026-11-23']['stops'], $rsW['2026-11-23']['closed'], $rsW['2026-11-23']['closed_pct']], 'results: closed share over routed non-carry stops');
+assert_eq([195.0, 1], [$rsW['2026-11-23']['ordered_value'], $rsW['2026-11-23']['unpriced_lines']], 'results: ordered $ is the stored line value, the unpriced line counted');
+assert_eq(105.0, $rsW['2026-11-23']['confirmed_value'], 'results: confirmed $ leaves the carried copy out');
+assert_eq([60.0, 4, 57, 'ok'], [$rsW['2026-11-23']['cash_value'], $rsW['2026-11-23']['cash_n'], $rsW['2026-11-23']['cash_pct'], $rsW['2026-11-23']['cash_state']],
+    'results: cash recorded on 4 of 7 closed stops, the carried copy\'s cash left out');
+assert_eq(14, $rsW['2026-11-23']['credits_pcs'], 'results: door credits in pieces on closed stops, carried copy left out');
+assert_eq([2, 140.0, 50], [$rsModel['avg']['n'], $rsModel['avg']['pcs'], $rsModel['avg']['closed_pct']],
+    'results: averages use clean full weeks only; a not-recorded close share does not pull the average to 0');
+assert_eq('2026-11-23', $rsModel['lead'], 'results: the lead week is the last week with every day recorded');
+
+$rsBars = [];
+foreach ($rsModel['chart']['bars'] as $rsBar) {
+    $rsBars[$rsBar['monday']] = $rsBar;
+}
+assert_eq(['clean', 'hatched', 'clean', 'partial'], array_values(array_column($rsBars, 'kind')), 'results: chart bars carry clean, hatched and partial kinds');
+assert_eq($rsModel['chart']['base_y'] - $rsBars['2026-11-16']['y'], $rsBars['2026-11-16']['h'], 'results: a hatched bar stands on the base line');
+assert_true($rsBars['2026-11-16']['h'] >= $rsBars['2026-11-23']['h'], 'results: a hatched week is drawn full height, never low');
+
+$rsDrivers = [];
+foreach ($rsModel['drivers'] as $rsDr) {
+    $rsDrivers[$rsDr['id']] = $rsDr;
+}
+assert_eq(['not_recorded', null, 14], [$rsDrivers[6]['weeks']['2026-11-09']['state'], $rsDrivers[6]['weeks']['2026-11-09']['pct'], $rsDrivers[6]['weeks']['2026-11-09']['stops']],
+    'results: a driver with stops and nothing closed is not recorded, never 0%');
+assert_eq([7, 7, 100], [$rsDrivers[5]['weeks']['2026-11-23']['stops'], $rsDrivers[5]['weeks']['2026-11-23']['closed'], $rsDrivers[5]['weeks']['2026-11-23']['pct']],
+    'results: the carried copy is not one of the driver\'s stops');
+
+assert_eq(['2026-11-30', '2026-11-23'], array_column($rsModel['weekday'][1]['recent'], 'date'), 'results: the last 2 clean Mondays, the under-recorded 16 Nov left out');
+assert_eq([20, 20], array_column($rsModel['weekday'][1]['recent'], 'pcs'), 'results: weekday recent pieces leave carried copies out');
+assert_eq(['Pan Dulce', $rsName], array_column($rsModel['lines']['rows'], 'line'), 'results: product lines in line order');
+assert_eq(140, $rsModel['lines']['totals']['2026-11-23'], 'results: line pieces per week from the line trend');
+
+assert_eq([1, 1, -40, 100, 60], [$rsModel['movers']['total'], $rsModel['movers']['items'][0]['customer_id'], $rsModel['movers']['items'][0]['trend_pct'],
+    $rsModel['movers']['items'][0]['typical_week'], $rsModel['movers']['items'][0]['recent']], 'results: movers at 20% or more, inactive customers left out');
+assert_eq([3, 1], [$rsModel['lapsing']['total'], $rsModel['keeps']['total']], 'results: lapsing from R5 and keeps less from R6 only');
+assert_eq([1, 3, 2], array_column($rsModel['lapsing']['items'], 'customer_id'), 'results: lapsing with a working driver first, most standing pieces first');
+assert_eq(['forecast', null], [$rsModel['lapsing']['items'][1]['next']['basis'], $rsModel['lapsing']['items'][2]['next']],
+    'results: a next date after the horizon is a forecast; standing with no order on a generated date is neither');
+assert_eq(['date' => '2026-12-03', 'pcs' => 10, 'driver_id' => 5, 'basis' => 'committed'], $rsModel['lapsing']['items'][0]['next'], 'results: a lapsing customer shows what is still on the books');
+assert_eq(['since', '2026-11-30'], [$rsModel['trust']['cash_state'], $rsModel['trust']['cash_since']], 'results: the cash note names the week cash stopped being recorded');
+
+$rsHtml = bakery_planning_render_lens_results($rsM);
+assert_true(strpos($rsHtml, $rsName) === false, 'results: a customer, driver or line name with markup is never output raw');
+assert_true(substr_count($rsHtml, bakery_planning_h($rsName)) >= 3, 'results: customer, driver and line names are escaped');
+assert_true(strpos($rsHtml, ' style="') === false && stripos($rsHtml, '<style') === false && stripos($rsHtml, '<script') === false, 'results: no style attribute, style or script tag');
+assert_true(preg_match('/\son[a-z]+=/i', $rsHtml) !== 1, 'results: no inline event handler');
+assert_true(stripos($rsHtml, 'revenue') === false, 'results: confirmed money is never called revenue');
+assert_true(strpos($rsHtml, '<tr class="is-hatched"><th scope="row">' . bakery_planning_h(bakery_planning_date_compact('2026-11-16'))) !== false, 'results: the hatched week row is tr.is-hatched');
+$rsNov9 = '';
+if (preg_match('#<tr><th scope="row">' . preg_quote(bakery_planning_h(bakery_planning_date_compact('2026-11-09')), '#') . '</th>.*?</tr>#s', $rsHtml, $rsMatch)) {
+    $rsNov9 = $rsMatch[0];
+}
+assert_true($rsNov9 !== '' && strpos($rsNov9, bakery_planning_h(bakery_t('planning_console.not_recorded'))) !== false, 'results: the week with nothing closed reads not recorded');
+assert_true($rsNov9 !== '' && strpos($rsNov9, bakery_planning_h(bakery_t('planning_console.results_pct', ['pct' => '0']))) === false && strpos($rsNov9, '$0') === false,
+    'results: the week with nothing closed never reads 0% or $0');
+assert_true(strpos($rsHtml, bakery_planning_h(bakery_planning_t('planning_console.flag_unpriced', ['count' => 1]))) !== false, 'results: unpriced lines are counted beside the stored money');
+assert_true(strpos($rsHtml, bakery_planning_h(bakery_t('planning_console.results_carry_cell', ['orders' => bakery_planning_n('orders', 1), 'pieces' => bakery_planning_n('pieces', 5)]))) !== false,
+    'results: carried copies are shown apart in their own column');
+assert_true(strpos($rsHtml, 'pc-basis--past') !== false && strpos($rsHtml, 'pc-basis--committed') !== false, 'results: numbers carry their basis chip');
+assert_true(preg_match('#<svg class="pc-results-chart"[^>]*role="img"[^>]*aria-labelledby=#', $rsHtml) === 1 && substr_count($rsHtml, '<title>') >= 4, 'results: the chart is labelled, one title per bar');
+assert_true(strpos($rsHtml, 'pc-results-bar--hatched') !== false && preg_match('#<(rect|path|line|text)[^>]*\s(fill|stroke)=#', $rsHtml) !== 1, 'results: the hatched bar has its class, colors only from classes');
+assert_true(strpos($rsHtml, bakery_planning_h(bakery_planning_self_link($rsM, ['customer_id' => 1, 'on' => '2026-12-03']))) !== false, 'results: a customer opens the drawer over this lens');
+assert_true(strpos($rsHtml, bakery_planning_h(bakery_planning_link('hub', ['customer_id' => 1, 'date' => $rsToday]))) !== false, 'results: a customer links to the Customer Hub');
+assert_true(strpos($rsHtml, bakery_planning_h(bakery_planning_self_link($rsM, ['lens' => 'week', 'date' => '2026-11-30']))) !== false, 'results: a recent weekday opens the week lens at that date');
+assert_true(preg_match_all('/data-w="(\d+)"/', $rsHtml, $rsDw) > 0 && array_filter($rsDw[1], static function ($w) {
+    return (int)$w % 5 !== 0 || (int)$w > 100;
+}) === [], 'results: meter widths are 5-point steps');
+assert_true(strpos($rsHtml, bakery_planning_h(bakery_t('planning_console.money_note'))) === false, 'results: the money note stays in the header, not repeated');
+
+// A date ahead: D's week has nothing recorded yet, movers cannot be measured from this window.
+$rsAhead = $rsM;
+$rsAhead['req'] = bakery_planning_parse_request(['lens' => 'results', 'date' => '2026-12-21'], $rsToday);
+$rsAheadModel = bakery_planning_results_model($rsAhead);
+assert_eq(['2026-11-30', '2026-12-07', '2026-12-14', '2026-12-21'], array_keys($rsAheadModel['weeks']), 'results: a date ahead still reads results_weeks weeks back');
+assert_eq(['partial', 'ahead', 'ahead'], [$rsAheadModel['weeks']['2026-11-30']['state'], $rsAheadModel['weeks']['2026-12-07']['state'], $rsAheadModel['weeks']['2026-12-21']['state']],
+    'results: weeks after today have nothing recorded');
+assert_eq('unavailable', $rsAheadModel['movers']['state'], 'results: movers need recorded weeks the window does not hold');
+$rsAheadHtml = bakery_planning_render_lens_results($rsAhead);
+assert_true(strpos($rsAheadHtml, bakery_planning_h(bakery_planning_t('planning_console.results_intro_ahead', ['count' => 3, 'date' => bakery_planning_date_short('2026-12-21')]))) !== false,
+    'results: a date ahead says its week has nothing recorded yet');
+assert_true(strpos($rsAheadHtml, bakery_planning_h(bakery_t('planning_console.results_movers_unavailable'))) !== false
+    && strpos($rsAheadHtml, bakery_planning_h(bakery_planning_self_link($rsAhead, ['date' => $rsToday]))) !== false, 'results: a date too far ahead offers the lens at today for movers');
+assert_true(strpos($rsHtml, bakery_planning_h(bakery_t('planning_console.results_movers_through', ['date' => bakery_planning_date_short('2026-12-01')]))) !== false,
+    'results: movers say which weeks they are measured on');
+assert_true(strpos($rsHtml, bakery_planning_h(bakery_t('planning_console.results_next_forecast', ['date' => bakery_planning_date_label('2026-12-10'), 'pieces' => bakery_planning_n('pieces', 12)]))) !== false
+    && strpos($rsHtml, 'pc-basis--forecast') !== false, 'results: a forecast next date carries the approx mark and the forecast chip');
+assert_true(strpos($rsHtml, '$99') === false && strpos($rsHtml, bakery_planning_h(bakery_planning_money_short(195.0))) !== false, 'results: money is the stored line value, never a catalog figure');
+
+// Unpriced lines with no stored value: not recorded, never $0.
+$rsUnpriced = bakery_planning_results_money(0.0, 2);
+assert_true(strpos($rsUnpriced, bakery_planning_h(bakery_t('planning_console.not_recorded'))) !== false && strpos($rsUnpriced, '$0') === false
+    && strpos($rsUnpriced, bakery_planning_h(bakery_planning_t('planning_console.flag_unpriced', ['count' => 2]))) !== false, 'results: every line unpriced reads not recorded with the count, never $0');
+// Counted nouns: cash on closed stops, hatched weeks of all weeks.
+assert_true(strpos($rsHtml, bakery_planning_h(bakery_t('planning_console.results_cash_on', ['done' => '4', 'stops' => bakery_planning_n('closed_stops', 7)]))) !== false,
+    'results: cash coverage counts closed stops through the counted noun');
+assert_true(strpos($rsHtml, bakery_planning_h(bakery_t('planning_console.results_hatched_count', ['count' => 1, 'weeks' => bakery_planning_t('planning_console.results_n_weeks', ['count' => 4])]))) !== false,
+    'results: hatched weeks out of all recorded weeks, the weeks noun counted');
+
+// A recorded week with no order at all, and weeks ahead: every weekly row still has one cell per column.
+$rsGapTh = ['results_weeks' => 5] + bakery_planning_thresholds();
+$rsGap = $rsAhead;
+$rsGap['th'] = $rsGapTh;
+$rsGap['req'] = bakery_planning_parse_request(['lens' => 'results', 'date' => '2026-12-07'], $rsToday);
+$rsGap['window'] = ['model_from' => '2026-11-02'];
+$rsGap['core']['series'] = bakery_planning_series($rsOrders, bakery_planning_date_range('2026-11-02', '2026-12-15'), $rsStanding, [], $rsToday, '2026-12-08');
+$rsGapModel = bakery_planning_results_model($rsGap);
+assert_eq([true, true, 0, null], [$rsGapModel['weeks']['2026-11-02']['nothing'], $rsGapModel['weeks']['2026-11-02']['hatched'], $rsGapModel['weeks']['2026-11-02']['orders'],
+    $rsGapModel['weeks']['2026-11-02']['ordered_value']], 'results: a recorded week with no order is hatched, its money not recorded');
+$rsGapHtml = bakery_planning_render_lens_results($rsGap);
+$rsCellsOk = preg_match('#<table class="pc-table pc-results-weekly">.*?</table>#s', $rsGapHtml, $rsTable) === 1;
+$rsCols = $rsCellsOk ? substr_count(preg_replace('#^.*?<thead>(.*?)</thead>.*$#s', '$1', $rsTable[0]), '<th ') : 0;
+if ($rsCellsOk && preg_match_all('#<tr[^>]*>(.*?)</tr>#s', preg_replace('#^.*?</thead>#s', '', $rsTable[0]), $rsRows)) {
+    foreach ($rsRows[1] as $rsRow) {
+        $rsN = preg_match_all('#<t[hd](?:\s[^>]*)?>#', $rsRow) - preg_match_all('#<t[hd][^>]*colspan="\d+"#', $rsRow);
+        if (preg_match_all('#colspan="(\d+)"#', $rsRow, $rsSpan)) {
+            $rsN += array_sum(array_map('intval', $rsSpan[1]));
+        }
+        $rsCellsOk = $rsCellsOk && $rsN === $rsCols;
+    }
+}
+assert_true($rsCellsOk && $rsCols === 13, 'results: every weekly row, a week with no order and a week ahead included, fills the 13 columns');
+$rsPast = $rsM;
+$rsPast['req'] = bakery_planning_parse_request(['lens' => 'results', 'date' => '2026-11-25'], $rsToday);
+$rsPastHtml = bakery_planning_render_lens_results($rsPast);
+assert_true(strpos($rsGapHtml, bakery_planning_h(bakery_t('planning_console.results_legend_partial'))) !== false
+    && strpos($rsPastHtml, bakery_planning_h(bakery_t('planning_console.results_legend_partial'))) === false
+    && strpos($rsPastHtml, bakery_planning_h(bakery_t('planning_console.results_chart_desc_partial'))) === false, 'results: the week-so-far legend shows only when a week is partial');
 
 /* =====================================================================
  * B. DB checks on bakerysf_test (fixtures in March 2099)
@@ -1127,7 +2229,7 @@ if ($PAN > 0 && $hasCarry) {
 }
 echo "NOTE  fixtures: " . count($fx['customers']) . " customers, " . count($fx['orders']) . " orders\n";
 
-$reqT = bakery_planning_parse_request(['date' => $T], $T);
+$reqT = bakery_planning_parse_request(['date' => $T, 'lens' => 'week'], $T);
 assert_eq($T, $reqT['date'], 'fixture date parses with injected today');
 
 echo "\n=== B6 GET never writes ===\n";
@@ -1161,7 +2263,11 @@ $db->exec('START TRANSACTION READ ONLY');
 try {
     $models = [];
     foreach ([['next', 'matrix'], ['last', 'matrix'], ['next', 'zones'], ['last', 'zones']] as [$sp, $vw]) {
-        $models[$sp . '/' . $vw] = bakery_planning_build($db, bakery_planning_parse_request(['date' => $T, 'span' => $sp, 'view' => $vw], $T), $T);
+        $models[$sp . '/' . $vw] = bakery_planning_build($db, bakery_planning_parse_request(['date' => $T, 'lens' => 'week', 'span' => $sp, 'view' => $vw], $T), $T);
+    }
+    foreach (['today', 'plan', 'kitchen', 'results'] as $lensB6) {
+        $models['lens/' . $lensB6] = bakery_planning_build($db, bakery_planning_parse_request(['date' => $T, 'lens' => $lensB6], $T), $T);
+        bakery_planning_render_page($models['lens/' . $lensB6], null, []);
     }
     $drawerA = bakery_planning_drawer($db, $A, '2099-03-11', $T);
     bakery_planning_drawer($db, $A, '2099-03-20', $T);
@@ -1173,7 +2279,7 @@ try {
 }
 $db->exec('COMMIT');
 $db->exec('SET SESSION TRANSACTION READ WRITE');
-assert_true($threw === null, 'build, drawer and carry exposure ran inside a READ ONLY transaction' . ($threw ? ': ' . $threw->getMessage() : ''));
+assert_true($threw === null, 'every lens build and render, drawer and carry exposure ran inside a READ ONLY transaction' . ($threw ? ': ' . $threw->getMessage() : ''));
 $after = $snapshot();
 $comAfter = $coms();
 assert_eq($before, $after, 'row counts, max ids and checksums of key tables are unchanged');
@@ -1292,11 +2398,15 @@ $questions = static function () use ($db): int {
 };
 bakery_planning_build($db, $reqT, $T);
 bakery_planning_drawer($db, $A, '2099-03-12', $T);
-$q0 = $questions();
-bakery_planning_build($db, $reqT, $T);
-$q1 = $questions();
-$buildQueries = $q1 - $q0 - 1;
-assert_true($buildQueries <= 20, "build with D = today runs <= 20 queries ($buildQueries)");
+foreach (bakery_planning_lenses() as $lensB7) {
+    $reqB7 = bakery_planning_parse_request(['date' => $T, 'lens' => $lensB7], $T);
+    bakery_planning_build($db, $reqB7, $T);
+    $q0 = $questions();
+    bakery_planning_build($db, $reqB7, $T);
+    $q1 = $questions();
+    $buildQueries = $q1 - $q0 - 1;
+    assert_true($buildQueries <= 20, "a warm build with D = today runs <= 20 queries on the $lensB7 lens ($buildQueries)");
+}
 $q0 = $questions();
 bakery_planning_drawer($db, $A, '2099-03-12', $T);
 $q1 = $questions();
@@ -1441,8 +2551,12 @@ $comBeforeR = $coms();
 $renderThrew = null;
 try {
     $mNext = bakery_planning_build($db, $reqT, $T);
-    $mLast = bakery_planning_build($db, bakery_planning_parse_request(['date' => $T, 'span' => 'last'], $T), $T);
-    $mZones = bakery_planning_build($db, bakery_planning_parse_request(['date' => $T, 'view' => 'zones'], $T), $T);
+    $mLast = bakery_planning_build($db, bakery_planning_parse_request(['date' => $T, 'lens' => 'week', 'span' => 'last'], $T), $T);
+    $mZones = bakery_planning_build($db, bakery_planning_parse_request(['date' => $T, 'lens' => 'week', 'view' => 'zones'], $T), $T);
+    $htmlLens = [];
+    foreach (['today', 'plan', 'kitchen', 'results'] as $lensR) {
+        $htmlLens[$lensR] = bakery_planning_render_page(bakery_planning_build($db, bakery_planning_parse_request(['date' => $T, 'lens' => $lensR], $T), $T), null, []);
+    }
     $dEsc = bakery_planning_drawer($db, $Esc, '2099-03-11', $T);
     $htmlNext = bakery_planning_render_page($mNext, $dEsc, []);
     $htmlLast = bakery_planning_render_page($mLast, null, []);
@@ -1468,8 +2582,13 @@ assert_eq([], $deltasR, 'rendering ran no insert, update, delete or DDL statemen
 
 if ($renderThrew === null) {
     // Shell
-    foreach (['next' => $htmlNext, 'last' => $htmlLast, 'zones' => $htmlZones] as $label => $html) {
-        assert_eq(1, substr_count($html, '<main class="pc" data-pc-root'), "$label: one <main data-pc-root>");
+    foreach (['next' => $htmlNext, 'last' => $htmlLast, 'zones' => $htmlZones] + $htmlLens as $label => $html) {
+        assert_eq(1, preg_match_all('/<main class="pc pc--[a-z]+" data-pc-root/', $html), "$label: one <main data-pc-root>");
+        assert_eq(1, preg_match_all('/<a class="pc-lens is-current" data-pc-lens="[a-z]+" href="[^"]*" aria-current="page">/', $html), "$label: the lens bar marks exactly one current lens");
+        assert_eq(5, substr_count($html, 'data-pc-lens="'), "$label: the lens bar links all five lenses");
+        if (isset($htmlLens[$label])) {
+            assert_true(strpos($html, ' style="') === false, "$label: the lens adds no inline style attribute");
+        }
         assert_true(stripos($html, '<script') === false && stripos($html, '<style') === false, "$label: renderers emit no <script> and no <style>");
         $raw = $rawKeys($html);
         assert_eq([], $raw['existing'], "$label: no raw i18n key for a key that exists");
@@ -1502,7 +2621,7 @@ if ($renderThrew === null) {
     assert_eq(count($mNext['rows']), substr_count($htmlNext, 'data-pc-row '), 'one matrix row per visible customer');
     assert_true(strpos($htmlNext, 'data-pc-carry="' . $T . '"') !== false || empty($mNext['carry_today']), "today's card carries the carry-tonight button when carry exists");
     $boot = bakery_planning_bootstrap($mNext, $T);
-    assert_eq(['date', 'today', 'span', 'view', 'state', 'q', 'dates', 'urls', 'i18n'], array_keys($boot), 'bootstrap keys');
+    assert_eq(['date', 'today', 'lens', 'span', 'view', 'state', 'q', 'dates', 'urls', 'i18n'], array_keys($boot), 'bootstrap keys');
     assert_eq(['self', 'daily', 'som', 'routes'], array_keys($boot['urls']), 'bootstrap carries exactly the 4 URLs');
     assert_eq(['saving', 'saved', 'save_failed', 'session_expired', 'network_error', 'loading', 'row_stale'], array_keys($boot['i18n']), 'bootstrap carries the 7 i18n strings');
     $inline = 'window.__PLANNING_CONSOLE__ = ' . json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';';
@@ -1622,6 +2741,20 @@ if ($renderThrew === null) {
     }
 }
 
+echo "\n=== B12 a future D reads the same history ===\n";
+$fNear = bakery_planning_plan_model(bakery_planning_build($db, bakery_planning_parse_request(['date' => bakery_planning_add_days($T, 1), 'lens' => 'plan'], $T), $T));
+$fFar = bakery_planning_plan_model(bakery_planning_build($db, bakery_planning_parse_request(['date' => bakery_planning_add_days($T, 30), 'lens' => 'plan'], $T), $T));
+assert_eq([$T, $T], [$fNear['before'], $fFar['before']], 'plan: history figures are read before today for D = today+1 and today+30');
+assert_eq($fNear['load'], $fFar['load'], 'plan: driver own max does not change with a future D');
+$fRel = static function (array $pm): array {
+    $out = [];
+    foreach ($pm['book']['rows'] as $dow => $r) {
+        $out[$dow] = [$r['reliability'], $r['wape'], $r['band']];
+    }
+    return $out;
+};
+assert_eq($fRel($fNear), $fRel($fFar), 'plan: reliability and likely extras do not change with a future D');
+
 echo "\n=== cleanup ===\n";
 $db->exec('SET SESSION TRANSACTION READ WRITE');
 $custList = implode(',', array_map('intval', $fx['customers'])) ?: '0';
@@ -1646,6 +2779,8 @@ if ($fx['drivers'] !== []) {
     $db->exec('DELETE FROM drivers WHERE id IN (' . implode(',', array_map('intval', $fx['drivers'])) . ')');
 }
 assert_eq(0, (int)$db->query("SELECT COUNT(*) FROM customers WHERE name LIKE 'PC Test %'")->fetchColumn(), 'fixtures removed');
+
+assert_eq([], array_slice(array_values(array_unique($GLOBALS['PC_PHP_WARNINGS'])), 0, 5), 'no PHP warning or notice from the console code');
 
 echo "\n";
 echo 'Planning console: ' . $GLOBALS['TEST_PASS'] . ' passed, ' . $GLOBALS['TEST_FAIL'] . ' failed, ' . count($skips) . " skipped\n";

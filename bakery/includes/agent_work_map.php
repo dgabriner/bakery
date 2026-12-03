@@ -1034,7 +1034,7 @@ function bakery_agent_work_map_core(): array
             'prompt' => null,
         ],
         'planning-console' => [
-            'title' => 'Planning Console: week board of routes, orders, past deliveries and the week ahead',
+            'title' => 'Planning Console: today, week, plan, kitchen and results lenses for running deliveries and the bake plan',
             'aliases' => ['planning-board', 'consola-planeacion'],
             'files' => [
                 'planning_console.php',
@@ -1057,6 +1057,9 @@ function bakery_agent_work_map_core(): array
                 'Carry-forward targets are shown apart and left out of every total',
                 'Writes only through daily_orders_api, standing_orders_manager_api save_order and standing_routes save_route',
                 'Driver Assignment is the canonical route board',
+                'Forecast numbers carry the forecast basis, are never blended with dated pieces, and the likely-extras band is never added',
+                'Forecast money uses the last stored line price per customer and product, never the catalog; unpriced pieces are counted',
+                'The kitchen lens never calls the Production or demand review builders (they can run DDL on GET)',
             ],
             'bugs' => [],
             'prompt' => null,
