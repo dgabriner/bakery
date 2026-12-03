@@ -1790,6 +1790,215 @@ assert_eq(['mixed', 11, 0, 'committed'], [$kRun2['basis'], $kRun2['book_pcs'], $
 $kCard2 = bakery_planning_kitchen_render_run($kM2, $kRun2);
 assert_true(strpos($kCard2, 'pc-card--forecast') === false && strpos($kCard2, 'pc-basis--forecast') === false, 'kitchen: a run with no forecast pieces is never drawn as a forecast');
 
+echo "\n=== Kitchen list, batch units, stop limit, cut-off, holidays (no DB) ===\n";
+$ylPuerco = ['unit' => 'gallon', 'per_input' => 48.0, 'trays_per_gallon' => null, 'per_tray' => null];
+$ylConcha = ['unit' => 'gallon', 'per_input' => null, 'trays_per_gallon' => 14.666667, 'per_tray' => 20];
+$ylBudin = ['unit' => 'tray', 'per_input' => 40.0, 'trays_per_gallon' => null, 'per_tray' => null];
+$ylCort = ['unit' => 'tray', 'per_input' => null, 'trays_per_gallon' => null, 'per_tray' => 33];
+$ylBarra = ['unit' => 'barra', 'per_input' => 1.0, 'trays_per_gallon' => null, 'per_tray' => null];
+$ylPiece = ['unit' => 'piece', 'per_input' => null, 'trays_per_gallon' => null, 'per_tray' => null];
+assert_eq(['qty' => 2.0, 'unit' => 'gallon'], bakery_planning_batch_units(96, $ylPuerco), 'batch units: 96 puercos at 48 a gallon are 2.0 gallons');
+$ylU = bakery_planning_batch_units(880, $ylConcha);
+assert_true($ylU !== null && $ylU['unit'] === 'gallon' && abs($ylU['qty'] - 3.0) < 0.001, 'batch units: 880 conchas at 14.67 trays of 20 a gallon are 3.0 gallons');
+assert_eq(['qty' => 10.0, 'unit' => 'tray'], bakery_planning_batch_units(400, $ylBudin), 'batch units: 400 budin at 40 a tray are 10 trays');
+assert_eq(['qty' => 2.0, 'unit' => 'tray'], bakery_planning_batch_units(66, $ylCort), 'batch units: a tray yield with no per-input count uses pieces per tray');
+assert_eq(null, bakery_planning_batch_units(24, $ylBarra), 'batch units: one piece a barra adds nothing to the piece count');
+assert_eq(null, bakery_planning_batch_units(24, $ylPiece), 'batch units: a product counted in pieces has none');
+assert_eq(null, bakery_planning_batch_units(24, null), 'batch units: a product with no yield has none');
+assert_eq(bakery_t('planning_console.kitchen_unit_gal', ['qty' => '5.6']), bakery_planning_kitchen_units_text(['qty' => 5.56, 'unit' => 'gallon']), 'batch units: gallons read with one decimal');
+assert_eq(bakery_planning_t('planning_console.kitchen_unit_trays', ['count' => 1]), bakery_planning_kitchen_units_text(['qty' => 1.0, 'unit' => 'tray']), 'batch units: one tray is singular');
+assert_eq(bakery_t('planning_console.kitchen_unit_trays', ['count' => '12.5']), bakery_planning_kitchen_units_text(['qty' => 12.5, 'unit' => 'tray']), 'batch units: part trays keep one decimal');
+$ylMeta = [1 => ['yield' => $ylPuerco], 2 => ['yield' => $ylConcha], 3 => ['yield' => $ylBudin]];
+$ylSum = bakery_planning_batch_units_sum([1 => 96, 2 => 880, 3 => 0], $ylMeta);
+assert_true($ylSum !== null && $ylSum['unit'] === 'gallon' && abs($ylSum['qty'] - 5.0) < 0.001, 'batch units: a dough sums its gallons, skipping products with no pieces');
+assert_eq(null, bakery_planning_batch_units_sum([1 => 96, 3 => 400], $ylMeta), 'batch units: gallons and trays never add up');
+
+$ylD = ['2026-12-02' => 60, '2026-12-03' => 40, '2026-12-04' => 50];
+assert_eq(['through' => '2026-12-03', 'short' => null, 'past' => false, 'none' => false], bakery_planning_kitchen_lasts(100, $ylD), 'lasts: a list used up exactly lasts through that day');
+assert_eq(['through' => null, 'short' => '2026-12-02', 'past' => false, 'none' => false], bakery_planning_kitchen_lasts(50, $ylD), 'lasts: a list below the first day is short on it');
+assert_eq(['through' => '2026-12-04', 'short' => null, 'past' => true, 'none' => false], bakery_planning_kitchen_lasts(200, $ylD), 'lasts: a list past every day says so');
+assert_eq(['through' => '2026-12-03', 'short' => '2026-12-04', 'past' => false, 'none' => false], bakery_planning_kitchen_lasts(120, $ylD), 'lasts: a made-ahead list covers two days and runs short on the third');
+assert_eq(['through' => null, 'short' => null, 'past' => false, 'none' => true], bakery_planning_kitchen_lasts(10, ['2026-12-02' => 0, '2026-12-03' => 0]), 'lasts: no orders at all is said, never read as covered');
+assert_eq(['through' => '2026-12-02', 'short' => '2026-12-03', 'past' => false, 'none' => false], bakery_planning_kitchen_lasts(0, ['2026-12-02' => 0, '2026-12-03' => 5]), 'lasts: a list of 0 covers a day with no orders and is short on the next');
+
+// The kitchen fixture with a list: Wed 2 Dec has product 10 (concha yield) at 20 and Sour Flour
+// product 20 at 0; product 11 sits on the Mon 30 Nov list only (made ahead).
+$klM = $kM;
+$klM['lens_data']['products'][10]['yield'] = $ylConcha;
+$klM['lens_data']['products'][11]['yield'] = null;
+$klM['lens_data']['products'][20]['yield'] = null;
+$klM['lens_data']['kitchen_list'] = [
+    '2026-11-30' => [11 => ['qty' => 40, 'at' => '2026-11-29 15:00:00']],
+    '2026-12-02' => [10 => ['qty' => 20, 'at' => '2026-12-01 09:00:00'], 20 => ['qty' => 0, 'at' => '2026-12-01 09:05:00']],
+];
+$klL = bakery_planning_kitchen_model($klM)['list'];
+$klRuns = [];
+foreach ($klL['runs'] as $klR) {
+    $klRuns[$klR['family']] = $klR;
+}
+assert_eq('2026-12-01', $klL['bake_date'], 'kitchen list: it compares the bake on D');
+assert_eq(['daily', 'sour_flour'], array_keys($klRuns), 'kitchen list: the daily run always shows; Sour Flour shows when something of it is on the list');
+$klDaily = $klRuns['daily'];
+assert_eq([['2026-12-02'], true, ['2026-12-02' => '2026-12-01 09:00:00'], []], [$klDaily['covers'], $klDaily['entered'], $klDaily['list_dates'], $klDaily['missing_dates']], 'kitchen list: the daily run reads the list for its delivery day');
+assert_eq(['2026-12-02', '2026-12-03', '2026-12-04'], $klDaily['ahead_dates'], 'kitchen list: the next days column covers three delivery days from the first');
+$klRows = [];
+foreach ($klDaily['lines'] as $klLine) {
+    foreach ($klLine['doughs'] as $klDg) {
+        foreach ($klDg['products'] as $klP) {
+            $klRows[(int)$klP['id']] = $klP;
+        }
+    }
+}
+$klNeed = null;
+foreach ($kRuns['2026-12-01/daily']['products'] as $kP) {
+    if ((int)$kP['id'] === 10) {
+        $klNeed = (int)$kP['book'] + (int)$kP['forecast'];
+    }
+}
+assert_true($klNeed !== null && $klNeed > 0, 'kitchen list: product 10 has orders on the run');
+assert_eq([20, 20 - $klNeed], [$klRows[10]['list'], $klRows[10]['diff']], 'kitchen list: list minus what the orders say, in pieces');
+assert_true($klRows[10]['need_units'] !== null && $klRows[10]['need_units']['unit'] === 'gallon'
+    && abs($klRows[10]['need_units']['qty'] - $klNeed / (14.666667 * 20)) < 0.001, 'kitchen list: the orders in gallons use the product yield');
+assert_true(is_array($klRows[10]['lasts']) && $klRows[10]['earlier'] === null, 'kitchen list: a listed product says how far the list goes');
+assert_true(isset($klRows[11]) && $klRows[11]['book'] + $klRows[11]['forecast'] === 0 && $klRows[11]['ahead_book'] + $klRows[11]['ahead_forecast'] > 0,
+    'kitchen list: a product with orders only in the next days still gets a row');
+assert_eq([null, '2026-11-30', null, null], [$klRows[11]['list'], $klRows[11]['earlier'], $klRows[11]['diff'], $klRows[11]['lasts']], 'kitchen list: a product on an earlier list names that day, never a shortfall');
+assert_eq([1, 1], [$klDaily['listed'], $klDaily['listed_with_orders']], 'kitchen list: products on the list count this family only');
+$klSourRow = $klRuns['sour_flour']['lines'][0]['doughs'][0]['products'][0];
+$klSourNeed = (int)$kRuns['2026-12-01/sour_flour']['book_pcs'] + (int)$kRuns['2026-12-01/sour_flour']['forecast_pcs'];
+assert_eq([20, 0, -$klSourNeed], [$klSourRow['id'], $klSourRow['list'], $klSourRow['diff']], 'kitchen list: a 0 on the list is a 0, never "not on the list"');
+assert_eq('2026-12-02', $klSourRow['lasts']['short'], 'kitchen list: a list of 0 is short on the first day with orders');
+
+$klHtml = bakery_planning_render_lens_kitchen($klM);
+assert_true(strpos($klHtml, 'id="pc-kitchen-list-h"') !== false && strpos($klHtml, '<b>"x\'') === false, 'kitchen list: the section renders and escapes product names');
+assert_true(strpos($klHtml, bakery_planning_h(bakery_t('planning_console.kitchen_list_earlier', ['day' => bakery_planning_kitchen_day('2026-11-30')]))) !== false, 'kitchen list: the earlier list is named');
+assert_true(strpos($klHtml, bakery_planning_h(bakery_planning_plan_signed_pcs(20 - $klNeed))) !== false, 'kitchen list: the difference is signed pieces');
+assert_true(strpos($klHtml, bakery_planning_h(bakery_t('planning_console.kitchen_list_entered', [
+    'when' => bakery_planning_kitchen_when('2026-12-01 09:00:00'),
+    'listed' => '1',
+    'ordered' => bakery_planning_n('products', (int)$klDaily['with_orders']),
+]))) !== false, 'kitchen list: it says when the list was saved and how many products are on it');
+assert_true(strpos($klHtml, 'pc-kitchen-short') !== false && strpos($klHtml, 'pc-flag--bad') === false, 'kitchen list: a list short on a day ahead is marked, never in the bad tone');
+assert_true(strpos($klHtml, ' style="') === false && preg_match('/\son[a-z]+=/i', $klHtml) !== 1 && strpos($klHtml, '$') === false, 'kitchen list: no style, no handler, no money');
+assert_true(strpos($klHtml, bakery_planning_h(bakery_planning_link('production_center', ['date' => '2026-12-02']))) !== false, 'kitchen list: Production Center opens the delivery day');
+
+$klNone = bakery_planning_kitchen_model($kM)['list'];
+assert_eq(['daily'], array_column($klNone['runs'], 'family'), 'kitchen list: with no list, only the daily run shows, as what the kitchen would need');
+assert_true($klNone['runs'][0]['entered'] === false && $klNone['runs'][0]['missing_dates'] === ['2026-12-02'], 'kitchen list: no list is not entered, never a list of zeros');
+$klNoneHtml = bakery_planning_render_lens_kitchen($kM);
+assert_true(strpos($klNoneHtml, bakery_planning_h(bakery_t('planning_console.kitchen_list_none', ['dates' => bakery_planning_kitchen_day('2026-12-02')]))) !== false, 'kitchen list: no list yet says so for the day ahead');
+assert_true(strpos($klNoneHtml, bakery_planning_h(bakery_t('planning_console.kitchen_list_col_list'))) === false, 'kitchen list: no list column when there is no list');
+
+// The stop limit: max_stops (15) is an upper limit per driver; above it is flagged, a past day never.
+$capBy = array_column(bakery_planning_plan_driver_list([5 => 16, 6 => 15], [5 => ['max' => 20, 'days' => 10]], true, 15), null, 'driver_id');
+assert_eq([true, false], [$capBy[5]['over_cap'], $capBy[5]['over']], 'stop limit: 16 stops is over the 15 limit even under the driver\'s own max');
+assert_eq(false, $capBy[6]['over_cap'], 'stop limit: 15 stops is at the limit, not over');
+assert_eq(false, bakery_planning_plan_driver_list([5 => 16], [], false, 15)[0]['over_cap'], 'stop limit: a past day is never flagged');
+assert_eq(false, bakery_planning_plan_driver_list([5 => 16], [], true, 0)[0]['over_cap'], 'stop limit: no setting, no flag');
+$capStanding = bakery_planning_index_standing(
+    [['customer_id' => 1, 'dow' => 2, 'product_id' => 1, 'quantity' => 1], ['customer_id' => 2, 'dow' => 2, 'product_id' => 1, 'quantity' => 1]],
+    [['id' => 1, 'customer_id' => 1, 'dow' => 2, 'driver_id' => 5, 'route_order' => 1], ['id' => 2, 'customer_id' => 2, 'dow' => 2, 'driver_id' => 5, 'route_order' => 2]]
+);
+assert_eq([2], bakery_planning_plan_load($capStanding, [], 1)['drivers'][0]['over_cap'], 'stop limit: the driver load marks the weekday over the limit');
+assert_eq([], bakery_planning_plan_load($capStanding, [], 0)['drivers'][0]['over_cap'], 'stop limit: no limit set marks nothing');
+$capFlag = bakery_planning_today_own_max_flag(['over_cap' => true, 'max_stops' => 15, 'above_own_max' => true, 'own_max' => 10]);
+assert_true(strpos($capFlag, 'pc-flag--bad') !== false && strpos($capFlag, bakery_planning_h(bakery_t('planning_console.over_max_stops', ['max' => '15']))) !== false, 'stop limit: today flags a driver over the limit');
+assert_true(strpos(bakery_planning_today_own_max_flag(['over_cap' => false, 'max_stops' => 15, 'above_own_max' => true, 'own_max' => 10]), 'pc-flag--warn') !== false, 'stop limit: under the limit, above own max stays a warn');
+$tdCapM = $tdM;
+$tdCapM['max_stops'] = 1;
+assert_true(strpos(bakery_planning_render_lens_today($tdCapM), bakery_planning_h(bakery_t('planning_console.over_max_stops', ['max' => '1']))) !== false, 'stop limit: the today lens flags a driver over the limit');
+
+// Review fixes. A Friday run covers Sat, Sun and Mon; Production Center saves one day at a time.
+$klF = $kM;
+$klF['req'] = bakery_planning_parse_request(['lens' => 'kitchen', 'date' => '2026-12-04'], $kToday);
+$klF['lens_data']['kitchen_list'] = ['2026-12-05' => [10 => ['qty' => 50, 'at' => '2026-12-04 10:00:00']]];
+$klFL = bakery_planning_kitchen_model($klF)['list'];
+$klFRun = null;
+foreach ($klFL['runs'] as $klR) {
+    if ($klR['family'] === 'daily') {
+        $klFRun = $klR;
+    }
+}
+assert_eq(['2026-12-05', '2026-12-06', '2026-12-07'], $klFRun['covers'], 'kitchen list: the Friday run covers Saturday to Monday');
+assert_eq(['2026-12-06', '2026-12-07'], $klFRun['missing_dates'], 'kitchen list: days of the run with orders and no list are named');
+$klFRow = null;
+foreach ($klFRun['lines'] as $klLine) {
+    foreach ($klLine['doughs'] as $klDg) {
+        foreach ($klDg['products'] as $klP) {
+            if ((int)$klP['id'] === 10) {
+                $klFRow = $klP;
+            }
+        }
+    }
+}
+assert_eq([50, true, null], [$klFRow['list'], $klFRow['list_part'], $klFRow['diff']], 'kitchen list: a list for some days only is never compared with every day as if the rest were 0');
+assert_true(strpos(bakery_planning_render_lens_kitchen($klF), bakery_planning_h(bakery_t('planning_console.kitchen_list_some_days'))) !== false, 'kitchen list: the row says the list covers some days only');
+
+// Made ahead: a saved 0 on the day, with the product on the list the day before.
+$klA = $klM;
+$klA['lens_data']['kitchen_list'] = [
+    '2026-12-01' => [10 => ['qty' => 30, 'at' => '2026-11-30 15:00:00']],
+    '2026-12-02' => [10 => ['qty' => 0, 'at' => '2026-12-01 09:00:00']],
+];
+$klARow = null;
+foreach (bakery_planning_kitchen_model($klA)['list']['runs'][0]['lines'] as $klLine) {
+    foreach ($klLine['doughs'] as $klDg) {
+        foreach ($klDg['products'] as $klP) {
+            if ((int)$klP['id'] === 10) {
+                $klARow = $klP;
+            }
+        }
+    }
+}
+assert_eq([0, '2026-12-01', -$klNeed], [$klARow['list'], $klARow['earlier'], $klARow['diff']], 'kitchen list: a saved 0 stays 0 and names the earlier list it was made on');
+$klAHtml = bakery_planning_render_lens_kitchen($klA);
+assert_true(strpos($klAHtml, bakery_planning_h(bakery_t('planning_console.kitchen_list_earlier', ['day' => bakery_planning_kitchen_day('2026-12-01')]))) !== false
+    && strpos($klAHtml, 'pc-kitchen-short') === false, 'kitchen list: a product made ahead is not marked short');
+
+// Sunday: only Sour Flour bakes, and it bakes to its orders.
+$klS = $kM;
+$klS['req'] = bakery_planning_parse_request(['lens' => 'kitchen', 'date' => '2026-12-06'], $kToday);
+$klSL = bakery_planning_kitchen_model($klS)['list'];
+assert_eq([[], 1], [$klSL['runs'], $klSL['runs_on_d']], 'kitchen list: a Sunday has a Sour Flour run and nothing to compare');
+assert_true(strpos(bakery_planning_render_lens_kitchen($klS), bakery_planning_h(bakery_t('planning_console.kitchen_list_nothing'))) !== false, 'kitchen list: it says nothing of the bake is on the list, not "no bake runs"');
+assert_true(strpos($klNoneHtml, bakery_planning_h(bakery_t('planning_console.kitchen_list_note', ['count' => 3]))) === false, 'kitchen list: the note about Lasts shows only when a list is saved');
+
+// Small amounts never read as 0 batch units.
+assert_eq(bakery_t('planning_console.kitchen_unit_gal', ['qty' => '0.03']), bakery_planning_kitchen_units_text(['qty' => 0.034, 'unit' => 'gallon']), 'batch units: a few pieces read 0.03 gal, never 0.0');
+assert_eq(bakery_t('planning_console.kitchen_unit_trays', ['count' => '0.03']), bakery_planning_kitchen_units_text(['qty' => 0.025, 'unit' => 'tray']), 'batch units: one piece of a tray reads 0.03 trays, never 0');
+assert_eq('', bakery_planning_kitchen_units_text(['qty' => 0.001, 'unit' => 'gallon']), 'batch units: too small to say is left out, never 0');
+assert_eq(bakery_t('planning_console.kitchen_unit_gal', ['qty' => '3.0']), bakery_planning_kitchen_units_text(['qty' => 3.0, 'unit' => 'gallon']), 'batch units: whole gallons keep one decimal, as the kitchen writes them');
+
+// Today never flags the limit on a past day.
+$tdCapPast = array_filter(bakery_planning_today_drivers($tdCapM, '2026-12-01', []), static function ($r) {
+    return !empty($r['over_cap']);
+});
+$tdCapNow = array_filter(bakery_planning_today_drivers($tdCapM, '2026-12-02', []), static function ($r) {
+    return !empty($r['over_cap']);
+});
+assert_true($tdCapPast === [] && $tdCapNow !== [], 'stop limit: today flags the limit today, never on a past day');
+
+// The cut-off: order changes close the day before delivery, a note and never a lock.
+assert_true(strpos($tdHtml, bakery_planning_h(bakery_t('planning_console.today_ready_cutoff_today'))) !== false, 'cut-off: tomorrow\'s card says changes close today');
+$cutText = bakery_planning_h(bakery_t('planning_console.today_ready_cutoff_today'));
+assert_true(!empty($dChanged['cell']['editable']) && strpos(bakery_planning_render_drawer($dChanged, []), $cutText) !== false, 'cut-off: the drawer for tomorrow says changes close today');
+$dCutLater = $mkDrawer($cellOf(['date' => '2026-12-04']), [1 => $lineRow(1, 10, null)]);
+assert_true(strpos(bakery_planning_render_drawer($dCutLater, []), $cutText) === false, 'cut-off: a later day says nothing');
+$dCutToday = $mkDrawer($cellOf(['date' => $T0]), [1 => $lineRow(1, 10, null)]);
+assert_true($dCutToday['cell']['lock'] === 'lock_today' && strpos(bakery_planning_render_drawer($dCutToday, []), $cutText) === false, 'cut-off: today stays locked, with no cut-off note');
+
+// Holidays: the bakery stays open, so a holiday is information.
+$mR10 = $mBase;
+$mR10['D'] = '2026-12-20';
+$mR10['today'] = '2026-12-20';
+$mR10['series'] = ['2026-12-25' => array_fill_keys(['blocked_with_pcs', 'closed_nc', 'expected_customers', 'expected_with_order', 'missing', 'orders_carry', 'orders_nc',
+    'orders_nc_pcs', 'pcs', 'pcs_carry', 'planned', 'planned_pcs', 'removed_open', 'routed_empty', 'stops_nc', 'unpriced_lines', 'unrouted', 'unrouted_pcs'], 0)
+    + ['standing_pcs_forecast' => 120, 'not_generated' => false, 'under_recorded' => false, 'holiday' => true, 'ordered_value' => null, 'confirmed_value' => null]];
+$r10 = array_values(array_filter(bakery_planning_insights($mR10, $th), static function ($i) {
+    return $i['rule'] === 'R10';
+}));
+assert_true($r10 !== [] && $r10[0]['severity'] === 'info' && $r10[0]['key'] === 'planning_console.ins_holiday_open', 'holidays: a holiday is information, not a warning');
+
 echo "\n=== A-results weeks, closing, cash, drivers, customers (no DB) ===\n";
 // A hand-built model: today and D are Wed 2 Dec 2026, results_weeks is 3, so the lens reads the
 // weeks of 9, 16 and 23 Nov plus 30 Nov so far. Customers 1 and 2 stand every day.

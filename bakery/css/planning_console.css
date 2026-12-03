@@ -1931,8 +1931,9 @@ thead .pc-col.is-today {
   border-color: var(--pc-state-bad-border);
 }
 
+/* Holidays are information: the bakery stays open. */
 .pc-card--holiday {
-  border-left: 6px solid var(--pc-state-missing-border);
+  border-left: 6px solid var(--pc-state-changed-border);
 }
 
 .pc-big {
@@ -2482,6 +2483,13 @@ thead .pc-col.is-today {
   color: var(--pc-state-missing-text);
 }
 
+/* Above the upper limit (the max_stops route setting): the bad tone. */
+.pc-chip.pc-plan-over--cap,
+.pc-table td.pc-plan-over--cap {
+  background: var(--pc-state-bad-bg);
+  color: var(--pc-state-bad-text);
+}
+
 /* Stacked lines inside a table cell (pieces, then money). */
 .pc-plan-cell {
   display: block;
@@ -2532,10 +2540,10 @@ thead .pc-col.is-today {
   border-bottom: 0;
 }
 
-/* Holidays need a decision before generation reaches them. */
+/* Holidays are information: the bakery stays open; some customers close. */
 .pc-plan-up__item--holiday,
 .pc-plan-up__item--holiday_bake {
-  border-left: 4px solid var(--pc-state-missing-border);
+  border-left: 4px solid var(--pc-state-changed-border);
 }
 
 .pc-plan-up__head {
@@ -3234,4 +3242,38 @@ thead .pc-col.is-today {
   .pc-results-trust td {
     min-width: 7rem;
   }
+}
+
+/* Kitchen lens: orders vs the kitchen list. */
+.pc-kitchen-list__run + .pc-kitchen-list__run {
+  margin-top: 1.25rem;
+}
+
+.pc-kitchen-list__run h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.pc-kitchen-list__status p {
+  margin: 0 0 0.35rem;
+}
+
+.pc-kitchen-list-table td {
+  vertical-align: top;
+}
+
+.pc-kitchen-unit {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--pc-text-2);
+}
+
+.pc-kitchen-short {
+  color: var(--pc-state-missing-text);
+  font-weight: 600;
+}
+
+.pc-today-cutoff {
+  margin: 0 0 0.35rem;
+  font-size: 0.85rem;
 }
