@@ -188,7 +188,7 @@ function bakery_login_usage_record(
     string $outcome = 'started',
     ?int $durationMs = null,
     string $source = 'browser',
-    ?string $occurredAt = null
+    int $secondsAgo = 0
 ): bool {
     try {
         if ($auditId <= 0) {
@@ -215,14 +215,15 @@ function bakery_login_usage_record(
         if ($outcome === 'finished' && $durationMs === null) {
             $durationMs = bakery_login_usage_duration_from_start($db, $auditId, $action);
         }
-        if ($occurredAt !== null && !preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $occurredAt)) {
-            $occurredAt = null;
-        }
+        // The tap time is counted back from the database clock, not PHP's:
+        // the connection never sets a time zone, so a PHP date string would
+        // land hours off whenever PHP and MariaDB zones differ.
+        $secondsAgo = max(0, min(3600, $secondsAgo));
         bakery_login_usage_prune($db);
         $stmt = $db->prepare(
             'INSERT INTO login_audit_actions
              (login_audit_id, page_key, action_key, choices_json, outcome, duration_ms, source, occurred_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))'
+             VALUES (?, ?, ?, ?, ?, ?, ?, DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? SECOND))'
         );
         $stmt->execute([
             $auditId,
@@ -232,7 +233,7 @@ function bakery_login_usage_record(
             $outcome,
             $durationMs,
             $source,
-            $occurredAt,
+            $secondsAgo,
         ]);
         return true;
     } catch (Throwable $e) {
@@ -329,7 +330,6 @@ function bakery_login_usage_record_batch(PDO $db, array $payload): int
         error_log('Login usage touch error: ' . $e->getMessage());
     }
     $defaultPage = (string)($payload['page_path'] ?? '');
-    $now = time();
     $stored = 0;
     foreach ($items as $item) {
         if (!is_array($item)) {
@@ -348,7 +348,7 @@ function bakery_login_usage_record_batch(PDO $db, array $payload): int
             is_scalar($item['o'] ?? null) ? (string)$item['o'] : 'started',
             $duration,
             'browser',
-            date('Y-m-d H:i:s', $now - intdiv($ago, 1000))
+            intdiv($ago, 1000)
         );
         if ($ok) {
             $stored++;

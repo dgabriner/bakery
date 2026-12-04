@@ -53,6 +53,12 @@ $assert(bakery_request_log_kind('driver', 'POST', ['HTTP_SEC_FETCH_DEST' => 'emp
 $assert(bakery_request_log_kind('route_manager', 'POST', ['HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest']) === 'api', 'an XHR is api');
 $assert(bakery_request_log_kind('staff_alerts_api', 'GET', []) === 'api', 'an *_api page is api');
 $assert(bakery_request_log_kind('demand_self_heal', 'POST', ['HTTP_SEC_FETCH_DEST' => 'empty']) === 'job', 'self-heal is a job');
+$assert(bakery_request_log_kind('driver_photo', 'GET', ['HTTP_SEC_FETCH_DEST' => 'image']) === 'media', 'an <img> request for a PHP photo is media, not a page');
+$assert(bakery_request_log_kind('route_summary', 'GET', ['HTTP_SEC_FETCH_DEST' => 'script']) === 'media', 'any sub-resource Sec-Fetch-Dest is media');
+$assert(bakery_request_log_kind('text_media', 'GET', ['HTTP_ACCEPT' => 'image/webp,image/apng,image/*,*/*;q=0.8']) === 'media', 'without Sec-Fetch-Dest an image-only Accept is media');
+$assert(bakery_request_log_kind('customer_portal_delivery_photo', 'GET', ['HTTP_SEC_FETCH_DEST' => 'document']) === 'media', 'a photo page opened in its own tab is still media');
+$assert(bakery_request_log_kind('driver', 'GET', ['HTTP_ACCEPT' => 'text/html,application/xhtml+xml,image/webp,*/*;q=0.8']) === 'page', 'an old browser loading a page is still a page');
+$assert(bakery_request_log_kind('driver', 'GET', ['HTTP_SEC_FETCH_DEST' => 'iframe']) === 'page', 'a page in a frame is a page');
 
 $reducedAndroid = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36';
 $c = bakery_request_log_client(['HTTP_USER_AGENT' => $reducedAndroid]);
@@ -118,6 +124,12 @@ $errState['error'] = 'exception';
 $errState['error_id'] = '1203-ABC123';
 $errRow = bakery_request_log_build_row($errState, $quietServer, [], [], $sessionCopy, 200, null, 1000.1);
 $assert(is_array($errRow) && $errRow['error_id'] === '1203-ABC123', 'an error on a quiet endpoint is logged with its error id');
+$photoServer = ['REQUEST_METHOD' => 'GET', 'SCRIPT_NAME' => '/driver_photo.php', 'HTTP_SEC_FETCH_DEST' => 'image', 'HTTP_USER_AGENT' => $reducedAndroid];
+$assert(bakery_request_log_build_row($state, $photoServer, [], [], $sessionCopy, 200, null, 1000.1) === null, 'a fast photo served through PHP is not logged');
+$assert(bakery_request_log_build_row($state, $photoServer, [], [], $sessionCopy, 404, null, 1000.1) === null, 'a missing photo (404) is not logged');
+$slowPhoto = bakery_request_log_build_row($state, $photoServer, [], [], $sessionCopy, 200, null, 1002.0);
+$assert(is_array($slowPhoto) && $slowPhoto['kind'] === 'media', 'a slow photo is logged as media');
+$assert(is_array(bakery_request_log_build_row($state, $photoServer, [], [], $sessionCopy, 500, null, 1000.1)), 'a failed photo is logged');
 $pollServer = ['REQUEST_METHOD' => 'POST', 'SCRIPT_NAME' => '/route_manager.php', 'HTTP_SEC_FETCH_DEST' => 'empty'];
 $assert(bakery_request_log_build_row($state, $pollServer, [], ['action' => 'get_deliveries'], $sessionCopy, 200, null, 1000.1) === null, 'the route manager 60-second poll is quiet');
 $skipState = $state;
@@ -137,6 +149,12 @@ $assert(substr_count($errorBoundary, 'bakery_request_log_note_error(') >= 3 && s
 $assert(strrpos($errorBoundary, 'bakery_request_log_begin();') > strrpos($errorBoundary, 'register_shutdown_function'), 'the request log shutdown runs after the fatal handler');
 $requestLogSource = (string)file_get_contents($root . '/includes/request_log.php');
 $assert((bool)preg_match('/if \(defined\(\'USE_PROD_DB\'\) && USE_PROD_DB\) \{\s*return;/', $requestLogSource), 'a laptop pointed at the Live database does not write request_log rows');
+$finishAt = strpos($requestLogSource, 'function bakery_request_log_finish(): void');
+$finishBody = $finishAt !== false ? substr($requestLogSource, $finishAt, 3000) : '';
+$assert((bool)preg_match("/\\\$state\['deferred'\] = true;\s*register_shutdown_function\('bakery_request_log_finish'\);\s*return;/", $finishBody), 'the request log moves itself to the end of shutdown, after every other shutdown function');
+$releaseAt = strpos($finishBody, 'bakery_request_log_release_client();');
+$assert($releaseAt !== false && $releaseAt < strpos($finishBody, 'bakery_request_log_connection(') && $releaseAt < strpos($finishBody, 'bakery_request_log_build_row(') && $releaseAt < strpos($finishBody, 'bakery_request_log_insert('), 'the response is released to the phone before the bot lookup, INSERT and prune');
+$assert(strpos($requestLogSource, "function_exists('fastcgi_finish_request')") !== false && strpos($requestLogSource, "function_exists('litespeed_finish_request')") !== false, 'releasing the response works on PHP-FPM and LiteSpeed and is skipped elsewhere');
 
 // ---- Database ----------------------------------------------------------------
 
@@ -183,6 +201,26 @@ try {
     $assert((int)$got['client_load_ms'] === 2950 && (int)$got['client_kb'] === 640 && (int)$got['client_viewport_w'] === 360 && $got['client_net'] === '3g' && (float)$got['client_mem_gb'] === 2.0, 'timing, page weight, viewport, network and memory are stored');
     $assert(!bakery_request_log_client_timing($db, $auditId, ['t_load' => '1'] + $timing), 'a second beacon does not overwrite the timing');
     $assert(!bakery_request_log_client_timing($db, $auditId, ['rl' => 'zz', 't_load' => 'abc']), 'garbage timing is ignored');
+
+    // Staging and Live get schema 120 from the migration, not at runtime.
+    // Until it is applied, the beacon must not try an UPDATE on every page.
+    $flag = bakery_request_log_missing_flag();
+    $flagWasThere = is_file($flag);
+    if (!is_dir(dirname($flag))) {
+        @mkdir(dirname($flag), 0775, true);
+    }
+    $flagRow = $row;
+    $flagRow['req_token'] = $newToken();
+    bakery_request_log_insert($db, $flagRow);
+    @touch($flag);
+    try {
+        $assert(is_file($flag) && !bakery_request_log_client_timing($db, $auditId, ['rl' => $flagRow['req_token'], 't_load' => '900']), 'while request_log is known missing the page-view beacon does nothing');
+    } finally {
+        if (!$flagWasThere) {
+            @unlink($flag);
+        }
+    }
+    $assert(bakery_request_log_client_timing($db, $auditId, ['rl' => $flagRow['req_token'], 't_load' => '900']), 'once the table is there the beacon fills timing again');
 
     $fallback = $row;
     $fallback['req_token'] = $newToken();
@@ -239,6 +277,38 @@ try {
     $act->execute([$auditId]);
     $assert((int)$act->fetchColumn() === 2, 'activity has one page_view row per page load');
 
+    // One count per page load, keyed by the load's Server-Timing token.
+    $views = static function () use ($read, $auditId): int {
+        $read->execute([$auditId]);
+        return (int)$read->fetch(PDO::FETCH_ASSOC)['page_views_count'];
+    };
+    $before = $views();
+    bakery_login_audit_touch($db, ['event_type' => 'page_view', 'page_path' => '/bake/route_summary.php', 'rl' => 'abcdefabcdef']);
+    $_SESSION['login_audit_last_pv']['at'] -= 10;
+    bakery_login_audit_touch($db, ['event_type' => 'page_view', 'page_path' => '/bake/route_summary.php', 'rl' => 'abcdefabcdef']);
+    $assert($views() === $before + 1, 'a page load counts once by its token, even when the repeat comes 10 seconds later');
+    bakery_login_audit_touch($db, ['event_type' => 'page_view', 'page_path' => '/bake/route_summary.php', 'rl' => '0123456789ab']);
+    $assert($views() === $before + 2, 'a reload has its own token and counts, even within 2 seconds');
+    bakery_login_audit_touch($db, ['event_type' => 'page_view', 'page_path' => '/bake/guias.php']);
+    $firstAt = (float)$_SESSION['login_audit_last_pv']['at'] - 1.5;
+    $_SESSION['login_audit_last_pv']['at'] = $firstAt;
+    bakery_login_audit_touch($db, ['event_type' => 'page_view', 'page_path' => '/bake/guias.php']);
+    $assert($views() === $before + 3 && abs((float)$_SESSION['login_audit_last_pv']['at'] - $firstAt) < 0.001, 'without a token a repeat within 2 seconds is dropped and does not slide the window');
+    $_SESSION['login_audit_last_pv']['at'] = $firstAt - 1.0;
+    bakery_login_audit_touch($db, ['event_type' => 'page_view', 'page_path' => '/bake/guias.php']);
+    $assert($views() === $before + 4, 'without a token a view 2.5 seconds after the counted one counts');
+
+    // The page view is dated when the page was opened, like the taps on it.
+    bakery_login_audit_touch($db, ['event_type' => 'page_view', 'page_path' => '/bake/time_clock.php', 'rl' => 'fedcbafedcba', 'ago' => '90000']);
+    $pvAge = $db->prepare("SELECT TIMESTAMPDIFF(SECOND, occurred_at, NOW()) FROM login_audit_activity WHERE login_audit_id = ? AND event_type = 'page_view' ORDER BY id DESC LIMIT 1");
+    $pvAge->execute([$auditId]);
+    $age = (int)$pvAge->fetchColumn();
+    $assert($age >= 88 && $age <= 95, 'a page view is dated from its "ago" (when the page was opened), not when the beacon arrived');
+    bakery_login_audit_touch($db, ['event_type' => 'page_view', 'page_path' => '/bake/time_clock.php', 'rl' => '00000000000a', 'ago' => '99999999']);
+    $pvAge->execute([$auditId]);
+    $age = (int)$pvAge->fetchColumn();
+    $assert($age >= 3595 && $age <= 3610, 'a page view is back-dated at most one hour');
+
     // ---- usage batch ---------------------------------------------------------
     bakery_login_usage_ensure($db);
     if (bakery_login_usage_ready($db)) {
@@ -248,7 +318,15 @@ try {
             ['a' => 'photo_step', 'o' => 'finished', 'd' => 9000, 'ago' => 116000],
             ['a' => 'Free Text', 'o' => 'started', 'ago' => 1000],
         ]);
-        $stored = bakery_login_usage_record_batch($db, ['page_path' => '/bake/driver.php', 'usage_batch' => $batch]);
+        // CI runs PHP and MariaDB in different zones. Put PHP 14 hours away
+        // from the database so a PHP-made timestamp would fail here too.
+        $phpZone = date_default_timezone_get();
+        date_default_timezone_set('Pacific/Kiritimati');
+        try {
+            $stored = bakery_login_usage_record_batch($db, ['page_path' => '/bake/driver.php', 'usage_batch' => $batch]);
+        } finally {
+            date_default_timezone_set($phpZone);
+        }
         $assert($stored === 2, 'a batch stores its named steps and drops free text');
         $steps = $db->prepare('SELECT action_key, outcome, duration_ms, choices_json, TIMESTAMPDIFF(SECOND, occurred_at, NOW()) AS age FROM login_audit_actions WHERE login_audit_id = ? ORDER BY id');
         $steps->execute([$auditId]);
@@ -295,6 +373,10 @@ $assert(strpos($js, 'serverTiming') !== false && strpos($js, "event_type: 'page_
 $assert(strpos($js, 'sessionFlag(deviceKey)') !== false, 'device fields go only with the first page view of a tab');
 $assert(strpos($js, "event_type: 'usage_batch'") !== false && strpos($js, 'sendBeacon') !== false, 'taps are queued and flushed with sendBeacon when the page hides');
 $assert(strpos($js, '__bakeryLoginAuditLoaded') !== false, 'the script runs once even if a page includes it twice');
+$leaveAt = strpos($js, 'function touchOnLeave()');
+$assert($leaveAt !== false && (bool)preg_match("/function touchOnLeave\(\) \{\s*if \(Date\.now\(\) - lastSentAt < 30000\) return;\s*send\(\{ event_type: 'heartbeat' \}, true\);/", $js), 'leaving a page with nothing else to send still moves last_seen_at, at most once per 30 seconds');
+$assert(substr_count($js, 'touchOnLeave();') === 2, 'both pagehide and the switch to hidden send that leave touch');
+$assert(strpos($js, 'ago: pageAge()') !== false && strpos($js, 'performance.now() - (entry.fetchStart || 0)') !== false, 'the page view carries how long ago its page was opened');
 $api = (string)file_get_contents($root . '/login_audit_api.php');
 $assert(strpos($api, 'bakery_login_usage_record_batch') !== false && strpos($api, 'bakery_request_log_client_timing') !== false, 'the telemetry endpoint takes batches and page timing in the same request');
 

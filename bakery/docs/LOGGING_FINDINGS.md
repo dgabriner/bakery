@@ -104,10 +104,10 @@ These are human page views, with bots removed.
 
 | # | Problem | Evidence | Fixed here? |
 |---|---|---|---|
-| 1 | `page_views_count` adds one on every heartbeat, location post and pagehide | 510,072 counted against 13,433 page views (38×). One admin tab left open 15 days reached 31,330. | **Yes.** Only a `page_view` counts, and a repeat within 2 s is dropped. Old rows stay inflated. |
+| 1 | `page_views_count` adds one on every heartbeat, location post and pagehide | 510,072 counted against 13,433 page views (38×). One admin tab left open 15 days reached 31,330. | **Yes.** Only a `page_view` counts, once per page load. Old rows stay inflated. |
 | 2 | `client_metadata` is overwritten by every heartbeat | `started_by` is NULL on 2,682 of 3,324 sessions; impersonation markers are lost | **Yes.** Device fields merge into the session-start markers, and only when device fields arrive. |
 | 3 | `location_status` resets to `not_requested` on every page load | 379 `not_requested` rows carry GPS; 3 `denied` rows carry GPS | **Yes.** `not_requested` never overwrites an answer. |
-| 4 | Duplicate page views | 3,171 pairs share session and path within 2 s (bots 2,449, people 667) | **Yes.** The script runs once per page, and the server drops a repeat within 2 s. |
+| 4 | Duplicate page views | 3,171 pairs share session and path within 2 s (bots 2,449, people 667) | **Yes.** The script runs once per page, and the server drops a second beacon for the same page load (same `Server-Timing` token; without one, the same path within 2 s). |
 | 5 | Heartbeat traffic | About 1,300 UPDATEs a day, each a full device report | **Yes.** Every 4 min while visible, with a 2-field body (see §6). |
 | 6 | Tokens in logs | Survey `t=` in 420 `field_audit` and 253 `survey_interactions` rows; QR token in 2 `login_audit` rows | **New rows yes.** Old rows need an owner decision (§8). |
 | 7 | Sessions never close | 3,135 of 3,324 open; `duration_seconds` up to 47 days | No. A session ends only on logout. `request_log` gives real activity instead. |
@@ -137,15 +137,15 @@ These are human page views, with bots removed.
 
 - **Writer:** `includes/request_log.php`. It is started from `includes/error_boundary.php`, which every page loads through `includes/config.php`.
 - **Cost:**
-  - One INSERT at the end of the request, on the page's own database connection.
+  - One INSERT at the end of the request, on the page's own database connection. It runs as the last shutdown function, after the page has been handed to the phone (`fastcgi_finish_request()` on PHP-FPM, `litespeed_finish_request()` on LiteSpeed), so the phone does not wait for the INSERT, the bot lookup or the prune.
   - A connection is opened only to record a failure on a page that had none.
   - One prune in 500 requests deletes rows past 90 days, at most 2,000 at a time.
-  - If the table is missing and cannot be created, the module backs off for 10 minutes using a flag file.
+  - The table comes from migration 120. `database/schema/` is not deployed to Staging or Live, so the fallback that creates the table from `120_request_log.sql` works only on a laptop. Until 120 is applied on a server, the module tries one INSERT, sets a flag file in `tmp/`, and tries again after 10 minutes. The page-view beacon skips its timing UPDATE while the flag is set.
 
 | Column group | Contents |
 |---|---|
 | Who | `user_id`, `role`, `actor` (human, bot, customer, anon), `login_audit_id` |
-| What | `page` (for example `driver`), `view_key` (a named view, tab, stage or POST `action`, such as `route` or `complete_stop`), `method`, `kind` (page, save, api, job) |
+| What | `page` (for example `driver`), `view_key` (a named view, tab, stage or POST `action`, such as `route` or `complete_stop`), `method`, `kind` (page, save, api, job, media) |
 | Outcome | `status`, `server_ms`, `mem_mb`, `warnings`, `error` (exception or fatal), `error_id` |
 | Device | `device` (phone, tablet, desktop, bot), `os` and `os_major`, `browser` and `browser_major`, `ect` (network class), `save_data`, `locale` |
 | Browser timing | `client_ttfb_ms`, `client_dom_ms`, `client_load_ms`, `client_kb` (bytes actually downloaded), `client_requests`, `client_viewport_w`, `client_mem_gb`, `client_net` |
@@ -156,6 +156,7 @@ These are human page views, with bots removed.
   - the user-agent string
   - names or phone numbers
 - **Quiet endpoints:** the beacon, GPS, keep-alive, build-check and route-manager polls are written only when they fail or take over 1.5 s. Otherwise they would bury the page loads.
+- **Photos and files served through PHP** are `kind = media` and are quiet too, since one screen of thumbnails would otherwise be dozens of rows. That covers `driver_photo.php`, `customer_portal_delivery_photo.php`, `text_media.php` and `sfb_media.php`, any request whose `Sec-Fetch-Dest` is an image, script, style or other sub-resource, and, for browsers without that header, an `Accept` that asks only for images.
 - **How timing arrives without an extra request:**
   - The server sends the row's 12-character token in a `Server-Timing` header.
   - `login_audit.js` reads it from the browser's navigation timing.
@@ -169,9 +170,9 @@ These are human page views, with bots removed.
 
 | | Before | After |
 |---|---|---|
-| Per page load | 3 posts: page view, user-agent hints and pagehide, each with about 25 device fields | 1 post after load, with timing. Device fields and hints only with a tab's first page. |
+| Per page load | 3 posts: page view, user-agent hints and pagehide, each with about 25 device fields | 1 post after load, with timing. Device fields and hints only with a tab's first page. On leaving, a 2-field heartbeat beacon only if nothing was sent in the last 30 s, so `last_seen_at` and `duration_seconds` still end near the real last moment. |
 | While a screen is open | A full post every 60 s, even when the phone screen is off or the tab is in the background | A 2-field heartbeat every 4 min, only while visible. "Online" in Login History uses a 10-minute window, so this still keeps people online. |
-| In-page taps | 1 post per tap | Queued and sent together: after 10 s, at 10 taps, or when the page hides (via `sendBeacon`). The server stores each tap's own time. |
+| In-page taps | 1 post per tap | Queued and sent together: after 10 s, at 10 taps, or when the page hides (via `sendBeacon`). The server stores each tap's own time, counted back from the database clock. |
 | Location | Once per session, high accuracy | Unchanged (owner decision, §8) |
 
 For a driver with the route open for an hour, that is about 60 heartbeats replaced by at most 15 small ones, plus one post per page instead of three. The estimate is roughly 100 KB an hour down to under 20 KB *(inferred from header and body sizes)*.
@@ -183,10 +184,11 @@ For a driver with the route open for an hour, that is about 60 heartbeats replac
   - `heartbeat`, `location` and usage posts only refresh `last_seen_at`.
   - Device fields merge into the session-start markers, which are kept in the session.
   - `not_requested` never overwrites an answer.
-  - A repeat page view within 2 s is dropped.
+  - A page load counts once. The beacon carries the load's `Server-Timing` token, and a second beacon with the same token is dropped. Without a token, the same path within 2 s of the counted view is dropped; a dropped repeat does not move that window.
+  - The page view's `login_audit_activity` row is dated when the page was opened (the beacon's `ago`, from the start of the page's own request), so it comes before the taps made on that page.
 - `bakery_login_audit_request_context()` redacts tokens in `request_uri` and `referer`. That covers `login_audit` and `survey_interactions`.
 - `bakery_audit_request_path()` (`field_audit`) redacts tokens.
-- `includes/login_usage.php` gains `bakery_login_usage_record_batch()` and an optional time for each step.
+- `includes/login_usage.php` gains `bakery_login_usage_record_batch()`. Each step is stored as "seconds ago" from the database clock (`DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? SECOND)`, at most one hour). The connection never sets a time zone, so a PHP-made time would land hours off wherever PHP and MariaDB zones differ.
 - `bakery_log_safe_url()` replaces the value of `t`, `token`, `qr`, `code`, `pin`, `key`, `sig`, `signature`, `auth`, `password`, `secret`, `otp`, `reset` and any `*_token` with `redacted`.
 
 ### 6.4 Reading it: `scripts/usage_report.php`
@@ -209,16 +211,19 @@ The report runs SELECT queries only. It prints the following, with percentiles w
 
 ### 6.5 Tests
 
-- `tests/run_request_log_tests.php`, 83 checks, listed under the error-boundary mission in `includes/agent_program_map.php`:
-  - page keys, view keys and request kinds
+- `tests/run_request_log_tests.php`, 107 checks, listed under the error-boundary mission in `includes/agent_program_map.php`:
+  - page keys, view keys and request kinds, including media requests
   - device parsing, including the frozen Android user agent, Samsung, WebView, iPad and bots
   - redaction
-  - quiet endpoints
+  - quiet endpoints and quiet photos
   - insert, timing match and the cross-session guard
   - prune
   - no rows when a laptop points at the Live database
-  - the four audit fixes
-  - batches with tap times
+  - the response is released before the INSERT, and the log runs last at shutdown
+  - the beacon does nothing while the table is known missing
+  - the four audit fixes, one count per page-load token, and the 2 s window that does not slide
+  - page views dated from when the page was opened
+  - batches with tap times, with PHP set 14 hours away from the database
   - the 40-step cap
   - the shape of the browser script
 - `tests/run_login_history_tests.php` now expects `usage_batch` in the script.
@@ -233,13 +238,13 @@ The report runs SELECT queries only. It prints the following, with percentiles w
 - What the phones are: real Android version, memory, network class, Save-Data and screen width. That decides how far simplification has to go for older phones.
 - Signed-out traffic on the sign-in page and survey links, which today only Google sees.
 
-This needs schema 120 on Live, applied by the owner's normal migration path. On Live, `bakery_runtime_schema_ddl_allowed()` is true (`USE_PROD_DB` is false there), so the first request after deploy would create the table itself *(inferred, as for 117)*. A laptop pointed at the Live database (`USE_PROD_DB` true) writes no `request_log` rows, so local browsing never lands in Live's numbers.
+This needs schema 120 applied on Staging and on Live by the owner's normal migration path. The runtime fallback cannot create it there, because `database/schema/` is not deployed; until 120 is applied, each server makes one failed INSERT every 10 minutes and records nothing. A laptop pointed at the Live database (`USE_PROD_DB` true) writes no `request_log` rows, so local browsing never lands in Live's numbers.
 
 ---
 
 ## 8. Owner decisions
 
-1. **Migrations 117 and 120 on Live.** Neither has a `schema_migrations` row yet. In-page steps (117) and the request log (120) start recording only after they exist.
+1. **Migrations 117 and 120 on Staging and Live.** Neither has a `schema_migrations` row on Live yet. In-page steps (117) and the request log (120) start recording only after they exist.
 2. **Retention.** `request_log` keeps 90 days (`BAKERY_REQUEST_LOG_DAYS` overrides it). Should `login_audit`, `login_audit_activity`, `field_audit`, `client_errors` and `operational_events` get limits too, such as 12 months? Today nothing is deleted.
 3. **Old tokens.** Scrub the survey `t=` values from 420 `field_audit` and 253 `survey_interactions` rows, and the QR token from 2 `login_audit` rows. This is a one-time UPDATE on Live, not done here.
 4. **`credential_suffix`.** Keep storing the last 2 of 4 sign-in digits (1,348 rows)? It halves the guessing space for anyone who can read Login History.

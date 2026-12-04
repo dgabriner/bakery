@@ -21,9 +21,14 @@ function bakery_login_audit_activity_ready(PDO $db): bool
     return function_exists('table_exists') && table_exists($db, 'login_audit_activity');
 }
 
-/** Record a safe, human-readable navigation marker for the current session. */
-function bakery_login_audit_record_activity(PDO $db, int $auditId, string $eventType, array $details = []): void
+/**
+ * Record a safe, human-readable navigation marker for the current session.
+ * $secondsAgo back-dates the row from the database clock (a page view is
+ * stamped when the page was opened, not when its beacon arrived).
+ */
+function bakery_login_audit_record_activity(PDO $db, int $auditId, string $eventType, array $details = [], int $secondsAgo = 0): void
 {
+    $secondsAgo = max(0, min(3600, $secondsAgo));
     if ($auditId <= 0 || !bakery_login_audit_activity_ready($db)) {
         return;
     }
@@ -52,8 +57,8 @@ function bakery_login_audit_record_activity(PDO $db, int $auditId, string $event
         if ($hasActorType) {
             $stmt = $db->prepare(
                 'INSERT INTO login_audit_activity
-                 (login_audit_id, event_type, page_path, page_title, client_metadata, actor_type)
-                 VALUES (?, ?, ?, ?, ?, ?)'
+                 (login_audit_id, event_type, page_path, page_title, client_metadata, actor_type, occurred_at)
+                 VALUES (?, ?, ?, ?, ?, ?, DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? SECOND))'
             );
             $stmt->execute([
                 $auditId,
@@ -62,11 +67,12 @@ function bakery_login_audit_record_activity(PDO $db, int $auditId, string $event
                 $pageTitle ?: null,
                 $metadata ? json_encode($metadata, JSON_UNESCAPED_UNICODE) : null,
                 $actorType,
+                $secondsAgo,
             ]);
         } else {
             $stmt = $db->prepare(
-                'INSERT INTO login_audit_activity (login_audit_id, event_type, page_path, page_title, client_metadata)
-                 VALUES (?, ?, ?, ?, ?)'
+                'INSERT INTO login_audit_activity (login_audit_id, event_type, page_path, page_title, client_metadata, occurred_at)
+                 VALUES (?, ?, ?, ?, ?, DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? SECOND))'
             );
             $stmt->execute([
                 $auditId,
@@ -74,6 +80,7 @@ function bakery_login_audit_record_activity(PDO $db, int $auditId, string $event
                 $pagePath ?: null,
                 $pageTitle ?: null,
                 $metadata ? json_encode($metadata, JSON_UNESCAPED_UNICODE) : null,
+                $secondsAgo,
             ]);
         }
     } catch (Throwable $e) {
@@ -516,18 +523,32 @@ function bakery_login_audit_touch(PDO $db, array $client = [], bool $close = fal
         if (($eventType === 'page_view' || $close) && !empty($client['page_path']) && is_scalar($client['page_path'])) {
             $pagePath = substr((string)$client['page_path'], 0, 1024);
         }
-        // One page load, one count: a second page_view for the same path
-        // within 2 seconds (double script run, instant reload) is dropped.
+        // One page load, one count. The beacon carries the page load's
+        // Server-Timing token, so a second beacon with the same token is the
+        // same load (a script that ran twice). A browser without the token
+        // falls back to the path: a repeat within 2 seconds of the counted
+        // view is dropped, and a dropped repeat does not move that window.
         $countPage = 0;
+        $pageSecondsAgo = 0;
         if ($eventType === 'page_view' && $pagePath !== null) {
+            $loadToken = strtolower(trim((string)(is_scalar($client['rl'] ?? null) ? $client['rl'] : '')));
+            $key = preg_match('/^[0-9a-f]{12}$/', $loadToken) ? 'rl:' . $loadToken : 'path:' . $pagePath;
             $last = $_SESSION['login_audit_last_pv'] ?? null;
             $now = microtime(true);
-            $duplicate = is_array($last) && ($last['path'] ?? '') === $pagePath && ($now - (float)($last['at'] ?? 0)) < 2.0;
-            $_SESSION['login_audit_last_pv'] = ['path' => $pagePath, 'at' => $now];
+            $duplicate = false;
+            if (is_array($last) && ($last['key'] ?? '') === $key) {
+                $duplicate = strpos($key, 'rl:') === 0 || ($now - (float)($last['at'] ?? 0)) < 2.0;
+            }
             if ($duplicate) {
                 $eventType = 'page_view_repeat';
             } else {
+                $_SESSION['login_audit_last_pv'] = ['key' => $key, 'at' => $now];
                 $countPage = 1;
+            }
+            // The beacon goes after the page has loaded; "ago" is how long
+            // since the tap that opened it, so the activity row gets that time.
+            if (isset($client['ago']) && is_scalar($client['ago']) && is_numeric($client['ago'])) {
+                $pageSecondsAgo = intdiv(max(0, min(3600000, (int)$client['ago'])), 1000);
             }
         }
         $context = bakery_login_audit_request_context();
@@ -570,7 +591,7 @@ function bakery_login_audit_touch(PDO $db, array $client = [], bool $close = fal
         ]);
         if ($eventType === 'page_view' && $pagePath) {
             $client['choices'] = bakery_login_usage_sanitize_choices($client['usage_choices'] ?? []);
-            bakery_login_audit_record_activity($db, $id, 'page_view', $client);
+            bakery_login_audit_record_activity($db, $id, 'page_view', $client, $pageSecondsAgo);
         }
     } catch (Throwable $e) {
         error_log('Login audit touch error: ' . $e->getMessage());

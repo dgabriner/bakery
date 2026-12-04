@@ -37,6 +37,7 @@ function &bakery_request_log_state(): array
 {
     static $state = [
         'active' => false,
+        'deferred' => false,
         'done' => false,
         'skip' => false,
         'start' => 0.0,
@@ -143,6 +144,18 @@ function bakery_request_log_job_pages(): array
     return ['demand_self_heal'];
 }
 
+/**
+ * Pages that stream a photo or file through PHP. An <img> tag requests them,
+ * so one screen of thumbnails is many requests; they are logged like quiet
+ * endpoints, only when they fail or run slow.
+ *
+ * @return list<string>
+ */
+function bakery_request_log_media_pages(): array
+{
+    return ['driver_photo', 'customer_portal_delivery_photo', 'text_media', 'sfb_media'];
+}
+
 function bakery_request_log_base_path(): string
 {
     static $base = null;
@@ -223,7 +236,9 @@ function bakery_request_log_view_key(string $method, array $get, array $post): ?
 
 /**
  * page: a full-page GET. save: a full-page form POST. api: fetch or XHR.
- * job: background work a page load starts.
+ * job: background work a page load starts. media: an image, script, style,
+ * font or file the browser fetched for a page (an <img> pointing at a PHP
+ * file, for example).
  *
  * @param array<string,mixed> $server
  */
@@ -236,6 +251,21 @@ function bakery_request_log_kind(string $page, string $method, array $server): s
     $dest = strtolower((string)($server['HTTP_SEC_FETCH_DEST'] ?? ''));
     $requestedWith = strtolower((string)($server['HTTP_X_REQUESTED_WITH'] ?? ''));
     $accept = strtolower((string)($server['HTTP_ACCEPT'] ?? ''));
+    // Sec-Fetch-Dest names what the browser will do with the answer. Anything
+    // other than a document, a frame or a fetch is a sub-resource.
+    $documentDests = ['', 'document', 'iframe', 'frame', 'nested-document', 'empty'];
+    if (!in_array($dest, $documentDests, true)) {
+        return 'media';
+    }
+    // A photo page is media however it was opened. Browsers without
+    // Sec-Fetch-Dest (Safari before 16.4, old Android) are also told apart by
+    // an image-only Accept header.
+    if ($method === 'GET' && in_array($name, bakery_request_log_media_pages(), true)) {
+        return 'media';
+    }
+    if ($dest === '' && strpos($accept, 'image/') === 0 && strpos($accept, 'text/html') === false) {
+        return 'media';
+    }
     $apiName = substr($name, -4) === '_api'
         || preg_match('/^(get|api|ajax|upload)_/', $name)
         || in_array($name, bakery_request_log_quiet_pages(), true);
@@ -430,7 +460,9 @@ function bakery_request_log_build_row(
     if ($status <= 0) {
         $status = 200;
     }
-    $quiet = in_array(basename($page), bakery_request_log_quiet_pages(), true)
+    $kind = bakery_request_log_kind($page, $method, $server);
+    $quiet = $kind === 'media'
+        || in_array(basename($page), bakery_request_log_quiet_pages(), true)
         || ($viewKey !== null && in_array($page . ':' . $viewKey, bakery_request_log_quiet_views(), true));
     if ($quiet && $error === null && $status < 500 && $serverMs < bakery_request_log_slow_ms()) {
         return null;
@@ -451,7 +483,7 @@ function bakery_request_log_build_row(
         'page' => $page,
         'view_key' => $viewKey,
         'method' => $method,
-        'kind' => bakery_request_log_kind($page, $method, $server),
+        'kind' => $kind,
         'status' => max(0, min(999, $status)),
         'server_ms' => $serverMs,
         'mem_mb' => max(0, min(65535, $memory)),
@@ -581,10 +613,30 @@ function bakery_request_log_connection(bool $mayOpen): ?PDO
     }
 }
 
+/**
+ * Hand the finished page to the phone before the log row is written. Only
+ * PHP-FPM and LiteSpeed can do this; elsewhere the row is written first.
+ */
+function bakery_request_log_release_client(): void
+{
+    if (function_exists('fastcgi_finish_request')) {
+        @fastcgi_finish_request();
+    } elseif (function_exists('litespeed_finish_request')) {
+        @litespeed_finish_request();
+    }
+}
+
 function bakery_request_log_finish(): void
 {
     $state = &bakery_request_log_state();
     if (empty($state['active']) || !empty($state['done']) || !empty($state['skip'])) {
+        return;
+    }
+    if (empty($state['deferred'])) {
+        // A shutdown function registered during shutdown runs after all the
+        // others, so nothing can print after the response is released below.
+        $state['deferred'] = true;
+        register_shutdown_function('bakery_request_log_finish');
         return;
     }
     $state['done'] = true;
@@ -603,6 +655,10 @@ function bakery_request_log_finish(): void
             $status = 500;
         }
         $hasError = $state['error'] !== null || $status >= 500;
+        $now = microtime(true);
+        // The INSERT, the bot lookup and the rare prune run after the phone
+        // already has the page.
+        bakery_request_log_release_client();
         $db = bakery_request_log_connection($hasError);
         if (!$db) {
             return;
@@ -613,7 +669,7 @@ function bakery_request_log_finish(): void
         if (isset($_SESSION) && is_array($_SESSION)) {
             $session = &$_SESSION;
         }
-        $row = bakery_request_log_build_row($state, $_SERVER, $_GET, $_POST, $session, $status, $db, microtime(true));
+        $row = bakery_request_log_build_row($state, $_SERVER, $_GET, $_POST, $session, $status, $db, $now);
         if ($row === null) {
             return;
         }
@@ -645,7 +701,7 @@ function bakery_request_log_int($value, int $min, int $max): ?int
  */
 function bakery_request_log_client_timing(PDO $db, int $auditId, array $payload): bool
 {
-    if ($auditId <= 0) {
+    if ($auditId <= 0 || bakery_request_log_table_known_missing()) {
         return false;
     }
     $net = strtolower(trim((string)($payload['net'] ?? '')));
@@ -699,7 +755,10 @@ function bakery_request_log_client_timing(PDO $db, int $auditId, array $payload)
         $stmt->execute(array_merge($values, [$auditId, $page]));
         return $stmt->rowCount() > 0;
     } catch (Throwable $e) {
-        if (!bakery_request_log_is_missing_table($e)) {
+        if (bakery_request_log_is_missing_table($e)) {
+            // Schema 120 not applied here yet: stop trying for 10 minutes.
+            @touch(bakery_request_log_missing_flag());
+        } else {
             error_log('Request log timing error: ' . $e->getMessage());
         }
         return false;

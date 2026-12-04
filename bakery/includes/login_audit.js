@@ -131,6 +131,18 @@
     return out;
   }
 
+  // Milliseconds since this page's own request began (after any redirect),
+  // so the page view is dated when it was opened, before its taps.
+  function pageAge() {
+    try {
+      var entry = navigationEntry();
+      if (entry && window.performance.now) return Math.max(0, Math.round(performance.now() - (entry.fetchStart || 0)));
+      var t = window.performance && performance.timing;
+      if (t && t.fetchStart) return Math.max(0, Date.now() - t.fetchStart);
+    } catch (error) {}
+    return 0;
+  }
+
   var pageViewSent = false;
   function sendPageView(leaving) {
     if (pageViewSent) return;
@@ -139,7 +151,8 @@
       event_type: 'page_view',
       page_path: String(window.location.pathname || ''),
       page_title: String(document.title || '').slice(0, 200),
-      usage_choices: JSON.stringify(choicesFromSearch())
+      usage_choices: JSON.stringify(choicesFromSearch()),
+      ago: pageAge()
     };
     var timing = timingFields();
     Object.keys(timing).forEach(function (key) { data[key] = timing[key]; });
@@ -363,6 +376,16 @@
     }
     if (!pageViewSent) sendPageView(true);
     flushUsage(true);
+    touchOnLeave();
+  }
+
+  // Leaving with nothing else to send still moves last_seen_at, so the
+  // session's length ends near the real last moment. Skipped when a beacon
+  // went in the last 30 seconds (that one already moved it); pagehide right
+  // after hidden therefore sends nothing more.
+  function touchOnLeave() {
+    if (Date.now() - lastSentAt < 30000) return;
+    send({ event_type: 'heartbeat' }, true);
   }
 
   document.addEventListener('visibilitychange', function () {
@@ -370,6 +393,7 @@
       // Phones often never fire pagehide; hidden is the last safe moment.
       if (!pageViewSent) sendPageView(true);
       flushUsage(true);
+      touchOnLeave();
     } else if (Date.now() - lastSentAt > HEARTBEAT_MS / 2) {
       send({ event_type: 'heartbeat' });
     }

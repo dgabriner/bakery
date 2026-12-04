@@ -61,7 +61,7 @@ No screen scrolls sideways at 360 px.
 |---|---|
 | `css/nav.css` | While a More sheet is open (`body.bakery-nav-more-open`), the bar is lifted to z-index 1250 and the route docks and quick-photo button are hidden. Language buttons in the sheet are at least `--sf-touch-min` (44 px) tall. |
 | `includes/shell.js` | Sets `bakery-nav-more-open` while a sheet is open. A tap outside closes it and does nothing else; a tap on another bar tab still goes through. Escape closes it. |
-| `driver.php` (map loader only) | Google Maps loads when the map box comes within 600 px of the screen, or when the end of the Now view does. On the Now view the small map stays hidden until Maps loads, so an empty marker right after the map's column is watched instead. There is no scroll listener (the touch-tokens rule forbids viewport listeners). Data-saver mode keeps its "Load map" button. While Maps downloads, the "map unavailable" note stays hidden; it shows again on a failure or after 20 s. |
+| `driver.php` (map loader only) | Google Maps loads when the map box comes within 600 px of the screen, or when the end of the Now view does. On the Now view the small map stays hidden until Maps loads, so a 1 px marker right after the map's column is watched instead (old Chrome, WebView 51–57, Samsung Internet 5–6 and Edge 15 never report a zero-height box and have no `isIntersecting`, so the ratio is checked too). There is no scroll listener (the touch-tokens rule forbids viewport listeners). Data-saver mode keeps its "Load map" button. While Maps downloads, the "map unavailable" note stays hidden; it shows again on a failure or after 20 s. A failed download (offline) is forgotten: Maps loads again when the phone comes back online, from the "Load map" button, which shows again, or from a Suggest tap. **Suggest order** needs the map, so a tap before the map is ready starts the download, shows "Loading", and runs Suggest once the map is up; after 15 s it reports the failure as before. That guard is a listener on the button inside this loader, so `driver_route.js` is not changed. |
 | `css/baker_day.css` | White title and date label on the green header. On a phone the date label stacks over the date. |
 | `css/dashboard.css` | 16 px date field; 44 px Dismiss buttons. |
 | `css/route_summary.css` | 16 px date and driver pickers. |
@@ -69,11 +69,12 @@ No screen scrolls sideways at 360 px.
 | `css/store_photo_quick.css` | On a phone, the quick-photo button paints above the 1100 top bar. |
 | `login.php`, `guias.php`, `assets/logos/*-336.png`, `*-324.png` | Small logo copies; the width and height attributes match, so nothing shifts while loading. |
 
-Tests: `tests/run_mobile_chrome_tests.php` (32 static checks), listed under the touch-tokens mission in `includes/agent_program_map.php`.
+Tests: `tests/run_mobile_chrome_tests.php` (41 static checks), listed under the touch-tokens mission in `includes/agent_program_map.php`.
 
 ## Visible changes to tell the team about
 
 - **Driver Now view:** the small map at the end appears a moment after the driver scrolls down to it, instead of loading with the page. On the Ruta tab it loads as soon as the tab opens.
+- **Suggest order:** tapped before the map has loaded, it shows "Loading" for a moment and then the suggestion, instead of failing.
 - **More sheet:** a tap outside it now only closes it.
 
 ## Left for the screen owners

@@ -88,9 +88,26 @@ $assert(strpos($login, 'width="336" height="131"') !== false && strpos($login, '
 $driver = $read('driver.php');
 $assert(strpos($driver, "'IntersectionObserver' in window && document.getElementById('driverRouteMap')") !== false, 'driver.php loads Google Maps only when the map nears the screen');
 $assert(strpos($driver, "rootMargin: '600px 0px'") !== false && (bool)preg_match('/mapObserver\.disconnect\(\);/', $driver), 'on the Ruta view the map loads once, a little before it scrolls into view');
-$assert(strpos($driver, "mapEnd.style.cssText = 'height:0;") !== false && strpos($driver, 'mapColumn.parentNode.insertBefore(mapEnd, mapColumn.nextSibling);') !== false && strpos($driver, 'mapObserver.observe(mapEnd);') !== false, 'on the Now view, where the small map stays hidden until Maps loads, an end marker after it loads Maps near the end (the map does not disappear)');
+$assert(strpos($driver, "mapEnd.style.cssText = 'height:1px;margin:-1px 0 0;") !== false && strpos($driver, 'mapColumn.parentNode.insertBefore(mapEnd, mapColumn.nextSibling);') !== false && strpos($driver, 'mapObserver.observe(mapEnd);') !== false, 'on the Now view, where the small map stays hidden until Maps loads, a 1px end marker after it loads Maps near the end (the map does not disappear)');
+$assert(strpos($driver, 'entries[i].isIntersecting || entries[i].intersectionRatio > 0') !== false, 'old Chrome, WebView 51-57, Samsung Internet 5-6 and Edge 15 (no isIntersecting) still load the map');
 $assert(strpos($driver, "addEventListener('scroll'") === false, 'the driver page adds no scroll listener (touch-tokens rule on viewport listeners)');
 $assert(strpos($driver, 'html.driver-map-loading .route-map-fallback { visibility: hidden; }') !== false, '"Map unavailable" stays hidden while Maps is still downloading');
+
+// A failed Maps download (offline) is forgotten, so the next try loads again.
+$onError = preg_match('/tag\.onerror = function \(\) \{(.*?)\};/s', $driver, $m) ? $m[1] : '';
+$assert(strpos($onError, 'injected = false;') !== false && strpos($onError, 'removeChild(tag)') !== false && strpos($onError, 'loadButton.hidden = false;') !== false, 'a failed Maps download resets the loader and shows Show map again');
+$assert((bool)preg_match("/addEventListener\('online', function \(\) \{\s*if \(loadFailed\) loadMap\(\);/", $driver), 'Maps loads again when the phone comes back online');
+
+// Suggest order waits for the late map instead of failing at once.
+$guardAt = strpos($driver, "suggestBtn.addEventListener('click', function (event) {");
+$guard = $guardAt !== false ? substr($driver, $guardAt, 1600) : '';
+$assert($guardAt !== false && strpos($driver, "var suggestBtn = document.getElementById('routeSuggestBtn');") !== false, 'driver.php holds a Suggest order tap on the button itself, before driver_route.js sees it on document');
+$assert(strpos($guard, 'if (mapIsReady()) return;') !== false && strpos($guard, 'event.stopImmediatePropagation();') !== false, 'with the map ready the tap goes straight through; without it the tap is held back');
+$assert(strpos($guard, '.loading') !== false && strpos($guard, 'loadMap();') !== false, 'a held tap shows Loading and starts the Maps download');
+$assert(strpos($guard, 'waited >= 15000') !== false && strpos($guard, "setAttribute('data-map-wait', 'go')") !== false && strpos($guard, 'suggestBtn.click();') !== false, 'Suggest runs once the map is ready, or after 15 seconds reports the failure itself');
+$assert(strpos($guard, '}, true);') !== false, 'the Suggest guard listens in the capture phase');
+$suggestJs = $read('includes/driver_route.js');
+$assert(strpos($suggestJs, "document.addEventListener('click', function (e) {") !== false && strpos($suggestJs, "e.target.closest('#routeSuggestBtn')") !== false, 'driver_route.js still handles Suggest from a document listener, so the button guard runs first');
 
 $failed = array_filter($results, static function ($r) {
     return !$r[0];
