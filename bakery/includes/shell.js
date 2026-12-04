@@ -19,6 +19,55 @@
     });
   });
 
+  // Focused-nav More sheets (driver, manager, baker, cashier) are <details>.
+  // Mark the body while one is open so nav.css can lift it above the route
+  // docks, and close it on an outside tap or Escape. The outside tap only
+  // closes the sheet: it must not also press a button that sat behind it.
+  function openMoreSheets() {
+    return document.querySelectorAll('details.bakery-nav__more[open]');
+  }
+
+  function syncMoreSheetState() {
+    if (!document.body) return;
+    document.body.classList.toggle('bakery-nav-more-open', openMoreSheets().length > 0);
+  }
+
+  function closeMoreSheets(except) {
+    Array.prototype.forEach.call(openMoreSheets(), function (sheet) {
+      if (sheet !== except) sheet.removeAttribute('open');
+    });
+    syncMoreSheetState();
+  }
+
+  document.addEventListener('toggle', function (event) {
+    var target = event.target;
+    if (target && target.classList && target.classList.contains('bakery-nav__more')) {
+      syncMoreSheetState();
+    }
+  }, true);
+
+  document.addEventListener('click', function (event) {
+    var open = openMoreSheets();
+    if (!open.length) return;
+    var target = event.target;
+    var inside = false;
+    Array.prototype.forEach.call(open, function (sheet) {
+      if (sheet.contains(target)) inside = true;
+    });
+    if (inside) return;
+    closeMoreSheets();
+    // A tap on another bottom-bar tab still goes through.
+    if (target && target.closest && target.closest('.bakery-nav')) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && openMoreSheets().length) {
+      closeMoreSheets();
+    }
+  });
+
   function somethingFailedMessage() {
     return (window.__BAKERY_I18N__ && window.__BAKERY_I18N__.something_failed)
       || 'Something went wrong. Please try again.';

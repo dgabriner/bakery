@@ -14,6 +14,8 @@ if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . '/request_log.php';
+
 function bakery_error_boundary_is_local(): bool
 {
     return defined('IS_LOCAL') && IS_LOCAL;
@@ -120,6 +122,7 @@ function bakery_error_boundary_register(): void
 
     set_exception_handler(static function (Throwable $e): void {
         $id = bakery_error_log_throwable($e, 'uncaught');
+        bakery_request_log_note_error('exception', $id);
         if (bakery_error_boundary_is_local()) {
             // Developers see the real trace; keep PHP's own rendering.
             if (!headers_sent()) {
@@ -137,6 +140,7 @@ function bakery_error_boundary_register(): void
         if (!(error_reporting() & $severity)) {
             return false;
         }
+        bakery_request_log_note_warning();
         if (bakery_error_boundary_is_local()) {
             return false; // default display for developers
         }
@@ -150,10 +154,16 @@ function bakery_error_boundary_register(): void
             return;
         }
         if (bakery_error_boundary_is_local()) {
+            bakery_request_log_note_error('fatal');
             return; // display_errors is on locally
         }
         $id = bakery_error_id();
+        bakery_request_log_note_error('fatal', $id);
         error_log(sprintf('[error_id %s] [fatal] %s in %s:%d', $id, $err['message'], $err['file'], $err['line']));
         bakery_error_boundary_render($id);
     });
+
+    // Registered after the fatal handler so its shutdown function runs last
+    // and sees the error id.
+    bakery_request_log_begin();
 }

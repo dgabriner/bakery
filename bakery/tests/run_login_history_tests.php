@@ -259,7 +259,7 @@ login_history_assert(
     'repeated in-page steps collapse to a count'
 );
 $usageJs = (string)file_get_contents(dirname(__DIR__) . '/includes/login_audit.js');
-login_history_assert(strpos($usageJs, 'usage_action') !== false && strpos($usageJs, 'bakeryUsageTrack') !== false, 'the browser records in-page steps');
+login_history_assert(strpos($usageJs, 'usage_batch') !== false && strpos($usageJs, 'bakeryUsageTrack') !== false, 'the browser records in-page steps (queued into one usage_batch beacon)');
 login_history_assert(strpos($pageSource, 'usage-friction') !== false && strpos($pageSource, 'usage-stream') !== false, 'Login History Usage shows friction and the step stream');
 login_history_assert(isset($en['login_history.usage_friction_title'], $es['login_history.usage_friction_title'], $en['login_history.schema_usage'], $es['login_history.schema_usage']), 'usage step i18n keys exist in EN and ES');
 

@@ -129,6 +129,10 @@ function bakery_audit_request_path(): ?string
     if ($path === '') {
         return null;
     }
+    // Survey and QR tokens in the query become "redacted" (request_log.php).
+    if (function_exists('bakery_log_safe_url')) {
+        $path = (string)bakery_log_safe_url($path);
+    }
     return substr($path, 0, 1024);
 }
 

@@ -1926,6 +1926,7 @@ window.__DRIVER_ROUTE_BOOT__ = <?php echo json_encode([
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>;
 </script>
 <?php if (!empty($mapsReady) && $selectedDriverId > 0 && $driver && empty($showSelector) && $totalStops > 0): ?>
+<style>html.driver-map-loading .route-map-fallback { visibility: hidden; }</style>
 <script>
 window.bakeryInitDriverRouteMap = window.bakeryInitDriverRouteMap || function () {
     window.__driverMapsApiReady = true;
@@ -1942,9 +1943,16 @@ window.bakeryInitDriverRouteMap = window.bakeryInitDriverRouteMap || function ()
         injected = true;
         if (loadButton) loadButton.hidden = true;
         document.documentElement.classList.remove('driver-map-deferred');
+        // While the script downloads, hide the "map unavailable" note the map
+        // shows before Maps is ready. A real failure or a 20s stall shows it again.
+        var root = document.documentElement;
+        root.classList.add('driver-map-loading');
+        var stopLoading = function () { root.classList.remove('driver-map-loading'); };
+        window.setTimeout(stopLoading, 20000);
         var tag = document.createElement('script');
         tag.async = true;
         tag.src = src;
+        tag.onerror = stopLoading;
         document.head.appendChild(tag);
     }
     window.bakeryLoadDriverMap = loadMap;
@@ -1954,6 +1962,31 @@ window.bakeryInitDriverRouteMap = window.bakeryInitDriverRouteMap || function ()
             loadButton.hidden = false;
             loadButton.addEventListener('click', loadMap);
         }
+    } else if ('IntersectionObserver' in window && document.getElementById('driverRouteMap')) {
+        // Google Maps is about 1 MB of script plus its own font file. Fetch it
+        // only when the map is about to be seen: the map box comes within 600px
+        // of the screen (Ruta view), or the end of the Now view does. There the
+        // small map is the last block and stays hidden until Maps has loaded,
+        // so an empty marker placed right after the map's column is watched too.
+        // No scroll listener: the touch-tokens rule forbids viewport listeners.
+        var mapBox = document.getElementById('driverRouteMap');
+        var mapEnd = document.createElement('div');
+        mapEnd.className = 'route-map-end';
+        mapEnd.setAttribute('aria-hidden', 'true');
+        mapEnd.style.cssText = 'height:0;margin:0;padding:0;border:0;';
+        var mapColumn = mapBox.parentNode;
+        mapColumn.parentNode.insertBefore(mapEnd, mapColumn.nextSibling);
+        var mapObserver = new IntersectionObserver(function (entries) {
+            for (var i = 0; i < entries.length; i++) {
+                if (entries[i].isIntersecting) {
+                    mapObserver.disconnect();
+                    loadMap();
+                    return;
+                }
+            }
+        }, { rootMargin: '600px 0px' });
+        mapObserver.observe(mapBox);
+        mapObserver.observe(mapEnd);
     } else {
         loadMap();
     }

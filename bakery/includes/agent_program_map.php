@@ -100,8 +100,8 @@ function bakery_agent_program_work_map(): array
         'error-boundary' => $m(
             'One error boundary; no raw exception text reaches a browser',
             ['34-error-boundary', 'prompt-34', 'exception-handler', 'safe-execute'],
-            ['includes/error_boundary.php', 'includes/config.php', 'includes/production_errors.php', 'includes/database.php', 'includes/common_functions.php', 'customers.php', 'daily_orders.php', 'production_center.php', 'complete_delivery.php'],
-            ['tests/run_error_boundary_tests.php', 'tests/run_i18n_tests.php', 'tests/run_integrity_tests.php'],
+            ['includes/error_boundary.php', 'includes/config.php', 'includes/production_errors.php', 'includes/database.php', 'includes/common_functions.php', 'customers.php', 'daily_orders.php', 'production_center.php', 'complete_delivery.php', 'includes/request_log.php', 'database/schema/120_request_log.sql'],
+            ['tests/run_error_boundary_tests.php', 'tests/run_i18n_tests.php', 'tests/run_integrity_tests.php', 'tests/run_request_log_tests.php'],
             ['PDO messages are logged with an error_id, never shown', 'safe_execute cannot return false on a failed write', 'BAKERY_SHOW_ERRORS only when IS_LOCAL'],
             'docs/prompts/34-error-boundary.md',
             'shipped'
@@ -152,7 +152,7 @@ function bakery_agent_program_work_map(): array
             '44px touch targets and one token set across staff, portal, SFB',
             ['41-touch-tokens', 'prompt-41', 'tap-targets', 'tokens'],
             ['css/tokens.css', 'css/base.css', 'css/nav.css', 'css/manager_phone.css', 'css/driver.css', 'includes/portal_styles.php', 'includes/sfb_styles.php', 'includes/sfb_tabs.php', 'tests/run_touch_target_tests.php'],
-            ['tests/run_touch_target_tests.php', 'tests/run_navigation_tests.php', 'tests/run_manager_phone_tests.php'],
+            ['tests/run_touch_target_tests.php', 'tests/run_navigation_tests.php', 'tests/run_manager_phone_tests.php', 'tests/run_mobile_chrome_tests.php'],
             ['--sf-touch-min is the floor for every interactive control in shared chrome', 'Do not reintroduce viewport scroll listeners (mobile shake fix)'],
             'docs/prompts/41-touch-tokens.md',
             'shipped'

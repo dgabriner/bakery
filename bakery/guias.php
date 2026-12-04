@@ -31,8 +31,8 @@ $items = bakery_driver_walkthrough_items();
 <body class="driver-guides">
   <header class="driver-guides-hero">
     <div class="driver-guides-brands" aria-hidden="true">
-      <img src="<?php echo bakery_asset_href('assets/logos/la-victoria.png'); ?>" alt="">
-      <img src="<?php echo bakery_asset_href('assets/logos/sour-flour-full.png'); ?>" alt="">
+      <img src="<?php echo bakery_asset_href('assets/logos/la-victoria-336.png'); ?>" alt="">
+      <img src="<?php echo bakery_asset_href('assets/logos/sour-flour-mark-324.png'); ?>" alt="">
     </div>
     <p class="driver-guides-kicker"><?php bakery_te('walkthroughs.driver.kicker'); ?></p>
     <h1><?php bakery_te('page.driver_guides'); ?></h1>

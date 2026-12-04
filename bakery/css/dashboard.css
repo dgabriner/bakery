@@ -147,7 +147,8 @@
     padding: 0.35rem 0.5rem;
     border: 1px solid var(--sf-border-strong);
     border-radius: var(--sf-radius-sm);
-    font-size: 0.9rem;
+    /* 16px: under that, iPhone Safari zooms the page into the field. */
+    font-size: 1rem;
     background: var(--sf-surface);
     min-height: var(--sf-touch-min, 44px);
 }
@@ -591,6 +592,8 @@
 
 .ops-admin-signin-list button {
     margin-left: 0.4rem;
+    min-height: var(--sf-touch-min, 44px);
+    padding: 0.35rem 0.9rem;
     font: inherit;
     cursor: pointer;
 }
