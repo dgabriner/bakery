@@ -54,8 +54,11 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
     font-size: 0.86rem;
   }
 
+  /* The ops top bar is sticky at z-index 1100 and two rows tall on a phone;
+     the button sits in its empty second row and must paint above it. */
   body.workspace-ops .sf-quick-photo-fab {
     top: calc(56px + env(safe-area-inset-top, 0px));
+    z-index: 1105;
   }
 }
 

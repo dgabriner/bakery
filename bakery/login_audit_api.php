@@ -1,5 +1,14 @@
 <?php
-/** Authenticated browser telemetry endpoint for the current login session. */
+/**
+ * Authenticated browser telemetry endpoint for the current login session.
+ *
+ * event_type:
+ *   page_view    one per page load, sent after load with timing for request_log
+ *   heartbeat    keeps the session "online" while the page is visible
+ *   location     the once-per-session location answer
+ *   usage_batch  queued in-page steps (see bakery_login_usage_record_batch)
+ *   usage_action one in-page step (older cached script)
+ */
 define('ACCESS_ALLOWED', true);
 define('BAKERY_SKIP_REQUEST_SECURITY', true);
 
@@ -27,10 +36,19 @@ if (!empty($_POST['payload'])) {
         $payload = array_merge($payload, $decoded);
     }
 }
-if ((string)($payload['event_type'] ?? '') === 'usage_action') {
+$eventType = (string)($payload['event_type'] ?? '');
+if ($eventType === 'usage_batch') {
+    bakery_login_usage_record_batch($db, $payload);
+    echo json_encode(['success' => true]);
+    exit;
+}
+if ($eventType === 'usage_action') {
     bakery_login_usage_record_client($db, $payload);
     echo json_encode(['success' => true]);
     exit;
 }
 bakery_login_audit_touch($db, $payload);
+if ($eventType === 'page_view' && function_exists('bakery_request_log_client_timing')) {
+    bakery_request_log_client_timing($db, bakery_login_audit_current_id(), $payload);
+}
 echo json_encode(['success' => true]);

@@ -24,6 +24,8 @@
 .bd-title {
     margin: 0;
     font-size: 1.5rem;
+    /* base.css colours every h1 dark; on this green header that was unreadable. */
+    color: #fff;
 }
 
 .bd-home-pill {
@@ -69,6 +71,17 @@
 .bd-date__label {
     font-size: 0.9rem;
     opacity: 0.92;
+    color: #fff;
+}
+
+/* On a phone the label beside the date pushed both arrows onto their own
+   rows. Stack the label over the date so ← date → stays on one line. */
+@media (max-width: 480px) {
+    .bd-date__field {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+    }
 }
 
 .bd-date__step {

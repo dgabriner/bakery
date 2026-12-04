@@ -1926,6 +1926,7 @@ window.__DRIVER_ROUTE_BOOT__ = <?php echo json_encode([
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>;
 </script>
 <?php if (!empty($mapsReady) && $selectedDriverId > 0 && $driver && empty($showSelector) && $totalStops > 0): ?>
+<style>html.driver-map-loading .route-map-fallback { visibility: hidden; }</style>
 <script>
 window.bakeryInitDriverRouteMap = window.bakeryInitDriverRouteMap || function () {
     window.__driverMapsApiReady = true;
@@ -1937,23 +1938,113 @@ window.bakeryInitDriverRouteMap = window.bakeryInitDriverRouteMap || function ()
     var src = <?php echo json_encode(GOOGLE_MAPS_JS_API_URL . '?key=' . rawurlencode((string)GOOGLE_MAPS_API_KEY) . '&callback=bakeryInitDriverRouteMap', JSON_UNESCAPED_SLASHES); ?>;
     var loadButton = document.getElementById('routeMapLoad');
     var injected = false;
+    var loadFailed = false;
     function loadMap() {
         if (injected) return;
         injected = true;
+        loadFailed = false;
         if (loadButton) loadButton.hidden = true;
         document.documentElement.classList.remove('driver-map-deferred');
+        // While the script downloads, hide the "map unavailable" note the map
+        // shows before Maps is ready. A real failure or a 20s stall shows it again.
+        var root = document.documentElement;
+        root.classList.add('driver-map-loading');
+        var stopLoading = function () { root.classList.remove('driver-map-loading'); };
+        window.setTimeout(stopLoading, 20000);
         var tag = document.createElement('script');
         tag.async = true;
         tag.src = src;
+        // Offline or a dropped connection: forget this try so the next one
+        // (back online, the Show map button, or a Suggest tap) loads again.
+        tag.onerror = function () {
+            stopLoading();
+            if (tag.parentNode) tag.parentNode.removeChild(tag);
+            injected = false;
+            loadFailed = true;
+            if (loadButton) loadButton.hidden = false;
+        };
         document.head.appendChild(tag);
     }
     window.bakeryLoadDriverMap = loadMap;
+    if (loadButton) loadButton.addEventListener('click', loadMap);
+    window.addEventListener('online', function () {
+        if (loadFailed) loadMap();
+    });
+    // Suggest order asks the map for travel times, and Maps now loads late.
+    // A tap before the map is ready starts the load, shows "Loading", and runs
+    // Suggest once the map is up (or after 15 seconds, when it reports the
+    // failure itself). driver_route.js listens on document, so this listener
+    // on the button runs first and can hold the tap back.
+    var suggestBtn = document.getElementById('routeSuggestBtn');
+    var mapIsReady = function () {
+        var routeMap = window.DriverRouteMap;
+        return !!(routeMap && typeof routeMap.isReady === 'function' && routeMap.isReady());
+    };
+    if (suggestBtn) {
+        suggestBtn.addEventListener('click', function (event) {
+            var wait = suggestBtn.getAttribute('data-map-wait');
+            if (wait === 'go') {
+                suggestBtn.removeAttribute('data-map-wait');
+                return;
+            }
+            if (mapIsReady()) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (wait === 'wait') return;
+            suggestBtn.setAttribute('data-map-wait', 'wait');
+            var preview = document.getElementById('routeSuggestPreview');
+            var loadingText = (window.__DRIVER_PAGE_I18N__ || {}).loading || '';
+            if (preview && loadingText) {
+                var line = document.createElement('p');
+                line.textContent = loadingText;
+                preview.textContent = '';
+                preview.appendChild(line);
+                preview.hidden = false;
+            }
+            loadMap();
+            var waited = 0;
+            var poll = window.setInterval(function () {
+                waited += 250;
+                if (mapIsReady() || waited >= 15000) {
+                    window.clearInterval(poll);
+                    suggestBtn.setAttribute('data-map-wait', 'go');
+                    suggestBtn.click();
+                }
+            }, 250);
+        }, true);
+    }
     if (window.DriverDataSaver && window.DriverDataSaver.active) {
         document.documentElement.classList.add('driver-map-deferred');
-        if (loadButton) {
-            loadButton.hidden = false;
-            loadButton.addEventListener('click', loadMap);
-        }
+        if (loadButton) loadButton.hidden = false;
+    } else if ('IntersectionObserver' in window && document.getElementById('driverRouteMap')) {
+        // Google Maps is about 1 MB of script plus its own font file. Fetch it
+        // only when the map is about to be seen: the map box comes within 600px
+        // of the screen (Ruta view), or the end of the Now view does. There the
+        // small map is the last block and stays hidden until Maps has loaded,
+        // so an empty marker placed right after the map's column is watched too.
+        // No scroll listener: the touch-tokens rule forbids viewport listeners.
+        var mapBox = document.getElementById('driverRouteMap');
+        var mapEnd = document.createElement('div');
+        mapEnd.className = 'route-map-end';
+        mapEnd.setAttribute('aria-hidden', 'true');
+        // 1px tall with a -1px margin: it takes no room, and old observers
+        // (Chrome and WebView 51-57, Samsung Internet 5-6, Edge 15) report a
+        // zero-height box as never intersecting.
+        mapEnd.style.cssText = 'height:1px;margin:-1px 0 0;padding:0;border:0;';
+        var mapColumn = mapBox.parentNode;
+        mapColumn.parentNode.insertBefore(mapEnd, mapColumn.nextSibling);
+        var mapObserver = new IntersectionObserver(function (entries) {
+            for (var i = 0; i < entries.length; i++) {
+                // Those same browsers have no isIntersecting; the ratio works.
+                if (entries[i].isIntersecting || entries[i].intersectionRatio > 0) {
+                    mapObserver.disconnect();
+                    loadMap();
+                    return;
+                }
+            }
+        }, { rootMargin: '600px 0px' });
+        mapObserver.observe(mapBox);
+        mapObserver.observe(mapEnd);
     } else {
         loadMap();
     }

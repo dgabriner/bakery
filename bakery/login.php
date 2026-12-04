@@ -130,8 +130,8 @@ $codeDescribedBy = $error !== '' ? ' aria-invalid="true" aria-describedby="login
   <main class="login-shell">
     <header class="login-brand">
       <div class="login-brand__logos">
-        <img class="login-brand__partner" src="<?php echo bakery_asset_href('assets/logos/la-victoria.png'); ?>" alt="La Victoria San Francisco" width="456" height="178" fetchpriority="high" decoding="async">
-        <img class="login-brand__mark" src="<?php echo bakery_asset_href('assets/logos/sour-flour-full.png'); ?>" alt="Sour Flour" width="900" height="622" decoding="async">
+        <img class="login-brand__partner" src="<?php echo bakery_asset_href('assets/logos/la-victoria-336.png'); ?>" alt="La Victoria San Francisco" width="336" height="131" fetchpriority="high" decoding="async">
+        <img class="login-brand__mark" src="<?php echo bakery_asset_href('assets/logos/sour-flour-mark-324.png'); ?>" alt="Sour Flour" width="324" height="224" decoding="async">
       </div>
       <h1 class="login-brand__name"><?php echo htmlspecialchars($loginUi['product'], ENT_QUOTES, 'UTF-8'); ?></h1>
     </header>

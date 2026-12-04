@@ -187,7 +187,8 @@ function bakery_login_usage_record(
     array $choices = [],
     string $outcome = 'started',
     ?int $durationMs = null,
-    string $source = 'browser'
+    string $source = 'browser',
+    int $secondsAgo = 0
 ): bool {
     try {
         if ($auditId <= 0) {
@@ -214,11 +215,15 @@ function bakery_login_usage_record(
         if ($outcome === 'finished' && $durationMs === null) {
             $durationMs = bakery_login_usage_duration_from_start($db, $auditId, $action);
         }
+        // The tap time is counted back from the database clock, not PHP's:
+        // the connection never sets a time zone, so a PHP date string would
+        // land hours off whenever PHP and MariaDB zones differ.
+        $secondsAgo = max(0, min(3600, $secondsAgo));
         bakery_login_usage_prune($db);
         $stmt = $db->prepare(
             'INSERT INTO login_audit_actions
-             (login_audit_id, page_key, action_key, choices_json, outcome, duration_ms, source)
-             VALUES (?, ?, ?, ?, ?, ?, ?)'
+             (login_audit_id, page_key, action_key, choices_json, outcome, duration_ms, source, occurred_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? SECOND))'
         );
         $stmt->execute([
             $auditId,
@@ -228,6 +233,7 @@ function bakery_login_usage_record(
             $outcome,
             $durationMs,
             $source,
+            $secondsAgo,
         ]);
         return true;
     } catch (Throwable $e) {
@@ -288,6 +294,67 @@ function bakery_login_usage_record_client(PDO $db, array $payload): bool
         error_log('Login usage client error: ' . $e->getMessage());
         return false;
     }
+}
+
+/**
+ * Several usage steps in one beacon. The browser queues taps and sends them
+ * together (every 10 seconds, at 10 steps, or when the page is hidden), so a
+ * phone makes one request instead of one per tap. Each item carries "ago",
+ * the milliseconds since the tap, so the stored time is the tap time.
+ *
+ * @param array<string,mixed> $payload
+ * @return int steps stored
+ */
+function bakery_login_usage_record_batch(PDO $db, array $payload): int
+{
+    $auditId = function_exists('bakery_login_audit_current_id') ? bakery_login_audit_current_id() : 0;
+    if ($auditId <= 0) {
+        return 0;
+    }
+    $items = $payload['usage_batch'] ?? [];
+    if (is_string($items)) {
+        $decoded = json_decode($items, true);
+        $items = is_array($decoded) ? $decoded : [];
+    }
+    if (!is_array($items) || !$items) {
+        return 0;
+    }
+    $items = array_slice(array_values($items), 0, 40);
+    try {
+        $db->prepare(
+            'UPDATE login_audit
+             SET last_seen_at = NOW(), duration_seconds = TIMESTAMPDIFF(SECOND, login_at, NOW())
+             WHERE id = ? AND outcome = \'success\' AND logout_at IS NULL'
+        )->execute([$auditId]);
+    } catch (Throwable $e) {
+        error_log('Login usage touch error: ' . $e->getMessage());
+    }
+    $defaultPage = (string)($payload['page_path'] ?? '');
+    $stored = 0;
+    foreach ($items as $item) {
+        if (!is_array($item)) {
+            continue;
+        }
+        $ago = isset($item['ago']) && is_numeric($item['ago']) ? (int)$item['ago'] : 0;
+        $ago = max(0, min(3600000, $ago));
+        $duration = isset($item['d']) && is_numeric($item['d']) ? (int)$item['d'] : null;
+        $page = isset($item['p']) && is_scalar($item['p']) && (string)$item['p'] !== '' ? (string)$item['p'] : $defaultPage;
+        $ok = bakery_login_usage_record(
+            $db,
+            $auditId,
+            $page,
+            is_scalar($item['a'] ?? null) ? (string)$item['a'] : '',
+            bakery_login_usage_sanitize_choices($item['c'] ?? []),
+            is_scalar($item['o'] ?? null) ? (string)$item['o'] : 'started',
+            $duration,
+            'browser',
+            intdiv($ago, 1000)
+        );
+        if ($ok) {
+            $stored++;
+        }
+    }
+    return $stored;
 }
 
 /**

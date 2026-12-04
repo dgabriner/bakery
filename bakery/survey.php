@@ -796,7 +796,7 @@ if ($showStoreVerify || $isHqStoreVerify) {
   .lane { margin: 0 0 4px; }
   .date-bar { display: flex; gap: 8px; align-items: end; margin: 0 0 14px; flex-wrap: wrap; }
   .date-bar label { font-size: 12px; font-weight: 700; opacity: .7; display: grid; gap: 4px; flex: 1; min-width: 140px; }
-  .date-bar input[type="date"] { font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid #d8d0c2; background: #fff; }
+  .date-bar input[type="date"] { font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 1px solid #d8d0c2; background: #fff; }
   .survey-day-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; width: 100%; }
   .survey-day-chip-form { margin: 0; }
   .survey-day-chip { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 1px solid #d8d0c2; background: #fff; color: #24303e; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }

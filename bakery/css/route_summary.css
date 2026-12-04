@@ -80,6 +80,8 @@
   background: var(--sf-surface);
   padding: 0.35rem 0.55rem;
   font: inherit;
+  /* The label is 0.8rem; inherited, the date and driver pickers zoomed on iPhone. */
+  font-size: 1rem;
   color: var(--sf-text);
 }
 

@@ -1775,3 +1775,28 @@
   gap: 8px;
   align-items: center;
 }
+/* Focused-nav More sheet (driver, manager, baker, cashier). shell.js sets
+   body.bakery-nav-more-open while a sheet is open. The route docks sit at
+   z-index 1200 above the bottom bar (1100), which hid the end of the sheet:
+   language and Sign out were unreachable on My Route, and a tap on "Salir"
+   landed on "Ya llegué". Lift the bar and hide the docks while it is open. */
+body.bakery-nav-more-open .bakery-nav--focused {
+  z-index: 1250;
+}
+
+body.bakery-nav-more-open .route-sticky-dock,
+body.bakery-nav-more-open .route-adjust-dock,
+body.bakery-nav-more-open .route-prep-add-dock,
+body.bakery-nav-more-open .sf-quick-photo-fab {
+  visibility: hidden;
+}
+
+/* Language buttons inside a More sheet were 26px tall. */
+.bakery-nav__more-sheet .bakery-lang-switch--nav .bakery-lang-switch__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--sf-touch-min);
+  min-width: 64px;
+  font-size: 0.85rem;
+}
