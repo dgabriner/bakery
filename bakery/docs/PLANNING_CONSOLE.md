@@ -1,6 +1,6 @@
 # Planning Console
 
-`planning_console.php` is one read-mostly board for the week: customers grouped by zone, their standing and dated orders, the driver for each day, what happened on past days, and what is coming in the next seven. Administrators and managers open it from Manager Mode, More, Workday (after Daily Orders), or from the catalog under Orders & Customers.
+`planning_console.php` is the place to run the delivery and bake plan from. Version 2 (section 0) puts five lenses on one URL: Today, Week, Plan, Kitchen and Results. The Week lens is the original read-mostly board: customers grouped by zone, their standing and dated orders, the driver for each day, what happened on past days, and what is coming in the next seven. Administrators and managers open it from Manager Mode, More, Workday (after Daily Orders), or from the catalog under Orders & Customers.
 
 | Piece | File |
 |---|---|
@@ -12,6 +12,137 @@
 | Strings | `planning_console.*`, `page.planning_console`, `nav.item(_desc).planning_console` in `lang/en.php` and `lang/es.php` |
 | Return target | `return=planning` in `includes/operational_exceptions.php` |
 | Agent mission | `planning-console` in `includes/agent_work_map.php` |
+
+## 0. Version 2: one URL, five lenses (Dec 2026)
+
+The owner asked for the console to be the place they run the whole system from. That means three things in one page:
+- how the bakery did;
+- what is promised for the next weeks, regular and one-off;
+- what the kitchen has to make.
+
+Version 2 keeps one URL and adds a `lens` parameter. Each lens answers one question and loads only what it shows.
+
+| Lens | `lens=` | Question it answers | Date nav step |
+|---|---|---|---|
+| Today (default) | `today`, or missing or unknown | Did yesterday close? Are today and tomorrow covered? What do we bake tonight? | 1 day |
+| Week | `week` | Who gets what from whom, last 7 and next 7 days. This is the v1 board, unchanged apart from the fixes below. | 7 days |
+| Plan | `plan` | The next 4 weeks: on the books against the standing forecast, holidays, capacity, what is coming up, and the standing book. | 7 days |
+| Kitchen | `kitchen` | What the orders say to bake against the kitchen list (Laura's list), then per bake run by line, dough and product, beside what was recorded. | 1 day |
+| Results | `results` | How the last 12 weeks went: volume, money, closing, drivers, product lines, customers and data trust. | 7 days |
+
+**Shared chrome:**
+- a compact header and the date nav;
+- the trust chip, a `<details>` holding the old banner sentence;
+- a sticky lens bar whose links carry `date`, `zone`, `driver` and `q`;
+- a "How to read these numbers" `<details>` on Week and Results.
+
+The zone, driver and search form, the span toggle and the view toggle belong to Week only. Self links keep `lens`, `q` and `state`. `lens=today` is the default and is left out of links.
+
+**The rail per lens** (`bakery_planning_lens_rules`):
+
+| Lens | Rules shown |
+|---|---|
+| Today | R1, R2, R3a and R4 for dates up to D+1, T15 and NG |
+| Week | all |
+| Plan | R3a, R3b, R5, T10, R6, R7, R8, R10, R11, R12, T21, I9 and NG |
+| Kitchen | none (full width) |
+| Results | R1, R5, T10, R6, R9, I9 and T21 |
+
+Below 1024 px the rail follows the lens.
+
+**Windows per lens** (`bakery_planning_window($D, $span, $today, $lens)`):
+- Plan reads orders and the series to the end of a 4-week grid that starts on the Monday of D's week.
+- Kitchen reads lines to D+9, because a Friday run on D+6 covers Monday.
+- Results starts its model on the Monday 12 weeks before D's week.
+- Every lens except Week uses D..D+6 for the matrix data the rail needs.
+
+**Extra reads per lens:**
+
+| Lens | Reads |
+|---|---|
+| Today | product meta (L11) |
+| Plan | product meta, last stored line price per customer and product (L12) |
+| Kitchen | product meta with batch yields; the plan commits and the kitchen list in one read; inventory-day sums (L14). The list and yield schema checks run on this lens only. |
+| Results | product meta, pieces per date and product line (L13) |
+
+Carries are left out of every one of these reads. The B7 test holds every lens to 20 queries. Measured on the 2 Dec mirror: Week 16, Today 17, Plan 18, Kitchen 19, Results 18.
+
+### 0.1 Vocabulary
+
+The console uses these words the same way everywhere.
+
+| Word | Meaning |
+|---|---|
+| order | A dated `daily_orders` row. Carried copies are counted apart and never in a total. |
+| stop | A routed order: an order with a driver assignment. |
+| unrouted | An order with no driver. It is still baked, so it is in the kitchen numbers, flagged. |
+| planned | An order past the generated horizon (or on a date not generated yet) with no driver, whose customer has a standing driver that weekday. Generation will route it. Shown with a dashed chip, not the red "no driver". |
+| closed | Driver-confirmed or delivered in the app. A day or driver with stops and nothing closed reads "Not recorded", never 0% and never green. |
+| on the books (committed) | Dated orders on a generated date. Money is the stored line prices. |
+| forecast | Standing used where no dated order exists yet: after the horizon, or on a date the generator has not filled. Shown with "≈" and a dashed chip. Money is "≈$" from each customer's last stored line price for that product, never the catalog. Unpriced pieces are counted and shown. |
+| missing | Standing pieces on a generated date with no dated order. Not baked and not counted; flagged. |
+| empty shell | An order with no lines that is not fill-blocked. Like Daily Production, it counts its standing pieces, labelled apart and shown as forecast (≈), since nothing is on the books for it yet. It is not a "route stop with no pieces" and not a gap in the standing book. |
+| band (likely extras) | The median off-standing pieces of the last 4 clean same weekdays. Shown beside a forecast, never added to it. |
+| reliability | How far the standing book has been from what was ordered over 8 clean same weekdays. "Firm" is under 3%, "usually holds" under 8%, "extras likely" otherwise. |
+| own max | A driver's most routed stops on one clean day in the last 56 days. Above it is marked in the warn tone. |
+| upper limit | The `max_stops` route setting (15, set in Driver Assignment's route settings). The owner reads it as the most stops one driver should carry. Above it is flagged in the bad tone on Today, Plan and the Week footer. Today and Plan never flag a past day; the Week footer flags every day it shows, as in v1. |
+| cut-off | Order changes close the day before delivery, with exceptions. The console already locks today ("on the road"); Today's tomorrow card and tomorrow's drawer say changes close today. A note, never a lock. |
+| kitchen list | Laura's list: the targets saved in Production Center for a delivery date (`production_plan_items`, in pieces). A product with no row is "not on the list", never 0. A saved 0 is a 0. |
+| batch units | Pieces said in the kitchen's own unit (gallons of dough, trays, barras) from `product_pack_yields`, the same yields Production Center uses to read a kitchen list. Shown only where a yield exists. |
+| history figures | Own max, likely extras and reliability are read before today in every lens, whatever D is, so a future D shows the same figures. Orders and photos load from min(D, today). A D far in the past reads them up to the end of its own window. |
+| bake run | One bake date for one family, covering 1 to 3 delivery dates (`includes/production_cadence.php`). The daily family bakes Mon for Tue through Thu for Fri, and Fri bakes Sat, Sun and Mon. Sour Flour bakes Tue for Wed to Fri, Fri for Sat and Sun, and Sun for Mon. |
+| clean date | A past date with orders recorded and not under-recorded. Only clean dates feed typical, bands, own max and reliability. |
+
+### 0.2 The demand rule (`bakery_planning_demand_for_date`)
+
+This rule is shared by Plan, Kitchen and Today. It applies per customer per delivery date, and dated beats standing:
+1. A carried copy counts apart and in no total.
+2. A dated order with pieces counts its stored lines, routed or not. Unrouted and removed-but-open orders are flagged.
+3. An order emptied to 0 (a staff skip, or lines set to 0) wins over standing and counts 0.
+4. An empty shell counts standing, labelled apart, on the forecast side.
+5. With no order:
+   - a past date counts nothing;
+   - a generated date counts the customer as missing;
+   - a forecast date counts standing, if the customer is active, not absent, and has standing pieces that weekday.
+
+Route-only stops (a standing route with no standing pieces) forecast 0.
+
+**Where Production differs.** `bakery_planning_kitchen_runs` splits pieces by family through each product's line. It never calls `bakery_production_bake_list`, `bakery_operating_demand_*` or `bakery_demand_review_build`, because they can run DDL on GET. Daily Production can differ for two named reasons:
+- it also counts carried copies;
+- it fills 187 Pan Dulce pieces for route-only stops with no order (`demand_review.php`). On clean weeks that fill was about six times what those stops actually ordered.
+
+### 0.3 Owner answers (3 Dec 2026)
+
+| Question | Owner's answer | What the console does |
+|---|---|---|
+| Which number does the bakery bake to? | Sour Flour bakes close to its orders. Pan Dulce runs on Laura's list, which stays. The aim is to show what the orders say the kitchen would need beside her judgement, not to replace it. | Kitchen opens with "Orders vs the kitchen list" (0.4). |
+| Is anything made ahead? | Yes: cookies, puercos and others are made one day for several days ahead. | The comparison shows the next 3 delivery days, how far each list quantity lasts, and names an earlier list a product sits on. |
+| Are holidays closed days? | No. The bakery does not really close; there may be production breaks, which the owner will name. | Holiday flags and R10 are information, not warnings. |
+| What is the edit cut-off? | The day before delivery, sometimes adjusted. | Today's tomorrow card and tomorrow's drawer say changes close today. Today stays locked as before. |
+| Should managers see money? | Yes, dollar totals wherever they fit. | The console already shows stored money; the manager phone is a follow-up outside this claim. |
+| Where does billing happen? | Most Pan Dulce is cash on delivery. Some invoice accounts need to work better. | Follow-up, outside this claim. |
+| Is `max_stops = 15` a limit? | An idea, likely an upper amount. | Above 15 is flagged in the bad tone; above a driver's own max stays a warn. |
+
+**Still open:**
+1. Are unrouted orders baked? The console counts them in Kitchen and flags them. None of the 673 checked was delivered, and they hold 19 to 22% of pieces.
+2. Marcos and Sergio carry 18 to 26 standing stops on most days (own max 26 and 25), so the 15 limit flags most of their days. Is 15 the real limit, or should the route setting move to about 25? The setting is in Driver Assignment's route settings, and every flag follows it.
+3. Which days are production breaks? There is no closed-day calendar yet; it needs a schema id.
+
+### 0.4 Orders vs the kitchen list (Kitchen lens)
+
+For the bake on D, one table per run (`bakery_planning_kitchen_list_model`, pure):
+- The daily run (Pan Dulce and the other daily lines) shows when it has orders or a list. A Sour Flour run shows only when something of it is on the list. When D has runs but none to compare (a Sunday, when only Sour Flour bakes), the section says so instead of "no bake runs".
+- **Orders say:** the run's delivery days, on the books and forecast apart, from the demand rule (0.2). Under it, the same in batch units.
+- **Orders, next 3 days** (`kitchen_ahead_days`): the first delivery day and the two after, for products made ahead.
+- **Kitchen list:** Production Center's saved targets for the run's delivery days. Production Center saves one delivery day at a time. If none is saved, the table still shows what the orders say the kitchen would need, with a link to Production Center. A product with no row reads "Not on the list", or "On the Tue Dec 1 list" when it sits on one of the two lists before.
+- **Days with no list yet:** a delivery day of the run with orders for the family and no list saved is named above the table ("No kitchen list for Sun Dec 6"). A day with no orders needs no list. A product with orders on such a day reads "List for some days only" instead of a difference, so a missing day is never read as a list of 0.
+- **List minus orders:** signed pieces. When the list runs short on one of the run's own days still ahead, the difference and Lasts are marked in the warn text colour, never red: the kitchen may know better.
+- **Made ahead:** a product whose row is below the day's orders (often a saved 0, since Production Center does not take blanks) and that sits on one of the two lists before shows that list ("On the Tue Dec 1 list") in Lasts, with no shortfall mark.
+- **Lasts** (`bakery_planning_kitchen_lasts`): how far the list quantity goes against the orders day by day, from the first day with a list, up to 7 delivery days (`kitchen_lasts_days`). It reads "Through Sat Dec 5", "Short on Fri Dec 4", "Past Wed Dec 9" or "No orders through ...".
+- **Batch units:** gallons keep one decimal, and two under 0.1 ("0.03 gal"), so a real order never reads as 0.
+- A dough row (2 or more products) sums gallons only when every product in it counts in gallons, and shows list minus orders only when every product with orders is on the list.
+
+On the 3 Dec mirror the list is saved for 19 and 20 Nov only, and for 20 Nov it holds 5 of the 31 products with orders. Conchas: orders 694 against a list of 1,494 (+800, lasting through Fri 20 Nov). Grajea, Guayaba and Nuez sit below the day's orders.
 
 ## 1. Why there is a new root page
 
@@ -132,7 +263,7 @@ Thresholds live in `bakery_planning_thresholds()`. Every count leaves out carry 
 | R8 | Distinct standing drivers in one zone and weekday | >= 3 in the rail; 2 is a badge | info | `?view=zones` |
 | T21 | Standing driver-day with <= 2 stops | as stated | info | none |
 | R9 | First same-day photo after `deliver_by`, 8 weeks | >= 6 days and late share >= 60% | medium | Customer Hub |
-| R10 | Holiday in D .. D+13 with standing or dated pieces | any | high | Daily Orders |
+| R10 | Holiday in D .. D+13 with standing or dated pieces. The bakery stays open (owner, 3 Dec), so it is information. | any | info | Daily Orders |
 | NG | Strip date with expected customers and no dated orders | high when <= tomorrow, else info | high / info | Daily Orders; the page never generates |
 | T15 | Fill-blocked order that still holds pieces | any | medium | Daily Orders |
 | R11 | Data quality: no stop order, no location or zone, inactive with standing, unpriced lines, duplicate standing routes | counts > 0 | info | Standing Routes, Customers, Zones, Standing Orders, Daily Orders |
@@ -169,7 +300,7 @@ Not shown, because review dropped them: rebalancing Thursday and Saturday as a d
 
 ## 9. Links out
 
-All links go through `bakery_planning_link`, an allowlisted builder. Labels reuse the `nav.item.<page>` keys. `return=planning` is added only on the five targets that honor it (Customer Hub, Daily Orders, Driver Assignment, Route Closeout, Billing Center); `bakery_ops_return_resolve('planning', D)` sends the back link to `planning_console.php?date=D`.
+All links go through `bakery_planning_link`, an allowlisted builder. Labels reuse the `nav.item.<page>` keys. `return=planning` is added only on the eight targets that honor it (Customer Hub, Daily Orders, Driver Assignment, Route Closeout, Billing Center, Daily Production, Pack List, Production Center); `bakery_ops_return_resolve('planning', D)` sends the back link to `planning_console.php?date=D`.
 
 | Target | URL |
 |---|---|
@@ -188,7 +319,13 @@ All links go through `bakery_planning_link`, an allowlisted builder. Labels reus
 | `customers` | `customers.php?q=<name>&highlight=N` |
 | `zones` | `zones.php` |
 | `photo` | `driver_photo.php?id=ID[&size=thumb]` |
-| `self` | `planning_console.php?...` (drawer deep links and the zones view) |
+| `production` | `production.php?date=D&return=planning` |
+| `pack_list` | `pack_list.php?date=D&return=planning` |
+| `production_center` | `production_center.php?date=D&return=planning` |
+| `baker_mix` | `baker_mix.php?date=D` |
+| `manager` | `manager.php?view=...&date=D` |
+| `daily_brief` | `daily_brief.php` |
+| `self` | `planning_console.php?lens=...&...` (lens bar, cards that open the Week lens at a date, drawer deep links and the zones view) |
 
 No retired page is linked; `run_retired_pages_tests` scans both console PHP files.
 
@@ -200,7 +337,9 @@ No retired page is linked; `run_retired_pages_tests` scans both console PHP file
 - **Standing has no history.** Comparisons of past dates use today's standing orders and routes, so a plan edit can look like a driver swap (R12 carries a note).
 - **The holiday list is hard-coded** (Dec 24, 25, 31, Jan 1, Jul 4, Thanksgiving). A closed-day calendar needs a schema id.
 - **Photo time is upload time.** Lateness (R9) and visit timing are approximate for drivers who upload in batches.
-- **Admin focused workspace modes do not include the page.** It is reachable in `full` mode and from Manager Mode only. Adding it to `bakery_admin_workspace_mode_pages` is a later loop.
+- **Admin focused workspace modes do not include the page.** It is reachable in `full` mode and from Manager Mode only. Making the console the admin home and adding it to `bakery_admin_workspace_mode_pages` is the next loop (PR B).
+- **Back links forget the lens.** `bakery_ops_return_resolve('planning', $date)` in `includes/operational_exceptions.php` builds `planning_console.php?date=<target date>` with no `lens`, so "Back to Planning Console" from Daily Production, Pack List and the other six targets opens the Today lens on the target page's date. Carrying `lens` (and the console's own D) through `return=` changes a shared resolver outside this loop's claim, so it is the first item for PR B.
+- **The kitchen lens has no people's counts.** Made, counted and loaded have not been recorded by people since 25 Aug 2026, and automated rows on 1 Dec are not counts. The lens says "Not recorded" rather than 0.
 
 ## Analysis, 1 Dec 2026
 
