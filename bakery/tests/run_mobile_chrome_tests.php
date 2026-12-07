@@ -109,6 +109,67 @@ $assert(strpos($guard, '}, true);') !== false, 'the Suggest guard listens in the
 $suggestJs = $read('includes/driver_route.js');
 $assert(strpos($suggestJs, "document.addEventListener('click', function (e) {") !== false && strpos($suggestJs, "e.target.closest('#routeSuggestBtn')") !== false, 'driver_route.js still handles Suggest from a document listener, so the button guard runs first');
 
+// ---- Round two (#162): overlays, Back, forms, best practices ---------------
+// The browser walk that proves these is in docs/MOBILE_USABILITY_AUDIT.md; these
+// pin the code that makes it true.
+$shell = $read('includes/shell.js');
+$base = $read('css/base.css');
+$mgr = $read('includes/manager_phone.php');
+
+// One history entry stands for "something is open".
+$assert(strpos($shell, "window.history.pushState({ sfOverlay: overlayToken }, '');") !== false, 'opening an overlay pushes one history entry, marked sfOverlay');
+$assert(preg_match('/if \(opened\.length && !overlayEntry\)/', $shell) === 1, 'only a newly opened overlay adds the entry, so one that will not close cannot trap Back');
+$assert(strpos($shell, 'if (window.history.state && window.history.state.sfOverlay === overlayToken) window.history.back();') !== false, 'closing by its own button, an outside tap or Escape takes the entry back off, and only our own entry');
+$assert(strpos($shell, "window.addEventListener('popstate'") !== false && strpos($shell, 'closeAllOverlays();') !== false, 'the phone Back button closes what is open and stays on the page');
+$assert(strpos($shell, "querySelectorAll('details.bakery-nav__more[open], dialog[open]')") !== false && strpos($shell, ".bakery-nav--menu-open") !== false && strpos($shell, "[data-sf-overlay]") !== false, 'overlays are the More sheets, open dialogs, the staff drawer and anything marked data-sf-overlay');
+$assert(strpos($shell, "target.focus({ preventScroll: true })") !== false && strpos($shell, 'overlayOpener.focus(') !== false, 'focus moves into an overlay on open and back to what opened it on close');
+$assert(strpos($shell, "return el.querySelector('.bakery-nav__more-sheet') || el;") !== false, 'a sheet takes focus on its panel, not its first field, so the phone keyboard stays down');
+$assert(strpos($shell, "t.tagName === 'DETAILS' || t.tagName === 'DIALOG' || t.tagName === 'NAV' || t.hasAttribute('data-sf-overlay')") !== false && strpos($shell, "attributeFilter: ['open', 'class', 'hidden', 'aria-hidden']") !== false, 'the overlay watcher does cheap tag checks and ignores inline styles (the driver map changes them constantly)');
+$assert(strpos($shell, 'window.location.replace(url.href);') !== false, 'a link tapped inside an open overlay replaces its entry, so Back from the next page comes straight back, closed');
+$assert(strpos($shell, 'pendingSubmit = { form: form, submitter: submitter };') !== false, 'a form sent from inside an overlay waits for the overlay entry to come off first');
+$assert(strpos($shell, "event.key !== 'Escape'") !== false, 'Escape closes a page sheet its own script left open');
+$assert(strpos($shell, "return !!document.querySelector('.bakery-nav--driver');") !== false && strpos($shell, 'if (driverMode()) return list;') !== false, 'driver mode keeps its own Back handling (#136), so drivers never get two history entries per sheet');
+
+// Sheets that are their own URL (Bakery Manager ?sheet=).
+$assert(strpos($mgr, 'data-sf-overlay data-sf-overlay-replace>') !== false, 'Bakery Manager sheets are overlays whose saves replace the sheet page');
+$assert(substr_count($mgr, 'data-sf-replace') >= 8, 'Bakery Manager tabs, sheet buttons, Close and the backdrop swap the page instead of adding history');
+$assert(strpos($mgr, 'data-sf-replace data-sf-overlay-close>') !== false, 'the sheet Close link is the one Back presses');
+$assert(strpos($shell, 'function sendReplacing(form, submitter)') !== false && strpos($shell, 'if (res.redirected) {') !== false, 'a save from a sheet page posts in the background and replaces the page with the result');
+$assert(strpos($shell, "Not sent again by itself: the save may have reached the server.") !== false, 'a failed background save is never re-posted on its own');
+$assert(strpos($shell, 'function sameScreenTab(a)') !== false && strpos($shell, "a.closest('.bakery-nav--driver')") !== false, 'bottom-bar tabs for another view of the same screen replace history; driver mode keeps its own Back');
+$assert(strpos($read('includes/store_photo_quick.php'), 'data-sf-overlay hidden>') !== false && strpos($read('includes/store_photo_quick.php'), 'id="sfQuickPhotoClose" data-sf-overlay-close>') !== false, 'the quick store photo sheet closes with Back');
+
+// Forms: one submit at a time, with progress; nothing stale after Back.
+$assert(strpos($shell, "if (form.dataset.sfBusy) {") !== false && strpos($shell, 'event.preventDefault();') !== false, 'a second submit while the first is on its way is refused');
+$assert(strpos($shell, 'if (!event.defaultPrevented) lockForm(form, submitter);') !== false, 'a form a page script took over (fetch) is not locked');
+$assert(preg_match('/form\.action\b|form\.id\b/', $shell) !== 1 && strpos($shell, "form.getAttribute('action')") !== false && strpos($shell, "form.getAttribute('id')") !== false, 'forms are read by attribute: a field named action or id shadows form.action and form.id');
+$assert(strpos($shell, 'form._sfUnlock = window.setTimeout(function () { unlockForm(form); }, 20000);') !== false, 'a download or a server that never answers does not leave a form locked');
+$assert(strpos($shell, "window.addEventListener('pageshow', function (event) {") !== false && strpos($shell, 'if (!event.persisted) return;') !== false, 'a page restored from the back-forward cache resets itself');
+$assert(strpos($shell, "querySelectorAll('form[data-sf-busy]'), unlockForm)") !== false && strpos($shell, "querySelectorAll('form.sf-is-loading')") !== false, 'restored pages unlock busy forms and the older data-sf-loading buttons');
+$assert(strpos($shell, "new CustomEvent('sf:restored')") !== false, 'pages can reset their own spinners on sf:restored');
+$assert(strpos($base, '#sf-progress {') !== false && strpos($base, 'button.sf-is-busy::after {') !== false, 'a submitting form shows a top progress bar and a spinner on its button');
+
+// Best practices.
+$assert(preg_match('/:focus-visible \{\s*outline: 3px solid var\(--sf-primary\);\s*outline-offset: 2px;/', $base) === 1, 'focus is an outline, which a control\'s own shadow cannot hide');
+$assert(strpos($base, 'touch-action: manipulation;') !== false, 'controls skip the double-tap zoom wait');
+$assert(preg_match('/@media \(max-width: 767px\), \(pointer: coarse\) \{\s*input:not\(\[type="checkbox"\]\)[^{]*select,\s*textarea \{\s*font-size: 16px !important;/s', $base) === 1, 'phone fields are 16px, so iOS does not zoom the page');
+$assert(strpos($base, '@media (prefers-reduced-motion: reduce)') !== false, 'motion is cut for people who ask for less');
+$assert(strpos($base, '.sf-table thead th,') !== false && strpos($base, 'top: var(--sf-nav-h, 0px);') !== false && strpos($shell, "setProperty('--sf-nav-h'") !== false, 'long tables keep their headers in view below the top bar on a computer');
+$assert(strpos($base, '@media print {') !== false && strpos($base, '.bakery-nav,') !== false, 'printing a staff page drops the menus and keeps table headers on every sheet');
+$tokens = $read('css/tokens.css');
+$assert(strpos($tokens, '--sf-text-muted: #5b6b66;') !== false && strpos($tokens, '--sf-warning: #82590d;') !== false, 'muted and warning text tokens meet AA on their backgrounds');
+$assert(strpos($nav, '.bakery-nav--focused .bakery-nav__direct--active {') !== false && strpos($nav, 'background: var(--sf-accent-hover);') !== false, 'the active bottom tab reads at AA');
+$assert(strpos($nav, '.bakery-nav--ops .bakery-nav__menu-toggle,') !== false && strpos($nav, 'min-width: var(--sf-touch-min, 44px);') !== false, 'the staff top bar controls are 44px on a phone');
+$assert(strpos($read('css/time_clock.css'), '.time-clock__earlier-fix {') !== false && strpos($read('css/login_history.css'), '.login-history-ranges a {') !== false && strpos($read('css/route_summary.css'), '.rs-filter {') !== false, 'Time Clock fix links, Login History chips and Route Summary filters are 44px');
+$cs = $read('css/customer_schedule.css');
+$assert(strpos($cs, '@media (hover: none) {') !== false && strpos($cs, '.customer-row:focus-within .btn-remove-customer,') !== false, 'Customer Schedule remove buttons are visible without a mouse');
+$assert(strpos($read('css/standing_orders_manager.css'), '.btn-info { background: var(--sf-info); color: #fff; }') !== false, 'Standing Orders buttons use the app palette, not 3:1 Bootstrap colours');
+
+// Staff page: post, redirect, get.
+$users = $read('users.php');
+$assert(strpos($users, "\$_SESSION['users_flash'] = \$success;") !== false && strpos($users, "header('Location: ' . BASE_URL . 'users.php', true, 303);") !== false, 'a Staff page save redirects, so Back never offers to send it again');
+$assert(strpos($users, "in_array(\$action, ['create', 'update', 'deactivate', 'activate', 'change_role'], true)") !== false, 'the role-change review and errors still render in place');
+
 $failed = array_filter($results, static function ($r) {
     return !$r[0];
 });

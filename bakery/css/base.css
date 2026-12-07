@@ -1095,3 +1095,143 @@ th.num {
   outline-offset: 2px;
   border-radius: 6px;
 }
+
+/* ── Shared phone and computer behaviour (usability round two, #162) ── */
+
+/* Focus: an outline is not hidden by a control's own shadow or a clipped corner,
+   which is what happened to the old box-shadow ring. */
+:focus-visible {
+  outline: 3px solid var(--sf-primary);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.bakery-nav :focus-visible {
+  outline-color: var(--sf-nav-highlight);
+}
+
+/* No double-tap zoom wait on controls. */
+a, button, input, select, textarea, summary, label, [role="button"] {
+  touch-action: manipulation;
+}
+
+/* Phone fields: 16px or more, so iOS does not zoom the page on focus. Most
+   office and counter phones are iPhones, and page styles set many fields to
+   12-14px, so this one wins. */
+@media (max-width: 767px), (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="submit"]):not([type="button"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* A form on its way to the server: a thin bar along the top, and a spinner
+   on the button that sent it (shell.js locks the form's buttons). */
+#sf-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10050;
+  height: 3px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0, var(--sf-accent) 50%, transparent 100%) no-repeat;
+  background-size: 40% 100%;
+  animation: sf-progress 1.2s ease-in-out infinite;
+}
+#sf-progress[hidden] {
+  display: none;
+}
+@keyframes sf-progress {
+  from { background-position: -60% 0; }
+  to { background-position: 160% 0; }
+}
+button.sf-is-busy,
+input.sf-is-busy {
+  cursor: progress;
+}
+button.sf-is-busy::after {
+  content: "";
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-left: 0.5em;
+  vertical-align: -0.12em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: sf-spin 0.7s linear infinite;
+}
+@keyframes sf-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Sheets and dialogs scroll inside themselves, never the page behind them. */
+dialog,
+[data-sf-overlay] {
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  #sf-progress {
+    animation: none;
+    background: var(--sf-accent);
+    opacity: 0.7;
+  }
+  button.sf-is-busy::after {
+    animation: none;
+    border-right-color: currentColor;
+    opacity: 0.6;
+  }
+}
+.sf-form-error {
+  margin: 0 0 var(--sf-space-3);
+  padding: var(--sf-space-2) var(--sf-space-3);
+  border: 1px solid var(--sf-danger-border);
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-danger-bg);
+  color: var(--sf-danger);
+  font-weight: 600;
+}
+
+/* Long tables on a computer keep their column names in view, just below the
+   staff top bar (shell.js sets --sf-nav-h to that bar's height). */
+@media (min-width: 900px) {
+  .sf-table thead th,
+  .users-table thead th {
+    position: sticky;
+    top: var(--sf-nav-h, 0px);
+    z-index: 2;
+  }
+}
+
+/* Printing any staff page: no menus, sheets or progress bar, a white page,
+   table headers on every sheet and rows kept whole. */
+@media print {
+  .bakery-nav,
+  .bakery-nav__backdrop,
+  #sf-progress,
+  .sf-quick-photo-fab,
+  [data-sf-overlay],
+  dialog {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tr,
+  .sf-card {
+    break-inside: avoid;
+  }
+}

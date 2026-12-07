@@ -21,6 +21,8 @@
 
 .som-actions {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 10px;
     align-items: center;
 }
@@ -78,11 +80,14 @@
     gap: 5px;
 }
 
-.btn-primary { background: #007bff; color: white; }
-.btn-success { background: #28a745; color: white; }
-.btn-secondary { background: #6c757d; color: white; }
-.btn-info { background: #17a2b8; color: white; }
-.btn-outline { background: transparent; border: 1px solid #dee2e6; color: #495057; }
+/* One button hierarchy with the rest of the app (tokens.css). The Bootstrap
+   colours these replace put white text at about 3:1. */
+.btn-primary { background: var(--sf-primary); color: var(--sf-text-inverse); }
+.btn-success { background: var(--sf-success); color: #fff; }
+.btn-secondary { background: var(--sf-text-secondary); color: var(--sf-text-inverse); }
+.btn-info { background: var(--sf-info); color: #fff; }
+.btn-warning { background: var(--sf-warning-bg); color: var(--sf-warning); border: 1px solid var(--sf-warning-border); }
+.btn-outline { background: transparent; border: 1px solid var(--sf-border-strong); color: var(--sf-primary); }
 
 .btn:hover { transform: translateY(-1px); box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
 .btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }

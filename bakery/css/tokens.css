@@ -12,7 +12,7 @@
   /* Text */
   --sf-text: #1a2824;
   --sf-text-secondary: #3f534d;
-  --sf-text-muted: #657772;
+  --sf-text-muted: #5b6b66; /* 4.9:1 on --sf-bg (was #657772, 4.2:1) */
   --sf-text-inverse: #fbf8f2;
 
   /* Surfaces */
@@ -46,7 +46,7 @@
   --sf-success: #1f7a48;
   --sf-success-bg: #e8f5ec;
   --sf-success-border: #a8d4b8;
-  --sf-warning: #9a6b12;
+  --sf-warning: #82590d; /* 5.8:1 on --sf-warning-bg (was #9a6b12, 4.35:1) */
   --sf-warning-bg: #fef6e4;
   --sf-warning-border: #e8c96a;
   --sf-danger: #a83232;

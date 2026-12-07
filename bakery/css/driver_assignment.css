@@ -1139,3 +1139,11 @@
     text-decoration: underline;
     font: inherit;
 }
+
+/* Usability round two (#162): AA contrast for the drop hint (was 2:1) and the stop number. */
+.drop-hint {
+    color: var(--sf-text-muted);
+}
+.route-order {
+    background: var(--sf-primary);
+}

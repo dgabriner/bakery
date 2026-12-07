@@ -1800,3 +1800,33 @@ body.bakery-nav-more-open .sf-quick-photo-fab {
   min-width: 64px;
   font-size: 0.85rem;
 }
+
+/* ── Usability round two (#162) ── */
+
+/* The active bottom tab: cream on the darker accent reads at 5.7:1, where the
+   lighter accent was 4.1:1 for 12px labels. */
+.bakery-nav--focused .bakery-nav__direct--active {
+  background: var(--sf-accent-hover);
+  border-color: var(--sf-accent-hover);
+}
+
+/* Staff top bar on a phone: every control at least 44px square. */
+@media (max-width: 1180px) {
+  .bakery-nav--ops .bakery-nav__brand {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--sf-touch-min, 44px);
+  }
+  .bakery-nav--ops .bakery-nav__menu-toggle,
+  .bakery-nav--ops .bakery-nav__mode-btn {
+    min-width: var(--sf-touch-min, 44px);
+    justify-content: center;
+  }
+}
+
+/* Sheets and the staff drawer scroll inside themselves on a short phone,
+   and never scroll the page behind them. */
+.bakery-nav__more-sheet,
+.bakery-nav__drawer {
+  overscroll-behavior: contain;
+}

@@ -78,6 +78,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $error = $e->getMessage();
     }
+    // Post, redirect, get: a save lands on a plain page, so Back and reload
+    // never offer to send the form again. The review step and errors still
+    // render here, with what was typed.
+    if ($error === '' && $success !== '' && in_array($action, ['create', 'update', 'deactivate', 'activate', 'change_role'], true)) {
+        $_SESSION['users_flash'] = $success;
+        header('Location: ' . BASE_URL . 'users.php', true, 303);
+        exit;
+    }
+} elseif (!empty($_SESSION['users_flash'])) {
+    $success = (string)$_SESSION['users_flash'];
+    unset($_SESSION['users_flash']);
 }
 
 $roles = bakery_users_page_roles($db);
@@ -127,7 +138,7 @@ require_once __DIR__ . '/includes/nav.php';
 .users-table th { color: #555; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.03em; }
 .users-code { font-family: Consolas, monospace; font-size: 1.05rem; letter-spacing: 0.12em; font-weight: 700; }
 .users-reveal { margin-left: 0.35rem; border: 0; background: transparent; color: #1a5276; font-weight: 650; cursor: pointer; text-decoration: underline; padding: 0; }
-.users-muted { color: #888; font-size: 0.85rem; }
+.users-muted { color: #5f6368; font-size: 0.85rem; }
 .users-badge {
   display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px;
   background: #eef2f7; color: #2c3e50; font-size: 0.8rem; font-weight: 600;
@@ -138,7 +149,12 @@ require_once __DIR__ . '/includes/nav.php';
   font-size: 0.85rem; padding: 0.3rem 0.55rem; border-radius: 4px; border: 1px solid #ccc;
   background: #fff; color: #2c3e50; text-decoration: none; cursor: pointer;
 }
-.users-actions button.danger { border-color: #e74c3c; color: #c0392b; }
+.users-actions button.danger { border-color: #e74c3c; color: #b03a2e; }
+.users-actions a, .users-actions button { min-height: 36px; display: inline-flex; align-items: center; }
+@media (pointer: coarse), (max-width: 767px) {
+  .users-actions a, .users-actions button, .users-table form button { min-height: var(--sf-touch-min, 44px); padding: 0.45rem 0.8rem; }
+  .users-reveal { min-height: var(--sf-touch-min, 44px); padding: 0 0.4rem; }
+}
 .users-form label { display: block; margin: 0.7rem 0 0.25rem; font-weight: 600; color: #333; }
 .users-form input[type=text], .users-form input[type=email], .users-form select {
   width: 100%; box-sizing: border-box; padding: 0.55rem 0.65rem; border: 1px solid #ccc; border-radius: 4px;

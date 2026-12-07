@@ -271,3 +271,12 @@
   cursor: pointer;
   font-weight: 700;
 }
+
+/* Usability round two (#162): the week jump and each Fix link are 44px tap targets. */
+.time-clock__week-jump a,
+.time-clock__earlier-fix {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--sf-touch-min, 44px);
+  padding: 0 0.35rem;
+}
