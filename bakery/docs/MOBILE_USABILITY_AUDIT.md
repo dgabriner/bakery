@@ -166,6 +166,7 @@ Bakery Manager's sheets were the worst. Each one is its own URL (`manager.php?sh
 - **Move stop sheet:** Back, Close and Escape each close it, and the next Back leaves Bakery Manager with no sheet in between.
 - **Staff menu drawer:** Back and Escape both close it.
 - **Quick store-photo sheet:** Back closes it.
+- **Scroll position:** on Route Summary, scrolled to 900 px, then a link and Back. It comes back at 900 px.
 
 ## Forms on a slow phone
 
@@ -173,7 +174,7 @@ Bakery Manager's sheets were the worst. Each one is its own URL (`manager.php?sh
 
 **After.** Any form that really submits (one that no page script took over) locks its submit buttons, puts a spinner on the button that sent it, and runs a thin bar along the top of the screen. A second submit while the first is on its way is refused. A download, or a server that never answers, unlocks after 20 s. `data-sf-no-lock` opts a form out.
 
-Lock test on Bakery Manager (save request paused): locked, bar on, spinner on, second submit refused. After a back-forward-cache restore: unlocked, and the bar is gone.
+Lock test on Bakery Manager (save request paused): locked, bar on, spinner on, second submit refused. After a back-forward-cache restore: unlocked, and the bar is gone. The same test on the Staff page's Deactivate form also locks with no script error. That form has hidden fields named `action` and `id`, which shadow the form's own `action` and `id` properties, so the helper reads attributes instead.
 
 **Post, redirect, get.** Every save on the used screens either goes through `fetch` or redirects afterwards. The one exception was the **Staff page** (`users.php`), which rendered the result straight from the POST, so Back or reload offered to send the form again. It now redirects with a one-time message. The role-change review step and errors still render in place, with what was typed.
 
