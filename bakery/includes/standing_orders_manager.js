@@ -4,8 +4,11 @@ document.addEventListener('DOMContentLoaded', function() {
     let autoSaveTimeout = null;
     let saveInFlight = false;
     let saveQueued = false;
-    let customerOrderCache = new Map(); // Cache for loaded customer orders
     const AUTO_SAVE_DELAY = 1500; // Auto-save after 1.5 seconds of inactivity
+    const GRID_BATCH_SIZE = 12; // Sections per view=grid request (the server answers up to 25 customers)
+    const gridQueue = []; // sections waiting for their week grid, oldest first
+    let gridFetchInFlight = false;
+    let gridFetchTimer = null;
     
     console.log('Standing Orders Manager initialized');
     console.log(`Total customers: ${window.__STANDING_ORDERS_MANAGER__.customerCount}`);
@@ -118,30 +121,154 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
     
-    // Lazy loading for customer orders
-    function loadCustomerOrders(customerId) {
-        if (customerOrderCache.has(customerId)) {
-            return Promise.resolve(customerOrderCache.get(customerId));
+    // Week grids. Over 50 customers the page prints each customer's grid only
+    // when that customer is opened: the closed grid container carries
+    // data-grid="pending" and its markup comes from view=grid (a read-only GET
+    // the server renders with the same PHP as the page). A grid stays in the
+    // page once loaded, so its inputs and pending edits survive Collapse.
+    function gridContainer(section) {
+        return section ? section.querySelector('.customer-orders, .customer-full-details') : null;
+    }
+
+    // Resolves with the grid container once the section's inputs exist.
+    function ensureGrid(section) {
+        const container = gridContainer(section);
+        const state = container ? container.dataset.grid : undefined;
+        if (!container || state === undefined || state === 'ready') {
+            return Promise.resolve(container);
         }
-        
-        return fetch(window.location.href, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({
-                action: 'load_customer_orders',
-                customer_id: customerId
-            })
+        if (section.somGridPromise) {
+            return section.somGridPromise;
+        }
+        container.dataset.grid = 'loading';
+        container.setAttribute('aria-busy', 'true');
+        section.classList.add('loading');
+        section.somGridPromise = new Promise(function (resolve, reject) {
+            gridQueue.push({ section, container, resolve, reject });
+        });
+        scheduleGridFetch();
+        return section.somGridPromise;
+    }
+
+    function scheduleGridFetch() {
+        if (gridFetchInFlight || gridFetchTimer) return;
+        gridFetchTimer = setTimeout(runGridFetch, 0);
+    }
+
+    function runGridFetch() {
+        gridFetchTimer = null;
+        if (gridFetchInFlight || !gridQueue.length) return;
+        const batch = gridQueue.splice(0, GRID_BATCH_SIZE);
+        const customerIds = Array.from(new Set(batch.map(function (waiter) {
+            return String(waiter.section.dataset.customerId);
+        })));
+        gridFetchInFlight = true;
+
+        const params = new URLSearchParams({
+            view: 'grid',
+            customer_ids: customerIds.join(',')
+        });
+        if (document.querySelector('.som-container')?.dataset.fullWeek === '1') {
+            params.set('full_week', '1');
+        }
+
+        fetch(window.location.pathname + '?' + params.toString(), {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: { 'Accept': 'text/html', 'X-Requested-With': 'XMLHttpRequest' }
         })
-        .then(response => response.json())
-        .then(data => {
-            if (data.success) {
-                customerOrderCache.set(customerId, data.orders);
-                return data.orders;
+        .then(async function (response) {
+            const text = await response.text();
+            if (!response.ok || response.redirected) {
+                throw new Error(response.redirected || response.status === 401
+                    ? 'You are signed out. Reload the page.'
+                    : (response.status === 403 ? 'This sign-in cannot open it.' : (text.trim().slice(0, 160) || ('HTTP ' + response.status))));
             }
-            throw new Error(data.error || 'Failed to load customer orders');
+            const template = document.createElement('template');
+            template.innerHTML = text;
+            const fragments = new Map();
+            template.content.querySelectorAll('.som-grid-fragment[data-customer-id]').forEach(function (fragment) {
+                fragments.set(fragment.dataset.customerId, fragment);
+            });
+            batch.forEach(function (waiter, index) {
+                const id = String(waiter.section.dataset.customerId);
+                const fragment = fragments.get(id);
+                if (!fragment) {
+                    failGrid(waiter, new Error('This customer could not be found.'));
+                    return;
+                }
+                // The last section for this customer takes the nodes; an earlier
+                // duplicate section (the same customer twice) takes a copy.
+                const sharedLater = batch.slice(index + 1).some(function (other) {
+                    return String(other.section.dataset.customerId) === id;
+                });
+                installGrid(waiter, sharedLater ? fragment.cloneNode(true) : fragment, fragment.dataset.editDays || '');
+            });
+        })
+        .catch(function (error) {
+            batch.forEach(function (waiter) {
+                if (waiter.container.dataset.grid === 'loading') failGrid(waiter, error);
+            });
+        })
+        .finally(function () {
+            gridFetchInFlight = false;
+            if (gridQueue.length) scheduleGridFetch();
         });
     }
-    
+
+    function installGrid(waiter, fragment, editDays) {
+        const section = waiter.section;
+        const container = waiter.container;
+        const nodes = document.createDocumentFragment();
+        while (fragment.firstChild) {
+            nodes.appendChild(fragment.firstChild);
+        }
+        container.textContent = '';
+        container.appendChild(nodes);
+        // The server works the edit days out again; keep the columns in step.
+        if (editDays) {
+            section.dataset.editDays = editDays;
+            container.style.setProperty('--som-days', String(parseDayList(editDays).length));
+        }
+        container.dataset.grid = 'ready';
+        container.removeAttribute('aria-busy');
+        section.somGridPromise = null;
+        applyGridFilters(container);
+        section.classList.remove('loading');
+        waiter.resolve(container);
+    }
+
+    function failGrid(waiter, error) {
+        const section = waiter.section;
+        const container = waiter.container;
+        container.dataset.grid = 'error';
+        container.removeAttribute('aria-busy');
+        container.textContent = '';
+        const box = document.createElement('div');
+        box.className = 'som-grid-error';
+        box.setAttribute('role', 'alert');
+        const message = document.createElement('p');
+        message.textContent = 'Could not load this customer\'s week. ' + (error && error.message ? error.message : '');
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'btn btn-sm btn-primary som-grid-retry';
+        retry.textContent = 'Try again';
+        box.appendChild(message);
+        box.appendChild(retry);
+        container.appendChild(box);
+        section.somGridPromise = null;
+        section.classList.remove('loading');
+        waiter.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+
+    document.addEventListener('click', function (event) {
+        const retry = event.target.closest('.som-grid-retry');
+        if (!retry) return;
+        event.preventDefault();
+        event.stopPropagation();
+        ensureGrid(retry.closest('.customer-section, .customer-summary-card')).catch(function () {});
+    });
+
     // Enhanced customer section toggle with lazy loading
     document.querySelectorAll('.customer-header').forEach(header => {
         let isToggling = false; // Prevent rapid clicking
@@ -157,31 +284,14 @@ document.addEventListener('DOMContentLoaded', function() {
             isToggling = true;
             
             const section = this.closest('.customer-section');
-            const customerId = section.dataset.customerId;
-            const ordersContainer = section.querySelector('.customer-orders');
-            
+
             console.log(`Customer header clicked: ${section.dataset.customerName}, currently collapsed: ${section.classList.contains('collapsed')}`);
-            
+
             if (section.classList.contains('collapsed')) {
-                // Expanding - check if we need to load orders
+                // Expanding: fetch the week grid the first time this customer opens.
                 console.log('Expanding customer section');
                 section.classList.remove('collapsed');
-                
-                // If this is a large dataset and orders aren't loaded, load them
-                if (window.__STANDING_ORDERS_MANAGER__.largeCustomerSet && !customerOrderCache.has(customerId)) {
-                    section.classList.add('loading');
-                    
-                    loadCustomerOrders(customerId)
-                        .then(orders => {
-                            // Update the UI with loaded orders
-                            updateCustomerOrdersUI(customerId, orders);
-                            section.classList.remove('loading');
-                        })
-                        .catch(error => {
-                            section.classList.remove('loading');
-                            showNotification(`Failed to load orders for customer: ${error.message}`, 'error');
-                        });
-                }
+                ensureGrid(section).catch(function () {});
             } else {
                 // Collapsing
                 console.log('Collapsing customer section');
@@ -194,25 +304,6 @@ document.addEventListener('DOMContentLoaded', function() {
             }, 300);
         });
     });
-    
-    function updateCustomerOrdersUI(customerId, orders) {
-        // Update quantity inputs with loaded order data
-        const customerSection = document.querySelector(`.customer-section[data-customer-id="${customerId}"], .customer-summary-card[data-customer-id="${customerId}"]`);
-        if (!customerSection) return;
-        const inputs = customerSection.querySelectorAll('.quantity-input');
-        
-        inputs.forEach(input => {
-            const productId = input.dataset.productId;
-            const dayOfWeek = input.dataset.day;
-            
-            if (orders[productId] && orders[productId][dayOfWeek]) {
-                const quantity = orders[productId][dayOfWeek].quantity;
-                input.value = quantity;
-                input.dataset.original = quantity;
-                updateProductTotals(input);
-            }
-        });
-    }
     
     // One delegated handler covers the initial grid and any lazily loaded inputs.
     // The 1.5s auto-save delay already debounces typing, so a second input
@@ -242,16 +333,10 @@ document.addEventListener('DOMContentLoaded', function() {
         scheduleAutoSave();
     });
     
-    // PERFORMANCE: Virtual scrolling for large datasets (basic implementation)
-    if (window.__STANDING_ORDERS_MANAGER__.customerCount > 50) {
-        // Collapse all customer sections by default for better performance
-        document.querySelectorAll('.customer-section, .customer-summary-card').forEach(section => {
-            section.classList.add('collapsed');
-        });
-        
-        showNotification(`📊 Large dataset detected (${window.__STANDING_ORDERS_MANAGER__.customerCount} customers). Sections collapsed for better performance. Use expand/collapse buttons to manage view.`, 'info');
-    }
-    
+    // Over 50 customers the server prints every section closed (class "collapsed")
+    // and leaves its grid out until it is opened; the plain notice above the list
+    // says so, so no load-time toast is needed.
+
     // Add expand/collapse all functionality
     const expandAllBtn = document.getElementById('expand-all-customers');
     const collapseAllBtn = document.getElementById('collapse-all-customers');
@@ -263,15 +348,16 @@ document.addEventListener('DOMContentLoaded', function() {
             
             // Get all collapsed sections (both customer sections and summary cards)
             const collapsedSections = document.querySelectorAll('.customer-section.collapsed, .customer-summary-card.collapsed');
+            const gridLoads = [];
             let index = 0;
             const batchSize = 10;
-            
+
             function expandBatch() {
                 const endIndex = Math.min(index + batchSize, collapsedSections.length);
                 for (let i = index; i < endIndex; i++) {
                     const section = collapsedSections[i];
                     section.classList.remove('collapsed');
-                    
+
                     // For customer summary cards, also expand the details
                     if (section.classList.contains('customer-summary-card')) {
                         section.classList.add('expanded');
@@ -285,15 +371,25 @@ document.addEventListener('DOMContentLoaded', function() {
                             expandToggle.style.transform = 'rotate(180deg)';
                         }
                     }
+                    // Grids arrive in batches, GRID_BATCH_SIZE customers per request.
+                    gridLoads.push(ensureGrid(section).then(function () { return true; }, function () { return false; }));
                 }
                 index = endIndex;
-                
+
                 if (index < collapsedSections.length) {
                     setTimeout(expandBatch, 50); // Small delay to prevent blocking
                 } else {
-                    expandAllBtn.disabled = false;
-                    expandAllBtn.textContent = '🔄 Expand All Customers';
-                    showNotification(`✅ Expanded ${collapsedSections.length} customer sections`, 'success');
+                    Promise.all(gridLoads).then(function (results) {
+                        const failed = results.filter(function (ok) { return !ok; }).length;
+                        expandAllBtn.disabled = false;
+                        expandAllBtn.textContent = '🔄 Expand All Customers';
+                        if (failed) {
+                            // 'warning', not 'error': the editor shows "Save failed" for error toasts.
+                            showNotification(`⚠️ ${failed} of ${collapsedSections.length} customers could not load. Use Try again on each.`, 'warning');
+                        } else {
+                            showNotification(`✅ Expanded ${collapsedSections.length} customer sections`, 'success');
+                        }
+                    });
                 }
             }
             
@@ -708,40 +804,49 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (toggle) toggle.textContent = '▲';
             }
 
-            const multiplier = Number(button.dataset.multiplier || 1);
-            const rows = customerSection.querySelectorAll('.product-row[data-standard-enabled="1"]');
-            const routeDays = parseDayList(customerSection.dataset.routeDays);
-            const fullWeek = document.querySelector('.som-container')?.dataset.fullWeek === '1'
-                || customerSection.classList.contains('no-route-customer');
-            let updated = 0;
-            rows.forEach(function (row) {
-                const standard = Number(row.dataset.standardQuantity || 0);
-                const quantity = Math.round(standard * multiplier);
-                row.querySelectorAll('.quantity-input').forEach(function (input) {
-                    const day = Number(input.dataset.day);
-                    // Route-focused mode: only fill route days. Full week / no-route: fill visible edit days.
-                    if (!fullWeek && routeDays.length && !routeDays.includes(day)) {
-                        return;
-                    }
-                    input.value = quantity;
-                    input.dispatchEvent(new Event('input', { bubbles: true }));
-                    updated++;
-                });
+            // A closed customer's inputs exist only once its grid has loaded.
+            ensureGrid(customerSection).then(function () {
+                applyPanDulceStandard(customerSection, button);
+            }).catch(function (error) {
+                showNotification('Pan Dulce was not applied: ' + error.message, 'warning');
             });
-
-            if (updated > 0) {
-                // Save immediately instead of waiting for debounce or requiring
-                // the user to find the separate Save Changes button.
-                if (autoSaveTimeout) {
-                    clearTimeout(autoSaveTimeout);
-                    autoSaveTimeout = null;
-                }
-                performSave(true);
-            } else {
-                showNotification('No Pan Dulce standard quantities are configured for this customer.', 'warning');
-            }
         });
     });
+
+    function applyPanDulceStandard(customerSection, button) {
+        const multiplier = Number(button.dataset.multiplier || 1);
+        const rows = customerSection.querySelectorAll('.product-row[data-standard-enabled="1"]');
+        const routeDays = parseDayList(customerSection.dataset.routeDays);
+        const fullWeek = document.querySelector('.som-container')?.dataset.fullWeek === '1'
+            || customerSection.classList.contains('no-route-customer');
+        let updated = 0;
+        rows.forEach(function (row) {
+            const standard = Number(row.dataset.standardQuantity || 0);
+            const quantity = Math.round(standard * multiplier);
+            row.querySelectorAll('.quantity-input').forEach(function (input) {
+                const day = Number(input.dataset.day);
+                // Route-focused mode: only fill route days. Full week / no-route: fill visible edit days.
+                if (!fullWeek && routeDays.length && !routeDays.includes(day)) {
+                    return;
+                }
+                input.value = quantity;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                updated++;
+            });
+        });
+
+        if (updated > 0) {
+            // Save immediately instead of waiting for debounce or requiring
+            // the user to find the separate Save Changes button.
+            if (autoSaveTimeout) {
+                clearTimeout(autoSaveTimeout);
+                autoSaveTimeout = null;
+            }
+            performSave(true);
+        } else {
+            showNotification('No Pan Dulce standard quantities are configured for this customer.', 'warning');
+        }
+    }
 
     function sortCoverageRows() {
         const tbody = document.querySelector('#day-coverage-table tbody');
@@ -865,10 +970,9 @@ document.addEventListener('DOMContentLoaded', function() {
     function applyFilters() {
         const customerValue = customerFilter.value;
         const driverValues = Array.from(driverFilter.selectedOptions).map(option => option.value);
-        const productLineValue = productLineFilter.value;
         const dayValue = dayFilter.value;
         const fullWeek = document.querySelector('.som-container')?.dataset.fullWeek === '1';
-        
+
         // Filter customer sections
         document.querySelectorAll('.customer-section, .customer-summary-card').forEach(section => {
             const customerId = section.dataset.customerId;
@@ -904,21 +1008,30 @@ document.addEventListener('DOMContentLoaded', function() {
                 .some(zone => zone.style.display !== 'none');
             section.style.display = hasVisibleZone ? '' : 'none';
         });
-        
+
+        applyGridFilters(document);
+
+        updateCoverage(dayValue, customerValue, driverValues);
+    }
+
+    // Product line and day filters inside week grids: every grid in the page
+    // (root = document), or one grid the moment it loads.
+    function applyGridFilters(root) {
+        const productLineValue = productLineFilter.value;
+        const dayValue = dayFilter.value;
+
         // Filter product line sections
-        document.querySelectorAll('.product-line-section').forEach(section => {
+        root.querySelectorAll('.product-line-section').forEach(section => {
             const productLine = section.dataset.productLine;
             const showProductLine = !productLineValue || productLine === productLineValue;
             section.style.display = showProductLine ? 'block' : 'none';
         });
-        
+
         // Filter day columns
         // Hide both headers and quantity cells by their explicit day metadata.
-        document.querySelectorAll('.day-column[data-day], .quantity-cell[data-day]').forEach(cell => {
+        root.querySelectorAll('.day-column[data-day], .quantity-cell[data-day]').forEach(cell => {
             cell.style.display = !dayValue || cell.dataset.day === dayValue ? '' : 'none';
         });
-
-        updateCoverage(dayValue, customerValue, driverValues);
     }
 
     document.querySelectorAll('.coverage-row').forEach(function (row, index) {
@@ -1029,6 +1142,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 section.classList.remove('collapsed');
                 const details = section.querySelector('.customer-full-details');
                 if (details) details.style.display = 'block';
+                // The server prints this customer's grid already; this only covers a miss.
+                ensureGrid(section).catch(function () {});
                 section.scrollIntoView({ block: 'start', behavior: 'smooth' });
             }
         }
@@ -1149,9 +1264,10 @@ document.addEventListener('DOMContentLoaded', function() {
             card.classList.remove('expanded');
             details.style.display = 'none';
         } else {
-            // Expanding
+            // Expanding: fetch the week grid the first time this customer opens.
             card.classList.add('expanded');
             details.style.display = 'block';
+            ensureGrid(card).catch(function () {});
         }
         
         // Update the expand toggle arrow
@@ -1183,35 +1299,25 @@ document.addEventListener('DOMContentLoaded', function() {
     // Store all customer data for the modal
     const customersData = window.__STANDING_ORDERS_MANAGER__.customersData;
     
-    // Open copy orders modal for specific day
-    document.querySelectorAll('.day-copy-btn').forEach(btn => {
-        btn.addEventListener('click', function() {
-            currentTargetCustomerId = this.dataset.targetCustomer;
-            currentTargetDay = parseInt(this.dataset.targetDay);
-            currentCopyType = 'day';
-            
-            document.getElementById('target-customer-name').textContent = this.dataset.customerName;
-            document.getElementById('target-day-info').textContent = this.dataset.dayName;
-            
-            populateSourceCustomers();
-            showModal();
-        });
-    });
-    
-    // Open copy orders modal for all days
-    document.querySelectorAll('.copy-all-btn').forEach(btn => {
-        btn.addEventListener('click', function() {
-            currentTargetCustomerId = this.dataset.targetCustomer;
-            currentTargetDay = null;
-            currentCopyType = 'all';
-            
-            document.getElementById('target-customer-name').textContent = this.dataset.customerName;
-            document.getElementById('target-day-info').textContent = 'All Days';
-            
-            populateSourceCustomers();
-            showModal();
-        });
-    });
+    // Open the copy orders modal from a day button (one day) or Copy All / Quick
+    // Copy (all days). Delegated, because a grid's buttons arrive when it loads.
+    // Capture phase: Quick Copy stops propagation inline so its card does not toggle.
+    document.addEventListener('click', function (event) {
+        const dayBtn = event.target.closest('.day-copy-btn');
+        const allBtn = dayBtn ? null : event.target.closest('.copy-all-btn');
+        const btn = dayBtn || allBtn;
+        if (!btn) return;
+
+        currentTargetCustomerId = btn.dataset.targetCustomer;
+        currentTargetDay = dayBtn ? parseInt(btn.dataset.targetDay) : null;
+        currentCopyType = dayBtn ? 'day' : 'all';
+
+        document.getElementById('target-customer-name').textContent = btn.dataset.customerName;
+        document.getElementById('target-day-info').textContent = dayBtn ? btn.dataset.dayName : 'All Days';
+
+        populateSourceCustomers();
+        showModal();
+    }, true);
     
     // Source customer selection
     sourceCustomerSelect.addEventListener('change', function() {
