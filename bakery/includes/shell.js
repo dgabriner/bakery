@@ -80,6 +80,9 @@
   // shows and hides with the hidden attribute, a class or aria-hidden (not an
   // inline style, which is not watched). Back closes it by pressing its
   // [data-sf-overlay-close] button, or by sending it an 'sf:overlay-close' event.
+  //
+  // The entry is only added right after a tap or a key press: Chrome skips,
+  // on Back, an entry a page added without one, and Back would leave the page.
   var overlayEntry = false;
   var overlayToken = 0;
   var overlayTimer = 0;
@@ -89,15 +92,29 @@
   var pendingSubmit = null;
   var pendingReplace = null;
 
+  // Set once this page is on its way out (a link, a form, a script
+  // navigation). Closing an overlay must not call history.back() then: that
+  // would cancel the navigation the same tap started.
+  var leaving = false;
+  var leavingTimer = 0;
+  function markLeaving() {
+    leaving = true;
+    window.clearTimeout(leavingTimer);
+    // A download or an empty answer never unloads the page: forget it after 5 s.
+    leavingTimer = window.setTimeout(function () { leaving = false; }, 5000);
+  }
+  window.addEventListener('beforeunload', markLeaving);
+
   function shown(el) {
     if (!el || el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
     return el.getClientRects().length > 0;
   }
 
-  // Driver mode keeps its own Back handling (the driver train, #136), so this
-  // stays out of the way there and a driver never has to press Back twice.
+  // Driver mode keeps its own Back handling (the driver train, #136): the
+  // driver bar, and the route page a manager opens with Open route. This
+  // stays out of the way there, so nobody has to press Back twice.
   function driverMode() {
-    return !!document.querySelector('.bakery-nav--driver');
+    return !!document.querySelector('.bakery-nav--driver, #driverRouteRoot');
   }
 
   function openOverlays() {
@@ -159,6 +176,12 @@
     return el;
   }
 
+  // A tap or key press happened a moment ago (or the browser cannot say).
+  function hasGesture() {
+    var ua = navigator.userActivation;
+    return !ua || ua.isActive;
+  }
+
   function overlayReconcile() {
     overlayTimer = 0;
     var now = openOverlays();
@@ -184,13 +207,14 @@
     }
 
     if (!window.history || !window.history.pushState) return;
-    // Only a newly opened overlay adds the entry. One that would not close on
-    // Back must never add it again, or Back could not leave the page.
-    if (opened.length && !overlayEntry) {
+    // Only a newly opened overlay adds the entry, and only after a tap or a
+    // key press. One that would not close on Back must never add it again,
+    // or Back could not leave the page.
+    if (opened.length && !overlayEntry && !leaving && hasGesture()) {
       overlayEntry = true;
       overlayToken = Date.now();
       window.history.pushState({ sfOverlay: overlayToken }, '');
-    } else if (!now.length && overlayEntry && !overlayClosing) {
+    } else if (!now.length && overlayEntry && !overlayClosing && !leaving) {
       overlayEntry = false;
       // Another script may have added its own entry on top: leave that one.
       if (window.history.state && window.history.state.sfOverlay === overlayToken) window.history.back();
@@ -206,18 +230,39 @@
     if (el && !overlayOpen.some(function (o) { return o.contains(el); })) overlayOpener = el;
   }, true);
 
-  // Escape closes the top data-sf-overlay that its own page script left open.
+  // Old Safari (iOS 12 to 15.3) and Chrome before 81 have no event.submitter,
+  // so remember the submit button a click last pressed.
+  var lastSubmit = null;
+  document.addEventListener('click', function (event) {
+    var b = event.target && event.target.closest ? event.target.closest('button, input[type="submit"], input[type="image"]') : null;
+    if (!b || !b.form) return;
+    var type = (b.getAttribute('type') || 'submit').toLowerCase();
+    if (type === 'submit' || type === 'image') lastSubmit = b;
+  }, true);
+
+  function submitterFor(event, form) {
+    if (event.submitter) return event.submitter;
+    return lastSubmit && lastSubmit.form === form ? lastSubmit : null;
+  }
+
+  // Escape closes the top data-sf-overlay that its own page script left open,
+  // or, when nothing else was open, a sheet that is its own page.
   document.addEventListener('keydown', function (event) {
-    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (event.key !== 'Escape') return;
+    var hadOverlay = openOverlays().length > 0;
     window.setTimeout(function () {
+      if (event.defaultPrevented) return;
       var open = openOverlays().filter(function (el) { return el.hasAttribute('data-sf-overlay'); });
-      if (open.length) closeOverlay(open[open.length - 1]);
+      if (open.length) {
+        closeOverlay(open[open.length - 1]);
+        return;
+      }
+      var closer = document.querySelector('[data-sf-page-sheet] [data-sf-sheet-close][href]');
+      if (closer && !hadOverlay) closePageSheet(closer.href);
     }, 0);
-  });
+  }, true);
 
   document.addEventListener('toggle', overlaySchedule, true);
-  // A sheet the server rendered open (a ?sheet= page) counts from the start.
-  document.addEventListener('DOMContentLoaded', overlaySchedule);
   document.addEventListener('close', overlaySchedule, true);
 
   if (window.MutationObserver) {
@@ -267,23 +312,25 @@
     }
   });
 
-  // A link tapped inside an open overlay replaces the overlay's history entry,
-  // so Back from the next page comes straight here, closed.
+  // A link tapped while an overlay is open (inside it, or a bottom-bar tab
+  // outside it) replaces the overlay's history entry: Back from the next page
+  // comes straight here, closed, and closing the overlay cannot cancel the
+  // navigation.
   document.addEventListener('click', function (event) {
     if (!overlayEntry || event.defaultPrevented || event.button !== 0
       || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     var a = event.target && event.target.closest ? event.target.closest('a[href]') : null;
-    if (!a || !overlayOpen.some(function (o) { return o.contains(a); })) return;
+    if (!a) return;
     if ((a.target && a.target !== '_self') || a.hasAttribute('download')) return;
     var url;
     try { url = new URL(a.href, window.location.href); } catch (e) { return; }
     if (!/^https?:$/.test(url.protocol)) return;
     if (url.hash && url.pathname === window.location.pathname && url.search === window.location.search) return;
     event.preventDefault();
-    if (a.hasAttribute('data-sf-replace')) {
-      // A sheet that is its own page (a ?sheet= URL): take the overlay entry
-      // off, then swap the sheet page for the link, so the sheet leaves no
-      // entry of its own behind.
+    markLeaving();
+    if (a.hasAttribute('data-sf-replace') || sameScreenTab(a)) {
+      // Another view of this same screen: take the overlay entry off first,
+      // then swap this page for the link.
       pendingReplace = { href: url.href };
       pendingReplace.timer = window.setTimeout(function () {
         if (!pendingReplace) return;
@@ -305,42 +352,130 @@
     return new URL(form.getAttribute('action') || window.location.href, window.location.href).href;
   }
 
-  function submitLater(job) {
-    var form = job.form;
-    var sheet = form.closest && form.closest('[data-sf-overlay-replace]');
-    var method = (form.getAttribute('method') || 'get').toLowerCase();
-    if (sheet && method === 'get' && window.URLSearchParams) {
-      // A search inside a sheet page swaps the page too.
-      var url = new URL(formUrl(form));
-      url.search = new URLSearchParams(new FormData(form)).toString();
-      window.location.replace(url.href);
-      return;
-    }
-    if (sheet && window.fetch && window.FormData && method === 'post') {
-      sendReplacing(form, job.submitter);
-      return;
-    }
-    if (job.submitter && job.submitter.name) {
+  // form.submit() ignores the pressed button: carry its name, value and its
+  // own formaction, formmethod, formenctype and formtarget over by hand.
+  function applySubmitter(form, submitter) {
+    if (!submitter) return;
+    ['action', 'method', 'enctype', 'target'].forEach(function (k) {
+      var v = submitter.getAttribute('form' + k);
+      if (v !== null) form.setAttribute(k, v);
+    });
+    if (submitter.name) {
       var hidden = document.createElement('input');
       hidden.type = 'hidden';
-      hidden.name = job.submitter.name;
-      hidden.value = job.submitter.value;
+      hidden.name = submitter.name;
+      hidden.value = submitter.value;
       form.appendChild(hidden);
     }
-    lockForm(form, job.submitter);
-    HTMLFormElement.prototype.submit.call(form);
   }
 
-  // A save from a sheet that is its own page: post it in the background, then
-  // swap the sheet page for the result, so Back from the result does not
-  // reopen the sheet. An answer that is not a redirect is shown as it came.
-  function sendReplacing(form, submitter) {
+  function submitLater(job) {
+    applySubmitter(job.form, job.submitter);
+    if (job.method === 'post') lockForm(job.form, job.submitter);
+    HTMLFormElement.prototype.submit.call(job.form);
+  }
+
+  // ---- Sheets that are their own page (Bakery Manager ?sheet=) ------------
+  // A [data-sf-page-sheet] opens as an ordinary page from a
+  // [data-sf-sheet-open] link, so the phone's Back goes to the page under it,
+  // and no history entry is added without a tap. Close, the backdrop and
+  // Escape ([data-sf-sheet-close]) go back to that page when the sheet was
+  // opened from it, and replace the sheet page otherwise. A save posts in the
+  // background and lands on the result, so the sheet is not left in history.
+  var SHEET_FROM = 'sfSheetFrom';
+  var ARRIVE = 'sfArrive';
+
+  function absUrl(href) {
+    try { return new URL(href, window.location.href).href; } catch (e) { return ''; }
+  }
+
+  function remember(key, value) {
+    try {
+      if (value === null) window.sessionStorage.removeItem(key);
+      else window.sessionStorage.setItem(key, JSON.stringify(value));
+    } catch (e) { /* private mode: fall back to replacing the page */ }
+  }
+
+  function recall(key) {
+    try { return JSON.parse(window.sessionStorage.getItem(key) || 'null'); } catch (e) { return null; }
+  }
+
+  // Where this sheet page was opened from, when that page is the entry just
+  // under it in history; otherwise null.
+  function openedFromUnderPage() {
+    var o = recall(SHEET_FROM);
+    if (!o || o.sheet !== window.location.href || window.history.length < 2) return null;
+    if (document.referrer && absUrl(document.referrer) !== o.from) return null;
+    return o;
+  }
+
+  document.addEventListener('click', function (event) {
+    var a = event.target && event.target.closest ? event.target.closest('a[data-sf-sheet-open][href]') : null;
+    if (a) remember(SHEET_FROM, { sheet: absUrl(a.href), from: window.location.href });
+  }, true);
+
+  // Leave the sheet page: back to the page under it when it is there (and,
+  // after a save, on to the result from there), or replace the sheet page.
+  function leaveSheet(href, arrive) {
+    markLeaving();
+    var o = openedFromUnderPage();
+    if (!o) {
+      window.location.replace(href);
+      return;
+    }
+    remember(SHEET_FROM, null);
+    if (arrive && absUrl(href) !== o.from) remember(ARRIVE, { at: o.from, go: absUrl(href), t: Date.now() });
+    var gone = false;
+    window.addEventListener('pagehide', function () { gone = true; });
+    window.setTimeout(function () { if (!gone) window.location.replace(href); }, 1500);
+    window.history.back();
+  }
+
+  function closePageSheet(href) {
+    leaveSheet(href, false);
+  }
+
+  // Back on the page under a sheet after a save: go on to the save's result,
+  // replacing this entry, so Back from the result leaves the screen.
+  function arriveIfAsked() {
+    var a = recall(ARRIVE);
+    if (!a) return;
+    if (Date.now() - (a.t || 0) > 60000) {
+      remember(ARRIVE, null);
+      return;
+    }
+    if (a.at === window.location.href) {
+      remember(ARRIVE, null);
+      markLeaving();
+      window.location.replace(a.go);
+    }
+  }
+  arriveIfAsked();
+
+  document.addEventListener('click', function (event) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    var a = event.target && event.target.closest ? event.target.closest('a[data-sf-sheet-close][href]') : null;
+    if (!a) return;
+    event.preventDefault();
+    closePageSheet(a.href);
+  });
+
+  document.addEventListener('DOMContentLoaded', function () {
+    var sheet = document.querySelector('[data-sf-page-sheet]');
+    if (!sheet || sheet.contains(document.activeElement)) return;
+    if (!sheet.hasAttribute('tabindex')) sheet.setAttribute('tabindex', '-1');
+    try { sheet.focus({ preventScroll: true }); } catch (e) { sheet.focus(); }
+  });
+
+  // A save from a sheet page: post it in the background, then land on the
+  // result. An answer that is not a redirect is shown as it came.
+  function saveFromSheet(form, submitter) {
     var data = new FormData(form);
     if (submitter && submitter.name) data.append(submitter.name, submitter.value);
     lockForm(form, submitter);
     window.fetch(formUrl(form), { method: 'POST', body: data, credentials: 'same-origin' }).then(function (res) {
       if (res.redirected) {
-        window.location.replace(res.url);
+        leaveSheet(res.url, true);
         return null;
       }
       return res.text().then(function (html) {
@@ -363,9 +498,10 @@
   }
 
   // ---- Forms: one submit at a time, with progress -------------------------
-  // After a form really submits (no page script took it over), its submit
-  // buttons lock and a thin bar runs along the top of the screen, so a slow
-  // phone cannot send the same save twice. data-sf-no-lock opts a form out.
+  // After a POST form really submits (no page script took it over), its
+  // submit buttons lock and a thin bar runs along the top of the screen, so a
+  // slow phone cannot send the same save twice. GET forms (filters, exports)
+  // and <form method="dialog"> are not locked. data-sf-no-lock opts a form out.
   function progressBar(on) {
     var bar = document.getElementById('sf-progress');
     if (!bar && !on) return;
@@ -422,29 +558,56 @@
   document.addEventListener('submit', function (event) {
     var form = event.target;
     if (!form || form.tagName !== 'FORM' || form.hasAttribute('data-sf-no-lock')) return;
-    var target = form.getAttribute('target');
+    var submitter = submitterFor(event, form);
+    lastSubmit = null;
+    var target = (submitter && submitter.getAttribute('formtarget')) || form.getAttribute('target');
     if (target && target !== '_self') return;
+    var method = ((submitter && submitter.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toLowerCase();
+    // A <form method="dialog"> only closes its dialog: nothing loads.
+    if (method === 'dialog') return;
     if (form.dataset.sfBusy) {
       event.preventDefault();
       return;
     }
-    var submitter = event.submitter || null;
-    if (overlayEntry && !event.defaultPrevented && overlayOpen.some(function (o) { return o.contains(form); })) {
-      // Take the overlay's history entry off first, then send the form,
-      // so Back from the result does not land on a dead entry.
+    var sheet = form.closest && form.closest('[data-sf-page-sheet]');
+    if (sheet && !event.defaultPrevented) {
       event.preventDefault();
-      pendingSubmit = { form: form, submitter: submitter };
+      if (method === 'post' && window.fetch && window.FormData) {
+        saveFromSheet(form, submitter);
+      } else if (method === 'get' && window.URLSearchParams) {
+        // A search inside a sheet page swaps the page in place.
+        var url = new URL(formUrl(form));
+        url.search = new URLSearchParams(new FormData(form)).toString();
+        markLeaving();
+        window.location.replace(url.href);
+      } else {
+        applySubmitter(form, submitter);
+        markLeaving();
+        HTMLFormElement.prototype.submit.call(form);
+      }
+      return;
+    }
+    if (overlayEntry && !event.defaultPrevented) {
+      // An overlay's entry is on top (a dialog that just closed, a sheet the
+      // form sits in): take it off first, then send the form, so the Back
+      // that takes it off cannot cancel the send.
+      event.preventDefault();
+      markLeaving();
+      pendingSubmit = { form: form, submitter: submitter, method: method };
       pendingSubmit.timer = window.setTimeout(function () {
         if (!pendingSubmit) return;
         var job = pendingSubmit;
         pendingSubmit = null;
+        overlayEntry = false;
         submitLater(job);
       }, 600);
       window.history.back();
       return;
     }
     window.setTimeout(function () {
-      if (!event.defaultPrevented) lockForm(form, submitter);
+      if (event.defaultPrevented) return;
+      markLeaving();
+      if (method === 'post') lockForm(form, submitter);
     }, 0);
   });
 
@@ -464,6 +627,8 @@
   // a locked button or a progress bar from before it was left.
   window.addEventListener('pageshow', function (event) {
     if (!event.persisted) return;
+    leaving = false;
+    window.clearTimeout(leavingTimer);
     Array.prototype.forEach.call(document.querySelectorAll('form[data-sf-busy]'), unlockForm);
     Array.prototype.forEach.call(document.querySelectorAll('form.sf-is-loading'), function (form) {
       form.classList.remove('sf-is-loading');
@@ -483,6 +648,7 @@
       evt = new CustomEvent('sf:restored');
       window.dispatchEvent(evt);
     } catch (e) { /* old browsers: pages simply reload their own state */ }
+    arriveIfAsked();
   });
 
   // A reload while an overlay was open lands on its entry: make it a plain one.
@@ -508,6 +674,7 @@
     if (!a || !(a.hasAttribute('data-sf-replace') || sameScreenTab(a))) return;
     if ((a.target && a.target !== '_self') || overlayEntry) return;
     event.preventDefault();
+    markLeaving();
     window.location.replace(a.href);
   });
 

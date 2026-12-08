@@ -116,38 +116,56 @@ $shell = $read('includes/shell.js');
 $base = $read('css/base.css');
 $mgr = $read('includes/manager_phone.php');
 
-// One history entry stands for "something is open".
+// One history entry stands for "something is open", added only after a gesture.
 $assert(strpos($shell, "window.history.pushState({ sfOverlay: overlayToken }, '');") !== false, 'opening an overlay pushes one history entry, marked sfOverlay');
-$assert(preg_match('/if \(opened\.length && !overlayEntry\)/', $shell) === 1, 'only a newly opened overlay adds the entry, so one that will not close cannot trap Back');
+$assert(strpos($shell, 'if (opened.length && !overlayEntry && !leaving && hasGesture()) {') !== false, 'only a newly opened overlay adds the entry, and only right after a tap or key press (Chrome skips gesture-less entries on Back)');
+$assert(strpos($shell, 'return !ua || ua.isActive;') !== false, 'the gesture check uses navigator.userActivation where the browser has it');
+$assert(strpos($shell, "document.addEventListener('DOMContentLoaded', overlaySchedule)") === false, 'nothing adds a history entry while a page loads');
 $assert(strpos($shell, 'if (window.history.state && window.history.state.sfOverlay === overlayToken) window.history.back();') !== false, 'closing by its own button, an outside tap or Escape takes the entry back off, and only our own entry');
 $assert(strpos($shell, "window.addEventListener('popstate'") !== false && strpos($shell, 'closeAllOverlays();') !== false, 'the phone Back button closes what is open and stays on the page');
 $assert(strpos($shell, "querySelectorAll('details.bakery-nav__more[open], dialog[open]')") !== false && strpos($shell, ".bakery-nav--menu-open") !== false && strpos($shell, "[data-sf-overlay]") !== false, 'overlays are the More sheets, open dialogs, the staff drawer and anything marked data-sf-overlay');
 $assert(strpos($shell, "target.focus({ preventScroll: true })") !== false && strpos($shell, 'overlayOpener.focus(') !== false, 'focus moves into an overlay on open and back to what opened it on close');
 $assert(strpos($shell, "return el.querySelector('.bakery-nav__more-sheet') || el;") !== false, 'a sheet takes focus on its panel, not its first field, so the phone keyboard stays down');
 $assert(strpos($shell, "t.tagName === 'DETAILS' || t.tagName === 'DIALOG' || t.tagName === 'NAV' || t.hasAttribute('data-sf-overlay')") !== false && strpos($shell, "attributeFilter: ['open', 'class', 'hidden', 'aria-hidden']") !== false, 'the overlay watcher does cheap tag checks and ignores inline styles (the driver map changes them constantly)');
-$assert(strpos($shell, 'window.location.replace(url.href);') !== false, 'a link tapped inside an open overlay replaces its entry, so Back from the next page comes straight back, closed');
-$assert(strpos($shell, 'pendingSubmit = { form: form, submitter: submitter };') !== false, 'a form sent from inside an overlay waits for the overlay entry to come off first');
 $assert(strpos($shell, "event.key !== 'Escape'") !== false, 'Escape closes a page sheet its own script left open');
-$assert(strpos($shell, "return !!document.querySelector('.bakery-nav--driver');") !== false && strpos($shell, 'if (driverMode()) return list;') !== false, 'driver mode keeps its own Back handling (#136), so drivers never get two history entries per sheet');
+$assert(strpos($shell, "return !!document.querySelector('.bakery-nav--driver, #driverRouteRoot');") !== false && strpos($shell, 'if (driverMode()) return list;') !== false, 'driver mode, including the route page a manager opens (#driverRouteRoot), keeps its own Back handling, so nobody gets two Back handlers (review 6)');
 
-// Sheets that are their own URL (Bakery Manager ?sheet=).
-$assert(strpos($mgr, 'data-sf-overlay data-sf-overlay-replace>') !== false, 'Bakery Manager sheets are overlays whose saves replace the sheet page');
-$assert(substr_count($mgr, 'data-sf-replace') >= 8, 'Bakery Manager tabs, sheet buttons, Close and the backdrop swap the page instead of adding history');
-$assert(strpos($mgr, 'data-sf-replace data-sf-overlay-close>') !== false, 'the sheet Close link is the one Back presses');
-$assert(strpos($shell, 'function sendReplacing(form, submitter)') !== false && strpos($shell, 'if (res.redirected) {') !== false, 'a save from a sheet page posts in the background and replaces the page with the result');
+// Review 1: closing an overlay never cancels the navigation the same tap started.
+$assert(strpos($shell, "window.addEventListener('beforeunload', markLeaving);") !== false && strpos($shell, '} else if (!now.length && overlayEntry && !overlayClosing && !leaving) {') !== false, 'once the page is leaving, closing an overlay does not call history.back() (review 1)');
+$assert(preg_match('/if \(!event\.persisted\) return;\s*leaving = false;/', $shell) === 1, 'a page restored from the back-forward cache is no longer marked as leaving');
+$linkAt = strpos($shell, 'A link tapped while an overlay is open (inside it, or a bottom-bar tab');
+$linkBlock = $linkAt !== false ? substr($shell, $linkAt, 1800) : '';
+$assert($linkAt !== false && strpos($linkBlock, 'overlayOpen.some') === false && strpos($linkBlock, 'markLeaving();') !== false && strpos($linkBlock, 'window.location.replace(url.href);') !== false, 'any link tapped while an overlay is open (a bottom-bar tab too) replaces the overlay entry instead of racing its Back (review 1)');
+$assert(strpos($shell, 'if (overlayEntry && !event.defaultPrevented) {') !== false && strpos($shell, 'pendingSubmit = { form: form, submitter: submitter, method: method };') !== false, 'a form sent while an overlay entry is on top (a dialog that just closed) waits for the entry to come off, then sends (review 1)');
+$assert(preg_match('/pendingSubmit = null;\s*overlayEntry = false;\s*submitLater\(job\);/', $shell) === 1, 'the waiting-submit fallback also clears the overlay entry (review 7)');
+
+// Review 4 and 8: what is locked.
+$assert(strpos($shell, "var method = ((submitter && submitter.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toLowerCase();") !== false && strpos($shell, "if (method === 'dialog') return;") !== false, 'a <form method="dialog"> close button is never locked (review 4)');
+$assert(strpos($shell, "if (method === 'post') lockForm(form, submitter);") !== false, 'only POST forms lock: a GET filter or export download never sits locked for 20 s (review 8)');
+
+// Review 2: the pressed button on browsers without event.submitter.
+$assert(strpos($shell, 'function submitterFor(event, form)') !== false && strpos($shell, 'return lastSubmit && lastSubmit.form === form ? lastSubmit : null;') !== false, 'old Safari and Chrome without event.submitter fall back to the submit button last clicked (review 2)');
+$assert(strpos($mgr, '<input type="hidden" name="action" value="close_route">') !== false, 'Close Route carries action=close_route in a field, not only on its button (review 2)');
+
+// Review 5: sheets that are their own page add no gesture-less history entry.
+$assert(strpos($mgr, 'data-sf-page-sheet>') !== false && strpos($mgr, 'data-sf-overlay data-sf-overlay-replace') === false, 'Bakery Manager sheets are page sheets, not overlays that push an entry on load (review 5)');
+$assert(substr_count($mgr, 'data-sf-sheet-open href=') >= 4 && substr_count($mgr, 'data-sf-sheet-close') === 2, 'sheet buttons open the sheet as an ordinary page; Close and the backdrop go back');
+$assert(strpos($shell, 'function openedFromUnderPage()') !== false && strpos($shell, 'window.history.back();') !== false && strpos($shell, 'window.location.replace(href);') !== false, 'closing a sheet goes back to the page under it, or replaces the sheet page when it was opened directly');
+$assert(strpos($shell, 'function saveFromSheet(form, submitter)') !== false && strpos($shell, 'leaveSheet(res.url, true);') !== false && strpos($shell, 'arriveIfAsked();') !== false, 'a sheet save lands on its result without leaving the sheet or an old copy in history');
 $assert(strpos($shell, "Not sent again by itself: the save may have reached the server.") !== false, 'a failed background save is never re-posted on its own');
 $assert(strpos($shell, 'function sameScreenTab(a)') !== false && strpos($shell, "a.closest('.bakery-nav--driver')") !== false, 'bottom-bar tabs for another view of the same screen replace history; driver mode keeps its own Back');
 $assert(strpos($read('includes/store_photo_quick.php'), 'data-sf-overlay hidden>') !== false && strpos($read('includes/store_photo_quick.php'), 'id="sfQuickPhotoClose" data-sf-overlay-close>') !== false, 'the quick store photo sheet closes with Back');
 
 // Forms: one submit at a time, with progress; nothing stale after Back.
 $assert(strpos($shell, "if (form.dataset.sfBusy) {") !== false && strpos($shell, 'event.preventDefault();') !== false, 'a second submit while the first is on its way is refused');
-$assert(strpos($shell, 'if (!event.defaultPrevented) lockForm(form, submitter);') !== false, 'a form a page script took over (fetch) is not locked');
+$assert(preg_match('/if \(event\.defaultPrevented\) return;\s*markLeaving\(\);\s*if \(method === \'post\'\) lockForm/', $shell) === 1, 'a form a page script took over (fetch) is not locked or treated as leaving');
 $assert(preg_match('/form\.action\b|form\.id\b/', $shell) !== 1 && strpos($shell, "form.getAttribute('action')") !== false && strpos($shell, "form.getAttribute('id')") !== false, 'forms are read by attribute: a field named action or id shadows form.action and form.id');
-$assert(strpos($shell, 'form._sfUnlock = window.setTimeout(function () { unlockForm(form); }, 20000);') !== false, 'a download or a server that never answers does not leave a form locked');
+$assert(strpos($shell, 'form._sfUnlock = window.setTimeout(function () { unlockForm(form); }, 20000);') !== false, 'a server that never answers does not leave a form locked');
 $assert(strpos($shell, "window.addEventListener('pageshow', function (event) {") !== false && strpos($shell, 'if (!event.persisted) return;') !== false, 'a page restored from the back-forward cache resets itself');
 $assert(strpos($shell, "querySelectorAll('form[data-sf-busy]'), unlockForm)") !== false && strpos($shell, "querySelectorAll('form.sf-is-loading')") !== false, 'restored pages unlock busy forms and the older data-sf-loading buttons');
 $assert(strpos($shell, "new CustomEvent('sf:restored')") !== false, 'pages can reset their own spinners on sf:restored');
 $assert(strpos($base, '#sf-progress {') !== false && strpos($base, 'button.sf-is-busy::after {') !== false, 'a submitting form shows a top progress bar and a spinner on its button');
+$assert(preg_match('/\.sf-table-wrap \.sf-table thead th,\s*\.sf-table-wrap table thead th \{\s*position: static;/', $base) === 1, 'a header inside a sideways-scrolling .sf-table-wrap stays in place instead of sliding over the first rows (review 3)');
 
 // Best practices.
 $assert(preg_match('/:focus-visible \{\s*outline: 3px solid var\(--sf-primary\);\s*outline-offset: 2px;/', $base) === 1, 'focus is an outline, which a control\'s own shadow cannot hide');

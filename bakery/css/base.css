@@ -1211,6 +1211,13 @@ dialog,
     top: var(--sf-nav-h, 0px);
     z-index: 2;
   }
+  /* Inside a sideways-scrolling .sf-table-wrap a sticky header would stick to
+     the wrap, not the page, and the top offset would push it over the first
+     rows. Those headers stay in place. */
+  .sf-table-wrap .sf-table thead th,
+  .sf-table-wrap table thead th {
+    position: static;
+  }
 }
 
 /* Printing any staff page: no menus, sheets or progress bar, a white page,

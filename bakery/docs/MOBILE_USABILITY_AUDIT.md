@@ -126,7 +126,7 @@ Only the administrator works on a computer. Every other role is on a phone, and 
   - fixed bars
   - page weight, DOM size
   - console errors and failed requests
-- **A scripted Back test** (29 checks) for every kind of overlay, run in a fresh tab so history length can be measured. Each one is opened, then closed with Back, Escape, an outside tap and its own button. The test checks history length, `history.state` and where focus lands after each step.
+- **A scripted Back test** (31 checks) for every kind of overlay, run in a fresh tab so history length can be measured. Each one is opened, then closed with Back, Escape, an outside tap and its own button. The test checks history length, `history.state` and where focus lands after each step.
 - **A form-lock test** that pauses the save request, to see the lock, the progress bar, a second submit and a back-forward-cache restore.
 - **Throttled 3G** (1.6 Mbps down, 750 kbps up, 562 ms latency, CPU slowed 4×), cold cache, on the main screen of each role.
 - **A click-through crawl** for each role: it opens every link two levels deep from the role's home and nav, and records 4xx/5xx, permission bounces, PHP warnings and pages with no way back.
@@ -149,21 +149,21 @@ Bakery Manager's sheets were the worst. Each one is its own URL (`manager.php?sh
 
 | Behaviour | How |
 |---|---|
-| Back closes what is open | Opening any overlay adds one history entry (`history.state.sfOverlay`). Back closes it and stays on the page. |
+| Back closes what is open | Opening any overlay adds one history entry (`history.state.sfOverlay`), right after the tap or key press that opened it. Back closes it and stays on the page. Nothing adds an entry without a gesture: Chrome skips such entries on Back, which would make Back leave the page. |
 | No double Back | Closing it another way (its own button, an outside tap, Escape) takes that entry back off. Only a newly opened overlay adds the entry, so one whose page code refuses to close (an upload in progress) can never trap Back. |
-| Links and forms inside an overlay | A link tapped in an open sheet replaces the overlay's entry, so Back from the next page comes straight back with the sheet closed. A form sent from a sheet (Sign out, Clock in) waits for the entry to come off first. |
-| Sheets that are their own page | Bakery Manager's `?sheet=` pages: opening, Close, the backdrop and Back all swap the page in place. A save posts in the background and replaces the sheet page with the result, so Back from the result does not reopen the sheet. A save that fails on the network is shown as an error and is **never sent again by itself**, because it may have reached the server. |
+| Links and forms while an overlay is open | A link tapped while something is open, inside it or a bottom-bar tab outside it, replaces the overlay's entry. Back from the next page comes straight back with the sheet closed. A form sent while an overlay entry is on top (Sign out from More, or Daily Production's save right after its confirm dialog closes) waits for the entry to come off, then sends. Once a page is leaving, closing an overlay never calls Back, so it cannot cancel the navigation the same tap started. |
+| Sheets that are their own page | Bakery Manager's `?sheet=` pages open as an ordinary page, so the phone's Back goes to Bakery Manager under the sheet. Close, the backdrop and Escape go back the same way. A sheet opened directly from a link elsewhere closes in place instead. A save posts in the background, then lands on the result in place of the sheet. Back from the result leaves Bakery Manager, with no sheet or old copy in between. A save that fails on the network is shown as an error and is **never sent again by itself**, because it may have reached the server. |
 | Tabs | Bakery Manager's tabs (admin) and bottom-bar views (manager), and Baker Day's stage tabs, replace the page instead of adding history, so Back leaves the screen. |
 | Focus | Focus moves into a sheet when it opens. It goes to the panel, not the first field, so the phone keyboard does not jump up. When the sheet closes, focus returns to what opened it. |
-| Escape | Closes a page sheet that its own script left open. |
+| Escape | Closes a sheet that its own script left open, or a sheet page. |
 | Coming back from the back-forward cache | No open sheet, locked button, spinner or progress bar is left behind. Pages can also listen for `sf:restored` to reset their own spinners. |
-| Driver mode | Untouched. The driver train (#136, inside #138) brings its own Back handling for driver sheets, so the helper stays off on driver pages and a driver never has to press Back twice. |
+| Driver mode | Untouched. The driver train (#136, inside #138) brings its own Back handling for driver sheets. The helper stays off on driver pages and on the route page a manager opens with Open route (`#driverRouteRoot`), so nobody has to press Back twice. |
 
-**Scripted Back test on the branch: 29 of 29 pass, no script errors.** It covers:
+**Scripted Back test on the branch: 31 of 31 pass, no script errors.** It covers:
 - **More sheet (manager):** each check moves history length 3→4→3, focus goes in and comes back to the More button, and four open/close rounds leave history unchanged.
 - **Link inside More:** one Back returns to Bakery Manager closed, and the next Back leaves.
 - **Three bottom-bar tab switches:** history stays at 3, and Back leaves.
-- **Move stop sheet:** Back, Close and Escape each close it, and the next Back leaves Bakery Manager with no sheet in between.
+- **Bakery Manager sheets:** opening one is a single ordinary history step with no gesture-less entry. Back, Close and Escape each close it, and the next Back leaves Bakery Manager with no sheet in between. A sheet opened directly closes in place. A Skip-stop save lands on the result, and Back from there leaves Bakery Manager.
 - **Staff menu drawer:** Back and Escape both close it.
 - **Quick store-photo sheet:** Back closes it.
 - **Scroll position:** on Route Summary, scrolled to 900 px, then a link and Back. It comes back at 900 px.
@@ -172,11 +172,32 @@ Bakery Manager's sheets were the worst. Each one is its own URL (`manager.php?sh
 
 **Before.** Only forms marked `data-sf-loading` locked their button, and very few were. On 3G a second tap sent the save again.
 
-**After.** Any form that really submits (one that no page script took over) locks its submit buttons, puts a spinner on the button that sent it, and runs a thin bar along the top of the screen. A second submit while the first is on its way is refused. A download, or a server that never answers, unlocks after 20 s. `data-sf-no-lock` opts a form out.
+**After.** Any POST form that really submits (one that no page script took over) locks its submit buttons, puts a spinner on the button that sent it, and runs a thin bar along the top of the screen. A second submit while the first is on its way is refused. A server that never answers unlocks after 20 s.
+- GET forms (filters, searches, the Billing export download) are not locked.
+- `<form method="dialog">` close buttons are not locked either.
+- `data-sf-no-lock` opts a form out.
+- On old Safari (iOS 12 to 15.3) and Chrome before 81, which do not report the pressed button, the helper uses the submit button last clicked.
 
 Lock test on Bakery Manager (save request paused): locked, bar on, spinner on, second submit refused. After a back-forward-cache restore: unlocked, and the bar is gone. The same test on the Staff page's Deactivate form also locks with no script error. That form has hidden fields named `action` and `id`, which shadow the form's own `action` and `id` properties, so the helper reads attributes instead.
 
 **Post, redirect, get.** Every save on the used screens either goes through `fetch` or redirects afterwards. The one exception was the **Staff page** (`users.php`), which rendered the result straight from the POST, so Back or reload offered to send the form again. It now redirects with a one-time message. The role-change review step and errors still render in place, with what was typed.
+
+### Independent review fixes (8 Dec)
+
+An independent review of the first push (b0cfaa2) found eight defects. All are fixed and checked in headless Chrome over the DevTools protocol:
+
+1. **Closing an overlay cancelled the navigation the same tap started.** Reproduced first:
+   - With More open, tapping the Time Clock tab stayed on Bakery Manager.
+   - Daily Production's save dialog aborted its own POST (`net::ERR_ABORTED`).
+
+   Now a link replaces the overlay entry, a form waits for the entry to come off, and a page that is leaving never calls Back. Both cases now go through (`production.php?...&saved=1`).
+2. **Close Route without the pressed button.** iOS 12–15.3 and Chrome before 81 lack `event.submitter`. Close Route now carries `action=close_route` in a hidden field, and the helper falls back to the last-clicked submit button. Checked with `event.submitter` hidden: the pressed button still gets its spinner.
+3. **Sticky headers inside `.sf-table-wrap`** slid over the first rows. They stay in place now: 0 sticky and 0 covering on Delivery Review, Bakery Manager, Route Health and Account Health.
+4. **`<form method="dialog">` buttons** locked for 20 s. They are skipped; Production Center's dialog closes with nothing locked and no bar.
+5. **Sheet pages added a history entry on load without a gesture,** which Chrome skips on Back. The in-app browser here did not skip it, so I fixed the cause rather than the symptom: no entry is ever added without a gesture, and sheet pages open as ordinary pages (see the table above).
+6. **A manager on the route page** got two Back handlers. The helper is now off when `#driverRouteRoot` is present: opening More there adds no entry of its own.
+7. **The waiting-submit fallback** now also clears the overlay entry.
+8. **GET downloads** (Billing export) locked for 20 s. Only POST forms lock now; the export form stays free.
 
 ## Phone best practices
 
@@ -271,13 +292,13 @@ Login History also shows that Live recorded **57 `SyntaxError`s on Route Manager
 | `css/base.css` (appended) | Outline focus ring, `touch-action`, 16 px phone fields, progress bar and busy spinner, overscroll containment, reduced motion, the `.sf-form-error` notice, sticky table headers on a computer, and print rules. |
 | `css/tokens.css` | `--sf-text-muted` and `--sf-warning` darkened to AA. |
 | `css/nav.css` (appended) | Active bottom tab at AA; 44 px top-bar controls on a phone; sheets contain their scroll. |
-| `includes/manager_phone.php` | Tabs, sheet buttons, Close and the backdrop marked `data-sf-replace`; the sheet marked as an overlay whose saves replace it. |
+| `includes/manager_phone.php` | Tabs marked `data-sf-replace`. Sheet buttons marked `data-sf-sheet-open`, Close and the backdrop `data-sf-sheet-close`, and the sheet `data-sf-page-sheet`. Close Route carries `action=close_route` in a hidden field. |
 | `includes/store_photo_quick.php` | The quick-photo sheet closes with Back. |
 | `users.php` | Post, redirect, get; 44 px action buttons on phones; AA grey. |
 | `daily_orders.php`, `login_history.php` | Search fields get `enterkeyhint="search"` and `autocomplete="off"`. |
 | `css/time_clock.css`, `css/login_history.css`, `css/route_summary.css`, `css/planning_console.css`, `css/manager_phone.css`, `css/sales_home.css`, `css/dashboard.css` (appended) | 44 px targets and AA labels as listed above. |
 | `css/customer_schedule.css` (appended) | No hover-only controls. |
-| `tests/run_mobile_chrome_tests.php` | 82 static checks (41 from round one, 41 new). |
+| `tests/run_mobile_chrome_tests.php` | 92 static checks (41 from round one, 51 new). |
 
 ## Visible changes to tell the team about (round two)
 
