@@ -204,6 +204,31 @@ function bakery_standing_orders_manager_existing_orders(PDO $db, array $customer
 }
 
 /**
+ * The page's zone sections: zone → customers, most standing orders first.
+ * Zones keep the order the customers arrive in; a blank zone is "No Zone".
+ * Every customer lands in exactly one zone. The page used to sort through a
+ * foreach reference and then loop the same array again by value, which
+ * copied the second-to-last zone over the last one and hid its customers.
+ *
+ * @param array<int|string, array<string, mixed>> $customers rows with zone and order_count
+ * @return array<int|string, array<int, array<string, mixed>>>
+ */
+function bakery_standing_orders_manager_customers_by_zone(array $customers): array
+{
+    $byZone = [];
+    foreach ($customers as $customer) {
+        $zone = ($customer['zone'] ?? '') ?: 'No Zone';
+        $byZone[$zone][] = $customer;
+    }
+    foreach (array_keys($byZone) as $zone) {
+        usort($byZone[$zone], static function (array $a, array $b): int {
+            return (int)($b['order_count'] ?? 0) <=> (int)($a['order_count'] ?? 0);
+        });
+    }
+    return $byZone;
+}
+
+/**
  * Weekdays a customer's grid edits. A customer with no standing route, or
  * full-week mode, gets Monday to Sunday (the classic Standing Orders page).
  * Otherwise: route days plus any day that already has a standing order.

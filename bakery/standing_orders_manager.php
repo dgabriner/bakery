@@ -449,23 +449,9 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
  <p class="no-orders-help">These customers have no standing routes yet, but you can still set standing orders for any day of the week. Same as the classic Standing Orders page. Add routes later when delivery days are known.</p>
                 
                 <?php 
-                // Group customers without orders by zone
-                $customersWithoutOrdersByZone = [];
-                foreach ($customersWithoutOrders as $customer) {
-                    $zone = $customer['zone'] ?: 'No Zone';
-                    if (!isset($customersWithoutOrdersByZone[$zone])) {
-                        $customersWithoutOrdersByZone[$zone] = [];
-                    }
-                    $customersWithoutOrdersByZone[$zone][] = $customer;
-                }
-                
-                // Sort customers within each zone by order count (descending)
-                foreach ($customersWithoutOrdersByZone as $zone => &$zoneCustomers) {
-                    usort($zoneCustomers, function($a, $b) {
-                        return $b['order_count'] - $a['order_count'];
-                    });
-                }
-                
+                // Group by zone, most standing orders first within a zone
+                $customersWithoutOrdersByZone = bakery_standing_orders_manager_customers_by_zone($customersWithoutOrders);
+
                 foreach ($customersWithoutOrdersByZone as $zone => $zoneCustomers): 
                 ?>
                     <div class="zone-section no-orders-zone">
@@ -545,23 +531,9 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
             </div>
             
             <?php 
-            // Group customers with orders by zone
-            $customersWithOrdersByZone = [];
-            foreach ($customersWithOrders as $customer) {
-                $zone = $customer['zone'] ?: 'No Zone';
-                if (!isset($customersWithOrdersByZone[$zone])) {
-                    $customersWithOrdersByZone[$zone] = [];
-                }
-                $customersWithOrdersByZone[$zone][] = $customer;
-            }
-            
-            // Sort customers within each zone by order count (descending)
-            foreach ($customersWithOrdersByZone as $zone => &$zoneCustomers) {
-                usort($zoneCustomers, function($a, $b) {
-                    return $b['order_count'] - $a['order_count'];
-                });
-            }
-            
+            // Group by zone, most standing orders first within a zone
+            $customersWithOrdersByZone = bakery_standing_orders_manager_customers_by_zone($customersWithOrders);
+
             foreach ($customersWithOrdersByZone as $zone => $zoneCustomers): 
         ?>
             <div class="zone-section">
