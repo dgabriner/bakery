@@ -142,33 +142,33 @@ require_once __DIR__ . '/includes/header.php';
 require_once __DIR__ . '/includes/nav.php';
 ?>
 <style>
-.bc-wrap{max-width:1440px;margin:0 auto;padding:24px 20px 60px;color:#172033}
+.bc-wrap{max-width:1440px;margin:0 auto;padding:24px 20px 60px;color:#2c1d15}
 .bc-wrap *{box-sizing:border-box}
 .bc-header{margin-bottom:20px}
-.bc-eyebrow{margin:0 0 6px;color:#0f766e;font-size:.72rem;font-weight:800;letter-spacing:.11em;text-transform:uppercase}
+.bc-eyebrow{margin:0 0 6px;color:#0f7941;font-size:.72rem;font-weight:800;letter-spacing:.11em;text-transform:uppercase}
 .bc-header h1{margin:0;font-size:clamp(1.7rem,3.5vw,2.4rem);letter-spacing:-.03em}
-.bc-subtitle{margin:8px 0 0;color:#64748b;max-width:820px;font-size:.92rem}
-.bc-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 22px;border-bottom:1px solid #e2e8f0;padding-bottom:12px}
-.bc-tab{display:inline-flex;align-items:center;min-height:38px;padding:7px 14px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;color:#334155;font-weight:700;font-size:.84rem;text-decoration:none}
-.bc-tab.is-active{border-color:#0f766e;background:#0f766e;color:#fff}
-.bc-tab--warn{border-color:#fdba74;background:#fff7ed;color:#c2410c}
-.bc-panel{border:1px solid #e2e8f0;border-radius:16px;background:#fff;padding:20px;box-shadow:0 4px 16px #0f172a0a}
+.bc-subtitle{margin:8px 0 0;color:#7f7064;max-width:820px;font-size:.92rem}
+.bc-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 22px;border-bottom:1px solid #eee6d7;padding-bottom:12px}
+.bc-tab{display:inline-flex;align-items:center;min-height:38px;padding:7px 14px;border:1px solid #d9d3ce;border-radius:999px;background:#fff;color:#573a2b;font-weight:700;font-size:.84rem;text-decoration:none}
+.bc-tab.is-active{border-color:#0f7941;background:#0f7941;color:#fff}
+.bc-tab--warn{border-color:#fdb88b;background:#fff6f1;color:#b44e0b}
+.bc-panel{border:1px solid #eee6d7;border-radius:16px;background:#fff;padding:20px;box-shadow:0 4px 16px #0c18220a}
 .bc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0}
-.bc-metric{padding:14px;border:1px solid #edf2f4;border-radius:12px;background:#f8fbfb}
-.bc-metric strong{display:block;font-size:1.3rem;color:#0f766e}
-.bc-metric span{font-size:.72rem;color:#64748b;font-weight:700}
+.bc-metric{padding:14px;border:1px solid #ecf2f6;border-radius:12px;background:#f7fbf9}
+.bc-metric strong{display:block;font-size:1.3rem;color:#0f7941}
+.bc-metric span{font-size:.72rem;color:#7f7064;font-weight:700}
 .bc-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;align-items:end;margin-bottom:16px}
-.bc-form label{display:flex;flex-direction:column;gap:4px;font-size:.75rem;font-weight:800;color:#475569}
-.bc-form input,.bc-form select{min-height:40px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:9px;font:inherit}
-.bc-btn{display:inline-flex;align-items:center;min-height:40px;padding:8px 14px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#334155;font-weight:700;text-decoration:none;cursor:pointer;font-size:.86rem}
-.bc-btn-primary{background:#0f766e;border-color:#0f766e;color:#fff}
+.bc-form label{display:flex;flex-direction:column;gap:4px;font-size:.75rem;font-weight:800;color:#5d5349}
+.bc-form input,.bc-form select{min-height:40px;padding:8px 10px;border:1px solid #d9d3ce;border-radius:9px;font:inherit}
+.bc-btn{display:inline-flex;align-items:center;min-height:40px;padding:8px 14px;border:1px solid #d9d3ce;border-radius:10px;background:#fff;color:#573a2b;font-weight:700;text-decoration:none;cursor:pointer;font-size:.86rem}
+.bc-btn-primary{background:#0f7941;border-color:#0f7941;color:#fff}
 .bc-table{width:100%;border-collapse:collapse;font-size:.84rem}
-.bc-table th,.bc-table td{padding:10px 12px;border-bottom:1px solid #edf2f4;text-align:left}
-.bc-table th{font-size:.68rem;text-transform:uppercase;color:#64748b;background:#f8fbfb}
+.bc-table th,.bc-table td{padding:10px 12px;border-bottom:1px solid #ecf2f6;text-align:left}
+.bc-table th{font-size:.68rem;text-transform:uppercase;color:#7f7064;background:#f7fbf9}
 .bc-table .num{text-align:right}
-.bc-note{margin-top:14px;padding:12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;color:#475569;font-size:.82rem}
-.bc-alert{padding:12px 14px;border-radius:10px;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;margin-bottom:14px;font-size:.86rem}
-.bc-ar-label{font-size:.78rem;color:#64748b}
+.bc-note{margin-top:14px;padding:12px;border-radius:10px;background:#f8fafc;border:1px solid #eee6d7;color:#5d5349;font-size:.82rem}
+.bc-alert{padding:12px 14px;border-radius:10px;background:#fff6f1;border:1px solid #fdb88b;color:#8b4110;margin-bottom:14px;font-size:.86rem}
+.bc-ar-label{font-size:.78rem;color:#7f7064}
 </style>
 
 <div class="bc-wrap">
@@ -196,7 +196,7 @@ require_once __DIR__ . '/includes/nav.php';
     <?php elseif ($panel === 'customer'): ?>
         <section class="bc-panel">
             <h2 style="margin:0 0 8px;font-size:1.1rem">Customer billing account</h2>
- <p style="margin:0 0 16px;color:#64748b;font-size:.86rem">Financial-operational history from delivery snapshots. Trace any charge back to its delivery.</p>
+ <p style="margin:0 0 16px;color:#7f7064;font-size:.86rem">Financial-operational history from delivery snapshots. Trace any charge back to its delivery.</p>
 
             <form class="bc-form" method="get">
                 <input type="hidden" name="panel" value="customer">
@@ -302,7 +302,7 @@ require_once __DIR__ . '/includes/nav.php';
                 <?php endif; ?>
 
                 <?php if ($tablesReady): ?>
-                    <form method="post" action="billing_api.php" style="margin-top:20px;padding-top:16px;border-top:1px solid #edf2f4">
+                    <form method="post" action="billing_api.php" style="margin-top:20px;padding-top:16px;border-top:1px solid #ecf2f6">
                         <?php if (function_exists('bakery_csrf_field')) {
                             bakery_csrf_field();
                         } ?>
@@ -310,7 +310,7 @@ require_once __DIR__ . '/includes/nav.php';
                         <input type="hidden" name="customer_id" value="<?php echo $customerId; ?>">
                         <input type="hidden" name="start_date" value="<?php echo htmlspecialchars($acctStart); ?>">
                         <input type="hidden" name="end_date" value="<?php echo htmlspecialchars($acctEnd); ?>">
-                        <p style="font-size:.84rem;color:#64748b;margin:0 0 10px">Record statement activity (without opening print view):</p>
+                        <p style="font-size:.84rem;color:#7f7064;margin:0 0 10px">Record statement activity (without opening print view):</p>
                         <div class="bc-form">
                             <label>Statement date<input type="date" name="statement_date" value="<?php echo date('Y-m-d'); ?>"></label>
                             <label>Optional sent-to email<input type="email" name="sent_to_email" placeholder="<?php echo htmlspecialchars($cust['email'] ?? ''); ?>"></label>
@@ -332,7 +332,7 @@ require_once __DIR__ . '/includes/nav.php';
     <?php elseif ($panel === 'export'): ?>
         <section class="bc-panel">
             <h2 style="margin:0 0 8px;font-size:1.1rem">Accounting export</h2>
-            <p style="margin:0 0 16px;color:#64748b;font-size:.86rem">
+            <p style="margin:0 0 16px;color:#7f7064;font-size:.86rem">
                 Deterministic CSV from delivery snapshots (<code>daily_order_items.unit_price</code>).
                 Re-exporting the same period produces the same invoice IDs and historical prices.
                 <?php if ($tablesReady): ?>Export batches are recorded when you download.<?php endif; ?>

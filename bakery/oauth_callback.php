@@ -14,7 +14,7 @@ if (isset($_GET['code'])) {
     $tokens = GmailOAuth::exchangeCodeForTokens($_GET['code']);
     
     if ($tokens) {
-        echo "<div style='background: #d4edda; color: #155724; padding: 15px; border-radius: 5px; margin: 10px 0;'>";
+        echo "<div style='background: #d3ecdf; color: #155634; padding: 15px; border-radius: 5px; margin: 10px 0;'>";
         echo "✅ <strong>SUCCESS!</strong> OAuth authorization completed!<br>";
         echo "Your bakery system can now send emails via Gmail.<br>";
         echo "Tokens have been securely stored.";
@@ -22,14 +22,14 @@ if (isset($_GET['code'])) {
         
         echo "<p><a href='test_oauth_email.php'>🧪 Test OAuth Email</a> | <a href='orders.php'>📋 Back to Orders</a></p>";
     } else {
-        echo "<div style='background: #f8d7da; color: #721c24; padding: 15px; border-radius: 5px; margin: 10px 0;'>";
+        echo "<div style='background: #f8d8d5; color: #6e221b; padding: 15px; border-radius: 5px; margin: 10px 0;'>";
         echo "❌ <strong>ERROR:</strong> Failed to exchange authorization code for tokens.";
         echo "</div>";
         
         echo "<p><a href='oauth_setup.php'>🔄 Try Again</a></p>";
     }
 } elseif (isset($_GET['error'])) {
-    echo "<div style='background: #f8d7da; color: #721c24; padding: 15px; border-radius: 5px; margin: 10px 0;'>";
+    echo "<div style='background: #f8d8d5; color: #6e221b; padding: 15px; border-radius: 5px; margin: 10px 0;'>";
     echo "❌ <strong>Authorization Denied:</strong> " . htmlspecialchars($_GET['error']);
     if (isset($_GET['error_description'])) {
         echo "<br>" . htmlspecialchars($_GET['error_description']);
@@ -38,7 +38,7 @@ if (isset($_GET['code'])) {
     
     echo "<p><a href='oauth_setup.php'>🔄 Try Again</a></p>";
 } else {
-    echo "<div style='background: #fff3cd; color: #856404; padding: 15px; border-radius: 5px; margin: 10px 0;'>";
+    echo "<div style='background: #fff4c6; color: #8e6004; padding: 15px; border-radius: 5px; margin: 10px 0;'>";
     echo "⚠️ <strong>No authorization code received.</strong><br>";
     echo "Please start the OAuth process from the setup page.";
     echo "</div>";

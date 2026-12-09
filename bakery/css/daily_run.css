@@ -17,8 +17,8 @@
 }
 
 .daily-run .dr-stale-pill {
-    background: #f59e0b;
-    color: #1f2937;
+    background: #f89b5c;
+    color: #37241b;
 }
 
 .daily-run .dr-header-links {
@@ -112,7 +112,7 @@
 .dr-parallel-note {
     margin: 0.65rem 0 0;
     font-size: 0.85rem;
-    color: #b45309;
+    color: #b94f09;
 }
 
 .dr-hub-link {
@@ -149,15 +149,15 @@
 }
 
 .dr-state-ready {
-    border-left-color: #0ea5e9;
+    border-left-color: #3ba0f3;
 }
 
 .dr-state-in_progress {
-    border-left-color: #6366f1;
+    border-left-color: #137ace;
 }
 
 .dr-state-needs_attention {
-    border-left-color: #f59e0b;
+    border-left-color: #f89b5c;
     opacity: 1;
 }
 
@@ -166,7 +166,7 @@
 }
 
 .dr-state-unavailable {
-    border-left-color: #ef4444;
+    border-left-color: #ee4737;
     opacity: 1;
 }
 
@@ -284,13 +284,13 @@
 }
 
 .dr-blocker.severity-critical {
-    background: #fef2f2;
-    color: #991b1b;
+    background: #fef3f1;
+    color: #95241a;
 }
 
 .dr-blocker.severity-warning {
-    background: #fffbeb;
-    color: #92400e;
+    background: #fffbea;
+    color: #90420e;
 }
 
 .dr-blocker a {
@@ -378,8 +378,8 @@
 .dr-restore-standing {
     margin: 0 0 var(--sf-space-4);
     padding: var(--sf-space-4);
-    background: #fff7ed;
-    border: 1px solid #fdba74;
+    background: #fff6f1;
+    border: 1px solid #fdb88b;
     border-radius: var(--sf-radius-lg);
 }
 
@@ -406,10 +406,10 @@
 .dr-unrouted-standing {
     margin: 0 0 var(--sf-space-4);
     padding: var(--sf-space-4);
-    background: #fff7ed;
-    border: 1px solid #fdba74;
+    background: #fff6f1;
+    border: 1px solid #fdb88b;
     border-radius: var(--sf-radius-lg);
-    color: #9a3412;
+    color: #8b4110;
 }
 
 .dr-unrouted-standing h2 {
@@ -432,7 +432,7 @@
 
 .dr-unrouted-standing li span {
     display: block;
-    color: #7c2d12;
+    color: #703610;
     font-size: 0.92rem;
 }
 
@@ -444,7 +444,7 @@
     margin: 0 0 var(--sf-space-4);
     padding: var(--sf-space-4);
     background: #fff;
-    border: 1px solid #e7e5e4;
+    border: 1px solid #ede4d3;
     border-radius: var(--sf-radius-lg);
 }
 
@@ -506,8 +506,8 @@
     display: inline-block;
     font-size: 0.75rem;
     font-weight: 700;
-    background: #fff6e5;
-    color: #8a5a00;
+    background: #fff8da;
+    color: #885b00;
     border-radius: 999px;
     padding: 0.1rem 0.45rem;
 }
@@ -519,7 +519,7 @@
 .pan-carry-remove {
     font: inherit;
     font-size: 0.8rem;
-    border: 1px solid #c9b89a;
+    border: 1px solid #d6b573;
     background: #fff;
     border-radius: 999px;
     padding: 0.2rem 0.55rem;

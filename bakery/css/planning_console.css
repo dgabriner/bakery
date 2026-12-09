@@ -38,25 +38,25 @@
   --pc-state-bad-bg: var(--sf-danger-bg);
   --pc-state-bad-border: var(--sf-danger-border);
   --pc-state-bad-text: var(--sf-danger);
-  --pc-state-carry-bg: #f2ecfa;
-  --pc-state-carry-border: #c7b3e6;
-  --pc-state-carry-text: #5b3a8c;
-  --pc-state-delivered-bg: #3f534d;
-  --pc-state-delivered-text: #fbf8f2;
+  --pc-state-carry-bg: #f7ece5;
+  --pc-state-carry-border: #e0b294;
+  --pc-state-carry-text: #6d402a;
+  --pc-state-delivered-bg: #6b4734;
+  --pc-state-delivered-text: #fbf8f0;
   --pc-state-neutral-bg: var(--sf-surface-muted);
   --pc-state-neutral-text: var(--sf-text-muted);
-  --pc-hatch: repeating-linear-gradient(135deg, #e7e1d6 0 4px, #f6f2ea 4px 8px);
-  --pc-hatch-strong: repeating-linear-gradient(135deg, #cfc6b6 0 3px, #ece6db 3px 6px);
+  --pc-hatch: repeating-linear-gradient(135deg, #ece2bc 0 4px, #f7f2e2 4px 8px);
+  --pc-hatch-strong: repeating-linear-gradient(135deg, #dec48f 0 3px, #efe6c6 3px 6px);
 
   /* Driver palette: a driver keeps the same color everywhere (id % 8). */
-  --pc-driver-0: #1d6b62;
+  --pc-driver-0: #1e6e43;
   --pc-driver-1: #b35f28;
-  --pc-driver-2: #3b5ba9;
-  --pc-driver-3: #8a3f8f;
-  --pc-driver-4: #6b7f1f;
-  --pc-driver-5: #a83a5a;
-  --pc-driver-6: #1f7f9a;
-  --pc-driver-7: #7a5a2e;
+  --pc-driver-2: #31628b;
+  --pc-driver-3: #864f33;
+  --pc-driver-4: #218851;
+  --pc-driver-5: #8d5235;
+  --pc-driver-6: #1b864d;
+  --pc-driver-7: #865432;
 
   --pc-zone-color: var(--sf-border-strong);
   --pc-rowhead-w: 280px;
@@ -73,48 +73,48 @@
 @media (prefers-color-scheme: dark) {
   .pc {
     color-scheme: dark;
-    --pc-bg: #16211e;
-    --pc-surface: #1b2824;
-    --pc-surface-muted: #22312c;
-    --pc-surface-inset: #2a3a35;
-    --pc-border: #34463f;
-    --pc-border-strong: #4a5f57;
-    --pc-text: #ecf0ec;
-    --pc-text-2: #c9d4cf;
-    --pc-muted: #9fb0aa;
-    --pc-link: #7fd0c4;
-    --pc-sticky-bg: #1b2824;
+    --pc-bg: #2a1b14;
+    --pc-surface: #332119;
+    --pc-surface-muted: #3e291f;
+    --pc-surface-inset: #4a3124;
+    --pc-border: #593b2c;
+    --pc-border-strong: #64584f;
+    --pc-text: #f4eee4;
+    --pc-text-2: #d6d1cb;
+    --pc-muted: #b5aaa1;
+    --pc-link: #83d2a8;
+    --pc-sticky-bg: #332119;
 
-    --pc-state-matches-bg: #183b2a;
-    --pc-state-matches-border: #2f6b4a;
-    --pc-state-matches-text: #9fe0b8;
-    --pc-state-changed-bg: #17324a;
-    --pc-state-changed-border: #2d5a7c;
-    --pc-state-changed-text: #a8d2ec;
-    --pc-state-missing-bg: #3a2f12;
-    --pc-state-missing-border: #7a6224;
-    --pc-state-missing-text: #f1d48a;
-    --pc-state-bad-bg: #3d1c1c;
-    --pc-state-bad-border: #8a3a3a;
-    --pc-state-bad-text: #f3b0b0;
-    --pc-state-carry-bg: #2c2140;
-    --pc-state-carry-border: #5e4890;
-    --pc-state-carry-text: #d2c0f2;
-    --pc-state-delivered-bg: #c9d4cf;
-    --pc-state-delivered-text: #16211e;
-    --pc-state-neutral-bg: #22312c;
-    --pc-state-neutral-text: #9fb0aa;
-    --pc-hatch: repeating-linear-gradient(135deg, #2a3833 0 4px, #1f2b27 4px 8px);
-    --pc-hatch-strong: repeating-linear-gradient(135deg, #3a4a44 0 3px, #24322d 3px 6px);
+    --pc-state-matches-bg: #183c29;
+    --pc-state-matches-border: #2e6c4b;
+    --pc-state-matches-text: #9ee0bc;
+    --pc-state-changed-bg: #173349;
+    --pc-state-changed-border: #2e5a7d;
+    --pc-state-changed-text: #add1ed;
+    --pc-state-missing-bg: #3d2e12;
+    --pc-state-missing-border: #7e6025;
+    --pc-state-missing-text: #f2d394;
+    --pc-state-bad-bg: #332119;
+    --pc-state-bad-border: #93332b;
+    --pc-state-bad-text: #f2b0ab;
+    --pc-state-carry-bg: #34221a;
+    --pc-state-carry-border: #7a482e;
+    --pc-state-carry-text: #e6c1a8;
+    --pc-state-delivered-bg: #d6d1cb;
+    --pc-state-delivered-text: #2a1b14;
+    --pc-state-neutral-bg: #3e291f;
+    --pc-state-neutral-text: #b5aaa1;
+    --pc-hatch: repeating-linear-gradient(135deg, #483023 0 4px, #37241b 4px 8px);
+    --pc-hatch-strong: repeating-linear-gradient(135deg, #5f3f2f 0 3px, #402a20 3px 6px);
 
-    --pc-driver-0: #4fb3a6;
-    --pc-driver-1: #e08a4f;
-    --pc-driver-2: #7f9be0;
-    --pc-driver-3: #c58ad0;
-    --pc-driver-4: #a9c25a;
-    --pc-driver-5: #e07a98;
-    --pc-driver-6: #5bbcd6;
-    --pc-driver-7: #c9a06a;
+    --pc-driver-0: #54b681;
+    --pc-driver-1: #e08a50;
+    --pc-driver-2: #60a2d9;
+    --pc-driver-3: #d29065;
+    --pc-driver-4: #6eca99;
+    --pc-driver-5: #cf895b;
+    --pc-driver-6: #32c878;
+    --pc-driver-7: #cf9d7b;
 
     background: var(--pc-bg);
     border-radius: var(--sf-radius-lg);
@@ -2142,7 +2142,7 @@ thead .pc-col.is-today {
 
 @media (prefers-color-scheme: dark) {
   .pc {
-    --pc-band-bg: repeating-linear-gradient(90deg, #22312c 0 6px, transparent 6px 10px);
+    --pc-band-bg: repeating-linear-gradient(90deg, #3e291f 0 6px, transparent 6px 10px);
   }
 }
 

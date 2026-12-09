@@ -1197,10 +1197,7 @@ try {
             // folder, not from the web root's database/schema (an older copy may still
             // sit there without the newest files). The git-backed proof is the shipped
             // id list in includes/schema_git_ids.php, which is committed and deployed.
-            $idRefusal = bakery_hosted_migration_id_refusal($file, null, false);
-            if ($idRefusal === '' && !in_array($file, bakery_hosted_migration_shipped_git_ids(), true)) {
-                $idRefusal = 'Refusing migration id ' . $file . '. It is not listed in includes/schema_git_ids.php, so it is not backed by a file in database/schema/.';
-            }
+            $idRefusal = bakery_hosted_migration_staging_id_refusal($file);
         } else {
             $idRefusal = bakery_hosted_migration_id_refusal($file, $root . '/database/schema', true);
         }

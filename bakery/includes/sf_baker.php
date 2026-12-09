@@ -324,12 +324,12 @@ function bakery_sfb_render_not_ready() {
     $body = $ddlBlocked
         ? '<p>Your app is pointed at the <strong>production</strong> database from local dev, and the SF Baker tables are not there yet.</p>'
             . '<p>From the <code>bakery</code> folder, run:</p>'
-            . '<pre style="background:#faf6f1;padding:12px;border-radius:8px;overflow:auto">$env:USE_PROD_DB=\'true\'; php scripts/run_migrations.php</pre>'
+            . '<pre style="background:#faf5f2;padding:12px;border-radius:8px;overflow:auto">$env:USE_PROD_DB=\'true\'; php scripts/run_migrations.php</pre>'
             . '<p>Or set <code>USE_PROD_DB=false</code> in <code>.env</code> to use your local database for testing.</p>'
         : '<p>The baking journal needs a one-time database update on this server. '
             . 'Your portal login is fine. Staff can run <code>php scripts/run_migrations.php</code> on the server, then refresh this page.</p>';
     echo '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-        . '<title>SF Baker</title></head><body style="font-family:Georgia,serif;background:#fffdf8;color:#33251f;padding:24px;max-width:520px;margin:40px auto;">'
+        . '<title>SF Baker</title></head><body style="font-family:Georgia,serif;background:#fffef8;color:#37241b;padding:24px;max-width:520px;margin:40px auto;">'
         . '<h1 style="font-weight:normal">SF Baker is almost ready</h1>'
         . $body
         . '<p><a href="' . $home . '">Back to portal home</a></p></body></html>';
@@ -350,7 +350,7 @@ function bakery_sfb_render_origin_missing() {
     header('Content-Type: text/html; charset=utf-8');
     echo '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         . '<title>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</title></head>'
-        . '<body style="font-family:Georgia,serif;background:#fffdf8;color:#33251f;padding:24px;max-width:520px;margin:40px auto;">'
+        . '<body style="font-family:Georgia,serif;background:#fffef8;color:#37241b;padding:24px;max-width:520px;margin:40px auto;">'
         . '<h1 style="font-weight:normal">' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</h1>'
         . '<p>' . htmlspecialchars($body, ENT_QUOTES, 'UTF-8') . '</p>'
         . '<p><a href="' . $home . '">Back to portal home</a></p></body></html>';

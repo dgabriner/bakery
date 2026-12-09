@@ -1364,14 +1364,14 @@ if (!$salesReadOnly) {
             min-width: 220px;
             max-width: 380px;
             padding: 10px 14px;
-            border: 1px solid #cbd5e1;
+            border: 1px solid #d9d3ce;
             border-radius: 8px;
             font-size: 15px;
         }
 
         .customer-search-hint {
             font-size: 0.82rem;
-            color: #64748b;
+            color: #7f7064;
             white-space: nowrap;
         }
 
@@ -1382,14 +1382,14 @@ if (!$salesReadOnly) {
         }
 
         .customer-name-link:hover {
-            color: #2c5aa0;
+            color: #275f8c;
             text-decoration: underline;
         }
 
         #customersTable tbody tr.is-highlighted {
-            outline: 2px solid #3182ce;
+            outline: 2px solid #3084c8;
             outline-offset: -2px;
-            background: #ebf8ff;
+            background: #eef8ff;
         }
 
         .btn-icon {
@@ -1404,7 +1404,7 @@ if (!$salesReadOnly) {
         }
 
         .btn-icon:hover {
-            background-color: #f8f9fa;
+            background-color: #fbf8f4;
         }
 
         /* Modal Styles */
@@ -1434,7 +1434,7 @@ if (!$salesReadOnly) {
         }
 
         .close {
-            color: #aaa;
+            color: #b3a99f;
             float: right;
             font-size: 28px;
             font-weight: bold;
@@ -1464,14 +1464,14 @@ if (!$salesReadOnly) {
         .form-group label {
             font-weight: 600;
             margin-bottom: 8px;
-            color: #495057;
+            color: #584e45;
             font-size: 14px;
         }
 
         .form-group input, .form-group textarea, .form-group select {
             width: 100%;
             padding: 10px;
-            border: 2px solid #ddd;
+            border: 2px solid #e8dcc5;
             border-radius: 4px;
             font-family: inherit;
             font-size: inherit;
@@ -1480,13 +1480,13 @@ if (!$salesReadOnly) {
 
         .form-group input:focus, .form-group textarea:focus, .form-group select:focus {
             outline: none;
-            border-color: #007bff;
-            box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.1);
+            border-color: #0081ea;
+            box-shadow: 0 0 0 3px rgba(0, 129, 234, 0.1);
         }
 
         .delivery-constraints, .pricing-constraints {
-            background: #f8f9fa;
-            border: 1px solid #dee2e6;
+            background: #fbf8f4;
+            border: 1px solid #eae0cd;
             border-radius: 8px;
             padding: 20px;
             margin-bottom: 20px;
@@ -1494,12 +1494,12 @@ if (!$salesReadOnly) {
 
         .delivery-constraints h3, .pricing-constraints h3 {
             margin: 0 0 15px 0;
-            color: #495057;
+            color: #584e45;
             font-size: 18px;
         }
 
         .help-text {
-            color: #6c757d;
+            color: #807165;
             font-size: 0.85em;
             margin-top: 5px;
             line-height: 1.4;
@@ -1511,7 +1511,7 @@ if (!$salesReadOnly) {
             justify-content: flex-end;
             margin-top: 25px;
             padding-top: 20px;
-            border-top: 1px solid #dee2e6;
+            border-top: 1px solid #eae0cd;
         }
 
         /* Table Styles */
@@ -1529,22 +1529,22 @@ if (!$salesReadOnly) {
         }
 
         #customersTable th {
-            background: #007bff;
+            background: #0081ea;
             color: white;
             padding: 15px 10px;
             text-align: left;
             font-weight: bold;
-            border-bottom: 2px solid #0056b3;
+            border-bottom: 2px solid #005aa3;
         }
 
         #customersTable td {
             padding: 12px 10px;
-            border-bottom: 1px solid #dee2e6;
+            border-bottom: 1px solid #eae0cd;
             vertical-align: middle;
         }
 
         #customersTable tr:hover {
-            background-color: #f8f9fa;
+            background-color: #fbf8f4;
         }
 
         /* Zone Badge Styles */
@@ -1559,49 +1559,49 @@ if (!$salesReadOnly) {
         }
 
         .zone-centro {
-            background: #007bff;
+            background: #0081ea;
             color: white;
         }
 
         .zone-mission {
-            background: #dc3545;
+            background: #da3b2c;
             color: white;
         }
 
         .zone-ruta-sour-flour {
-            background: #28a745;
+            background: #28a562;
             color: white;
         }
 
         .zone-daly-city-san-mateo {
-            background: #fd7e14;
+            background: #fd7e28;
             color: white;
         }
 
         .zone-north-bay {
-            background: #6f42c1;
+            background: #8a4f28;
             color: white;
         }
 
         .zone-east-bay {
-            background: #20c997;
+            background: #20cb70;
             color: white;
         }
 
         /* Quick Edit Mode */
         #customersTable.edit-mode .editable {
-            background-color: #fff3cd;
-            border: 1px dashed #ffc107;
+            background-color: #fff4c6;
+            border: 1px dashed #ffc043;
             position: relative;
         }
 
         #customersTable.edit-mode .editable:hover {
-            background-color: #ffeaa7;
-            border-color: #ffb347;
+            background-color: #ffea98;
+            border-color: #ffb07c;
         }
 
         .text-muted {
-            color: #6c757d !important;
+            color: #807165 !important;
             font-style: italic;
         }
 
@@ -1737,14 +1737,14 @@ if (!$salesReadOnly) {
         /* Mobile table header */
         .mobile-table-header {
             display: none;
-            background: #f8f9fa;
+            background: #fbf8f4;
             padding: 10px;
             text-align: center;
-            border-bottom: 1px solid #dee2e6;
+            border-bottom: 1px solid #eae0cd;
         }
 
         .mobile-scroll-hint {
-            color: #6c757d;
+            color: #807165;
             font-size: 14px;
             font-weight: 500;
         }

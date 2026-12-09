@@ -517,7 +517,7 @@ function bakery_hosted_migration_approve_jobs(array $jobs): array {
         if (!$safe) {
             throw new RuntimeException($message);
         }
-        $idRefusal = bakery_hosted_migration_id_refusal($id);
+        $idRefusal = bakery_hosted_migration_staging_id_refusal($id);
         if ($idRefusal !== '') {
             throw new RuntimeException($idRefusal);
         }
@@ -607,7 +607,7 @@ function bakery_hosted_migration_approve(string $file): array {
     [$safe, $message] = bakery_hosted_migration_sql_safe($sql);
     if (!$safe) throw new RuntimeException($message);
     $id = substr($file, 0, -4);
-    $idRefusal = bakery_hosted_migration_id_refusal($id);
+    $idRefusal = bakery_hosted_migration_staging_id_refusal($id);
     if ($idRefusal !== '') {
         throw new RuntimeException($idRefusal);
     }

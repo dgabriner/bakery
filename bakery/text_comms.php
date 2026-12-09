@@ -518,19 +518,19 @@ require_once __DIR__ . '/includes/nav.php';
 .tc-strip { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0 4px; }
 .tc-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 13px; background: var(--sf-surface, #fff); border: 1px solid rgba(0,0,0,.12); }
 .tc-chip strong { font-size: 15px; }
-.tc-chip-ok strong { color: #1a7f37; }
-.tc-chip-fail strong { color: #b42318; }
-.tc-chip-warn strong { color: #92400e; }
+.tc-chip-ok strong { color: #1a7e49; }
+.tc-chip-fail strong { color: #b32518; }
+.tc-chip-warn strong { color: #90420e; }
 .tc-banner { margin: 10px 0; padding: 10px 14px; border-radius: 8px; font-size: 14px; }
-.tc-banner-ok { background: #e7f5ec; color: #14532d; }
-.tc-banner-warn { background: #fef3c7; color: #78350f; }
-.tc-banner-error { background: #fee2e2; color: #7f1d1d; }
+.tc-banner-ok { background: #e6f5ed; color: #145231; }
+.tc-banner-warn { background: #fef3c6; color: #75370f; }
+.tc-banner-error { background: #fee2e0; color: #79241c; }
 .tc-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 8px; }
 .tc-tab { display: inline-block; padding: 8px 14px; border-radius: 8px; text-decoration: none; color: inherit; border: 1px solid rgba(0,0,0,.12); background: var(--sf-surface, #fff); font-weight: 600; font-size: 14px; }
-.tc-tab.is-active { background: var(--sf-accent, #2563eb); color: #fff; border-color: transparent; }
+.tc-tab.is-active { background: var(--sf-accent, #1170bd); color: #fff; border-color: transparent; }
 .tc-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
 .tc-filters a { font-size: 13px; padding: 4px 10px; border-radius: 999px; text-decoration: none; color: inherit; border: 1px solid rgba(0,0,0,.12); }
-.tc-filters a.is-active { background: #111; color: #fff; border-color: #111; }
+.tc-filters a.is-active { background: #170f0c; color: #fff; border-color: #170f0c; }
 .tc-lane { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; padding: 0 6px; border-radius: 999px; border: 1px solid currentColor; opacity: .85; }
 .tc-panel { background: var(--sf-surface, #fff); border: 1px solid rgba(0,0,0,.1); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
 .tc-panel-head { padding: 12px 16px; border-bottom: 1px solid rgba(0,0,0,.08); font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -539,16 +539,16 @@ require_once __DIR__ . '/includes/nav.php';
 .tc-convo { border-bottom: 1px solid rgba(0,0,0,.05); }
 .tc-convo a { display: block; padding: 10px 16px; text-decoration: none; color: inherit; }
 .tc-convo a:hover { background: rgba(0,0,0,.03); }
-.tc-convo.is-active { background: rgba(59,130,246,.08); box-shadow: inset 3px 0 0 var(--sf-accent, #2563eb); }
+.tc-convo.is-active { background: rgba(11, 135, 237, .08); box-shadow: inset 3px 0 0 var(--sf-accent, #1170bd); }
 .tc-convo-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .tc-convo-name { font-weight: 600; font-size: 14px; }
 .tc-convo-phone { font-size: 12px; opacity: .65; direction: ltr; }
 .tc-convo-preview { font-size: 13px; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
-.tc-badge { display: inline-block; min-width: 20px; text-align: center; padding: 1px 6px; border-radius: 999px; background: #dc2626; color: #fff; font-size: 11px; font-weight: 700; }
-.tc-badge-fail { background: #b42318; }
+.tc-badge { display: inline-block; min-width: 20px; text-align: center; padding: 1px 6px; border-radius: 999px; background: #d73223; color: #fff; font-size: 11px; font-weight: 700; }
+.tc-badge-fail { background: #b32518; }
 .tc-thread { flex: 1; overflow-y: auto; max-height: 52vh; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; background: rgba(0,0,0,.02); }
 .tc-msg { max-width: 72%; padding: 8px 12px; border-radius: 12px; font-size: 14px; line-height: 1.45; word-break: break-word; }
-.tc-msg-out { align-self: flex-end; background: var(--sf-accent, #2563eb); color: #fff; border-bottom-right-radius: 3px; }
+.tc-msg-out { align-self: flex-end; background: var(--sf-accent, #1170bd); color: #fff; border-bottom-right-radius: 3px; }
 .tc-msg-in { align-self: flex-start; background: #fff; border: 1px solid rgba(0,0,0,.1); border-bottom-left-radius: 3px; }
 .tc-msg-meta { font-size: 11px; opacity: .75; margin-top: 4px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .tc-status { font-size: 11px; padding: 0 5px; border-radius: 999px; border: 1px solid currentColor; }
@@ -563,7 +563,7 @@ require_once __DIR__ . '/includes/nav.php';
 .tc-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
 @media (max-width: 700px) { .tc-row, .tc-row-3 { grid-template-columns: 1fr; } }
 .tc-send-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.tc-btn { padding: 9px 18px; border-radius: 8px; border: none; background: var(--sf-accent, #2563eb); color: #fff; font-weight: 600; cursor: pointer; }
+.tc-btn { padding: 9px 18px; border-radius: 8px; border: none; background: var(--sf-accent, #1170bd); color: #fff; font-weight: 600; cursor: pointer; }
 .tc-btn:hover { filter: brightness(.94); }
 .tc-hint { font-size: 12px; opacity: .65; }
 .tc-unassigned-names { margin: 6px 0 0; padding-left: 18px; }
@@ -1141,7 +1141,7 @@ require_once __DIR__ . '/includes/nav.php';
                             <?php foreach ($dq['tally'] as $label => $n): ?>
                             <div style="display:grid; grid-template-columns: minmax(120px, 220px) 1fr 40px; gap:8px; align-items:center; font-size:13px;">
                                 <span><?php echo htmlspecialchars((string)$label, ENT_QUOTES, 'UTF-8'); ?></span>
-                                <span style="background:rgba(37,99,235,.15); border-radius:4px; height:14px;"><span style="display:block; height:14px; width:<?php echo (int)round(($n / max(1, $dq['total'])) * 100); ?>%; background:var(--sf-accent, #2563eb); border-radius:4px;"></span></span>
+                                <span style="background:rgba(17, 112, 189, .15); border-radius:4px; height:14px;"><span style="display:block; height:14px; width:<?php echo (int)round(($n / max(1, $dq['total'])) * 100); ?>%; background:var(--sf-accent, #1170bd); border-radius:4px;"></span></span>
                                 <span style="text-align:right"><?php echo (int)$n; ?></span>
                             </div>
                             <?php endforeach; ?>

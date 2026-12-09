@@ -36,7 +36,33 @@ function bakery_admin_workspace_mode(): string
     return bakery_admin_workspace_mode_normalize((string)($_SESSION['admin_workspace_mode'] ?? 'full'));
 }
 
-function bakery_admin_workspace_mode_home(string $mode): string
+/**
+ * True when the request comes from a computer, not a phone or tablet. It uses
+ * the same user-agent check as the request log (Sec-CH-UA-Mobile first).
+ * An unknown device counts as a phone, so a command line keeps the old home.
+ *
+ * @param array<string,mixed>|null $server
+ */
+function bakery_admin_request_is_computer(?array $server = null): bool
+{
+    $server = $server ?? $_SERVER;
+    if (trim((string)($server['HTTP_SEC_CH_UA_MOBILE'] ?? '')) === '?1') {
+        return false;
+    }
+    if (function_exists('bakery_request_log_client')) {
+        return bakery_request_log_client($server)['device'] === 'desktop';
+    }
+    $ua = (string)($server['HTTP_USER_AGENT'] ?? '');
+    return $ua !== ''
+        && preg_match('/Mobile|Android|iPhone|iPad|iPod|Tablet|bot|crawl|spider|curl|wget|headless/i', $ua) !== 1
+        && preg_match('/Windows|Macintosh|Mac OS X|Linux|CrOS/i', $ua) === 1;
+}
+
+/**
+ * Full Admin's home is the Planning Console on a computer and the
+ * Operations Dashboard on a phone, where the console's grid does not fit.
+ */
+function bakery_admin_workspace_mode_home(string $mode, ?array $server = null): string
 {
     $mode = bakery_admin_workspace_mode_normalize($mode);
     if ($mode === 'driver') {
@@ -45,7 +71,7 @@ function bakery_admin_workspace_mode_home(string $mode): string
     if ($mode === 'production') {
         return 'standing_orders_manager.php';
     }
-    return 'index.php';
+    return bakery_admin_request_is_computer($server) ? 'planning_console.php' : 'index.php';
 }
 
 /**
@@ -72,6 +98,10 @@ function bakery_admin_workspace_mode_pages(string $mode): array
         'customers.php',
         'customer_record.php',
         'customer_schedule.php',
+        // The Planning Console and the saves its cells make.
+        'planning_console.php',
+        'daily_orders_api.php',
+        'standing_orders_manager_api.php',
     ];
     if ($mode === 'driver') {
         return array_values(array_unique(array_merge($shared, [
@@ -217,6 +247,7 @@ function bakery_admin_workspace_mode_more_lead(string $mode): array
     $mode = bakery_admin_workspace_mode_normalize($mode);
     if ($mode === 'driver') {
         return [
+            'planning_console.php',
             'text_comms.php',
             'drivers.php',
             'route_closeout.php',
@@ -225,6 +256,7 @@ function bakery_admin_workspace_mode_more_lead(string $mode): array
     }
     if ($mode === 'production') {
         return [
+            'planning_console.php',
             'special_orders.php',
             'counter_orders.php',
             'product_manager_plan.php',

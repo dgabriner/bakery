@@ -88,8 +88,12 @@ function bakery_error_boundary_render(string $errorId): void
     $generic = function_exists('bakery_t') ? bakery_t('error.internal') : 'Something went wrong. Please try again; if it keeps happening tell the office.';
     $wantsJson = bakery_error_boundary_wants_json();
     if (headers_sent() && !$wantsJson) {
-        // Mid-page fatal: the HTML is already half out; leave a traceable marker.
-        echo "\n<!-- error_id {$errorId} -->\n";
+        // Mid-page fatal: the HTML is already half out. A bare marker left
+        // staff with a blank or half-drawn white screen and nothing to report,
+        // so draw the same card over whatever made it to the screen.
+        if (bakery_error_boundary_response_is_html()) {
+            echo bakery_error_boundary_midpage_html($errorId, $generic);
+        }
         return;
     }
     if (!headers_sent()) {
@@ -105,11 +109,56 @@ function bakery_error_boundary_render(string $errorId): void
     header('Content-Type: text/html; charset=utf-8');
     $safe = htmlspecialchars($generic, ENT_QUOTES, 'UTF-8');
     echo "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Sour Flour OS</title>"
-        . '<style>body{font-family:system-ui,sans-serif;margin:0;padding:48px 20px;background:#f7f3ec;color:#1f2a24}main{max-width:32rem;margin:0 auto;background:#fff;border-radius:16px;padding:28px}h1{font-size:1.25rem;margin:0 0 12px}p{line-height:1.5}code{font-size:.95rem;background:#f1ece3;padding:2px 6px;border-radius:6px}a{color:#2f5d3a;font-weight:600;min-height:44px;display:inline-flex;align-items:center}</style></head><body><main>'
+        . '<style>body{font-family:system-ui,sans-serif;margin:0;padding:48px 20px;background:#f7f4e4;color:#36231a}main{max-width:32rem;margin:0 auto;background:#fff;border-radius:16px;padding:28px}h1{font-size:1.25rem;margin:0 0 12px}p{line-height:1.5}code{font-size:.95rem;background:#f3ecd4;padding:2px 6px;border-radius:6px}a{color:#714b37;font-weight:600;min-height:44px;display:inline-flex;align-items:center}</style></head><body><main>'
         . '<h1>' . $safe . '</h1>'
         . '<p>Error ID / ID de error: <code>' . htmlspecialchars($errorId, ENT_QUOTES, 'UTF-8') . '</code></p>'
         . '<p><a href="javascript:history.back()">&larr; Back / Volver</a></p>'
         . '</main></body></html>';
+}
+
+/**
+ * True unless the page already declared a non-HTML Content-Type (a CSV, PDF
+ * or image download must not get HTML appended to it). PHP sends text/html
+ * when nothing was declared.
+ */
+function bakery_error_boundary_response_is_html(?array $headers = null): bool
+{
+    $headers = $headers ?? headers_list();
+    $type = null;
+    foreach ($headers as $header) {
+        if (stripos($header, 'content-type:') === 0) {
+            $type = strtolower(trim(substr($header, 13)));
+        }
+    }
+    return $type === null || strpos($type, 'text/html') === 0 || strpos($type, 'application/xhtml') === 0;
+}
+
+/**
+ * Markup for a failure after the page started: close whatever element the
+ * output stopped inside, then cover the page with the error card. The inline
+ * script moves the card to <body> so a closed <details>, a hidden panel or a
+ * transformed parent cannot hide it. Inline styles only: page stylesheets
+ * must not restyle it.
+ */
+function bakery_error_boundary_midpage_html(string $errorId, string $message): string
+{
+    $safeId = htmlspecialchars($errorId, ENT_QUOTES, 'UTF-8');
+    $safe = htmlspecialchars($message, ENT_QUOTES, 'UTF-8');
+    $link = 'color:#714b37;font-weight:600;font-size:1rem;min-height:44px;display:inline-flex;align-items:center;margin-right:20px;text-decoration:underline;background:none;border:0;padding:0;font-family:inherit';
+    return "\n<!-- error_id {$safeId} -->\n"
+        // Break out of an attribute, comment, script, style, textarea, title,
+        // noscript, template, select or table cell the output stopped inside.
+        . '\'">--></script></style></textarea></title></noscript></template></select></table>'
+        . '<div id="bakeryMidpageError" role="alertdialog" aria-modal="true" aria-labelledby="bakeryMidpageErrorTitle" data-error-id="' . $safeId . '"'
+        . ' style="position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;display:block;visibility:visible;opacity:1;overflow:auto;margin:0;padding:48px 20px;box-sizing:border-box;background:#f7f4e4;color:#36231a;font-family:system-ui,-apple-system,sans-serif;text-align:left;transform:none">'
+        . '<div style="max-width:32rem;margin:0 auto;background:#fff;border-radius:16px;padding:28px;box-sizing:border-box">'
+        . '<h1 id="bakeryMidpageErrorTitle" style="font-size:1.25rem;line-height:1.4;margin:0 0 12px;color:#36231a;font-weight:700;font-family:inherit">' . $safe . '</h1>'
+        . '<p style="line-height:1.5;margin:0 0 12px;color:#36231a;font-family:inherit">Error ID / ID de error: <code style="font-size:.95rem;background:#f3ecd4;padding:2px 6px;border-radius:6px;color:#36231a">' . $safeId . '</code></p>'
+        . '<p style="margin:0"><a href="javascript:location.reload()" style="' . $link . '">Reload / Recargar</a>'
+        . '<a href="javascript:history.back()" style="' . $link . '">&larr; Back / Volver</a></p>'
+        . '</div></div>'
+        . '<script>(function(){var o=document.getElementById("bakeryMidpageError");if(o&&document.body&&o.parentNode!==document.body){document.body.appendChild(o);}})();</script>'
+        . "\n";
 }
 
 function bakery_error_boundary_register(): void

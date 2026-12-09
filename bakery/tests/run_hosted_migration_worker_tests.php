@@ -164,12 +164,30 @@ $salesSql = (string)file_get_contents($root . '/database/schema/113_sales_role.s
 $assert(bakery_hosted_migration_sql_user_refusal($salesSql) === '', '113 sales role seed does not change one user');
 $assert(strpos($runtime, 'bakery_hosted_migration_id_refusal') !== false, 'worker refuses migration ids before apply');
 $assert(strpos($runtime, 'bakery_hosted_migration_sql_user_refusal') !== false, 'worker refuses one-user SQL before apply');
-$assert(strpos($approvalSource, 'bakery_hosted_migration_id_refusal') !== false, 'approval refuses migration ids that are not git schema files');
+$assert(substr_count($approvalSource, 'bakery_hosted_migration_staging_id_refusal($id)') === 2
+    && strpos($approvalSource, 'bakery_hosted_migration_id_refusal(') === false,
+    'both Live approval paths (board Next and queue CLI) use the hosted Staging id check, not a stale web-root database/schema');
 $assert(strpos($runner, 'bakery_schema_files_reusing_live_ledger') !== false, 'migration runner rejects files that reuse Live ledger numbers');
 $assert(strpos($runner, "if (\$migrationMode === 'hosted-stage') {") !== false
-    && strpos($runner, 'bakery_hosted_migration_shipped_git_ids()') !== false
+    && strpos($runner, 'bakery_hosted_migration_staging_id_refusal($file)') !== false
     && strpos($runner, "bakery_hosted_migration_id_refusal(\$file, \$root . '/database/schema', true)") !== false,
     'hosted Staging checks new ids against the shipped git id list, not a stale web-root database/schema');
+
+// A stale web-root database/schema (only 073 and 116, as on hosted Staging in
+// December 2026) refuses 117 under the folder rule; the Staging rule accepts it.
+$staleDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bakery_stale_schema_' . bin2hex(random_bytes(4));
+mkdir($staleDir);
+touch($staleDir . DIRECTORY_SEPARATOR . '073_survey_interactions.sql');
+touch($staleDir . DIRECTORY_SEPARATOR . '116_production_day_crew.sql');
+$assert(bakery_hosted_migration_id_refusal('117_login_audit_actions', $staleDir, true) !== '', 'a stale schema folder without 117 refuses it under the folder rule');
+array_map('unlink', glob($staleDir . DIRECTORY_SEPARATOR . '*.sql') ?: []);
+rmdir($staleDir);
+$assert(bakery_hosted_migration_staging_id_refusal('117_login_audit_actions') === '', 'Staging approves shipped 117_login_audit_actions');
+$assert(bakery_hosted_migration_staging_id_refusal('120_request_log') === '', 'Staging approves shipped 120_request_log');
+$assert(strpos(bakery_hosted_migration_staging_id_refusal('999_not_in_git'), 'schema_git_ids.php') !== false, 'Staging refuses an id that is not in the shipped git id list');
+$assert(strpos(bakery_hosted_migration_staging_id_refusal('115_user_112_sales_role'), 'one user') !== false, 'Staging still refuses one-user ids');
+$assert(strpos(bakery_hosted_migration_staging_id_refusal('114_something_new'), '114 and 115') !== false, 'Staging still refuses 114 and 115');
+$assert(strpos(bakery_hosted_migration_staging_id_refusal('not-an-id'), 'not a database/schema file id') !== false, 'Staging still refuses malformed ids');
 foreach (glob($root . '/database/schema/[0-9][0-9][0-9]_*.sql') ?: [] as $schemaFile) {
     $schemaId = basename($schemaFile, '.sql');
     if ((int)substr($schemaId, 0, 3) >= 116) {
