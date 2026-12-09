@@ -949,9 +949,9 @@ $exportQuery = http_build_query(array_filter([
     border-radius: 8px;
     margin: 0.75rem 0;
 }
-.sales-leads-banner { background: #e7f4ec; }
+.sales-leads-banner { background: #e7f5ed; }
 .sales-leads-marker { font-weight: 700; }
-.sales-leads-error { background: #fdecea; }
+.sales-leads-error { background: #fdebea; }
 .sales-leads-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
 .sales-leads-filters,
 .sales-leads-form {
@@ -968,7 +968,7 @@ $exportQuery = http_build_query(array_filter([
 .sales-leads-table td {
     text-align: left;
     padding: 0.45rem 0.55rem;
-    border-bottom: 1px solid var(--sf-border, #ddd);
+    border-bottom: 1px solid var(--sf-border, #e8dcc5);
     vertical-align: top;
 }
 </style>

@@ -8,7 +8,7 @@
 }
 
 .photo-btn {
-    background: #4CAF50;
+    background: #4aae79;
     color: white;
     border: none;
     padding: 6px 12px;
@@ -19,13 +19,13 @@
 }
 
 .photo-btn:hover {
-    background: #45a049;
+    background: #449e6e;
 }
 
 .photo-summary {
     margin-top: 8px;
     padding: 8px;
-    background: #f9f9f9;
+    background: #fbf8f4;
     border-radius: 4px;
     font-size: 12px;
 }
@@ -37,7 +37,7 @@
 }
 
 .photo-type-count {
-    background: #e3f2fd;
+    background: #e3f1fd;
     padding: 2px 6px;
     border-radius: 12px;
     font-size: 11px;
@@ -67,7 +67,7 @@
     overflow: hidden;
     cursor: pointer;
     transition: transform 0.2s, box-shadow 0.2s;
-    background: #f5f5f5;
+    background: #f8f4ee;
 }
 
 .photo-thumb:hover {
@@ -109,8 +109,8 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    background: #e0e0e0;
-    color: #666;
+    background: #eadfcb;
+    color: #716458;
     font-weight: 600;
 }
 
@@ -160,7 +160,7 @@
 
 .photo-modal-header {
     padding: 20px;
-    border-bottom: 1px solid #eee;
+    border-bottom: 1px solid #f3eee2;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -168,11 +168,11 @@
 
 .photo-modal-header h3 {
     margin: 0;
-    color: #333;
+    color: #452e22;
 }
 
 .photo-modal-close {
-    color: #aaa;
+    color: #b3a99f;
     font-size: 28px;
     font-weight: bold;
     cursor: pointer;
@@ -191,14 +191,14 @@
 .photo-upload-section {
     margin-bottom: 30px;
     padding: 20px;
-    background: #f8f9fa;
+    background: #fbf8f4;
     border-radius: 8px;
-    border: 2px dashed #ddd;
+    border: 2px dashed #e8dcc5;
 }
 
 .photo-upload-section h4 {
     margin: 0 0 15px 0;
-    color: #333;
+    color: #452e22;
 }
 
 .photo-upload-controls {
@@ -211,7 +211,7 @@
 
 .photo-type-select {
     padding: 8px 12px;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 4px;
     background: white;
     font-size: 14px;
@@ -230,21 +230,21 @@
 }
 
 .btn-primary {
-    background: #2196F3;
+    background: #2395f3;
     color: white;
 }
 
 .btn-primary:hover {
-    background: #1976D2;
+    background: #1879c8;
 }
 
 .btn-success {
-    background: #4CAF50;
+    background: #4aae79;
     color: white;
 }
 
 .btn-success:hover {
-    background: #45a049;
+    background: #449e6e;
 }
 
 .btn:disabled {
@@ -269,7 +269,7 @@
 .photo-preview textarea {
     width: 100%;
     padding: 8px;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 4px;
     resize: vertical;
     font-family: inherit;
@@ -283,7 +283,7 @@
 .progress-bar {
     width: 100%;
     height: 8px;
-    background: #e0e0e0;
+    background: #eadfcb;
     border-radius: 4px;
     overflow: hidden;
     margin-bottom: 8px;
@@ -291,7 +291,7 @@
 
 .progress-fill {
     height: 100%;
-    background: #4CAF50;
+    background: #4aae79;
     transition: width 0.3s;
     animation: progressPulse 1.5s infinite;
 }
@@ -305,13 +305,13 @@
 .progress-text {
     text-align: center;
     font-size: 14px;
-    color: #666;
+    color: #716458;
 }
 
 /* Existing Photos Section */
 .existing-photos-section h4 {
     margin: 0 0 15px 0;
-    color: #333;
+    color: #452e22;
 }
 
 .existing-photos-grid {
@@ -341,12 +341,12 @@
     object-fit: cover;
     object-position: center;
     border-radius: 8px;
-    border: 2px solid #ddd;
+    border: 2px solid #e8dcc5;
     transition: border-color 0.3s;
 }
 
 .existing-photo-item:hover img {
-    border-color: #007bff;
+    border-color: #0081ea;
 }
 
 .photo-label {
@@ -358,12 +358,12 @@
 .photo-type-label {
     display: block;
     font-weight: 600;
-    color: #333;
+    color: #452e22;
     margin-bottom: 2px;
 }
 
 .photo-time {
-    color: #666;
+    color: #716458;
     font-size: 11px;
 }
 
@@ -373,12 +373,12 @@
     grid-column: 1 / -1;
     text-align: center;
     padding: 40px;
-    color: #666;
+    color: #716458;
     font-style: italic;
 }
 
 .error-photos {
-    color: #d32f2f;
+    color: #ce392b;
 }
 
 /* Photo Viewer Modal */
@@ -504,7 +504,7 @@
 
 /* Integration with existing styles */
 .stats-grid .stat-item:nth-child(3) {
-    border-right: 1px solid #eee;
+    border-right: 1px solid #f3eee2;
 }
 
 .driver-dashboard .photo-summary-card {
@@ -519,7 +519,7 @@
     overflow: hidden;
     cursor: pointer;
     transition: transform 0.2s, box-shadow 0.2s;
-    background: #f5f5f5;
+    background: #f8f4ee;
 }
 
 .photo-grid .photo-thumb:hover {

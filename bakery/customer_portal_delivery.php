@@ -195,7 +195,7 @@ $portalCustomerName = $customer['name'];
                   <td style="padding:8px 4px;border-top:1px solid var(--border)">
                     <?php echo htmlspecialchars($item['product_name']); ?>
                     <?php if (!empty($item['has_variance'])): ?>
-                      <span style="background:#fde8e8;color:#9b332c;border-radius:6px;font-size:.78rem;font-weight:600;margin-left:6px;padding:2px 6px">
+                      <span style="background:#fde8e7;color:#9a352c;border-radius:6px;font-size:.78rem;font-weight:600;margin-left:6px;padding:2px 6px">
                         <?php echo ($item['variance'] > 0 ? '+' : '') . (int)$item['variance']; ?>
                       </span>
                     <?php endif; ?>

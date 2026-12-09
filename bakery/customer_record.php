@@ -60,12 +60,12 @@ require_once __DIR__ . '/includes/nav.php';
     padding: 20px;
 }
 .cr-header {
-    background: linear-gradient(135deg, #2c5282 0%, #2b6cb0 100%);
+    background: linear-gradient(135deg, #295578 0%, #296da6 100%);
     color: #fff;
     border-radius: 14px;
     padding: 24px 28px;
     margin-bottom: 24px;
-    box-shadow: 0 8px 24px rgba(44, 82, 130, 0.25);
+    box-shadow: 0 8px 24px rgba(41, 85, 120, 0.25);
 }
 .cr-header h1 {
     margin: 0 0 6px;
@@ -90,7 +90,7 @@ require_once __DIR__ . '/includes/nav.php';
     display: block;
     font-size: 0.78rem;
     font-weight: 600;
-    color: #4a5568;
+    color: #5d5349;
     margin-bottom: 4px;
     text-transform: uppercase;
     letter-spacing: 0.03em;
@@ -99,17 +99,17 @@ require_once __DIR__ . '/includes/nav.php';
 .cr-date-hint {
     margin: 6px 0 0;
     font-size: 0.82rem;
-    color: #4a5568;
+    color: #5d5349;
 }
 .cr-date-hint a {
     margin-left: 8px;
     font-weight: 700;
-    color: #2b6cb0;
+    color: #296da6;
 }
 .cr-toolbar input[type="date"] {
     min-width: 200px;
     padding: 8px 10px;
-    border: 1px solid #cbd5e0;
+    border: 1px solid #d9d3ce;
     border-radius: 8px;
     font-size: 0.95rem;
 }
@@ -126,9 +126,9 @@ require_once __DIR__ . '/includes/nav.php';
     cursor: pointer;
     white-space: nowrap;
 }
-.cr-btn-primary { background: #3182ce; color: #fff; }
-.cr-btn-secondary { background: #edf2f7; color: #2d3748; border-color: #cbd5e0; }
-.cr-btn-ghost { background: transparent; color: #3182ce; border-color: #bee3f8; }
+.cr-btn-primary { background: #3084c8; color: #fff; }
+.cr-btn-secondary { background: #ecf2f7; color: #4a3124; border-color: #d9d3ce; }
+.cr-btn-ghost { background: transparent; color: #3084c8; border-color: #c5e2f9; }
 .cr-summary {
     display: grid;
     grid-template-columns: 2fr 1fr;
@@ -148,8 +148,8 @@ require_once __DIR__ . '/includes/nav.php';
 .cr-card h2 {
     margin: 0 0 14px;
     font-size: 1.05rem;
-    color: #2d3748;
-    border-bottom: 2px solid #edf2f7;
+    color: #4a3124;
+    border-bottom: 2px solid #ecf2f7;
     padding-bottom: 8px;
 }
 .cr-meta-grid {
@@ -162,12 +162,12 @@ require_once __DIR__ . '/includes/nav.php';
     font-size: 0.72rem;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: #718096;
+    color: #8d7c6e;
     margin-bottom: 2px;
 }
 .cr-meta-item .value {
     font-size: 0.95rem;
-    color: #1a202c;
+    color: #2b1c15;
     word-break: break-word;
 }
 .cr-status-badge {
@@ -177,8 +177,8 @@ require_once __DIR__ . '/includes/nav.php';
     font-size: 0.78rem;
     font-weight: 700;
 }
-.cr-status-active { background: #c6f6d5; color: #22543d; }
-.cr-status-inactive { background: #fed7d7; color: #742a2a; }
+.cr-status-active { background: #c3f6db; color: #22553a; }
+.cr-status-inactive { background: #fed8d4; color: #762922; }
 .cr-hints {
     list-style: none;
     margin: 0;
@@ -190,9 +190,9 @@ require_once __DIR__ . '/includes/nav.php';
     margin-bottom: 8px;
     font-size: 0.88rem;
 }
-.cr-hint-alert { background: #fff5f5; border-left: 4px solid #e53e3e; color: #742a2a; }
-.cr-hint-warn { background: #fffaf0; border-left: 4px solid #dd6b20; color: #7b341e; }
-.cr-hint-info { background: #ebf8ff; border-left: 4px solid #3182ce; color: #2c5282; }
+.cr-hint-alert { background: #fff5f4; border-left: 4px solid #e34233; color: #762922; }
+.cr-hint-warn { background: #fffae8; border-left: 4px solid #dc6b20; color: #852921; }
+.cr-hint-info { background: #eef8ff; border-left: 4px solid #3084c8; color: #295578; }
 .cr-actions {
     display: flex;
     flex-wrap: wrap;
@@ -208,38 +208,38 @@ require_once __DIR__ . '/includes/nav.php';
     .cr-week-grid { grid-template-columns: repeat(2, 1fr); }
 }
 .cr-day-col {
-    border: 1px solid #e2e8f0;
+    border: 1px solid #eee6d7;
     border-radius: 10px;
     padding: 10px;
     background: #f7fafc;
     min-height: 80px;
 }
 .cr-day-col.is-selected {
-    border-color: #3182ce;
-    background: #ebf8ff;
-    box-shadow: 0 0 0 2px rgba(49, 130, 206, 0.15);
+    border-color: #3084c8;
+    background: #eef8ff;
+    box-shadow: 0 0 0 2px rgba(48, 132, 200, 0.15);
 }
-.cr-day-col.has-standing { background: #f0fff4; }
+.cr-day-col.has-standing { background: #f2fef8; }
 .cr-day-col .day-name {
     font-size: 0.75rem;
     font-weight: 700;
     text-transform: uppercase;
-    color: #4a5568;
+    color: #5d5349;
     margin-bottom: 6px;
 }
 .cr-day-col .day-units {
     font-size: 1.1rem;
     font-weight: 700;
-    color: #2f855a;
+    color: #2f8657;
 }
 .cr-day-col .day-driver {
     font-size: 0.75rem;
-    color: #4a5568;
+    color: #5d5349;
     margin-top: 4px;
 }
 .cr-day-col .day-empty {
     font-size: 0.8rem;
-    color: #a0aec0;
+    color: #b6aba1;
     font-style: italic;
 }
 .cr-compare {
@@ -251,7 +251,7 @@ require_once __DIR__ . '/includes/nav.php';
     .cr-compare { grid-template-columns: 1fr; }
 }
 .cr-compare-panel {
-    border: 1px solid #e2e8f0;
+    border: 1px solid #eee6d7;
     border-radius: 10px;
     overflow: hidden;
 }
@@ -262,8 +262,8 @@ require_once __DIR__ . '/includes/nav.php';
     text-transform: uppercase;
     letter-spacing: 0.03em;
 }
-.cr-panel-standing header { background: #e6fffa; color: #234e52; }
-.cr-panel-daily header { background: #ebf8ff; color: #2c5282; }
+.cr-panel-standing header { background: #ecfdf4; color: #6b3c24; }
+.cr-panel-daily header { background: #eef8ff; color: #295578; }
 .cr-compare-panel table {
     width: 100%;
     border-collapse: collapse;
@@ -272,10 +272,10 @@ require_once __DIR__ . '/includes/nav.php';
 .cr-compare-panel th,
 .cr-compare-panel td {
     padding: 8px 12px;
-    border-top: 1px solid #edf2f7;
+    border-top: 1px solid #ecf2f7;
     text-align: left;
 }
-.cr-compare-panel th { background: #f7fafc; font-size: 0.75rem; color: #718096; }
+.cr-compare-panel th { background: #f7fafc; font-size: 0.75rem; color: #8d7c6e; }
 .cr-compare-panel .num { text-align: right; font-variant-numeric: tabular-nums; }
 .cr-state-badge {
     display: inline-block;
@@ -285,12 +285,12 @@ require_once __DIR__ . '/includes/nav.php';
     font-weight: 700;
     margin-bottom: 12px;
 }
-.state-ok { background: #c6f6d5; color: #22543d; }
-.state-warn { background: #feebc8; color: #7b341e; }
-.state-alert { background: #fed7d7; color: #742a2a; }
-.state-info { background: #bee3f8; color: #2c5282; }
-.state-muted { background: #edf2f7; color: #4a5568; }
-.cr-diff-table td.diff { color: #c05621; font-weight: 600; }
+.state-ok { background: #c3f6db; color: #22553a; }
+.state-warn { background: #feeead; color: #852921; }
+.state-alert { background: #fed8d4; color: #762922; }
+.state-info { background: #c5e2f9; color: #295578; }
+.state-muted { background: #ecf2f7; color: #5d5349; }
+.cr-diff-table td.diff { color: #b85d20; font-weight: 600; }
 .cr-route-row {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -300,7 +300,7 @@ require_once __DIR__ . '/includes/nav.php';
     .cr-route-row { grid-template-columns: 1fr; }
 }
 .cr-route-box {
-    border: 1px solid #e2e8f0;
+    border: 1px solid #eee6d7;
     border-radius: 10px;
     padding: 12px 14px;
     background: #f7fafc;
@@ -310,7 +310,7 @@ require_once __DIR__ . '/includes/nav.php';
     font-size: 0.78rem;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: #718096;
+    color: #8d7c6e;
 }
 .cr-history-table {
     width: 100%;
@@ -320,36 +320,36 @@ require_once __DIR__ . '/includes/nav.php';
 .cr-history-table th,
 .cr-history-table td {
     padding: 8px 10px;
-    border-bottom: 1px solid #edf2f7;
+    border-bottom: 1px solid #ecf2f7;
     text-align: left;
 }
 .cr-history-table th {
     font-size: 0.75rem;
     text-transform: uppercase;
-    color: #718096;
+    color: #8d7c6e;
     background: #f7fafc;
 }
 .cr-history-table .num { text-align: right; font-variant-numeric: tabular-nums; }
-.cr-variance-pos { color: #2f855a; }
-.cr-variance-neg { color: #c53030; }
-.cr-estimated { display: block; font-size: 0.75rem; font-weight: 700; color: #975a16; }
+.cr-variance-pos { color: #2f8657; }
+.cr-variance-neg { color: #be3a2e; }
+.cr-estimated { display: block; font-size: 0.75rem; font-weight: 700; color: #a55018; }
 .cr-empty {
-    color: #718096;
+    color: #8d7c6e;
     font-style: italic;
     padding: 12px 0;
 }
 .cr-error {
-    background: #fff5f5;
-    border: 1px solid #feb2b2;
-    color: #742a2a;
+    background: #fff5f4;
+    border: 1px solid #feb2ac;
+    color: #762922;
     padding: 14px 18px;
     border-radius: 10px;
     margin-bottom: 18px;
 }
 .cr-success {
-    background: #f0fff4;
-    border: 1px solid #9ae6b4;
-    color: #22543d;
+    background: #f2fef8;
+    border: 1px solid #98e6bc;
+    color: #22553a;
     padding: 12px 16px;
     border-radius: 10px;
     margin-bottom: 18px;
@@ -362,7 +362,7 @@ require_once __DIR__ . '/includes/nav.php';
 .cr-picker input[type="search"] {
     min-width: 220px;
     padding: 8px 10px;
-    border: 1px solid #cbd5e0;
+    border: 1px solid #d9d3ce;
     border-radius: 8px;
     font-size: 0.95rem;
 }
@@ -381,7 +381,7 @@ require_once __DIR__ . '/includes/nav.php';
     font-size: 0.72rem;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: #718096;
+    color: #8d7c6e;
     font-weight: 700;
     margin-bottom: 2px;
 }
@@ -394,7 +394,7 @@ require_once __DIR__ . '/includes/nav.php';
     font-weight: 600;
 }
 .customer-hub-link:hover {
-    color: #2b6cb0;
+    color: #296da6;
     text-decoration: underline;
 }
 </style>
@@ -698,7 +698,7 @@ require_once __DIR__ . '/includes/nav.php';
 
     <div class="cr-card">
  <h2>Normal schedule. Standing orders by weekday</h2>
-        <p style="margin:0 0 14px;color:#718096;font-size:0.88rem;">
+        <p style="margin:0 0 14px;color:#8d7c6e;font-size:0.88rem;">
             Recurring expectation from <code>standing_orders</code> and recurring route from <code>standing_routes</code>.
             This is not the dated delivery for <?php echo date('M j, Y', strtotime($selectedDate)); ?>.
         </p>
@@ -841,7 +841,7 @@ require_once __DIR__ . '/includes/nav.php';
                     </tfoot>
                 </table>
                 <?php if (!empty($ctx['order_notes'])): ?>
-                <p style="padding:8px 12px;margin:0;font-size:0.85rem;color:#4a5568;">
+                <p style="padding:8px 12px;margin:0;font-size:0.85rem;color:#5d5349;">
                     <strong>Order notes:</strong> <?php echo htmlspecialchars($ctx['order_notes']); ?>
                 </p>
                 <?php endif; ?>
@@ -852,7 +852,7 @@ require_once __DIR__ . '/includes/nav.php';
         </div>
 
         <?php if ($ctx['diff_lines']): ?>
-        <h3 style="margin:16px 0 8px;font-size:0.92rem;color:#4a5568;">Differences from normal</h3>
+        <h3 style="margin:16px 0 8px;font-size:0.92rem;color:#5d5349;">Differences from normal</h3>
         <table class="cr-history-table cr-diff-table">
             <thead>
                 <tr><th>Product</th><th class="num">Standing</th><th class="num">Daily</th><th>Change</th></tr>
@@ -886,7 +886,7 @@ require_once __DIR__ . '/includes/nav.php';
                 <?php if (!empty($ctx['standing_route']['driver_name'])): ?>
                     <div><strong><?php echo htmlspecialchars($ctx['standing_route']['driver_name']); ?></strong></div>
                     <?php if (!empty($ctx['standing_route']['route_order'])): ?>
-                    <div style="font-size:0.85rem;color:#4a5568;">Stop #<?php echo (int)$ctx['standing_route']['route_order']; ?> on <?php echo htmlspecialchars($record['day_name']); ?></div>
+                    <div style="font-size:0.85rem;color:#5d5349;">Stop #<?php echo (int)$ctx['standing_route']['route_order']; ?> on <?php echo htmlspecialchars($record['day_name']); ?></div>
                     <?php endif; ?>
                 <?php else: ?>
                     <div class="cr-empty" style="padding:0;">No recurring driver for this weekday.</div>
@@ -897,17 +897,17 @@ require_once __DIR__ . '/includes/nav.php';
                 <?php if (!empty($ctx['dated_route']['driver_name'])): ?>
                     <div><strong><?php echo htmlspecialchars($ctx['dated_route']['driver_name']); ?></strong></div>
                     <?php if (!empty($ctx['dated_route']['route_order'])): ?>
-                    <div style="font-size:0.85rem;color:#4a5568;">Stop #<?php echo (int)$ctx['dated_route']['route_order']; ?></div>
+                    <div style="font-size:0.85rem;color:#5d5349;">Stop #<?php echo (int)$ctx['dated_route']['route_order']; ?></div>
                     <?php endif; ?>
                     <?php if (!empty($ctx['dated_route']['assignment_status'])): ?>
-                    <div style="font-size:0.85rem;color:#4a5568;">Status: <?php echo htmlspecialchars(ucwords(str_replace('_', ' ', $ctx['dated_route']['assignment_status']))); ?></div>
+                    <div style="font-size:0.85rem;color:#5d5349;">Status: <?php echo htmlspecialchars(ucwords(str_replace('_', ' ', $ctx['dated_route']['assignment_status']))); ?></div>
                     <?php endif; ?>
                     <?php
                     $standingDriver = $ctx['standing_route']['driver_id'] ?? null;
                     $datedDriver = $ctx['dated_route']['driver_id'] ?? null;
                     if ($standingDriver && $datedDriver && (int)$standingDriver !== (int)$datedDriver):
                     ?>
-                    <div style="font-size:0.82rem;color:#c05621;margin-top:4px;">Differs from recurring route</div>
+                    <div style="font-size:0.82rem;color:#b85d20;margin-top:4px;">Differs from recurring route</div>
                     <?php endif; ?>
                 <?php else: ?>
                     <div class="cr-empty" style="padding:0;">No driver assigned for this date.</div>
@@ -959,12 +959,12 @@ require_once __DIR__ . '/includes/nav.php';
         <?php if ($timelinePreview): ?>
         <ul style="list-style:none;margin:0;padding:0;">
             <?php foreach ($timelinePreview as $tlEntry): ?>
-            <li style="padding:10px 0;border-bottom:1px solid #e2e8f0;">
+            <li style="padding:10px 0;border-bottom:1px solid #eee6d7;">
                 <strong><?= htmlspecialchars(bakery_operational_format_time($tlEntry['occurred_at'])) ?></strong>
                 <?= htmlspecialchars(date('M j', strtotime($tlEntry['occurred_at']))) ?>
                 - <?= htmlspecialchars($tlEntry['summary']) ?>
                 <?php if (!empty($tlEntry['detail_lines'])): ?>
-                <div style="font-size:0.85rem;color:#718096;margin-top:4px;">
+                <div style="font-size:0.85rem;color:#8d7c6e;margin-top:4px;">
                     <?= htmlspecialchars(implode(' · ', $tlEntry['detail_lines'])) ?>
                 </div>
                 <?php endif; ?>

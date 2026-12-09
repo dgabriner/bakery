@@ -49,7 +49,7 @@ $currentLocale = bakery_locale();
   <meta name="csrf-token" content="<?php echo htmlspecialchars(bakery_csrf_token(), ENT_QUOTES, 'UTF-8'); ?>">
   <title><?php echo htmlspecialchars($page_title); ?></title>
   <style>
-    :root { color-scheme: light; --ink: #1c2a26; --cream: #fffaf2; --terracotta: #c7783a; --muted: #6b7d78; --line: #e8ddcf; }
+    :root { color-scheme: light; --ink: #35231a; --cream: #fffaf6; --terracotta: #c97740; --muted: #867769; --line: #eddcd0; }
     * { box-sizing: border-box; }
     body { background: var(--cream); color: var(--ink); font-family: Georgia, 'Times New Roman', serif; margin: 0; padding: 32px 20px 48px; }
     .wrap { margin: 0 auto; max-width: 560px; }
@@ -68,20 +68,20 @@ $currentLocale = bakery_locale();
     a.quiet { background: transparent; border: 1px solid var(--line); color: var(--ink); }
     .staff { color: var(--muted); display: block; font-size: .85rem; margin-top: 26px; text-align: center; }
     .staff a { color: var(--terracotta); }
-    .invite-chip { background: #f3ead9; border-radius: 999px; color: var(--ink); display: block; font-size: .88rem; margin: 0 auto 22px; max-width: 420px; padding: 9px 16px; text-align: center; }
+    .invite-chip { background: #f2ebd1; border-radius: 999px; color: var(--ink); display: block; font-size: .88rem; margin: 0 auto 22px; max-width: 420px; padding: 9px 16px; text-align: center; }
     .muted { color: var(--muted); }
-    .chip { background: #f3ead9; border-radius: 999px; color: var(--muted); display: block; font-size: .72rem; letter-spacing: .02em; margin-top: 4px; max-width: fit-content; padding: 2px 9px; }
+    .chip { background: #f2ebd1; border-radius: 999px; color: var(--muted); display: block; font-size: .72rem; letter-spacing: .02em; margin-top: 4px; max-width: fit-content; padding: 2px 9px; }
     small.mono { font-family: monospace; letter-spacing: .06em; }
-    .journey-hero { background: linear-gradient(145deg, #33241d, #694832); border-radius: 20px; color: #fffaf2; margin: 0 0 16px; padding: 28px 22px 22px; text-align: center; }
-    .journey-hero .eyebrow { color: #f0c897; }
-    .journey-hero .lede { color: rgba(255, 250, 242, .78); }
+    .journey-hero { background: linear-gradient(145deg, #35231a, #6f462a); border-radius: 20px; color: #fffaf6; margin: 0 0 16px; padding: 28px 22px 22px; text-align: center; }
+    .journey-hero .eyebrow { color: #f2c5a8; }
+    .journey-hero .lede { color: rgba(255, 250, 246, .78); }
     .hero-actions { display: grid; gap: 9px; margin-top: 20px; }
-    .hero-actions a.btn { background: #d07b3b; }
-    .hero-actions a.quiet { background: rgba(255, 250, 242, .08); border-color: rgba(255, 250, 242, .34); color: #fffaf2; }
+    .hero-actions a.btn { background: #d17b41; }
+    .hero-actions a.quiet { background: rgba(255, 250, 246, .08); border-color: rgba(255, 250, 246, .34); color: #fffaf6; }
     .steps { display: grid; gap: 8px; margin: 16px 0 0; text-align: left; }
-    .step { background: rgba(255, 250, 242, .09); border: 1px solid rgba(255, 250, 242, .14); border-radius: 12px; padding: 11px 12px; }
+    .step { background: rgba(255, 250, 246, .09); border: 1px solid rgba(255, 250, 246, .14); border-radius: 12px; padding: 11px 12px; }
     .step strong { display: block; font-size: .9rem; margin-bottom: 3px; }
-    .step span { color: rgba(255, 250, 242, .72); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: .78rem; line-height: 1.4; }
+    .step span { color: rgba(255, 250, 246, .72); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: .78rem; line-height: 1.4; }
     .section-title { color: var(--muted); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: .72rem; font-weight: 700; letter-spacing: .1em; margin: 26px 0 10px; text-transform: uppercase; }
     .support-actions { display: grid; gap: 9px; grid-template-columns: 1fr 1fr; margin-top: 14px; }
     @media (max-width: 430px) { .support-actions { grid-template-columns: 1fr; } }

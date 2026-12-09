@@ -5,8 +5,10 @@
 .bakery-nav {
   background: linear-gradient(180deg, var(--sf-nav-bg-top) 0%, var(--sf-nav-bg) 100%);
   border-bottom: 3px solid var(--sf-accent);
+  /* La Victoria band: same 3px edge, drawn green / yellow / red */
+  border-image: var(--sf-brand-band) 1;
   box-shadow: var(--sf-shadow-md);
-  color: var(--sf-nav-text, #f4fbf9);
+  color: var(--sf-nav-text, #f4fbf8);
   font-family: var(--sf-font-sans);
   position: sticky;
   top: 0;
@@ -26,7 +28,7 @@
 }
 
 .bakery-nav__brand {
-  color: var(--sf-nav-text, #f7f3ea);
+  color: var(--sf-nav-text, #f7f4e4);
   flex: 0 0 auto;
   font-family: var(--sf-font-serif);
   font-size: 1.08rem;
@@ -38,7 +40,7 @@
 }
 
 .bakery-nav__brand:hover {
-  color: var(--sf-nav-highlight, #f3d7a4);
+  color: var(--sf-nav-highlight, #f3d8a1);
 }
 
 .bakery-nav__mode {
@@ -57,7 +59,7 @@
   background: transparent;
   border: 0;
   border-radius: 999px;
-  color: #f4fbf9;
+  color: #f4fbf8;
   cursor: pointer;
   font: inherit;
   font-size: 0.78rem;
@@ -77,8 +79,8 @@
 .bakery-nav__mode-btn--active,
 .bakery-nav__mode-btn--active:hover,
 .bakery-nav__mode-btn--active:focus-visible {
-  background: var(--sf-nav-highlight, #f3d7a4);
-  color: var(--sf-brand, #12332f);
+  background: var(--sf-nav-highlight, #f3d8a1);
+  color: var(--sf-brand, #442617);
 }
 
 .bakery-nav__mode .bakery-nav__label-short {
@@ -156,8 +158,8 @@
 }
 
 .bakery-nav__manager-shortcut {
-  background: #1f6c63;
-  border: 1px solid #4b9b91;
+  background: #206e44;
+  border: 1px solid #449e6e;
   border-radius: 999px;
   color: #fff;
   flex: 0 0 auto;
@@ -172,8 +174,8 @@
 .bakery-nav__manager-shortcut:hover,
 .bakery-nav__manager-shortcut:focus-visible,
 .bakery-nav__manager-shortcut--active {
-  background: #174f49;
-  border-color: #88c8be;
+  background: #693b23;
+  border-color: #85cba5;
   color: #fff;
   outline: none;
 }
@@ -183,7 +185,7 @@
 .bakery-nav__route-shortcut--active:focus-visible {
   background: #fff;
   border-color: #fff;
-  color: #143532;
+  color: #472818;
 }
 
 .bakery-nav__group--mode_more > .bakery-nav__panel {
@@ -216,7 +218,7 @@
   background: rgba(255, 255, 255, 0.12);
   border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: 999px;
-  color: var(--sf-nav-text, #f4fbf9);
+  color: var(--sf-nav-text, #f4fbf8);
   cursor: pointer;
   display: inline-flex;
   justify-content: center;
@@ -244,9 +246,9 @@
 
 .bakery-nav__alerts-badge {
   align-items: center;
-  background: #f2b632;
+  background: #f3b63b;
   border-radius: 999px;
-  color: #2c2410;
+  color: #2f240e;
   display: inline-flex;
   font-size: 0.68rem;
   font-weight: 800;
@@ -260,16 +262,16 @@
 }
 
 .bakery-nav__alerts-badge--critical {
-  background: var(--sf-danger, #a83232);
+  background: var(--sf-danger, #a3392f);
   color: #fff;
 }
 
 .bakery-nav__alerts-panel {
   background: #fff;
-  border: 1px solid #d7e2dc;
+  border: 1px solid #e9dfc9;
   border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(23, 63, 60, 0.25);
-  color: var(--sf-text, #1f2a24);
+  box-shadow: 0 12px 32px rgba(86, 48, 29, 0.25);
+  color: var(--sf-text, #36231a);
   max-height: min(70vh, 480px);
   overflow-y: auto;
   padding: 10px;
@@ -281,7 +283,7 @@
 }
 
 .bakery-nav__alerts-title {
-  color: #173f3c;
+  color: #56301d;
   font-size: 0.8rem;
   font-weight: 800;
   letter-spacing: 0.04em;
@@ -298,28 +300,28 @@
 }
 
 .bakery-nav__alerts-empty {
-  color: #51605a;
+  color: #665b50;
   font-size: 0.92rem;
   padding: 10px 6px;
 }
 
 .bakery-nav__alerts-item {
-  border: 1px solid #e2ebe6;
+  border: 1px solid #f0e8da;
   border-left-width: 4px;
   border-radius: 10px;
   overflow: hidden;
 }
 
 .bakery-nav__alerts-item--critical {
-  border-left-color: var(--sf-danger, #a83232);
+  border-left-color: var(--sf-danger, #a3392f);
 }
 
 .bakery-nav__alerts-item--warning {
-  border-left-color: var(--sf-warning-border, #e8c96a);
+  border-left-color: var(--sf-warning-border, #ebc77d);
 }
 
 .bakery-nav__alerts-item--info {
-  border-left-color: #b9cdc3;
+  border-left-color: #cfc7c1;
 }
 
 .bakery-nav__alerts-link {
@@ -332,7 +334,7 @@
 
 .bakery-nav__alerts-link:hover,
 .bakery-nav__alerts-link:focus-visible {
-  background: #f2f8f5;
+  background: #f0f8f4;
   outline: none;
 }
 
@@ -344,7 +346,7 @@
 }
 
 .bakery-nav__alerts-day {
-  color: #51605a;
+  color: #665b50;
   font-size: 0.72rem;
   font-weight: 800;
   letter-spacing: 0.04em;
@@ -352,9 +354,9 @@
 }
 
 .bakery-nav__alerts-assigned {
-  background: #e7f0fa;
+  background: #e5f1fa;
   border-radius: 999px;
-  color: #27537d;
+  color: #265479;
   font-size: 0.72rem;
   font-weight: 700;
   padding: 2px 8px;
@@ -372,21 +374,21 @@
 }
 
 .bakery-nav__alerts-item-detail {
-  color: #51605a;
+  color: #665b50;
   font-size: 0.85rem;
   line-height: 1.35;
 }
 
 .bakery-nav__alerts-due {
-  color: #7a3d21;
+  color: #73411f;
   font-size: 0.78rem;
   font-weight: 700;
 }
 
 .bakery-nav__alerts-footer {
-  background: #f2f8f5;
+  background: #f0f8f4;
   border-radius: 8px;
-  color: #1f6637;
+  color: #1f6540;
   display: block;
   font-size: 0.88rem;
   font-weight: 700;
@@ -398,7 +400,7 @@
 
 .bakery-nav__alerts-footer:hover,
 .bakery-nav__alerts-footer:focus-visible {
-  background: #e3f1ea;
+  background: #e0f2e8;
   outline: none;
 }
 
@@ -435,7 +437,7 @@
 }
 
 .bakery-nav__section-label {
-  color: var(--sf-nav-text-muted, #d7ebe6);
+  color: var(--sf-nav-text-muted, #d4ecdf);
   font-size: 0.63rem;
   font-weight: 780;
   letter-spacing: 0.08em;
@@ -479,7 +481,7 @@
   align-items: center;
   border: 1px solid transparent;
   border-radius: var(--sf-radius-sm);
-  color: var(--sf-nav-text, #f4fbf9);
+  color: var(--sf-nav-text, #f4fbf8);
   cursor: pointer;
   display: flex;
   font-size: 0.84rem;
@@ -555,13 +557,13 @@
 }
 
 .bakery-nav--ops .bakery-nav__usage-legend-slot--panel .bakery-nav__usage-legend {
-  border-bottom: 1px solid var(--sf-border, #d7e0dc);
+  border-bottom: 1px solid var(--sf-border, #e8dcc6);
   margin: 0 0 6px;
   padding: 4px 6px 8px;
 }
 
 .bakery-nav--ops .bakery-nav__usage-swatch {
-  background: #94a3a0;
+  background: #aa9d93;
   border-radius: 999px;
   display: block;
   flex: 0 0 22px;
@@ -570,20 +572,20 @@
 }
 
 .bakery-nav--ops .bakery-nav__usage-swatch--everyday {
-  background: #1f7a48;
+  background: #1f7a49;
 }
 
 .bakery-nav--ops .bakery-nav__usage-swatch--moderate {
-  background: #d88346;
+  background: #d98249;
 }
 
 .bakery-nav--ops .bakery-nav__usage-swatch--occasional {
-  background: #1a5f7a;
+  background: #1e5b8e;
 }
 
 .bakery-nav--ops .bakery-nav__item {
   align-items: stretch;
-  background: #f5f7f6;
+  background: #f9f7f1;
   border-radius: var(--sf-radius-sm);
   color: var(--sf-text);
   display: flex;
@@ -594,7 +596,7 @@
 
 .bakery-nav--ops .bakery-nav__usage-mark {
   align-self: stretch;
-  background: #94a3a0;
+  background: #aa9d93;
   border-radius: 999px;
   display: block;
   flex: 0 0 5px;
@@ -609,27 +611,27 @@
 }
 
 .bakery-nav--ops .bakery-nav__item--usage-everyday {
-  background: #e5f4ea;
+  background: #e4f4ec;
 }
 
 .bakery-nav--ops .bakery-nav__item--usage-everyday .bakery-nav__usage-mark {
-  background: #1f7a48;
+  background: #1f7a49;
 }
 
 .bakery-nav--ops .bakery-nav__item--usage-moderate {
-  background: #fff1e4;
+  background: #fff0e7;
 }
 
 .bakery-nav--ops .bakery-nav__item--usage-moderate .bakery-nav__usage-mark {
-  background: #d88346;
+  background: #d98249;
 }
 
 .bakery-nav--ops .bakery-nav__item--usage-occasional {
-  background: #e7f1f6;
+  background: #e9f0f7;
 }
 
 .bakery-nav--ops .bakery-nav__item--usage-occasional .bakery-nav__usage-mark {
-  background: #1a5f7a;
+  background: #1e5b8e;
 }
 
 .bakery-nav--ops .bakery-nav__item:hover,
@@ -639,7 +641,7 @@
 }
 
 .bakery-nav--ops .bakery-nav__item--active {
-  box-shadow: inset 0 0 0 1px rgba(36, 116, 106, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(37, 118, 75, 0.45);
 }
 
 .bakery-nav--ops .bakery-nav__item-label {
@@ -672,7 +674,7 @@
   background: rgba(255, 255, 255, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.34);
   border-radius: var(--sf-radius-sm);
-  color: var(--sf-nav-text, #f4fbf9);
+  color: var(--sf-nav-text, #f4fbf8);
   cursor: pointer;
   display: inline-flex;
   font: inherit;
@@ -727,8 +729,8 @@
   min-width: 220px;
   padding: 12px;
   border-radius: 14px;
-  background: #14343c;
-  box-shadow: 0 12px 28px rgba(8, 24, 28, 0.28);
+  background: #472818;
+  box-shadow: 0 12px 28px rgba(33, 19, 11, 0.28);
 }
 
 .bakery-nav--driver .bakery-nav__more-link,
@@ -741,7 +743,7 @@
   padding: 8px 10px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.08);
-  color: #f4fbf9;
+  color: #f4fbf8;
   font-size: 0.92rem;
   font-weight: 750;
   text-decoration: none;
@@ -779,8 +781,8 @@
   overflow: auto;
   padding: 12px;
   border-radius: 14px;
-  background: #14343c;
-  box-shadow: 0 12px 28px rgba(8, 24, 28, 0.28);
+  background: #472818;
+  box-shadow: 0 12px 28px rgba(33, 19, 11, 0.28);
 }
 
 .bakery-nav--manager .bakery-nav__more-link,
@@ -793,7 +795,7 @@
   padding: 8px 10px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.08);
-  color: #f4fbf9;
+  color: #f4fbf8;
   font-size: 0.92rem;
   font-weight: 750;
   text-decoration: none;
@@ -801,7 +803,7 @@
 
 .bakery-nav--manager .bakery-nav__more-group {
   margin: 0.35rem 0 0;
-  color: rgba(244, 251, 249, 0.72);
+  color: rgba(244, 251, 248, 0.72);
   font-size: 0.72rem;
   font-weight: 800;
   letter-spacing: 0.06em;
@@ -834,7 +836,7 @@
 
 .bakery-nav__logout-btn:hover,
 .bakery-nav__logout-btn:focus-visible {
-  background: rgba(168, 50, 50, 0.88);
+  background: rgba(163, 57, 47, 0.88);
   border-color: var(--sf-danger);
   outline: none;
 }
@@ -848,7 +850,7 @@
 }
 
 .bakery-nav__backdrop {
-  background: rgba(18, 32, 30, 0.48);
+  background: rgba(40, 26, 20, 0.48);
   border: 0;
   cursor: pointer;
   display: none;
@@ -887,14 +889,14 @@
 }
 
 .bakery-nav__clock-btn--out {
-  background: #1f6b3a;
+  background: #1f6a42;
   color: #fff;
   font-size: 0.95rem;
 }
 
 .bakery-nav__clock-btn--in {
   background: rgba(255, 255, 255, 0.14);
-  color: #f4fbf9;
+  color: #f4fbf8;
   font-size: 0.75rem;
   font-weight: 700;
 }
@@ -991,10 +993,10 @@
   }
 
   .bakery-nav:not(.bakery-nav--focused) .bakery-nav__drawer {
-    background: var(--sf-nav-drawer, #102f2c);
+    background: var(--sf-nav-drawer, #3f2315);
     border-top: 1px solid rgba(255, 255, 255, 0.18);
     bottom: 0;
-    box-shadow: 0 -18px 40px rgba(12, 28, 26, 0.35);
+    box-shadow: 0 -18px 40px rgba(39, 21, 13, 0.35);
     display: none;
     flex-direction: column;
     left: 0;
@@ -1026,7 +1028,7 @@
   }
 
   .bakery-nav:not(.bakery-nav--focused) .bakery-nav__account-meta {
-    color: var(--sf-nav-text, #f4fbf9);
+    color: var(--sf-nav-text, #f4fbf8);
     display: grid;
     gap: 2px;
     min-width: 0;
@@ -1041,14 +1043,14 @@
   }
 
   .bakery-nav:not(.bakery-nav--focused) .bakery-nav__account-role {
-    color: var(--sf-nav-text-muted, #d7ebe6);
+    color: var(--sf-nav-text-muted, #d4ecdf);
     font-size: 0.75rem;
     font-weight: 650;
     text-transform: capitalize;
   }
 
   .bakery-nav:not(.bakery-nav--focused) .bakery-nav__account .bakery-nav__logout-btn {
-    background: rgba(168, 50, 50, 0.92);
+    background: rgba(163, 57, 47, 0.92);
     border-color: var(--sf-danger);
     font-size: 0.8rem;
     min-height: var(--sf-touch-min);
@@ -1109,12 +1111,12 @@
   }
 
   .bakery-nav:not(.bakery-nav--focused) .bakery-nav__section-label {
-    color: var(--sf-nav-text, #f4fbf9);
+    color: var(--sf-nav-text, #f4fbf8);
     font-size: 0.78rem;
   }
 
   .bakery-nav:not(.bakery-nav--focused) .bakery-nav__section-description {
-    color: var(--sf-nav-text-muted, #d7ebe6);
+    color: var(--sf-nav-text-muted, #d4ecdf);
     display: block;
     font-size: 0.8rem;
     line-height: 1.35;
@@ -1138,7 +1140,7 @@
   }
 
   .bakery-nav:not(.bakery-nav--focused) .bakery-nav__group summary {
-    color: var(--sf-nav-text, #f4fbf9);
+    color: var(--sf-nav-text, #f4fbf8);
     justify-content: space-between;
     min-height: 48px;
     padding: 13px var(--sf-space-4);
@@ -1146,7 +1148,7 @@
   }
 
   .bakery-nav:not(.bakery-nav--focused) .bakery-nav__panel {
-    background: var(--sf-bg-elevated, #fffaf2);
+    background: var(--sf-bg-elevated, #fffaf6);
     border-left: 0;
     border-radius: 0;
     border-right: 0;
@@ -1233,7 +1235,7 @@
     border-bottom: 0;
     border-top: 1px solid var(--sf-nav-border);
     bottom: 0;
-    box-shadow: 0 -6px 20px rgba(21, 49, 45, 0.22);
+    box-shadow: 0 -6px 20px rgba(66, 37, 22, 0.22);
     left: 0;
     padding-bottom: env(safe-area-inset-bottom, 0px);
     position: fixed;
@@ -1338,7 +1340,7 @@
     padding: 8px 10px;
     border-radius: 10px;
     background: rgba(255, 255, 255, 0.08);
-    color: #f4fbf9;
+    color: #f4fbf8;
     font-size: 0.92rem;
     font-weight: 750;
     text-decoration: none;
@@ -1346,7 +1348,7 @@
 
   .bakery-nav--manager .bakery-nav__more-group {
     margin: 0.55rem 0 0.2rem;
-    color: rgba(244, 251, 249, 0.72);
+    color: rgba(244, 251, 248, 0.72);
     font-size: 0.72rem;
     font-weight: 800;
     letter-spacing: 0.06em;
@@ -1370,15 +1372,15 @@
     width: 100%;
     min-height: 44px;
     padding: 8px 10px;
-    border: 1px solid rgba(244, 251, 249, 0.28);
+    border: 1px solid rgba(244, 251, 248, 0.28);
     border-radius: 10px;
     background: rgba(0, 0, 0, 0.22);
-    color: #f4fbf9;
+    color: #f4fbf8;
     font-size: 0.92rem;
   }
 
   .bakery-nav--manager .bakery-nav__tools-filter-input::placeholder {
-    color: rgba(244, 251, 249, 0.55);
+    color: rgba(244, 251, 248, 0.55);
   }
 
   .bakery-nav--manager .bakery-nav__tools-list {
@@ -1423,7 +1425,7 @@
     padding: 8px 10px;
     border-radius: 10px;
     background: rgba(255, 255, 255, 0.08);
-    color: #f4fbf9;
+    color: #f4fbf8;
     font-size: 0.92rem;
     font-weight: 750;
     text-decoration: none;
@@ -1447,14 +1449,14 @@
   .bakery-nav__live-dot {
     background: var(--sf-success);
     border-radius: 50%;
-    box-shadow: 0 0 0 4px rgba(31, 122, 72, 0.18);
+    box-shadow: 0 0 0 4px rgba(31, 122, 73, 0.18);
     flex: 0 0 9px;
     height: 9px;
     width: 9px;
   }
 
   .bakery-nav__driver-name {
-    color: var(--sf-nav-text, #f4fbf9);
+    color: var(--sf-nav-text, #f4fbf8);
     flex: 1 1 0;
     font-size: 0.82rem;
     font-weight: 740;
@@ -1483,20 +1485,20 @@
   }
 
   .bakery-nav__clock-btn--out {
-    background: #1f6b3a;
+    background: #1f6a42;
     color: #fff;
     font-size: 0.95rem;
   }
 
   .bakery-nav__clock-btn--in {
     background: rgba(255, 255, 255, 0.14);
-    color: #f4fbf9;
+    color: #f4fbf8;
     font-size: 0.75rem;
     font-weight: 700;
   }
 
   .bakery-nav__driver-bar .bakery-nav__date-hint {
-    color: var(--sf-nav-text-muted, #d7ebe6);
+    color: var(--sf-nav-text-muted, #d4ecdf);
     flex: 0 0 auto;
     font-size: 0.72rem;
     font-weight: 650;
@@ -1508,8 +1510,8 @@
     min-height: var(--sf-touch-min);
     padding: 4px 9px;
     border-radius: 999px;
-    background: #f3b23a;
-    color: #1b2e2c;
+    background: #f3b332;
+    color: #3a261c;
     font-size: 0.72rem;
     font-weight: 800;
     text-decoration: none;
@@ -1523,7 +1525,7 @@
   .bakery-nav__date-toggle {
     appearance: none;
     background: rgba(255, 255, 255, 0.1);
-    color: var(--sf-nav-text, #f4fbf9);
+    color: var(--sf-nav-text, #f4fbf8);
     cursor: pointer;
     font: inherit;
     width: 100%;
@@ -1637,7 +1639,7 @@
 
 .bakery-lang-switch--nav .bakery-lang-switch__btn {
   border-radius: 999px;
-  color: var(--sf-nav-text, #f4fbf9);
+  color: var(--sf-nav-text, #f4fbf8);
   font-size: 0.72rem;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -1648,7 +1650,7 @@
 
 .bakery-lang-switch--nav .bakery-lang-switch__btn--active {
   background: #fff;
-  color: var(--sf-text, #1c2a26);
+  color: var(--sf-text, #35231a);
 }
 
 .bakery-lang-switch--inline {
@@ -1660,7 +1662,7 @@
 .bakery-lang-switch--inline .bakery-lang-switch__btn,
 .bakery-lang-switch--portal .bakery-lang-switch__btn {
   border-radius: 999px;
-  color: var(--muted, #7a6a5c);
+  color: var(--muted, #786b5e);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-size: 0.78rem;
   padding: 5px 10px;
@@ -1671,7 +1673,7 @@
 .bakery-lang-switch--portal .bakery-lang-switch__btn--active {
   background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
-  color: var(--ink, #33251f);
+  color: var(--ink, #37241b);
   font-weight: 600;
 }
 
@@ -1686,13 +1688,13 @@
 }
 
 .auth-bar .bakery-lang-switch--inline .bakery-lang-switch__btn {
-  color: var(--sf-nav-text, #f4fbf9);
+  color: var(--sf-nav-text, #f4fbf8);
   font-size: 0.75rem;
 }
 
 .auth-bar .bakery-lang-switch--inline .bakery-lang-switch__btn--active {
   background: #fff;
-  color: var(--sf-text, #1c2a26);
+  color: var(--sf-text, #35231a);
 }
 
 .bakery-nav--sales .bakery-nav__groups {
@@ -1744,8 +1746,8 @@
 
 .bakery-nav--driver .bakery-nav__more-link.bakery-nav__more-link--staff,
 .bakery-nav--manager .bakery-nav__more-link.bakery-nav__more-link--staff {
-  background: #c8872f;
-  color: #1b1206;
+  background: #d47f47;
+  color: #1f1007;
 }
 /* Driver More sheet: never taller than the screen. It scrolls from the top, so the first item stays visible. */
 .bakery-nav--driver .bakery-nav__more-sheet {

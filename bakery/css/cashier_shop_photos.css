@@ -116,7 +116,7 @@
 .shop-photos-chip.is-active {
   border-color: var(--sf-primary);
   color: var(--sf-primary);
-  background: rgba(183, 92, 63, 0.08);
+  background: rgba(200, 77, 66, 0.08);
 }
 
 .shop-photos-upload-form {
@@ -159,11 +159,11 @@
 }
 
 .shop-photos-status.is-error {
-  color: #b42318;
+  color: #b32518;
 }
 
 .shop-photos-status.is-success {
-  color: #027a48;
+  color: #0a7b3e;
 }
 
 .shop-photo-group__header {
@@ -225,7 +225,7 @@
 .shop-photo-delete {
   border: 0;
   background: transparent;
-  color: #b42318;
+  color: #b32518;
   font-weight: 600;
   cursor: pointer;
 }
@@ -239,7 +239,7 @@
 }
 
 .shop-photo-viewer::backdrop {
-  background: rgba(22, 26, 29, 0.78);
+  background: rgba(35, 23, 17, 0.78);
 }
 
 .shop-photo-viewer__frame {

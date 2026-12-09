@@ -382,12 +382,12 @@ function ingredients_format_cost($value) {
 .ingredients-page h1 {
     margin: 0 0 0.35rem;
     font-size: 1.6rem;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .ingredients-subtitle {
     margin: 0 0 1rem;
-    color: #62706a;
+    color: #786b5e;
     font-size: 0.95rem;
 }
 
@@ -395,7 +395,7 @@ function ingredients_format_cost($value) {
     display: flex;
     gap: 0.5rem;
     margin-bottom: 1rem;
-    background: #eef2f0;
+    background: #f5f1e7;
     padding: 0.35rem;
     border-radius: 12px;
 }
@@ -407,7 +407,7 @@ function ingredients_format_cost($value) {
     border: none;
     border-radius: 10px;
     background: transparent;
-    color: #56655d;
+    color: #6c6055;
     font-size: 0.95rem;
     font-weight: 600;
     cursor: pointer;
@@ -416,7 +416,7 @@ function ingredients_format_cost($value) {
 
 .view-tab.active {
     background: #fff;
-    color: #1e6b3a;
+    color: #1e6b42;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
@@ -427,7 +427,7 @@ function ingredients_format_cost($value) {
 .search-bar input {
     width: 100%;
     padding: 0.85rem 1rem;
-    border: 1px solid #cbd4cf;
+    border: 1px solid #d7d1cb;
     border-radius: 10px;
     font-size: 1rem;
     box-sizing: border-box;
@@ -440,25 +440,25 @@ function ingredients_format_cost($value) {
 }
 
 .notice.success {
-    background: #e7f6ea;
-    color: #1d6534;
+    background: #e6f5ed;
+    color: #1d653e;
 }
 
 .notice.error {
-    background: #fdecec;
-    color: #9b2525;
+    background: #fdeceb;
+    color: #962d24;
 }
 
 .notice.warning {
-    background: #fff3e0;
-    border: 1px solid #ffb74d;
-    color: #5d4037;
+    background: #fff2ea;
+    border: 1px solid #ffb583;
+    color: #60402f;
 }
 
 .notice.warning h2 {
     margin: 0 0 0.5rem;
     font-size: 1rem;
-    color: #e65100;
+    color: #de5900;
 }
 
 .notice.warning ul {
@@ -478,14 +478,14 @@ function ingredients_format_cost($value) {
 
 .inventory-item {
     background: #fff;
-    border: 1px solid #e2e8e4;
+    border: 1px solid #eee5d5;
     border-radius: 12px;
     overflow: hidden;
 }
 
 .inventory-item.low-stock {
-    border-color: #ff9800;
-    box-shadow: inset 3px 0 0 #ff9800;
+    border-color: #ff9751;
+    box-shadow: inset 3px 0 0 #ff9751;
 }
 
 .inventory-item-main {
@@ -503,13 +503,13 @@ function ingredients_format_cost($value) {
 .inventory-item-name {
     margin: 0;
     font-size: 1.05rem;
-    color: #2c3e50;
+    color: #513628;
     line-height: 1.3;
 }
 
 .low-stock-badge {
     display: inline-block;
-    background: #ff5722;
+    background: #ff5545;
     color: #fff;
     font-size: 0.7rem;
     font-weight: 700;
@@ -523,7 +523,7 @@ function ingredients_format_cost($value) {
 
 .inventory-meta {
     font-size: 0.82rem;
-    color: #6c757d;
+    color: #807165;
     margin-bottom: 0.65rem;
     line-height: 1.4;
 }
@@ -548,9 +548,9 @@ function ingredients_format_cost($value) {
 .qty-btn {
     width: 44px;
     min-width: 44px;
-    border: 1px solid #cbd4cf;
-    background: #f5f8f6;
-    color: #2c3e50;
+    border: 1px solid #d7d1cb;
+    background: #faf7f2;
+    color: #513628;
     font-size: 1.25rem;
     font-weight: 600;
     cursor: pointer;
@@ -569,7 +569,7 @@ function ingredients_format_cost($value) {
     flex: 1;
     min-width: 0;
     text-align: center;
-    border: 1px solid #cbd4cf;
+    border: 1px solid #d7d1cb;
     border-left: none;
     border-right: none;
     padding: 0.65rem 0.35rem;
@@ -586,7 +586,7 @@ function ingredients_format_cost($value) {
 
 .qty-unit {
     font-size: 0.9rem;
-    color: #56655d;
+    color: #6c6055;
     min-width: 2.5rem;
     font-weight: 600;
 }
@@ -596,9 +596,9 @@ function ingredients_format_cost($value) {
     width: 100%;
     padding: 0.55rem 1rem;
     border: none;
-    border-top: 1px solid #eef2f0;
-    background: #fafbfa;
-    color: #1e6b3a;
+    border-top: 1px solid #f5f1e7;
+    background: #fcfbf8;
+    color: #1e6b42;
     font-size: 0.85rem;
     font-weight: 600;
     cursor: pointer;
@@ -608,8 +608,8 @@ function ingredients_format_cost($value) {
 .details-panel {
     display: none;
     padding: 0 1rem 1rem;
-    border-top: 1px solid #eef2f0;
-    background: #fafbfa;
+    border-top: 1px solid #f5f1e7;
+    background: #fcfbf8;
 }
 
 .details-panel.open {
@@ -627,7 +627,7 @@ function ingredients_format_cost($value) {
     display: block;
     font-size: 0.78rem;
     font-weight: 600;
-    color: #56655d;
+    color: #6c6055;
     margin-bottom: 0.3rem;
     text-transform: uppercase;
     letter-spacing: 0.03em;
@@ -637,7 +637,7 @@ function ingredients_format_cost($value) {
 .detail-field select {
     width: 100%;
     padding: 0.65rem 0.55rem;
-    border: 1px solid #cbd4cf;
+    border: 1px solid #d7d1cb;
     border-radius: 8px;
     font-size: 1rem;
     box-sizing: border-box;
@@ -653,7 +653,7 @@ function ingredients_format_cost($value) {
     padding: 0.7rem;
     border: none;
     border-radius: 8px;
-    background: #1e6b3a;
+    background: #1e6b42;
     color: #fff;
     font-size: 0.95rem;
     font-weight: 600;
@@ -667,7 +667,7 @@ function ingredients_format_cost($value) {
     bottom: 0;
     padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom, 0));
     background: rgba(255, 255, 255, 0.95);
-    border-top: 1px solid #e2e8e4;
+    border-top: 1px solid #eee5d5;
     box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.06);
     z-index: 100;
 }
@@ -680,7 +680,7 @@ function ingredients_format_cost($value) {
     padding: 0.9rem 1rem;
     border: none;
     border-radius: 12px;
-    background: #1e88e5;
+    background: #1a88e3;
     color: #fff;
     font-size: 1rem;
     font-weight: 700;
@@ -696,7 +696,7 @@ function ingredients_format_cost($value) {
 
 .manage-card {
     background: #fff;
-    border: 1px solid #e2e8e4;
+    border: 1px solid #eee5d5;
     border-radius: 12px;
     padding: 1rem;
 }
@@ -708,7 +708,7 @@ function ingredients_format_cost($value) {
 
 .manage-card .meta {
     font-size: 0.85rem;
-    color: #6c757d;
+    color: #807165;
     margin-bottom: 0.75rem;
 }
 
@@ -726,13 +726,13 @@ function ingredients_format_cost($value) {
 }
 
 .btn-edit {
-    background: #e3f2fd;
-    color: #1e88e5;
+    background: #e3f1fd;
+    color: #1a88e3;
 }
 
 .btn-delete {
-    background: #ffebee;
-    color: #e53935;
+    background: #ffebea;
+    color: #e43c2c;
 }
 
 .add-card {
@@ -740,18 +740,18 @@ function ingredients_format_cost($value) {
     align-items: center;
     justify-content: center;
     min-height: 120px;
-    border: 2px dashed #cbd4cf;
+    border: 2px dashed #d7d1cb;
     border-radius: 12px;
-    background: #f8f9fa;
+    background: #fbf8f4;
     cursor: pointer;
-    color: #6c757d;
+    color: #807165;
     text-align: center;
     padding: 1rem;
 }
 
 .add-card:hover {
-    border-color: #1e88e5;
-    background: #f1f8fe;
+    border-color: #1a88e3;
+    background: #f0f8fe;
 }
 
 .modal {
@@ -787,7 +787,7 @@ function ingredients_format_cost($value) {
     display: block;
     margin-bottom: 0.35rem;
     font-weight: 600;
-    color: #2c3e50;
+    color: #513628;
     font-size: 0.9rem;
 }
 
@@ -795,7 +795,7 @@ function ingredients_format_cost($value) {
 .form-group select {
     width: 100%;
     padding: 0.7rem;
-    border: 1px solid #dee2e6;
+    border: 1px solid #eae0cd;
     border-radius: 8px;
     font-size: 1rem;
     box-sizing: border-box;
@@ -815,8 +815,8 @@ function ingredients_format_cost($value) {
 }
 
 .btn-secondary {
-    background: #e9ecef;
-    color: #495057;
+    background: #f2ebde;
+    color: #584e45;
     padding: 0.6rem 1rem;
     border: none;
     border-radius: 8px;
@@ -824,7 +824,7 @@ function ingredients_format_cost($value) {
 }
 
 .btn-primary {
-    background: #1e88e5;
+    background: #1a88e3;
     color: #fff;
     padding: 0.6rem 1rem;
     border: none;
@@ -835,7 +835,7 @@ function ingredients_format_cost($value) {
 .empty-state {
     text-align: center;
     padding: 2rem 1rem;
-    color: #6c757d;
+    color: #807165;
 }
 
 .hidden-by-search {
@@ -871,7 +871,7 @@ function ingredients_format_cost($value) {
 .price-table th, .price-table td, .po-table th, .po-table td {
     text-align: left;
     padding: 0.45rem 0.55rem;
-    border-bottom: 1px solid #e2e8e4;
+    border-bottom: 1px solid #eee5d5;
     font-size: 0.92rem;
     vertical-align: top;
 }
@@ -883,7 +883,7 @@ function ingredients_format_cost($value) {
 
 .price-form {
     background: #fff;
-    border: 1px solid #e2e8e4;
+    border: 1px solid #eee5d5;
     border-radius: 12px;
     padding: 1rem;
     margin-bottom: 1rem;

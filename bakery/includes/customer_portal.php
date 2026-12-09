@@ -577,7 +577,7 @@ function bakery_portal_sfb_bridge_eligible(PDO $db, array $customer) {
 function bakery_portal_sfb_bridge_card(PDO $db, array $customer) {
     require_once __DIR__ . '/sf_baker.php';
     if (($_GET['sfb_bridge'] ?? '') === 'done') {
-        echo '<section class="card" style="background:var(--ok-bg,#f0fdf4);border-left:4px solid var(--ok,#16a34a)">'
+        echo '<section class="card" style="background:var(--ok-bg,#f0fdf6);border-left:4px solid var(--ok,#16a258)">'
             . '<div class="card-body" style="padding:14px 16px">'
             . '<strong>' . htmlspecialchars(bakery_t('sfb.bridge_done'), ENT_QUOTES, 'UTF-8') . '</strong>'
             . '</div></section>';
@@ -586,7 +586,7 @@ function bakery_portal_sfb_bridge_card(PDO $db, array $customer) {
     if (!bakery_portal_sfb_bridge_eligible($db, $customer)) {
         return;
     }
-    echo '<section class="card" style="border-left:4px solid var(--accent,#b45309)">'
+    echo '<section class="card" style="border-left:4px solid var(--accent,#b94f09)">'
         . '<div class="card-body" style="padding:14px 16px">'
         . '<h2 style="margin:0 0 4px;font-size:1.02rem;font-weight:600">'
         . htmlspecialchars(bakery_t('sfb.bridge_title'), ENT_QUOTES, 'UTF-8') . '</h2>'

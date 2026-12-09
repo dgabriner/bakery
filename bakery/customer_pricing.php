@@ -60,7 +60,7 @@ require_once __DIR__ . '/includes/nav.php';
 
 <div class="container" style="max-width:960px;margin:0 auto;padding:20px;">
   <h1>Customer Custom Pricing</h1>
-  <p style="color:#666;margin-bottom:20px;">Set per-product prices for customers on the <strong>Custom</strong> pricing tier. Leave blank to use retail price as fallback.</p>
+  <p style="color:#716458;margin-bottom:20px;">Set per-product prices for customers on the <strong>Custom</strong> pricing tier. Leave blank to use retail price as fallback.</p>
 
   <div style="margin-bottom:20px;">
     <label style="font-weight:600;display:block;margin-bottom:6px;">Customer</label>
@@ -74,7 +74,7 @@ require_once __DIR__ . '/includes/nav.php';
   </div>
 
   <?php if ($selectedCustomer && ($selectedCustomer['pricing_tier'] ?? '') !== 'custom'): ?>
-    <div style="background:#fff3cd;border:1px solid #ffc107;border-radius:8px;padding:12px;margin-bottom:16px;">
+    <div style="background:#fff4c6;border:1px solid #ffc043;border-radius:8px;padding:12px;margin-bottom:16px;">
       This customer is on <strong><?php echo htmlspecialchars(bakery_pricing_tier_label($selectedCustomer['pricing_tier'])); ?></strong> pricing.
       Change their tier to Custom in <a href="customers.php">Customers</a> to use these overrides in the catalog.
     </div>
@@ -82,23 +82,23 @@ require_once __DIR__ . '/includes/nav.php';
 
   <table style="width:100%;border-collapse:collapse;background:#fff;">
     <thead>
-      <tr style="background:#faf6f1;text-align:left;">
-        <th style="padding:10px;border-bottom:1px solid #e8ddd2;">Product</th>
-        <th style="padding:10px;border-bottom:1px solid #e8ddd2;">Retail</th>
-        <th style="padding:10px;border-bottom:1px solid #e8ddd2;">Custom price</th>
+      <tr style="background:#faf5f2;text-align:left;">
+        <th style="padding:10px;border-bottom:1px solid #eddcd0;">Product</th>
+        <th style="padding:10px;border-bottom:1px solid #eddcd0;">Retail</th>
+        <th style="padding:10px;border-bottom:1px solid #eddcd0;">Custom price</th>
       </tr>
     </thead>
     <tbody>
       <?php foreach ($products as $product): ?>
         <tr data-product-id="<?php echo (int)$product['id']; ?>">
-          <td style="padding:10px;border-bottom:1px solid #eee;">
+          <td style="padding:10px;border-bottom:1px solid #f3eee2;">
             <?php if ($product['product_line_name']): ?>
-              <small style="color:#888;"><?php echo htmlspecialchars($product['product_line_name']); ?></small><br>
+              <small style="color:#958578;"><?php echo htmlspecialchars($product['product_line_name']); ?></small><br>
             <?php endif; ?>
             <?php echo htmlspecialchars($product['name']); ?>
           </td>
-          <td style="padding:10px;border-bottom:1px solid #eee;">$<?php echo number_format((float)$product['price'], 2); ?></td>
-          <td style="padding:10px;border-bottom:1px solid #eee;">
+          <td style="padding:10px;border-bottom:1px solid #f3eee2;">$<?php echo number_format((float)$product['price'], 2); ?></td>
+          <td style="padding:10px;border-bottom:1px solid #f3eee2;">
             <input type="number" class="custom-price" step="0.01" min="0" style="width:100px;padding:6px;"
                    value="<?php echo isset($customPrices[(int)$product['id']]) ? htmlspecialchars($customPrices[(int)$product['id']]) : ''; ?>"
  placeholder="-">
@@ -110,7 +110,7 @@ require_once __DIR__ . '/includes/nav.php';
 
   <div style="margin-top:18px;">
     <button type="button" id="saveBtn" class="btn-primary" style="padding:10px 20px;">Save prices</button>
-    <span id="saveStatus" style="margin-left:12px;color:#666;"></span>
+    <span id="saveStatus" style="margin-left:12px;color:#716458;"></span>
   </div>
 </div>
 
