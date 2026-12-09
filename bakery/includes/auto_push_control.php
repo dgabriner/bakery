@@ -427,6 +427,30 @@ function bakery_auto_push_last_record() {
     ];
 }
 
+/**
+ * Outcome of the most recent background push (written by sftp_push_worker.ps1).
+ * Null until the worker has run once with result recording.
+ */
+function bakery_auto_push_last_result() {
+    $path = bakery_auto_push_deploy_dir() . DIRECTORY_SEPARATOR . 'stage' . DIRECTORY_SEPARATOR . 'LAST_RESULT.json';
+    if (!is_file($path)) {
+        return null;
+    }
+    $raw = (string)file_get_contents($path);
+    $data = json_decode(preg_replace('/^\xEF\xBB\xBF/', '', $raw), true);
+    if (!is_array($data)) {
+        return null;
+    }
+    $tail = isset($data['tail']) && is_array($data['tail']) ? $data['tail'] : [];
+    return [
+        'at' => $data['at'] ?? null,
+        'ok' => !empty($data['ok']),
+        'summary' => mb_substr((string)($data['summary'] ?? ''), 0, 200),
+        'consecutive_failures' => (int)($data['consecutive_failures'] ?? 0),
+        'tail' => array_map(static function ($line) { return mb_substr((string)$line, 0, 200); }, array_slice($tail, -3)),
+    ];
+}
+
 function bakery_auto_push_status($ensureWatcher = false) {
     $enabled = bakery_auto_push_is_enabled();
     $watcher = ['running' => bakery_auto_push_watcher_running()];
@@ -461,6 +485,8 @@ function bakery_auto_push_status($ensureWatcher = false) {
         'watching' => !empty($watcher['running']),
         'watcher' => $watcher,
         'last' => bakery_auto_push_last_record(),
+        'result' => bakery_auto_push_last_result(),
+        'pending' => is_file(bakery_auto_push_deploy_dir() . DIRECTORY_SEPARATOR . '.push_request'),
         'live_url' => 'https://staging.sourflour.org/',
         'staging_url' => 'https://staging.sourflour.org/',
     ];

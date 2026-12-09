@@ -20,6 +20,13 @@
  * - a $0 special-order stop: an open special order with quantity, and no
  *   positive-priced Pan Dulce line. Tacolicious Valencia, Bar 49, and Marcellas
  *   match this when they ride the route as special-only $0 stops.
+ * - a driver-day with nothing recorded: no delivered or failed stop and no
+ *   confirmed delivery for that driver and date. An open stop there means the
+ *   route was not closed out in the app, not that the store was missed.
+ * - a stop that was itself placed by a carry (outcome "carried"). A second miss
+ *   goes to the manager instead of rolling forward again.
+ *
+ * The overnight window never places a stop on a date that has already passed.
  *
  * Rerunning close or the overnight job does not add a second stop. A manager
  * removal stays removed.
@@ -49,7 +56,7 @@ function bakery_pan_carry_next_service_date(PDO $db, string $sourceDate): string
  *
  * @return array{carried:int,deduped:int,restored:int,skipped:int}
  */
-function bakery_pan_carry_forward_day(PDO $db, string $sourceDate): array
+function bakery_pan_carry_forward_day(PDO $db, string $sourceDate, ?string $today = null): array
 {
     $counts = ['carried' => 0, 'deduped' => 0, 'restored' => 0, 'skipped' => 0];
     if (!bakery_pan_carry_ready($db) || !table_exists($db, 'daily_order_assignments')) {
@@ -57,9 +64,22 @@ function bakery_pan_carry_forward_day(PDO $db, string $sourceDate): array
     }
     $sourceDate = bakery_survey_validate_ymd($sourceDate);
     $targetDate = bakery_pan_carry_next_service_date($db, $sourceDate);
+    // A late close-out can make an old day eligible. Never add a stop to a day that is gone.
+    if ($today !== null && $targetDate < bakery_survey_validate_ymd($today)) {
+        return $counts;
+    }
+    $recordedDrivers = bakery_pan_carry_recorded_drivers($db, $sourceDate);
     foreach (bakery_pan_carry_source_stops($db, $sourceDate) as $stop) {
         $existing = bakery_pan_carry_find($db, $sourceDate, (int)$stop['customer_id']);
         if ($existing) {
+            $counts['skipped']++;
+            continue;
+        }
+        if (!isset($recordedDrivers[(int)$stop['driver_id']])) {
+            $counts['skipped']++;
+            continue;
+        }
+        if (bakery_pan_carry_was_carried_in($db, (int)$stop['customer_id'], $sourceDate)) {
             $counts['skipped']++;
             continue;
         }
@@ -96,9 +116,52 @@ function bakery_pan_carry_forward_recent(PDO $db, string $today, int $days = 7):
     $out = [];
     for ($i = 1; $i <= $days; $i++) {
         $source = $cursor->modify('-' . $i . ' days')->format('Y-m-d');
-        $out[$source] = bakery_pan_carry_forward_day($db, $source);
+        $out[$source] = bakery_pan_carry_forward_day($db, $source, $today);
     }
     return $out;
+}
+
+/**
+ * Drivers who recorded at least one outcome on $date: a delivered or failed stop,
+ * or a confirmed delivery. Keyed by driver id.
+ *
+ * @return array<int, true>
+ */
+function bakery_pan_carry_recorded_drivers(PDO $db, string $date): array
+{
+    $confirmed = function_exists('column_exists') && column_exists($db, 'daily_orders', 'delivery_confirmed_at')
+        ? ' OR do.delivery_confirmed_at IS NOT NULL'
+        : '';
+    $stmt = $db->prepare(
+        "SELECT DISTINCT doa.driver_id
+         FROM daily_order_assignments doa
+         JOIN daily_orders do ON do.id = doa.daily_order_id
+         WHERE doa.delivery_date = ?
+           AND (doa.delivery_status IN ('delivered', 'failed'){$confirmed})"
+    );
+    $stmt->execute([$date]);
+    $out = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $driverId) {
+        $out[(int)$driverId] = true;
+    }
+    return $out;
+}
+
+/**
+ * True when this store's stop on $date was placed by an earlier carry.
+ */
+function bakery_pan_carry_was_carried_in(PDO $db, int $customerId, string $date): bool
+{
+    if ($customerId <= 0 || !bakery_pan_carry_ready($db)) {
+        return false;
+    }
+    $stmt = $db->prepare(
+        "SELECT 1 FROM route_carry_forwards
+         WHERE customer_id = ? AND target_date = ? AND outcome = 'carried' AND status = 'active'
+         LIMIT 1"
+    );
+    $stmt->execute([$customerId, $date]);
+    return (bool)$stmt->fetchColumn();
 }
 
 /**

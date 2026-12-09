@@ -78,6 +78,7 @@ function initMap() {
     if (!mapEl || typeof google === 'undefined' || !google.maps) {
         return;
     }
+    mapEl.dataset.mapReady = '1';
     map = new google.maps.Map(mapEl, {
         zoom: 11,
         center: { lat: 37.7749, lng: -122.4194 },
@@ -1589,8 +1590,8 @@ function updateDeliveryList() {
                     const onHand = Number(driversData[driverId].cash_summary.cash_on_hand) || 0;
                     driversData[driverId].cash_summary.cash_still_owed = Math.max(0, Math.round((onHand - Number(data.amount)) * 100) / 100);
                 }
-                renderDeliveryList();
-                updateStatusPanel();
+                updateDeliveryList();
+                updateStatistics();
                 updateLegend();
             } catch (err) {
                 window.alert('Could not record COD turn-in');
@@ -2368,4 +2369,4 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 
-window.initMap = initMap;"
+window.initMap = initMap;

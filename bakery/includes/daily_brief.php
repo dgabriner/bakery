@@ -33,24 +33,25 @@ function bakery_daily_brief_build(PDO $db, string $date, array $options = []): a
     $dayNames = bakery_day_names();
     $dayLabel = $dayNames[$weekday] ?? date('l', strtotime($date));
 
-    $commandCenter = bakery_dashboard_command_center($db, $date);
+    // One day-state: the Brief reads the command center that Daily Run built,
+    // so the Brief and Bakery Manager cannot disagree for the same date. When
+    // Daily Run fails, the accessor builds the command center on its own.
+    require_once __DIR__ . '/daily_run.php';
+    $dailyRun = null;
+    try {
+        $dailyRun = bakery_daily_run_build($db, $date);
+    } catch (Throwable $e) {
+        error_log('daily brief daily run: ' . $e->getMessage());
+    }
+    $commandCenter = bakery_daily_run_command_center($db, $date, $dailyRun);
+
     $links = $commandCenter['links'];
     $links['daily_brief'] = (defined('BASE_URL') ? BASE_URL : '') . 'daily_brief.php?date=' . rawurlencode($date);
     $links['daily_run'] = (defined('BASE_URL') ? BASE_URL : '') . 'daily_run.php?date=' . rawurlencode($date);
     $links['ingredient_requirements'] = (defined('BASE_URL') ? BASE_URL : '')
         . 'ingredient_requirements.php?date=' . rawurlencode($date) . '&source=demand';
-
-    $dailyRun = null;
-    if (is_file(__DIR__ . '/daily_run.php')) {
-        require_once __DIR__ . '/daily_run.php';
-        try {
-            $dailyRun = bakery_daily_run_build($db, $date);
-            if (!empty($dailyRun['links']['daily_run'])) {
-                $links['daily_run'] = $dailyRun['links']['daily_run'];
-            }
-        } catch (Throwable $e) {
-            error_log('daily brief daily run: ' . $e->getMessage());
-        }
+    if (!empty($dailyRun['links']['daily_run'])) {
+        $links['daily_run'] = $dailyRun['links']['daily_run'];
     }
 
     $demandReview = null;
@@ -854,7 +855,7 @@ function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter)
         'unassigned' => $unassigned,
         'summary' => $summary,
         'href_assignment' => $links['driver_assignment'] ?? $base . 'driver_assignment.php?date=' . rawurlencode($date),
-        'href_route' => $links['daily_route'] ?? $base . 'daily_route.php?date=' . rawurlencode($date),
+        'href_route' => $links['daily_route'] ?? $base . 'driver_assignment.php?date=' . rawurlencode($date),
         'href_load' => $links['driver_load'] ?? $base . 'driver_load.php?date=' . rawurlencode($date),
     ];
 }

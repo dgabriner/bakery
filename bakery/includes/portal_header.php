@@ -124,9 +124,9 @@ if ($sfbImpersonation):
   </form>
 </div>
 <style>
-  .portal-impersonation { align-items: center; background: #3a241a; color: #fffaf3; display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; padding: 10px 16px; }
+  .portal-impersonation { align-items: center; background: #38251b; color: #fffaf6; display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; padding: 10px 16px; }
   .portal-impersonation form { margin: 0; }
-  .portal-impersonation button { background: #fffaf3; border: 0; border-radius: 8px; color: #3a241a; cursor: pointer; font: inherit; font-size: .85rem; font-weight: 700; padding: 7px 12px; }
+  .portal-impersonation button { background: #fffaf6; border: 0; border-radius: 8px; color: #38251b; cursor: pointer; font: inherit; font-size: .85rem; font-weight: 700; padding: 7px 12px; }
 </style>
 <?php endif; ?>
 

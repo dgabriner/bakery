@@ -4,8 +4,8 @@ The normal release workflow is:
 
 1. Develop locally. Changes may sync to Staging.
 2. Test at `https://staging.sourflour.org/`, including on the phone.
-3. Open **Staging → Manager**. The **Staging → Live** board is at the top.
-4. Do the single **Next** step it names. If Live is behind, click the database button. Otherwise click **Send files to Live**. One click queues the job; there is no typed confirm.
+3. An administrator sends tested files from the Staging banner: **Send files to Live**. **Check status** reads the Live file worker and does not open Manager Mode.
+4. Open **Staging → Manager** only when the database needs an update. Do the single **Next** step it names. One click queues the job; there is no typed confirm.
 5. After you click, the board follows that worker until it finishes. Refresh the schema comparison yourself if the database card still looks behind after a succeeded update.
 6. Finish only when the database shows **Match** and the file worker shows **Succeeded**.
 7. Open **History** under the two cards only when you need the trail: each send is a collapsed row with time, success or failure, who queued it, and the exact file list or migration id. Filters keep failures easy to find without filling the board.
@@ -15,7 +15,8 @@ No Git commit, Git HEAD match, release ID, localhost PowerShell process, or retu
 ## What the button does
 
 - Staging hashes the exact deployable files currently being tested and writes one approval manifest.
-- The Live account reads that manifest and those files through a restricted, read-only `rrsync` key.
+- When Live's last success is that same manifest, Staging copies only the files whose bytes changed. The manifest still names every file, so Live can leave the rest in place. If that last success cannot be confirmed, Staging packages the full set once.
+- The Live account reads that manifest and the packaged files through a restricted, read-only `rrsync` key.
 - Live compares the Staging snapshot to its last successful release and fetches only changed files.
 - Before changing anything, Live takes a fresh production database backup and copies only the changed Live files to `/home/dh_dp755h/bakery-release-backups/RELEASE_ID/`.
 - Every fetched file is checked against the approved SHA-256 hash and every changed PHP file is linted.
@@ -48,7 +49,7 @@ Staging Manager shows a **Staging → Live** board with one Next step. Database 
 
 Live caches the schema report for a few minutes so Staging is not blocked on a full `INFORMATION_SCHEMA` scan every click. Staging also keeps a short cache after a successful read.
 
-New `database/schema/NNN_*.sql` files take the next unused number (`php scripts/next_schema_migration.php --name=slug`). Do not reuse 010, 021, 025, 061, 062, or 065. Competing agents already collided there. 114 and 115 are taken by Live-only ledger rows that are not in git (`114_user_112_role_probe`, `115_user_112_sales_role`). 116_production_day_crew is already in git and on Live. The next file starts at 117. Do not rename applied files; Live already recorded those ids. Historical pairs stay; 068+ must be unique. Do not change one user's role with a migration. Role changes go through the Staff page.
+New `database/schema/NNN_*.sql` files take the next unused number (`php scripts/next_schema_migration.php --name=slug`). Claim that full id before another agent writes SQL. Do not reuse 010, 021, 025, 061, 062, or 065. Competing agents already collided there. 114 and 115 are taken by Live-only ledger rows that are not in git (`114_user_112_role_probe`, `115_user_112_sales_role`). `116_production_day_crew` is already in git and on Live. 116 is the floor, not a reservation, and a frozen "next is 117" line goes stale as soon as another file lands. Do not rename applied files; Live already recorded those ids. Historical pairs stay; 068+ must be unique. Do not change one user's role with a migration. Role changes go through the Staff page.
 
 MariaDB DDL is not generally reversible as a transaction. If a migration fails partway through, the worker stops and reports it; it never “fixes” the situation by restoring or importing an entire production database. The recovery path is a reviewed forward migration, using the verified backup only if a separately authorized disaster restore is genuinely needed.
 

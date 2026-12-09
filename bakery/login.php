@@ -23,6 +23,9 @@ if ($existingUser = bakery_current_user()) {
     }
     $sandboxHome = function_exists('bakery_sandbox_home_for_user') ? bakery_sandbox_home_for_user($existingUser) : null;
     $existingHome = $sandboxHome ?? bakery_staff_login_home($existingDb, $existingUser);
+    if ($sandboxHome === null && ($existingUser['role_slug'] ?? '') === 'administrator' && function_exists('bakery_admin_workspace_mode_home')) {
+        $existingHome = bakery_admin_workspace_mode_home(bakery_admin_workspace_mode());
+    }
     header('Location: ' . BASE_URL . $existingHome);
     exit;
 }
@@ -63,6 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (bakery_login($db, $code)) {
                 $destInput = $_POST['next'] ?? $next;
                 $dest = bakery_login_safe_next(is_string($destInput) ? $destInput : '', BASE_URL . 'index.php');
+                $wantsDefaultHome = $dest === BASE_URL . 'index.php';
                 if (function_exists('bakery_served_at_app_root') && bakery_served_at_app_root() && strpos($dest, '/bakery/') === 0) {
                     $dest = substr($dest, 7) ?: '/';
                 }
@@ -71,6 +75,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $role = $user['role_slug'] ?? '';
                 if ($user && bakery_role_uses_dedicated_home($role)) {
                     $dest = BASE_URL . bakery_staff_login_home($db, $user);
+                } elseif ($user && $role === 'administrator' && $wantsDefaultHome && function_exists('bakery_admin_workspace_mode_home')) {
+                    // No page asked for: Full Admin's home, which is the Planning
+                    // Console on a computer and the Operations Dashboard on a phone.
+                    $dest = BASE_URL . bakery_admin_workspace_mode_home(bakery_admin_workspace_mode());
                 }
                 $sandboxHome = function_exists('bakery_sandbox_home_for_user') ? bakery_sandbox_home_for_user($user) : null;
                 if ($sandboxHome !== null) {
@@ -130,8 +138,8 @@ $codeDescribedBy = $error !== '' ? ' aria-invalid="true" aria-describedby="login
   <main class="login-shell">
     <header class="login-brand">
       <div class="login-brand__logos">
-        <img class="login-brand__partner" src="<?php echo bakery_asset_href('assets/logos/la-victoria.png'); ?>" alt="La Victoria San Francisco" width="456" height="178" fetchpriority="high" decoding="async">
-        <img class="login-brand__mark" src="<?php echo bakery_asset_href('assets/logos/sour-flour-full.png'); ?>" alt="Sour Flour" width="900" height="622" decoding="async">
+        <img class="login-brand__partner" src="<?php echo bakery_asset_href('assets/logos/la-victoria-336.png'); ?>" alt="La Victoria San Francisco" width="336" height="131" fetchpriority="high" decoding="async">
+        <img class="login-brand__mark" src="<?php echo bakery_asset_href('assets/logos/sour-flour-mark-324.png'); ?>" alt="Sour Flour" width="324" height="224" decoding="async">
       </div>
       <h1 class="login-brand__name"><?php echo htmlspecialchars($loginUi['product'], ENT_QUOTES, 'UTF-8'); ?></h1>
     </header>

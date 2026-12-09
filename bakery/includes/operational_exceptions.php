@@ -18,6 +18,7 @@ function bakery_ops_return_targets(): array
         'daily_brief' => 'daily_brief.php',
         'manager' => 'manager.php',
         'today' => 'today.php',
+        'planning' => 'planning_console.php',
     ];
 }
 
@@ -30,31 +31,96 @@ function bakery_ops_return_labels(): array
         'daily_brief' => 'Daily Brief',
         'manager' => 'Manager Mode',
         'today' => function_exists('bakery_t') ? bakery_t('today.return_label') : 'Today',
+        'planning' => function_exists('bakery_t') ? bakery_t('planning_console.return_label') : 'Planning Console',
     ];
+}
+
+if (!function_exists('bakery_planning_lenses')) {
+    /**
+     * The Planning Console's five lenses, in lens-bar order. They live here so
+     * a return link can check a lens without loading the whole console.
+     */
+    function bakery_planning_lenses(): array
+    {
+        return ['today', 'week', 'plan', 'kitchen', 'results'];
+    }
+}
+
+/**
+ * Split a return value into its key and, for the Planning Console only, the
+ * lens and date the console was showing: "planning.week.2026-12-07".
+ * A part that does not validate is dropped, so the worst case is the plain key.
+ *
+ * @return array{key:string, lens:string, date:string}|null
+ */
+function bakery_ops_return_parse(?string $raw): ?array
+{
+    $raw = trim((string)$raw);
+    if ($raw === '' || strlen($raw) > 64) {
+        return null;
+    }
+    $parts = explode('.', $raw);
+    $key = (string)array_shift($parts);
+    if (!isset(bakery_ops_return_targets()[$key])) {
+        return null;
+    }
+    $lens = '';
+    $date = '';
+    if ($key === 'planning') {
+        foreach (array_slice($parts, 0, 2) as $part) {
+            if ($lens === '' && in_array($part, bakery_planning_lenses(), true)) {
+                $lens = $part;
+            } elseif ($date === '' && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $part, $m) === 1
+                && checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
+                $date = $part;
+            }
+        }
+    }
+    return ['key' => $key, 'lens' => $lens, 'date' => $date];
+}
+
+/** The return value for a key, with the console's lens and date when given. */
+function bakery_ops_return_value(string $key, string $lens = '', string $date = ''): string
+{
+    $parsed = bakery_ops_return_parse($key . ($lens !== '' ? '.' . $lens : '') . ($date !== '' ? '.' . $date : ''));
+    if ($parsed === null) {
+        return '';
+    }
+    return $parsed['key']
+        . ($parsed['lens'] !== '' ? '.' . $parsed['lens'] : '')
+        . ($parsed['date'] !== '' ? '.' . $parsed['date'] : '');
 }
 
 /**
  * Resolve a safe return target from a short key.
  *
- * @return array{key:string, href:string, label:string, date:string}|null
+ * "planning.<lens>.<date>" comes back to the console on that lens and date.
+ * 'key' is the whole cleaned value, so a page that echoes it into its forms
+ * keeps the lens and date through date switches and saves.
+ *
+ * @return array{key:string, href:string, label:string, date:string, lens:string}|null
  */
 function bakery_ops_return_resolve(?string $returnKey, string $date): ?array
 {
-    $key = trim((string)$returnKey);
-    if ($key === '') {
+    $parsed = bakery_ops_return_parse($returnKey);
+    if ($parsed === null) {
         return null;
     }
+    $key = $parsed['key'];
     $targets = bakery_ops_return_targets();
-    if (!isset($targets[$key])) {
-        return null;
-    }
     $base = defined('BASE_URL') ? BASE_URL : '';
     $labels = bakery_ops_return_labels();
+    $backDate = $parsed['date'] !== '' ? $parsed['date'] : $date;
+    $href = $base . $targets[$key] . '?date=' . rawurlencode($backDate);
+    if ($parsed['lens'] !== '') {
+        $href .= '&lens=' . rawurlencode($parsed['lens']);
+    }
     return [
-        'key' => $key,
-        'href' => $base . $targets[$key] . '?date=' . rawurlencode($date),
+        'key' => bakery_ops_return_value($key, $parsed['lens'], $parsed['date']),
+        'href' => $href,
         'label' => $labels[$key] ?? ucfirst(str_replace('_', ' ', $key)),
-        'date' => $date,
+        'date' => $backDate,
+        'lens' => $parsed['lens'],
     ];
 }
 
@@ -63,15 +129,15 @@ function bakery_ops_return_resolve(?string $returnKey, string $date): ?array
  */
 function bakery_ops_link_append_return(string $href, ?string $returnKey): string
 {
-    $key = trim((string)$returnKey);
-    if ($key === '' || !isset(bakery_ops_return_targets()[$key])) {
+    $parsed = bakery_ops_return_parse($returnKey);
+    if ($parsed === null) {
         return $href;
     }
     if (preg_match('/(?:^|[?&])return=/', $href)) {
         return $href;
     }
     $sep = strpos($href, '?') !== false ? '&' : '?';
-    return $href . $sep . 'return=' . rawurlencode($key);
+    return $href . $sep . 'return=' . rawurlencode(bakery_ops_return_value($parsed['key'], $parsed['lens'], $parsed['date']));
 }
 
 /**

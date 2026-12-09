@@ -8,6 +8,8 @@ if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . '/login_usage.php';
+
 function bakery_login_history_live_seconds(): int
 {
     return 600;
@@ -820,6 +822,7 @@ function bakery_login_history_ready(PDO $db): array
         'audit' => $audit,
         'context' => $audit && function_exists('column_exists') && column_exists($db, 'login_audit', 'credential_method'),
         'activity' => $audit && function_exists('bakery_login_audit_activity_ready') && bakery_login_audit_activity_ready($db),
+        'usage' => $audit && function_exists('bakery_login_usage_ready') && bakery_login_usage_ready($db),
         'operational' => function_exists('table_exists') && table_exists($db, 'operational_events'),
     ];
 }
@@ -1593,6 +1596,84 @@ function bakery_login_history_load_transitions(PDO $db, array $filters, array $r
     return $rows;
 }
 
+function bakery_login_history_load_usage_jobs(PDO $db, array $filters, array $ready, int $limit = 12): array
+{
+    if (empty($ready['usage'])) {
+        return [];
+    }
+    [$whereSql, $params] = bakery_login_history_clause($filters, $ready, [
+        'time_column' => 'laa.occurred_at',
+        'page_column' => 'laa.page_key',
+    ]);
+    $limit = max(1, min(24, $limit));
+    $rows = bakery_login_history_query(
+        $db,
+        "SELECT laa.page_key, laa.action_key,
+                SUM(laa.outcome = 'started') AS started,
+                SUM(laa.outcome = 'finished') AS finished,
+                SUM(laa.outcome = 'backed_out') AS backed_out,
+                SUM(laa.outcome = 'errored') AS errored,
+                AVG(CASE WHEN laa.outcome = 'finished' THEN laa.duration_ms END) AS avg_ms
+         FROM login_audit_actions laa
+         JOIN login_audit la ON la.id = laa.login_audit_id
+         LEFT JOIN users u ON u.id = la.user_id
+         LEFT JOIN roles r ON r.id = u.role_id
+         LEFT JOIN customers c ON c.id = la.customer_id
+         WHERE {$whereSql}
+         GROUP BY laa.page_key, laa.action_key
+         ORDER BY (SUM(laa.outcome = 'started') + SUM(laa.outcome = 'finished') + SUM(laa.outcome = 'backed_out') + SUM(laa.outcome = 'errored')) DESC
+         LIMIT {$limit}",
+        $params
+    );
+    foreach ($rows as &$row) {
+        $row['page_label'] = bakery_login_history_page_label((string)$row['page_key']);
+        $row['action_label'] = bakery_login_history_event_type_label((string)$row['action_key']);
+        $row['avg_label'] = bakery_login_history_duration((int)round(((float)($row['avg_ms'] ?? 0)) / 1000));
+    }
+    unset($row);
+    return $rows;
+}
+
+function bakery_login_history_load_usage_stream(PDO $db, array $filters, array $ready, int $limit = 40): array
+{
+    if (empty($ready['usage'])) {
+        return [];
+    }
+    [$whereSql, $params] = bakery_login_history_clause($filters, $ready, [
+        'time_column' => 'laa.occurred_at',
+        'page_column' => 'laa.page_key',
+    ]);
+    $limit = max(1, min(80, $limit));
+    $rows = bakery_login_history_query(
+        $db,
+        "SELECT laa.occurred_at, laa.page_key, laa.action_key, laa.outcome, laa.duration_ms, laa.choices_json,
+                COALESCE(NULLIF(u.display_name, ''), NULLIF(c.name, ''), la.principal) AS display_name
+         FROM login_audit_actions laa
+         JOIN login_audit la ON la.id = laa.login_audit_id
+         LEFT JOIN users u ON u.id = la.user_id
+         LEFT JOIN roles r ON r.id = u.role_id
+         LEFT JOIN customers c ON c.id = la.customer_id
+         WHERE {$whereSql}
+         ORDER BY laa.occurred_at DESC, laa.id DESC
+         LIMIT {$limit}",
+        $params
+    );
+    foreach ($rows as &$row) {
+        $choices = bakery_login_usage_sanitize_choices($row['choices_json'] ?? []);
+        $row['label'] = bakery_login_usage_action_step_label(
+            (string)$row['action_key'],
+            (string)$row['outcome'],
+            $choices
+        );
+        $row['page_label'] = bakery_login_history_page_label((string)$row['page_key']);
+        $row['duration_label'] = $row['duration_ms'] === null
+            ? ''
+            : bakery_login_history_duration((int)round(((int)$row['duration_ms']) / 1000));
+    }
+    unset($row);
+    return $rows;
+}
+
 function bakery_login_history_load_session_paths(PDO $db, array $filters, array $ready, int $limit = 12): array
 {
     if (empty($ready['activity'])) {
@@ -1609,28 +1690,70 @@ function bakery_login_history_load_session_paths(PDO $db, array $filters, array 
     $expr = bakery_login_history_page_sql_expr('laa.page_path');
     $events = bakery_login_history_query(
         $db,
-        "SELECT laa.login_audit_id, {$expr} AS module_key
+        "SELECT laa.login_audit_id, laa.id, laa.occurred_at, laa.client_metadata, {$expr} AS module_key
          FROM login_audit_activity laa
          WHERE laa.event_type = 'page_view' AND laa.login_audit_id IN ({$placeholders})
          ORDER BY laa.login_audit_id, laa.occurred_at, laa.id",
         $ids
     );
+    $actions = [];
+    if (!empty($ready['usage'])) {
+        $actions = bakery_login_history_query(
+            $db,
+            "SELECT id, login_audit_id, occurred_at, page_key, action_key, outcome, choices_json
+             FROM login_audit_actions
+             WHERE login_audit_id IN ({$placeholders})
+             ORDER BY login_audit_id, occurred_at, id",
+            $ids
+        );
+    }
     $bySession = [];
     foreach ($events as $event) {
-        $bySession[(int)$event['login_audit_id']][] = (string)$event['module_key'];
+        $choices = [];
+        $meta = json_decode((string)($event['client_metadata'] ?? ''), true);
+        if (is_array($meta) && isset($meta['choices'])) {
+            $choices = bakery_login_usage_sanitize_choices($meta['choices']);
+        }
+        $bySession[(int)$event['login_audit_id']][] = [
+            'at' => (string)$event['occurred_at'],
+            'id' => (int)$event['id'],
+            'kind' => 0,
+            'label' => bakery_login_usage_page_step_label((string)$event['module_key'], $choices),
+        ];
+    }
+    foreach ($actions as $action) {
+        $bySession[(int)$action['login_audit_id']][] = [
+            'at' => (string)$action['occurred_at'],
+            'id' => (int)$action['id'],
+            'kind' => 1,
+            'label' => bakery_login_usage_action_step_label(
+                (string)$action['action_key'],
+                (string)$action['outcome'],
+                bakery_login_usage_sanitize_choices($action['choices_json'] ?? [])
+            ),
+        ];
     }
     $paths = [];
     foreach ($sessions as $session) {
-        $keys = bakery_login_history_collapse_path($bySession[(int)$session['id']] ?? []);
-        if (!$keys) {
+        $steps = $bySession[(int)$session['id']] ?? [];
+        usort($steps, static function (array $a, array $b): int {
+            $cmp = strcmp($a['at'], $b['at']);
+            if ($cmp !== 0) {
+                return $cmp;
+            }
+            $kind = $a['kind'] <=> $b['kind'];
+            return $kind !== 0 ? $kind : ($a['id'] <=> $b['id']);
+        });
+        $labels = bakery_login_usage_collapse_labels(array_column($steps, 'label'));
+        if (!$labels) {
             continue;
         }
         $paths[] = [
             'id' => (int)$session['id'],
             'display_name' => $session['display_name'],
             'login_at' => $session['login_at'],
-            'pages' => $keys,
-            'labels' => array_map('bakery_login_history_page_label', $keys),
+            'pages' => $labels,
+            'labels' => $labels,
         ];
     }
     return $paths;
@@ -2234,6 +2357,8 @@ function bakery_login_history_empty_payload(array $filters, array $ready): array
         'people' => [],
         'devices' => [],
         'actions' => [],
+        'usage_jobs' => [],
+        'usage_stream' => [],
         'transitions' => [],
         'workflows' => [],
         'session_paths' => [],
@@ -2328,6 +2453,8 @@ function bakery_login_history_load(PDO $db, array $filters, array $ready): array
         $data['pages'] = array_slice($data['pages'], 0, 24);
         $data['devices'] = bakery_login_history_load_devices($db, $filters, $ready);
         $data['actions'] = bakery_login_history_load_actions($db, $filters, $ready);
+        $data['usage_jobs'] = bakery_login_history_load_usage_jobs($db, $filters, $ready);
+        $data['usage_stream'] = bakery_login_history_load_usage_stream($db, $filters, $ready);
         $data['transitions'] = bakery_login_history_load_transitions($db, $filters, $ready);
         $data['workflows'] = bakery_login_history_match_workflows($data['transitions']);
         $data['session_paths'] = bakery_login_history_load_session_paths($db, $filters, $ready);

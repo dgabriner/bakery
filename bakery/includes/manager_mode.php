@@ -220,56 +220,9 @@ function bakery_manager_route_plan(PDO $db, string $date): array
             'id' => $id, 'name' => (string)$driver['name'], 'stop_count' => $stops,
             'open_count' => (int)($count['open_count'] ?? 0), 'failed_count' => (int)($count['failed_count'] ?? 0),
             'availability' => $inTransit > 0 ? 'In transit. Do not interrupt' : ($stops === 0 ? 'Available for route planning' : 'Planned route'),
-            'capacity' => 'No configured stop capacity; review route count',
             'zone_counts' => $zoneCounts[$id] ?? [],
         ];
     }
     return $plan;
 }
 
-function bakery_manager_stage_metric(array $stage, string $key, $fallback = null)
-{
-    $metric = $stage['metrics'][$key] ?? null;
-    return is_array($metric) && array_key_exists('value', $metric) ? $metric['value'] : $fallback;
-}
-
-/** Dated handoff board; values are derived from existing Daily Run/command-center inputs. */
-function bakery_manager_handoff_board(PDO $db, string $date, array $commandCenter, array $dailyRun): array
-{
-    $stages = [];
-    foreach ($commandCenter['stages'] ?? [] as $stage) {
-        $stages[(string)($stage['key'] ?? '')] = $stage;
-    }
-    $runStages = [];
-    foreach ($dailyRun['stages'] ?? [] as $stage) {
-        $runStages[(string)($stage['key'] ?? '')] = $stage;
-    }
-    $required = (int)bakery_manager_stage_metric($stages['production'] ?? [], 'required_units', 0);
-    $demand = $runStages['confirm_demand'] ?? [];
-    $confirmation = $demand['confirmation']['confirmation'] ?? null;
-    $planned = 0;
-    if (table_exists($db, 'production_plan_items')) {
-        $stmt = $db->prepare('SELECT COALESCE(SUM(planned_quantity), 0) FROM production_plan_items WHERE delivery_date=?');
-        $stmt->execute([$date]);
-        $planned = (int)$stmt->fetchColumn();
-    }
-    $packed = 0;
-    if (table_exists($db, 'pack_progress')) {
-        $stmt = $db->prepare('SELECT COUNT(*) FROM pack_progress WHERE pack_date=?');
-        $stmt->execute([$date]);
-        $packed = (int)$stmt->fetchColumn();
-    }
-    $requiredLines = (int)bakery_manager_stage_metric($stages['pack'] ?? [], 'item_lines', 0);
-    $loaded = 0;
-    if (table_exists($db, 'driver_loads') && table_exists($db, 'driver_load_items')) {
-        $stmt = $db->prepare('SELECT COALESCE(SUM(dli.loaded_quantity), 0) FROM driver_loads dl JOIN driver_load_items dli ON dli.driver_load_id=dl.id WHERE dl.delivery_date=?');
-        $stmt->execute([$date]);
-        $loaded = (int)$stmt->fetchColumn();
-    }
-    return [
-        'demand_confirmed' => ['confirmed' => $confirmation !== null, 'units' => (int)($confirmation['units_count'] ?? $required), 'href' => $demand['href'] ?? bakery_ops_link_daily_orders($date, [], 'manager')],
-        'production' => ['actual' => $planned, 'required' => $required, 'href' => ($runStages['production_plan']['href'] ?? bakery_ops_link_production($date, [], 'manager'))],
-        'pack' => ['actual' => $packed, 'required' => $requiredLines, 'href' => ($runStages['pack']['href'] ?? bakery_ops_link_pack_list($date, [], 'manager'))],
-        'load' => ['actual' => $loaded, 'required' => $required, 'href' => ($stages['load']['href'] ?? bakery_ops_link_driver_load($date, [], 'manager'))],
-    ];
-}

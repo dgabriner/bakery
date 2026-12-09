@@ -92,15 +92,18 @@ translation, never an English copy.
   hard-gates closeout when `demand_confirmations` is installed), recorded closeout, reopen,
   stale-closeout detection. This is the spine — strengthen stages rather than routing
   around it.
-- **Baker workflow** (`production.php`). Dough-type grouping, formula gram explode,
-  line-filtered per baker, progress from `produced_quantity`. After a manager commits
-  the date, bake quantities come from the committed plan snapshot; dated demand stays
-  visible beside them. Uncommitted dates show demand and say so — they do not silently
-   treat saved Production Center targets as the bake list. Baker-role presentation stays
-   work-first: amount left and made are primary (the committed bake target rides beside
-   them after commit, so Left always has context), formulas open in grams, manager plan notes
-   and shortage reporting are collapsed, and configured Pan Dulce yields translate pieces
-   into bench-language gallon/tray hints. Manager views retain drift and reconciliation detail.
+- **Baker workflow** (`baker_day.php` + `production.php`). Bakers land on `baker_day.php`
+  (`Mix` → `Shape` → `Pack`, with classic fallback via `storage/baker_nav_classic` onto
+  `baker_mix.php` / `production.php` / `pack_list.php`). Filtered to assigned product lines
+  (`baker_product_lines`), with regular bake-cycle cover pills (`includes/production_cadence.php`),
+  progress from `produced_quantity`, 1-tap per-product and per-dough production confirmation
+  (plus `+1 tray`, partial batch + waste, and `Correct Made` exact count adjustments via
+  `bakery_inventory_set_produced_quantity`), and shared `pack_progress` check-offs across
+  `Product`, `Driver`, and `Customer` pack views tied directly to confirmed output vs customer
+  orders. After a manager commits the date, bake quantities come from the committed plan
+  snapshot; uncommitted dates show live operating demand and never silently treat saved
+  Production Center drafts as the baker's sheet. Danny's admin profile previews and edits
+  drafts on `baker_day.php` and publishes to lock the sheet.
 - **Driver workflow** (`driver.php` + `complete_delivery.php`). Transactional confirm
   writes assignment status, order status, delivered line quantities, and a pricing snapshot
   in one step; notifies the customer. My Route also shows a compact remaining-stop map
@@ -241,21 +244,22 @@ Compact map — entry points only, not every file.
 | Daily Run | `daily_run.php`, `includes/daily_run.php`, `daily_run_api.php` | 8-step checklist (7 counted stages + gated day closeout) |
 | Daily Brief | `daily_brief.php`, `includes/daily_brief.php` | Printable shift handoff |
 | Daily Orders | `daily_orders.php`, `includes/demand_review.php` | The day's demand: generate, create one-time dated orders, review states, edit |
-| Standing Orders | `standing_orders_manager.php` (canonical; `standing_orders.php` legacy) | Recurring weekly template |
+| Standing Orders | `standing_orders_manager.php` (the one editor; `standing_orders.php` is a redirect) | Recurring weekly template |
 | Customers | `customers.php` (searchable list), `customer_record.php` (Customer Hub — summaries + deep links), `customer_overview.php`, `customer_schedule.php`, `customer_pricing.php`, `leads.php` | Records, hub orientation, lifecycle, schedule, pricing, pipeline |
-| Production Manager Dashboard | `production_manager.php`, `includes/production_manager_dashboard.php` | Dough-first expandable board: pieces, batch size (gal/tray), dough weight, SKU detail, vs prior week. Links into Production Center for edit/commit. |
-| Production Center | `production_center.php` (schema 015 + 048), `includes/production_cadence.php`, `includes/production_assign.php`, `includes/production_workflow_strip.php` | Production Manager hub for one delivery day: Demand→Plan→Produce→Pack strip, saved FG targets vs demand/stock, conflict-safe autosave, bake-run cover chips, assign units to standing (default) or one-off dated orders, explicit commit to the baker |
-| Daily Production | `production.php` | Baker's bake list by dough; confirms good output + waste to FG ledger; shares the kitchen strip; loud when uncommitted |
+| Production Manager Dashboard | `production_manager.php`, `includes/production_manager_dashboard.php` | Bake-day board: cover-day cycle release cards, customer order changes vs regular standing cycle, 6-stage Demand→Plan→Produce→Pack→Load→Deliver strip, dough batches/formulas, SKU detail, vs prior week |
+| Production Center | `production_center.php` (schema 015 + 048), `includes/production_cadence.php`, `includes/production_assign.php`, `includes/production_workflow_strip.php` | Delivery-day hub: 6-stage output strip, customer order deltas vs standing, 1-click working commit & sync-to-orders, conflict-safe autosave, output-shortfall store cuts, assign units to standing or dated orders |
+| Baker Day & Daily Production | `baker_day.php`, `includes/baker_day.php`, `production.php` | Baker workspace (`Mix` → `Shape` → `Pack`) + classic bake sheet; 1-tap production confirmation, batch waste, exact `Made` correction, and pack check-offs tied to customer stops |
 | Pack List | `pack_list.php` | Packing checklist by product / customer / route; shared check-offs; FG shortage uses on-hand + loaded; made units + kitchen strip |
 | Finished Goods | `inventory.php`, `includes/product_inventory.php` | Counts, availability, movement ledger |
 | Ingredient Planner | `ingredient_requirements.php`, `includes/ingredient_requirements.php`, `includes/ingredient_purchase_notes.php` | Plan/demand → formula grams, batches, purchase *hints* + ordered/received notes (no PO). **Decided:** no on-hand stock adjust this phase. |
 | Cashier | `counter_orders.php`, `includes/counter_orders.php`, `cashier_shop_photos.php`, `cashier_add_product.php`, `includes/cashier_catalog.php` | Counter pickup slips (date, Capp / Panadería / Delivery, what they want, paid / unpaid / other, contact, optional photo) for the manager’s pending list and bakers. Cashiers mark a slip done. **Decided:** these slips are operational notes — they do not write Square sales or finished goods. Retail Square sales stay out of scope. |
 | Driver Assignment | `driver_assignment.php`, `includes/driver_assignments.php` | Canonical route board: prepare demand + build from standing, drag, transfer, unassign without deleting demand |
-| Route tools (overlapping) | `standing_routes.php`, `route_manager.php` (also COD cash), `route_summary.php` (photo-first day review), `daily_route.php`, `drivers.php`, `map.php`, `zones.php` | Template routes, live monitoring, views |
+| Route tools | `standing_routes.php` (recurring plan; one writer `bakery_standing_route_save`, also used by `drivers.php` and `customer_routes.php`), `route_manager.php` (also COD cash), `route_summary.php` (photo-first day review), `drivers.php`, `map.php`, `zones.php` | Template routes, live monitoring, views |
 | Driver app | `driver.php`, `complete_delivery.php`, `upload_driver_photo.php`, `includes/driver_route_map.js` | Stops, remaining-stop map + reorder, confirm wizard, photos, GPS |
 | Driver Loads | `driver_load.php` | Pickup quantities; reserves FG; sets orders out_for_delivery |
 | Billing | `billing_center.php`, `includes/billing*.php`, `billing_api.php`, `billing_export.php`, `customer_statement.php`, `customer_invoice.php` | Reconcile, mark invoiced, send/record the portal invoice, statements, QuickBooks CSV |
 | Legacy invoicing (quarantined) | `invoice_center.php`, `simple_invoice.php`, `generate_invoice_simple.php`, `generate_invoice.php` | Redirect to Billing Center; historical nav only |
+| Retired screens (2026-11-30) | `orders.php` → Daily Orders, `bread_distribution.php` → Product Distribution, `standing_orders.php` → Standing Orders Manager, `products_new.php` → Products, `driver_overview.php` → Standing Routes, `driver_list.php` → My Route, `daily_route.php` → Driver Assignment | Short redirects only (deploys never delete host files, so a redirect overwrites the old code). `tests/run_retired_pages_tests.php` keeps them that way and keeps live links off them. |
 | Service Issues | `service_issues.php`, `service_issues_api.php`, `includes/customer_delivery_issues.php` | Real queue for customer-reported problems |
 | Portal | `customer_portal*.php`, `customer_login.php`, `qr_login.php`, `includes/customer_portal.php`, `includes/portal_*` | Customer self-service |
 | Admin | `users.php`, `login_history.php`, `historical_navigation.php`, `module_guide.php`, `agent_homebase.php` | Identity, audit, retained legacy menu, Agent Learning Studio / Homebase (admin coaching view; agents use `scripts/agent_homebase.php`) |

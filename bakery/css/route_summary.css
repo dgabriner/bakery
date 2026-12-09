@@ -80,6 +80,8 @@
   background: var(--sf-surface);
   padding: 0.35rem 0.55rem;
   font: inherit;
+  /* The label is 0.8rem; inherited, the date and driver pickers zoomed on iPhone. */
+  font-size: 1rem;
   color: var(--sf-text);
 }
 
@@ -166,7 +168,7 @@
 
 .rs-flag {
   margin: 0;
-  color: var(--sf-warning, #8a5a12);
+  color: var(--sf-warning, #a04c15);
   font-size: 0.82rem;
   font-weight: 800;
 }
@@ -280,7 +282,7 @@
   align-items: center;
   padding: 0.15rem 0.45rem;
   border-radius: 999px;
-  background: rgba(23, 63, 60, 0.82);
+  background: rgba(86, 48, 29, 0.82);
   color: var(--sf-text-inverse);
   font-size: 0.72rem;
   font-weight: 700;
@@ -382,7 +384,7 @@
 .rs-lightbox__backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(12, 22, 20, 0.82);
+  background: rgba(28, 18, 14, 0.82);
 }
 
 .rs-lightbox__sheet {
@@ -398,7 +400,7 @@
   width: 100%;
   max-height: 78vh;
   object-fit: contain;
-  background: #111;
+  background: #170f0c;
   border-radius: var(--sf-radius-md);
 }
 
@@ -458,4 +460,21 @@
   .rs-stats { grid-template-columns: 1fr 1fr; }
   .rs-grid { grid-template-columns: 1fr; }
   .rs-card__photo { aspect-ratio: 5 / 4; }
+}
+
+/* Usability round two (#162): filter chips are 44px tap targets. */
+.rs-filter {
+  min-height: var(--sf-touch-min, 44px);
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .rs-card__customer {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--sf-touch-min, 44px);
+  }
+}
+/* White on the lighter accent was 4.3:1 for these 12px badges. */
+.rs-status--pending,
+.rs-status--in_transit {
+  background: var(--sf-accent-hover);
 }

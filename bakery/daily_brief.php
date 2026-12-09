@@ -297,7 +297,7 @@ $relationLabel = static function (string $relation): string {
                     <h3><?php bakery_te('brief.drivers_heading'); ?></h3>
                     <span class="dbrief-section-links no-print">
                         <a class="dbrief-section-link" href="<?php echo htmlspecialchars($brief['drivers']['href_assignment']); ?>"><?php bakery_te('nav.item.driver_assignment'); ?></a>
-                        <a class="dbrief-section-link" href="<?php echo htmlspecialchars($brief['drivers']['href_route']); ?>"><?php bakery_te('nav.item.daily_route'); ?></a>
+                        <a class="dbrief-section-link" href="<?php echo htmlspecialchars($brief['drivers']['href_route']); ?>"><?php bakery_te('nav.item.driver_assignment'); ?></a>
                         <a class="dbrief-section-link" href="<?php echo htmlspecialchars($brief['drivers']['href_load']); ?>"><?php bakery_te('nav.item.driver_load'); ?></a>
                     </span>
                 </div>

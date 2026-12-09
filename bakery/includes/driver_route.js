@@ -409,16 +409,21 @@
     }
 
     var NOW_LINE_LIMIT = 6;
+    var nowLinesExpandedFor = '';
 
     function renderNowLines(stopEl) {
         var lines = parseStopLines(stopEl);
         if (!lines.length) return '';
-        var shown = lines.slice(0, NOW_LINE_LIMIT);
+        var stopId = stopEl.getAttribute('data-daily-order-id') || '';
+        var showAll = nowLinesExpandedFor === stopId;
+        var shown = showAll ? lines : lines.slice(0, NOW_LINE_LIMIT);
         var html = '<ul class="now-lines">' + shown.map(function (line) {
             return '<li><span class="now-line-qty">' + escapeHtml(String(line[1])) + '</span><span class="now-line-name">' + escapeHtml(String(line[0])) + '</span></li>';
         }).join('');
-        if (lines.length > NOW_LINE_LIMIT) {
-            html += '<li class="now-lines-more">' + escapeHtml(fillTemplate(di.lines_more || '+:count more', { count: lines.length - NOW_LINE_LIMIT })) + '</li>';
+        if (!showAll && lines.length > NOW_LINE_LIMIT) {
+            html += '<li class="now-lines-more"><button type="button" class="now-lines-more-btn">' +
+                escapeHtml(fillTemplate(di.lines_more || '+:count more', { count: lines.length - NOW_LINE_LIMIT })) +
+                '</button></li>';
         }
         return html + '</ul>';
     }
@@ -502,7 +507,7 @@
                   escapeHtml(stopEl.getAttribute('data-daily-order-id') || '0') + '">' + escapeHtml(di.make_next) + '</button></p>'
                 : '') +
             '<div class="next-stop-actions">' +
-            '<button type="button" class="route-btn route-btn--photo photo-complete-btn" data-start-step="photo" aria-label="' + escapeHtml(di.photo || di.im_here) + '"' + photoButtonAttrs(stopEl) + '>' + actionLabel('photo', di.photo || di.im_here || 'Photo') + '</button>' +
+            '<button type="button" class="route-btn route-btn--photo photo-complete-btn" data-start-step="arrive" aria-label="' + escapeHtml(di.im_here || di.photo) + '"' + photoButtonAttrs(stopEl) + '>' + actionLabel('photo', di.im_here || di.photo || 'Photo') + '</button>' +
             navigateLink('route-btn route-btn--navigate', stopEl, di.navigate || di.directions || 'Navigate') +
             '<button type="button" class="route-btn route-btn--problem stop-problem-btn" aria-label="' + escapeHtml(di.problem || 'Problem') + '"' + problemButtonAttrs(stopEl) + '>' + actionLabel('problem', di.problem || 'Problem') + '</button>' +
             '</div>' +
@@ -524,7 +529,7 @@
             stickyDock.setAttribute('aria-hidden', 'false');
             stickyInner.innerHTML =
                 navigateLink('route-sticky-btn route-sticky-btn--nav', stopEl, di.navigate || di.directions || 'Navigate') +
-                '<button type="button" class="route-sticky-btn route-sticky-btn--finish photo-complete-btn" data-start-step="photo" aria-label="' + escapeHtml(di.photo || di.im_here) + '"' + photoButtonAttrs(stopEl) + '>' + actionLabel('photo', di.photo || di.im_here || 'Photo') + '</button>';
+                '<button type="button" class="route-sticky-btn route-sticky-btn--finish photo-complete-btn" data-start-step="arrive" aria-label="' + escapeHtml(di.im_here || di.photo) + '"' + photoButtonAttrs(stopEl) + '>' + actionLabel('photo', di.im_here || di.photo || 'Photo') + '</button>';
             applyNavigateLinks(stickyInner);
             if (window.DriverDelivery && typeof window.DriverDelivery.bindPhotoButtons === 'function') {
                 window.DriverDelivery.bindPhotoButtons(stickyInner);
@@ -2727,6 +2732,19 @@
                 return;
             }
 
+            var moreLines = targetEl.closest('.now-lines-more-btn');
+            if (moreLines) {
+                e.preventDefault();
+                var moreCard = document.getElementById('nextStopCard');
+                var moreId = moreCard && moreCard.getAttribute('data-daily-order-id');
+                var moreStop = moreId && document.querySelector('#stopList .stop-item[data-daily-order-id="' + moreId + '"]');
+                if (moreStop) {
+                    nowLinesExpandedFor = moreId;
+                    renderNextStop(moreStop);
+                }
+                return;
+            }
+
             var stop = targetEl.closest('.stop-item');
             if (!stop) return;
             if (targetEl.closest('.contact-actions, .stop-row-actions, a, button, input, select, textarea, label, summary')) {
@@ -2735,7 +2753,27 @@
             if (document.body.classList.contains('route-adjust-open')) {
                 return;
             }
-            if ((stop.getAttribute('data-status') || '') === 'cancelled') return;
+            var status = stop.getAttribute('data-status') || '';
+            if (status === 'cancelled') return;
+            // Main's tap (kept over the train's "open the delivery"): an open
+            // stop in the list becomes the Now card. Delivered and failed rows
+            // still open their delivery below.
+            if (stop.closest('#stopList') && status !== 'delivered' && status !== 'failed') {
+                var delivery = window.DriverDelivery;
+                var openModal = document.getElementById('deliveryPhotoModal');
+                var openId = openModal ? (openModal.getAttribute('data-daily-order-id') || '') : '';
+                var tappedId = stop.getAttribute('data-daily-order-id') || '';
+                if (delivery && typeof delivery.isOpen === 'function' && delivery.isOpen() && openId !== tappedId) {
+                    if (typeof delivery.isBusy === 'function' && delivery.isBusy()) return;
+                    if (typeof delivery.closeModal === 'function') delivery.closeModal();
+                }
+                nowLinesExpandedFor = '';
+                renderNextStop(stop);
+                setRouteView('now', { push: true });
+                var card = document.getElementById('nextStopCard');
+                if (card && card.scrollIntoView) card.scrollIntoView({ block: 'start' });
+                return;
+            }
             openStopDeliveryFromEl(stop, { autoOpenCamera: false });
         });
 

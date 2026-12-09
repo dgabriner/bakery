@@ -665,6 +665,50 @@ $_SESSION['user_display_name'] = 'Driver Workflow Test';
 $_SESSION['user_role_slug'] = 'administrator';
 $_SESSION['user_driver_id'] = null;
 
+echo "\n=== Manager pulse on My Route matches the Missed tab ===\n";
+require_once $root . '/includes/manager_mode.php';
+require_once $root . '/includes/manager_phone.php';
+$pulseDate = '2099-09-21';
+$pulseOrigin = (function_exists('column_exists') && column_exists($db, 'customers', 'sfb_origin'))
+    ? " WHERE COALESCE(sfb_origin, 'human') <> 'synthetic'"
+    : '';
+$pulseCustomers = $db->query("SELECT id FROM customers{$pulseOrigin} ORDER BY id LIMIT 3")->fetchAll(PDO::FETCH_COLUMN);
+$pulseOrderIds = [];
+try {
+    assert_true(count($pulseCustomers) === 3, 'pulse fixture has three human customers');
+    foreach ($pulseCustomers as $pulseCustomerId) {
+        $insertOrder->execute([(int)$pulseCustomerId, $pulseDate]);
+        $pulseOrderIds[] = (int)$db->lastInsertId();
+    }
+    $pulseAssign = $db->prepare(
+        'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, 1, ?, ?, ?)'
+    );
+    $pulseAssign->execute([$pulseOrderIds[0], $pulseDate, 1, 'failed']);
+    $pulseAssign->execute([$pulseOrderIds[1], $pulseDate, 2, 'pending']);
+    $pulse = bakery_manager_phone_pulse($db, $pulseDate);
+    $pulseMissed = bakery_manager_phone_missed($db, $pulseDate, bakery_manager_route_plan($db, $pulseDate));
+    assert_true(is_array($pulse), 'pulse reads the date');
+    assert_eq(count($pulseMissed['failed']), (int)($pulse['failed'] ?? -1), 'pulse failed count equals the Missed tab');
+    assert_eq(count($pulseMissed['unassigned']), (int)($pulse['unassigned'] ?? -1), 'pulse unassigned count equals the Missed tab');
+    assert_true((int)($pulse['failed'] ?? 0) >= 1 && (int)($pulse['unassigned'] ?? 0) >= 1, 'pulse sees the failed and the unassigned stop');
+    assert_eq('missed', (string)($pulse['view'] ?? ''), 'a failed stop sends the pulse to Missed');
+    assert_true(strpos((string)($pulse['href'] ?? ''), 'date=' . $pulseDate) !== false, 'pulse link carries the date');
+    $db->prepare("UPDATE daily_order_assignments SET delivery_status = 'delivered' WHERE daily_order_id = ? AND delivery_date = ?")
+        ->execute([$pulseOrderIds[0], $pulseDate]);
+    $pulse = bakery_manager_phone_pulse($db, $pulseDate);
+    $pulseMissed = bakery_manager_phone_missed($db, $pulseDate, bakery_manager_route_plan($db, $pulseDate));
+    assert_eq(count($pulseMissed['failed']), (int)($pulse['failed'] ?? -1), 'pulse failed count still equals the Missed tab');
+    assert_eq('routes', (string)($pulse['view'] ?? ''), 'with no failed stop the pulse sends her to Routes');
+    assert_true(bakery_manager_phone_pulse($db, 'not-a-date') === null, 'pulse prints nothing for a bad date');
+} finally {
+    if ($pulseOrderIds) {
+        $pulseIn = implode(',', array_map('intval', $pulseOrderIds));
+        $db->exec("DELETE FROM daily_order_assignments WHERE daily_order_id IN ({$pulseIn})");
+        $db->exec("DELETE FROM daily_orders WHERE id IN ({$pulseIn})");
+    }
+}
+
 echo "\n=== Summary ===\n";
 echo "Passed: {$GLOBALS['TEST_PASS']}\n";
 echo "Failed: {$GLOBALS['TEST_FAIL']}\n";

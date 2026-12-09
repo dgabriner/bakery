@@ -294,7 +294,7 @@ try {
 <?php if ($pageLoadError): ?>
 <div class="container" style="padding:1.5rem;">
     <?php echo bakery_ops_render_flash(bakery_ops_read_flash()); ?>
-  <div class="alert alert-danger" style="background:#f8d7da;color:#721c24;padding:1rem;border-radius:6px;">
+  <div class="alert alert-danger" style="background:#f8d8d5;color:#6e221b;padding:1rem;border-radius:6px;">
     <strong>Driver assignment failed to load:</strong>
     <?php echo htmlspecialchars($pageLoadError); ?>
   </div>
@@ -325,7 +325,7 @@ try {
     </div>
 
     <?php if ($routedZeroCount > 0 && $routedZeroHref !== ''): ?>
-        <div class="ops-alert ops-alert-danger" role="alert" style="background:#f8d7da;color:#721c24;padding:0.85rem 1rem;border-radius:6px;margin:0.75rem 0;">
+        <div class="ops-alert ops-alert-danger" role="alert" style="background:#f8d8d5;color:#6e221b;padding:0.85rem 1rem;border-radius:6px;margin:0.75rem 0;">
             <?php echo htmlspecialchars(bakery_t('driver_assignment.routed_zero_count', ['count' => $routedZeroCount])); ?>
             <a href="<?php echo htmlspecialchars($routedZeroHref); ?>"><?php bakery_te('driver_assignment.routed_zero_link'); ?></a>
         </div>

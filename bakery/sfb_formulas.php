@@ -444,7 +444,7 @@ $portalCustomerName = $customer['name'];
               <?php echo bakery_csrf_field(); ?>
               <input type="hidden" name="action" value="delete_formula">
               <input type="hidden" name="formula_id" value="<?php echo (int)$selectedFormula['id']; ?>">
-              <button type="submit" class="btn-link" style="color:#9b332c;"><?php bakery_te('sfb.delete_formula'); ?></button>
+              <button type="submit" class="btn-link" style="color:#9a352c;"><?php bakery_te('sfb.delete_formula'); ?></button>
             </form>
           </div>
         <?php endif; ?>

@@ -24,10 +24,11 @@ $assert = static function (bool $ok, string $msg) use (&$pass, &$fail): void {
 $pages = [
     'route_manager' => 'window.__ROUTE_MANAGER__',
     'standing_orders_manager' => 'window.__STANDING_ORDERS_MANAGER__',
-    'driver_overview' => 'window.__DRIVER_OVERVIEW__',
+    // driver_overview.php was retired to a redirect on 2026-11-30 (run_retired_pages_tests covers it).
     'driver_assignment' => 'window.__DRIVER_ASSIGNMENT__',
     'customer_schedule' => 'window.__CUSTOMER_SCHEDULE__',
     'standing_routes' => null,
+    'planning_console' => 'window.__PLANNING_CONSOLE__',
 ];
 
 foreach ($pages as $slug => $bootstrap) {

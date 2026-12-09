@@ -9,6 +9,7 @@ define('ACCESS_ALLOWED', true);
 require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/time_clock.php';
+require_once __DIR__ . '/includes/login_usage.php';
 
 bakery_require_role(['cashier', 'manager', 'administrator', 'driver', 'driver_assistant', 'baker']);
 
@@ -45,6 +46,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             );
             $notice = !empty($result['ok']) ? 'override' : (string)($result['error'] ?? 'save_failed');
         }
+    }
+    $usageOutcome = in_array($notice, ['in', 'out', 'override'], true) ? 'finished' : 'errored';
+    $usageAction = in_array($action, ['clock_in', 'clock_out', 'override'], true) ? $action : '';
+    if ($usageAction !== '') {
+        bakery_login_usage_record_current($db, $usageAction, ['status' => $notice], $usageOutcome);
     }
     $returnTo = bakery_time_clock_safe_return((string)($_POST['return'] ?? ''));
     if (($notice === 'in' || $notice === 'out') && $returnTo !== '') {

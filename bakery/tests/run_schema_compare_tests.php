@@ -173,6 +173,20 @@ $assert(!isset($public['table_rows']) && strpos((string)$encoded, 'TABLE_ROWS') 
 $assert(!isset($public['auto_increment']) && strpos((string)$encoded, 'DATA_LENGTH') === false, 'public inventory omits table data stats');
 $assert(($public['database'] ?? '') === 'bakerysf_test', 'dump reports the selected test database');
 
+$ledgerPath = bakery_schema_inventory_ledger_cache_path(bakery_schema_inventory_ledger_fingerprint($db));
+@unlink($ledgerPath);
+$cachedInventory = bakery_schema_inventory_from_pdo_cached($db, true);
+$assert(($cachedInventory['hash'] ?? '') === ($public['hash'] ?? ''), 'forced schema cache matches a fresh inventory');
+$tampered = $cachedInventory;
+$tampered['columns']['zz_cache_probe.note'] = 'varchar(1)|YES|';
+file_put_contents($ledgerPath, json_encode($tampered));
+$cacheHit = bakery_schema_inventory_from_pdo_cached($db, false);
+$assert(isset($cacheHit['columns']['zz_cache_probe.note']), 'schema inventory is reused until the migration ledger changes');
+$rebuilt = bakery_schema_inventory_from_pdo_cached($db, true);
+$assert(!isset($rebuilt['columns']['zz_cache_probe.note']), 'an explicit refresh rebuilds the schema inventory');
+$assert(($rebuilt['hash'] ?? '') === ($public['hash'] ?? ''), 'rebuilt schema inventory matches the database');
+@unlink($ledgerPath);
+
 $statusSource = (string)file_get_contents($root . '/schema_status.php');
 $assert(strpos($statusSource, "define('BAKERY_SKIP_REQUEST_SECURITY', true)") !== false, 'schema status skips the login gate');
 $assert(strpos($statusSource, 'bakery_is_live_bakery_host') !== false, 'schema status is Live-only');
@@ -347,8 +361,8 @@ $assert($shippedGitIds === bakery_schema_migration_ids_from_dir(), 'shipped git 
 $assert(!in_array('114_user_112_role_probe', $shippedGitIds, true), '114_user_112_role_probe is not a git schema file');
 $assert(!in_array('115_user_112_sales_role', $shippedGitIds, true), '115_user_112_sales_role is not a git schema file');
 $assert(bakery_schema_live_only_ledger_numbers() === [114, 115], '114 and 115 are Live-only ledger numbers');
-$assert(bakery_schema_next_migration_number() === 117, 'next unused schema number is 117');
-$assert(bakery_schema_next_migration_id('demo_feature') === '117_demo_feature', 'next id is 117_ plus slug');
+$assert(bakery_schema_next_migration_number() === 121, 'next unused schema number is 121');
+$assert(bakery_schema_next_migration_id('demo_feature') === '121_demo_feature', 'next id is 121_ plus slug');
 $assert(bakery_schema_next_migration_number(['092_time_clock_overrides']) === 97, '093 through 096 stay reserved');
 $assert(bakery_schema_next_migration_number(['113_sales_role']) === 116, '114 and 115 stay reserved after 113');
 $assert(bakery_schema_files_reusing_live_ledger() === [], 'schema files do not reuse Live-only ledger numbers 114 and 115');

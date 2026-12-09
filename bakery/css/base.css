@@ -122,7 +122,7 @@ p {
   margin-bottom: var(--sf-space-6);
   padding: var(--sf-space-5);
   background:
-    linear-gradient(180deg, rgba(255, 253, 248, 0.55), transparent 46%),
+    linear-gradient(180deg, rgba(255, 254, 248, 0.55), transparent 46%),
     linear-gradient(180deg, var(--sf-bg-elevated) 0%, var(--sf-surface) 100%);
   border: 1px solid var(--sf-border);
   border-left: 4px solid var(--sf-accent);
@@ -279,17 +279,17 @@ p {
 
 .btn-primary,
 .sf-btn--primary {
-  background: linear-gradient(180deg, var(--sf-brand-muted) 0%, var(--sf-primary) 100%);
+  background: linear-gradient(180deg, #0f8247 0%, var(--sf-primary) 100%);
   border-color: var(--sf-primary);
   color: var(--sf-text-inverse);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 8px 16px rgba(18, 51, 47, 0.16);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 6px 14px rgba(11, 122, 67, 0.20);
 }
 
 .btn-primary:hover:not(:disabled),
 .sf-btn--primary:hover:not(:disabled) {
   background: var(--sf-primary-hover);
   border-color: var(--sf-primary-hover);
-  box-shadow: 0 3px 8px rgba(24, 40, 36, 0.16);
+  box-shadow: 0 3px 8px rgba(50, 33, 25, 0.16);
 }
 
 .btn-secondary,
@@ -301,8 +301,8 @@ p {
 
 .btn-secondary:hover:not(:disabled),
 .sf-btn--secondary:hover:not(:disabled) {
-  background: #3d4d49;
-  border-color: #3d4d49;
+  background: #634231;
+  border-color: #634231;
 }
 
 .btn-outline,
@@ -342,8 +342,8 @@ p {
 
 .btn-danger:hover:not(:disabled),
 .sf-btn--danger:hover:not(:disabled) {
-  background: #8c2828;
-  border-color: #8c2828;
+  background: #872e26;
+  border-color: #872e26;
 }
 
 .btn-info {
@@ -353,7 +353,7 @@ p {
 }
 
 .btn-info:hover:not(:disabled) {
-  background: #144a5e;
+  background: #18486f;
 }
 
 .btn-small,
@@ -690,7 +690,7 @@ th.num {
 }
 
 .auth-bar-driver a {
-  color: var(--sf-nav-text-muted, #d7ebe6);
+  color: var(--sf-nav-text-muted, #d4ecdf);
 }
 
 .local-env-banner {
@@ -703,19 +703,63 @@ th.num {
   padding: var(--sf-space-2) var(--sf-space-3);
   font-size: 0.85rem;
   font-weight: 600;
-  border-bottom: 2px solid #7a5510;
+  border-bottom: 2px solid #785610;
 }
 
 .local-env-banner.prod-db-banner {
   background: var(--sf-danger);
   color: #fff;
-  border-bottom-color: #6b2020;
+  border-bottom-color: #68241e;
 }
 
 .local-env-banner.staging-env-banner {
-  background: #8a1c3c;
+  background: #693e28;
   color: #fff;
-  border-bottom-color: #4a0e1e;
+  border-bottom-color: #362014;
+}
+
+.staging-live-files {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem 0.5rem;
+}
+
+.staging-live-files__send,
+.staging-live-files__check {
+  appearance: none;
+  border: 2px solid #fff;
+  border-radius: var(--sf-radius-sm);
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.95rem;
+  line-height: 1.2;
+  min-height: 44px;
+  padding: 0.35rem 0.9rem;
+  cursor: pointer;
+}
+
+.staging-live-files__send {
+  background: #fff;
+  color: #362014;
+}
+
+.staging-live-files__check {
+  background: transparent;
+  color: #fff;
+}
+
+.staging-live-files__send:disabled,
+.staging-live-files__check:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.staging-live-files__note {
+  flex-basis: 100%;
+  font-size: 0.85rem;
+  font-weight: 700;
 }
 
 .local-env-banner-row {
@@ -784,7 +828,7 @@ th.num {
   position: absolute;
   cursor: pointer;
   inset: 0;
-  background: #6c757d;
+  background: #807165;
   border-radius: 24px;
   transition: 0.15s;
 }
@@ -838,10 +882,10 @@ th.num {
   text-align: left;
 }
 
-.auto-push-status--ok { color: #d4edda; }
-.auto-push-status--warn { color: #fff3cd; }
-.auto-push-status--error { color: #f8d7da; }
-.auto-push-status--busy { color: #ffe8a1; }
+.auto-push-status--ok { color: #d3ecdf; }
+.auto-push-status--warn { color: #fff4c6; }
+.auto-push-status--error { color: #f8d8d5; }
+.auto-push-status--busy { color: #ffe990; }
 .auto-push-status--muted { color: rgba(255, 255, 255, 0.85); }
 
 @media (max-width: 720px) {
@@ -947,27 +991,27 @@ th.num {
   gap: 0.75rem 1.25rem;
   margin: 0 0 1rem;
   padding: 0.65rem 1rem;
-  background: #fff8e8;
-  border: 1px solid #e6c878;
+  background: #fff8de;
+  border: 1px solid #e8c683;
   border-radius: 6px;
   font-size: 0.9rem;
 }
 .ops-attention-label { font-weight: 600; color: #7a5200; }
 .ops-attention-label::before { content: '⚠ '; }
-.ops-return-link { font-weight: 600; color: #2563eb; text-decoration: none; }
+.ops-return-link { font-weight: 600; color: #1170bd; text-decoration: none; }
 .ops-return-link:hover { text-decoration: underline; }
-.ops-clear-filter { font-size: 0.85rem; color: #666; }
+.ops-clear-filter { font-size: 0.85rem; color: #716458; }
 .ops-inline-action-btn {
   display: inline-block;
   padding: 0.35rem 0.65rem;
   font-size: 0.82rem;
   font-weight: 600;
-  border: 1px solid #ccc;
+  border: 1px solid #d1cbc5;
   border-radius: 4px;
   background: #fff;
   cursor: pointer;
 }
-.ops-inline-action-btn:hover { background: #f5f5f5; }
+.ops-inline-action-btn:hover { background: #f8f4ee; }
 .dbrief-resolve-link { display: inline-block; margin-top: 0.25rem; font-size: 0.85rem; font-weight: 600; }
 
 .ops-row-chips {
@@ -985,26 +1029,26 @@ th.num {
   gap: 0.35rem 0.5rem;
   padding: 0.15rem 0.45rem;
   border-radius: 999px;
-  border: 1px solid #d8c48a;
-  background: #fff8e8;
+  border: 1px solid #dec28c;
+  background: #fff8de;
   font-size: 0.75rem;
   line-height: 1.2;
 }
 .ops-row-chip.severity-critical {
-  border-color: #e3b4b4;
-  background: #fdecec;
+  border-color: #e7b2ae;
+  background: #fdeceb;
 }
 .ops-row-chip.severity-info {
-  border-color: #b7d3e3;
-  background: #eef6fb;
+  border-color: #bbd2e4;
+  background: #eff6fb;
 }
 .ops-row-chip-sev { font-weight: 700; color: #7a5200; }
-.ops-row-chip.severity-critical .ops-row-chip-sev { color: #9b2525; }
-.ops-row-chip.severity-info .ops-row-chip-sev { color: #256789; }
+.ops-row-chip.severity-critical .ops-row-chip-sev { color: #962d24; }
+.ops-row-chip.severity-info .ops-row-chip-sev { color: #286496; }
 .ops-row-chip-verb,
 .ops-row-chip-open {
   font-weight: 600;
-  color: #2563eb;
+  color: #1170bd;
   text-decoration: none;
   background: none;
   border: 0;
@@ -1016,16 +1060,16 @@ th.num {
 .ops-row-chip-verb:hover,
 .ops-row-chip-open:hover { text-decoration: underline; }
 .ops-row-chip-form { display: inline; margin: 0; }
-.ops-attention-row { outline: 2px solid #e6a040; outline-offset: 2px; }
+.ops-attention-row { outline: 2px solid #eb9b66; outline-offset: 2px; }
 .ops-related-strip {
   margin: 0 0 1.25rem;
   padding: 14px 16px;
   background: #fff;
-  border: 1px solid #e6c878;
+  border: 1px solid #e8c683;
   border-radius: 12px;
 }
 .ops-related-strip h2 { margin: 0 0 8px; font-size: 1rem; }
-.ops-related-none { margin: 0; color: #666; font-size: 0.9rem; }
+.ops-related-none { margin: 0; color: #716458; font-size: 0.9rem; }
 .ops-related-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .ops-related-item {
   display: flex;
@@ -1033,21 +1077,168 @@ th.num {
   align-items: baseline;
   gap: 0.4rem 0.75rem;
   padding: 6px 0;
-  border-top: 1px solid #f0e6c8;
+  border-top: 1px solid #efe6c4;
 }
 .ops-related-item:first-child { border-top: 0; }
 .ops-related-title { font-weight: 700; }
-.ops-related-detail { color: #555; font-size: 0.88rem; }
-.ops-related-link { font-weight: 600; color: #2563eb; text-decoration: none; margin-left: auto; }
+.ops-related-detail { color: #5e534a; font-size: 0.88rem; }
+.ops-related-link { font-weight: 600; color: #1170bd; text-decoration: none; margin-left: auto; }
 .ops-related-link:hover { text-decoration: underline; }
 
 .driver-assignment-filter-active .unassigned-section {
-  outline: 2px solid #e6a040;
+  outline: 2px solid #eb9b66;
   outline-offset: 4px;
   border-radius: 8px;
 }
 .driver-assignment-failed-active .order-item[data-delivery-status="failed"] {
-  outline: 2px solid #c0392b;
+  outline: 2px solid #c0382b;
   outline-offset: 2px;
   border-radius: 6px;
+}
+
+/* ── Shared phone and computer behaviour (usability round two, #162) ── */
+
+/* Focus: an outline is not hidden by a control's own shadow or a clipped corner,
+   which is what happened to the old box-shadow ring. */
+:focus-visible {
+  outline: 3px solid var(--sf-primary);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.bakery-nav :focus-visible {
+  outline-color: var(--sf-nav-highlight);
+}
+
+/* No double-tap zoom wait on controls. */
+a, button, input, select, textarea, summary, label, [role="button"] {
+  touch-action: manipulation;
+}
+
+/* Phone fields: 16px or more, so iOS does not zoom the page on focus. Most
+   office and counter phones are iPhones, and page styles set many fields to
+   12-14px, so this one wins. */
+@media (max-width: 767px), (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="submit"]):not([type="button"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* A form on its way to the server: a thin bar along the top, and a spinner
+   on the button that sent it (shell.js locks the form's buttons). */
+#sf-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10050;
+  height: 3px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0, var(--sf-accent) 50%, transparent 100%) no-repeat;
+  background-size: 40% 100%;
+  animation: sf-progress 1.2s ease-in-out infinite;
+}
+#sf-progress[hidden] {
+  display: none;
+}
+@keyframes sf-progress {
+  from { background-position: -60% 0; }
+  to { background-position: 160% 0; }
+}
+button.sf-is-busy,
+input.sf-is-busy {
+  cursor: progress;
+}
+button.sf-is-busy::after {
+  content: "";
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-left: 0.5em;
+  vertical-align: -0.12em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: sf-spin 0.7s linear infinite;
+}
+@keyframes sf-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Sheets and dialogs scroll inside themselves, never the page behind them. */
+dialog,
+[data-sf-overlay] {
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  #sf-progress {
+    animation: none;
+    background: var(--sf-accent);
+    opacity: 0.7;
+  }
+  button.sf-is-busy::after {
+    animation: none;
+    border-right-color: currentColor;
+    opacity: 0.6;
+  }
+}
+.sf-form-error {
+  margin: 0 0 var(--sf-space-3);
+  padding: var(--sf-space-2) var(--sf-space-3);
+  border: 1px solid var(--sf-danger-border);
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-danger-bg);
+  color: var(--sf-danger);
+  font-weight: 600;
+}
+
+/* Long tables on a computer keep their column names in view, just below the
+   staff top bar (shell.js sets --sf-nav-h to that bar's height). */
+@media (min-width: 900px) {
+  .sf-table thead th,
+  .users-table thead th {
+    position: sticky;
+    top: var(--sf-nav-h, 0px);
+    z-index: 2;
+  }
+  /* Inside a sideways-scrolling .sf-table-wrap a sticky header would stick to
+     the wrap, not the page, and the top offset would push it over the first
+     rows. Those headers stay in place. */
+  .sf-table-wrap .sf-table thead th,
+  .sf-table-wrap table thead th {
+    position: static;
+  }
+}
+
+/* Printing any staff page: no menus, sheets or progress bar, a white page,
+   table headers on every sheet and rows kept whole. */
+@media print {
+  .bakery-nav,
+  .bakery-nav__backdrop,
+  #sf-progress,
+  .sf-quick-photo-fab,
+  [data-sf-overlay],
+  dialog {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tr,
+  .sf-card {
+    break-inside: avoid;
+  }
 }

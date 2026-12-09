@@ -60,14 +60,14 @@ $portalCustomerName = $customer['name'];
       <div class="card"><div class="card-body"><p class="delivery-card-summary"><?php echo htmlspecialchars($homeError); ?></p></div></div>
     <?php endif; ?>
     <?php if ($tipStatus === 'thanks'): ?>
-      <div class="card" style="background:var(--ok-bg,#f0fdf4);border-left:4px solid var(--ok,#16a34a)">
+      <div class="card" style="background:var(--ok-bg,#f0fdf6);border-left:4px solid var(--ok,#16a258)">
         <div class="card-body" style="padding:14px 16px">
           <strong><?php bakery_te('portal.tip_thanks_heading'); ?></strong>
           <p style="margin:4px 0 0;font-size:.9rem;color:var(--muted)"><?php bakery_te('portal.tip_thanks_body'); ?></p>
         </div>
       </div>
     <?php elseif ($tipStatus === 'error'): ?>
-      <div class="card" style="background:var(--warn-bg,#fffbeb);border-left:4px solid var(--warn,#d97706)">
+      <div class="card" style="background:var(--warn-bg,#fffbea);border-left:4px solid var(--warn,#f16507)">
         <div class="card-body" style="padding:14px 16px">
           <strong><?php bakery_te('portal.tip_error_heading'); ?></strong>
           <p style="margin:4px 0 0;font-size:.9rem;color:var(--muted)"><?php bakery_te('portal.tip_error_body'); ?></p>

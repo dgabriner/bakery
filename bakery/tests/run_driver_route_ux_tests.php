@@ -182,6 +182,31 @@ driver_ux_assert(
         && strpos($routeJs, "window.addEventListener('popstate'") !== false
 );
 driver_ux_assert(
+    'tapping another store closes the stop already open',
+    strpos($routeJs, 'openId !== tappedId') !== false
+        && strpos($routeJs, 'delivery.closeModal()') !== false
+        && strpos($routeJs, 'now-lines-more-btn') !== false
+);
+driver_ux_assert(
+    'Now keeps the coming stores beside the current stop',
+    strpos($styles, '.driver-route[data-route-view="now"] .route-secondary-column {') !== false
+        && strpos($styles, '.driver-route[data-route-view="now"] .route-secondary-column,') === false
+        && strpos($page, 'stop-open-delivery') !== false
+);
+driver_ux_assert(
+    'the phone day switch stays on screen and stops after tomorrow',
+    strpos($styles, "body.driver-workflow-page .route-day-nav,\n") === false
+        && strpos($page, 'data-latest') !== false
+        && strpos($page, 'route-day-nav-arrow--end') !== false
+        && strpos($page, "if (latest && chosen > latest) chosen = latest;") !== false
+);
+driver_ux_assert(
+    'inline capture keeps the amount, credit, and photo steps tappable',
+    strpos($styles, '.photo-modal.is-inline #deliveryWizardSteps {') !== false
+        && strpos($styles, '.photo-modal.is-inline #deliveryWizardSteps,') === false
+        && strpos((string)file_get_contents($root . '/includes/driver_delivery.js'), 'var show = onCharge && !state.secondState && !state.submitting;') !== false
+);
+driver_ux_assert(
     'Suggest order previews and never saves until the driver accepts',
     strpos($routeJs, 'function suggestRouteOrder') !== false
         && strpos($routeJs, 'function acceptSuggestedOrder') !== false
@@ -189,18 +214,18 @@ driver_ux_assert(
 );
 
 driver_ux_assert(
-    'filled photo buttons are not painted the tan link color',
-    strpos($styles, "body.driver-workflow-page .contact-actions .photo-complete-btn {\n    border-color: #e9bf87;\n    color: #9b5c16;\n}") !== false
-        && strpos($styles, "body.driver-workflow-page .photo-complete-btn {\n    border-color: #e9bf87;\n    color: #9b5c16;\n}") === false
-        && strpos($styles, 'body.driver-workflow-page .route-btn.photo-complete-btn') !== false
+    'filled photo buttons (hero, row and dock) keep white text over the tan link color',
+    (bool)preg_match('/body\.driver-workflow-page \.route-btn\.photo-complete-btn,\s*body\.driver-workflow-page \.stop-row-actions \.photo-complete-btn,\s*body\.driver-workflow-page \.route-sticky-btn\.photo-complete-btn\s*\{\s*color:\s*#fff;/', $styles)
 );
 driver_ux_assert(
-    'hero actions are Photo, Navigate, and Problem with inline icons',
-    strpos($page, "bakery_driver_action_label('photo', bakery_t('driver.photo'))") !== false
+    "hero actions are I'm here, Navigate, and Problem with inline icons, and I'm here starts at the arrive step",
+    strpos($page, "bakery_driver_action_label('photo', bakery_t('driver.im_here'))") !== false
         && strpos($page, "bakery_driver_action_label('navigate', bakery_t('driver.navigate'))") !== false
         && strpos($page, "bakery_driver_action_label('problem', bakery_t('driver.problem'))") !== false
         && strpos($page, 'class="route-action-icon"') !== false
-        && strpos($routeJs, "actionLabel('photo'") !== false
+        && strpos($page, 'data-start-step="arrive"') !== false
+        && strpos($routeJs, "actionLabel('photo', di.im_here || di.photo") !== false
+        && strpos($routeJs, 'data-start-step="arrive"') !== false
         && strpos($routeJs, "di.navigate || di.directions") !== false
 );
 driver_ux_assert(
@@ -219,9 +244,9 @@ driver_ux_assert(
         && strpos($routeJs, 'cardProblem.click()') === false
 );
 driver_ux_assert(
-    'phone hero actions stay visible and the route clears the dock and nav',
-    strpos($styles, 'body:has(.bakery-nav__problem-tab) .driver-route[data-route-view="now"] .route-section-next .next-stop-actions') !== false
-        && strpos($styles, "display: none;\n    }\n\n    /* Route view") === false
+    "phone route shows one action column, the dock carries I'm here and directions, and the route clears the dock and nav",
+    strpos($styles, 'body.driver-workflow-page .next-stop-actions-primary,') !== false
+        && strpos($styles, 'body.driver-workflow-page.route-has-sticky-dock .next-stop .route-btn--photo,') !== false
         && strpos($styles, 'padding-bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 16px);') !== false
 );
 $nav = (string)file_get_contents($root . '/includes/nav.php');
@@ -256,9 +281,11 @@ driver_ux_assert(
         && strpos($routeJs, 'now - last < 450') !== false
 );
 driver_ux_assert(
-    'tapping a stop row opens that stop and rows do not select text',
-    strpos($routeJs, 'openStopDeliveryFromEl(stop, { autoOpenCamera: false })') !== false
-        && strpos($routeJs, "renderNextStop(stop);\n                setRouteView('now'") === false
+    'tapping an open stop row makes it the Now card, a delivered row opens its delivery, a cancelled row does nothing, and rows do not select text',
+    strpos($routeJs, "if (status === 'cancelled') return;") !== false
+        && strpos($routeJs, "renderNextStop(stop);") !== false
+        && strpos($routeJs, "setRouteView('now', { push: true });") !== false
+        && strpos($routeJs, 'openStopDeliveryFromEl(stop, { autoOpenCamera: false })') !== false
         && strpos($styles, '.driver-route .stop-item-name') !== false
         && strpos($styles, 'user-select: none;') !== false
 );
@@ -291,13 +318,9 @@ driver_ux_assert(
         && strpos($styles, '.photo-modal.is-inline.delivery-step-photo #deliveryCameraFrame.is-camera-idle') !== false
 );
 driver_ux_assert(
-    'phone hero keeps Photo, Navigate, and Problem with readable labels',
-    strpos($styles, 'body.driver-workflow-page .driver-route[data-route-view="now"] .next-stop-actions') !== false
-        && strpos($styles, 'grid-template-columns: repeat(3, minmax(0, 1fr));') !== false
-        && strpos($styles, '.next-stop-actions .route-action-label') !== false
-        && strpos($page, "bakery_driver_action_label('photo'") !== false
-        && strpos($page, "bakery_driver_action_label('navigate'") !== false
-        && strpos($page, "bakery_driver_action_label('problem'") !== false
+    'phone hero action labels wrap instead of clipping',
+    strpos($styles, '.route-action-label') !== false
+        && strpos($styles, 'white-space: normal !important;') !== false
 );
 driver_ux_assert(
     'phone log out sits in the More sheet, above the dock, and is not labelled Out',
@@ -942,6 +965,48 @@ driver_ux_assert(
         && ($spanish['exception_desk.cant_deliver'] ?? '') === 'No puedo terminar, enviar a la oficina'
         && ($spanish['driver.queue'] ?? '') === 'Tus paradas'
         && ($spanish['nav.call_hq'] ?? '') === 'Llamar a la oficina'
+);
+
+// The manager who drives (P4): one guarded PHP block on driver.php prints the
+// pulse strip. Drivers and administrators must get byte-identical output, so
+// the block sits at column 0, adds no literal HTML, and checks the role first.
+$driverSource = (string)file_get_contents($root . '/driver.php');
+$pulseOpen = "<?php if ((string)(\$routeUser['role_slug'] ?? '') === 'manager' && !empty(\$staffDrivingAsSelf)) {";
+$pulseStart = strpos($driverSource, "\n" . $pulseOpen);
+$pulseBlock = '';
+if ($pulseStart !== false && preg_match('/\G\n(<\?php if .*?\n\} \?>\r?\n)/s', $driverSource, $pulseMatch, 0, $pulseStart) === 1) {
+    $pulseBlock = $pulseMatch[1];
+}
+driver_ux_assert(
+    'driver.php has one manager pulse block, gated on the manager role and driving as self',
+    $pulseBlock !== '' && substr_count($driverSource, $pulseOpen) === 1
+        && strpos($pulseBlock, 'bakery_manager_phone_pulse_strip($db, (string)$selectedDate)') !== false
+);
+driver_ux_assert(
+    'the role gate runs before the manager include and the pulse query',
+    $pulseBlock !== ''
+        && strpos($pulseBlock, "=== 'manager'") < strpos($pulseBlock, 'require_once')
+        && strpos($pulseBlock, 'require_once') < strpos($pulseBlock, 'bakery_manager_phone_pulse_strip')
+        && strpos($pulseBlock, 'catch (Throwable $e)') !== false
+);
+driver_ux_assert(
+    'plain drivers never load manager_phone.php: driver.php requires it only inside the pulse block',
+    substr_count($driverSource, 'manager_phone.php') === 1 && strpos($pulseBlock, 'manager_phone.php') !== false
+        && substr_count($driverSource, 'bakery_manager_phone_') === 1
+);
+$driverInlineHtml = static function (string $source): string {
+    $html = '';
+    foreach (token_get_all($source) as $token) {
+        if (is_array($token) && $token[0] === T_INLINE_HTML) {
+            $html .= $token[1];
+        }
+    }
+    return $html;
+};
+driver_ux_assert(
+    'drivers and administrators get byte-identical driver.php output (the pulse block adds no literal HTML)',
+    $pulseBlock !== '' && $driverInlineHtml($driverSource) === $driverInlineHtml(str_replace($pulseBlock, '', $driverSource))
+        && strpos(substr($pulseBlock, 0, -1), '?>') === strlen(rtrim($pulseBlock)) - 2
 );
 
 if ($failures > 0) {

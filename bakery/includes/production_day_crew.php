@@ -517,37 +517,76 @@ function bakery_production_day_handle_post(PDO $db): void
     $user = function_exists('bakery_current_user') ? bakery_current_user() : null;
     $by = (int)($user['id'] ?? 0);
     $leadError = '';
-    if ($action === 'crew_add' || $action === 'crew_remove') {
-        bakery_production_crew_pin(
-            $db,
-            $date,
-            (int)($_POST['user_id'] ?? 0),
-            $action === 'crew_add' ? 'add' : 'remove',
-            $by
-        );
-    } elseif ($action === 'crew_clear') {
-        bakery_production_crew_clear($db, $date, (int)($_POST['user_id'] ?? 0));
-    } elseif ($action === 'lead_add') {
-        $saved = bakery_production_lead_save(
-            $db,
-            (int)($_POST['user_id'] ?? 0),
-            (int)($_POST['product_line_id'] ?? 0) ?: null,
-            (int)($_POST['dough_type_id'] ?? 0) ?: null,
-            (int)($_POST['customer_id'] ?? 0) ?: null,
-            $by
-        );
-        if (!$saved) {
-            $leadError = 'scope';
+    $pmdSaved = '';
+    $pmdError = '';
+    $returnView = bakery_pmd_resolve_view((string)($_POST['view'] ?? 'batches'));
+    $returnCover = trim((string)($_POST['cover'] ?? ''));
+
+    try {
+        if ($action === 'crew_add' || $action === 'crew_remove') {
+            bakery_production_crew_pin(
+                $db,
+                $date,
+                (int)($_POST['user_id'] ?? 0),
+                $action === 'crew_add' ? 'add' : 'remove',
+                $by
+            );
+        } elseif ($action === 'crew_clear') {
+            bakery_production_crew_clear($db, $date, (int)($_POST['user_id'] ?? 0));
+        } elseif ($action === 'lead_add') {
+            $saved = bakery_production_lead_save(
+                $db,
+                (int)($_POST['user_id'] ?? 0),
+                (int)($_POST['product_line_id'] ?? 0) ?: null,
+                (int)($_POST['dough_type_id'] ?? 0) ?: null,
+                (int)($_POST['customer_id'] ?? 0) ?: null,
+                $by
+            );
+            if (!$saved) {
+                $leadError = 'scope';
+            }
+        } elseif ($action === 'lead_delete') {
+            bakery_production_lead_delete($db, (int)($_POST['lead_id'] ?? 0));
+        } elseif ($action === 'commit_cover_date') {
+            $targetDate = bakery_pmd_resolve_date((string)($_POST['delivery_date'] ?? ''));
+            bakery_production_plan_commit_working($db, $targetDate, $by > 0 ? $by : null);
+            $pmdSaved = 'committed';
+        } elseif ($action === 'sync_cover_to_demand') {
+            $targetDate = bakery_pmd_resolve_date((string)($_POST['delivery_date'] ?? ''));
+            bakery_production_plan_sync_to_demand($db, $targetDate, $by > 0 ? $by : null, true);
+            $pmdSaved = 'synced';
+        } elseif ($action === 'commit_all_covers') {
+            $covers = bakery_pmd_bake_cover_dates($date);
+            $committedCount = 0;
+            foreach ($covers as $cd) {
+                try {
+                    bakery_production_plan_commit_working($db, $cd, $by > 0 ? $by : null);
+                    $committedCount++;
+                } catch (Throwable $ignoredEmpty) {
+                    // Empty cover dates with zero demand and zero saved plan are skipped cleanly.
+                }
+            }
+            $pmdSaved = $committedCount > 0 ? 'committed_all' : 'none';
         }
-    } elseif ($action === 'lead_delete') {
-        bakery_production_lead_delete($db, (int)($_POST['lead_id'] ?? 0));
+    } catch (Throwable $e) {
+        $pmdError = substr($e->getMessage(), 0, 180);
     }
-    $query = ['date' => $date, 'view' => 'batches'];
+
+    $query = ['date' => $date, 'view' => $returnView];
+    if ($returnCover !== '' && ($returnView === 'routes' || $returnView === 'supply')) {
+        $query['cover'] = $returnCover;
+    }
     if ((string)($_POST['expand'] ?? '') === '1' || $action === 'lead_add' || $action === 'lead_delete') {
         $query['expand'] = '1';
     }
     if ($leadError !== '') {
         $query['lead_error'] = $leadError;
+    }
+    if ($pmdSaved !== '') {
+        $query['pmd_saved'] = $pmdSaved;
+    }
+    if ($pmdError !== '') {
+        $query['pmd_err'] = $pmdError;
     }
     $base = defined('BASE_URL') ? BASE_URL : '';
     header('Location: ' . $base . 'production_manager.php?' . http_build_query($query));

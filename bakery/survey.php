@@ -116,7 +116,7 @@ if (!$survey && $token === '') {
                 . '.survey-hub-actions{margin-top:var(--sf-space-3)}'
                 . '.survey-hub-date{display:flex;gap:8px;align-items:end;margin:0 0 14px;flex-wrap:wrap}'
                 . '.survey-hub-date label{font-size:12px;font-weight:700;display:grid;gap:4px}'
-                . '.survey-hub-date input[type=date]{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid #d8d0c2;background:#fff}'
+                . '.survey-hub-date input[type=date]{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid #e0d194;background:#fff}'
                 . '.survey-day-chips{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}'
                 . '.survey-day-chips .btn{min-height:44px}'
                 . '.survey-hub-footer{display:flex;flex-direction:column;align-items:flex-start;gap:16px;margin-top:16px}'
@@ -228,7 +228,7 @@ function bakery_survey_fail(string $title, string $message): void
         . '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
         . '<title>' . $t . '</title><body style="font-family:system-ui,sans-serif;max-width:520px;margin:40px auto;padding:0 16px">'
         . '<h1 style="font-size:20px">' . $t . '</h1><p>' . $m . '</p>'
-        . '<p><a href="' . htmlspecialchars(BASE_URL, ENT_QUOTES, 'UTF-8') . 'driver.php" style="color:#2c5aa0">' . htmlspecialchars(bakery_t('survey.open_my_route'), ENT_QUOTES, 'UTF-8') . '</a></p>'
+        . '<p><a href="' . htmlspecialchars(BASE_URL, ENT_QUOTES, 'UTF-8') . 'driver.php" style="color:#275f8c">' . htmlspecialchars(bakery_t('survey.open_my_route'), ENT_QUOTES, 'UTF-8') . '</a></p>'
         . '</body></html>';
     exit;
 }
@@ -811,65 +811,65 @@ if ($showStoreVerify || $isHqStoreVerify) {
 <?php require_once __DIR__ . '/includes/google_analytics.php'; ?>
 <title><?php echo $esc($pageTitle); ?></title>
 <style>
-  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #f6f3ee; color: #24303e; }
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #f9f2ee; color: #402a1f; }
   main { max-width: 520px; margin: 0 auto; padding: 16px 14px 48px; }
   h1 { font-size: 19px; margin: 8px 0 4px; }
   .sub { font-size: 13px; opacity: .7; margin-bottom: 14px; }
-  .card { background: #fff; border: 1px solid #e4ddd2; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
-  .stop { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid #efe9df; }
+  .card { background: #fff; border: 1px solid #eddbce; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+  .stop { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid #f3e7e0; }
   .stop:last-child { border-bottom: none; }
   .name { font-weight: 600; font-size: 15px; }
   .meta { font-size: 12px; opacity: .65; }
   button, .btn { font: inherit; border: none; border-radius: 9px; padding: 9px 13px; cursor: pointer; font-weight: 600; text-decoration: none; display: inline-block; }
-  .warn { background: #fdeaea; color: #a33; }
-  .ok { background: #e8f3ea; color: #276b33; }
-  .primary { background: #2c5aa0; color: #fff; }
-  .ghost { background: #efe9df; color: #24303e; }
-  textarea { width: 100%; box-sizing: border-box; min-height: 84px; font: inherit; padding: 9px; border-radius: 9px; border: 1px solid #d8d0c2; }
-  .flash { background: #e8f3ea; border: 1px solid #bcd9c2; color: #276b33; padding: 9px 12px; border-radius: 9px; margin-bottom: 10px; font-size: 14px; }
-  .flash.err { background: #fdeaea; border-color: #eec3c3; color: #a33; }
+  .warn { background: #fdebe9; color: #a53930; }
+  .ok { background: #e4f4ec; color: #276b46; }
+  .primary { background: #275f8c; color: #fff; }
+  .ghost { background: #f3e7e0; color: #402a1f; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 84px; font: inherit; padding: 9px; border-radius: 9px; border: 1px solid #e0d194; }
+  .flash { background: #e4f4ec; border: 1px solid #afddc4; color: #276b46; padding: 9px 12px; border-radius: 9px; margin-bottom: 10px; font-size: 14px; }
+  .flash.err { background: #fdebe9; border-color: #edc3c0; color: #a53930; }
   form.inline { display: contents; }
   .who { font-size: 16px; font-weight: 700; margin: 0 0 4px; }
-  .store { width: 100%; text-align: left; background: #fff; border: 2px solid #d8d0c2; border-radius: 14px; padding: 16px 14px; margin: 0 0 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 10px; -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+  .store { width: 100%; text-align: left; background: #fff; border: 2px solid #e0d194; border-radius: 14px; padding: 16px 14px; margin: 0 0 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 10px; -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
   .store .name { font-size: 17px; }
-  .store .pill { font-size: 13px; font-weight: 700; padding: 5px 10px; border-radius: 999px; background: #efe9df; color: #6b6256; flex-shrink: 0; }
-  .store.on { border-color: #276b33; background: #e8f3ea; }
-  .store.on .pill { background: #276b33; color: #fff; }
-  .store.selected { outline: 3px solid #2c5aa0; }
+  .store .pill { font-size: 13px; font-weight: 700; padding: 5px 10px; border-radius: 999px; background: #f3e7e0; color: #6d6156; flex-shrink: 0; }
+  .store.on { border-color: #276b46; background: #e4f4ec; }
+  .store.on .pill { background: #276b46; color: #fff; }
+  .store.selected { outline: 3px solid #275f8c; }
   .store input { position: absolute; opacity: 0; pointer-events: none; }
-  .submit-bar { position: sticky; bottom: 0; background: #f6f3ee; padding: 10px 0 4px; z-index: 5; }
+  .submit-bar { position: sticky; bottom: 0; background: #f9f2ee; padding: 10px 0 4px; z-index: 5; }
   .submit-bar .btn { width: 100%; padding: 14px 16px; font-size: 16px; }
   .section-label { font-size: 13px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; opacity: .65; margin: 16px 0 8px; }
-  .zone-label { font-size: 12px; font-weight: 700; color: #6b6256; margin: 10px 0 6px; padding-left: 2px; }
+  .zone-label { font-size: 12px; font-weight: 700; color: #6d6156; margin: 10px 0 6px; padding-left: 2px; }
   .zone-group { margin: 0 0 4px; }
   .lane { margin: 0 0 4px; }
   .date-bar { display: flex; gap: 8px; align-items: end; margin: 0 0 14px; flex-wrap: wrap; }
   .date-bar label { font-size: 12px; font-weight: 700; opacity: .7; display: grid; gap: 4px; flex: 1; min-width: 140px; }
-  .date-bar input[type="date"] { font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid #d8d0c2; background: #fff; }
+  .date-bar input[type="date"] { font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 1px solid #e0d194; background: #fff; }
   .survey-day-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; width: 100%; }
   .survey-day-chip-form { margin: 0; }
-  .survey-day-chip { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 1px solid #d8d0c2; background: #fff; color: #24303e; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
-  .survey-day-chip--active { background: #2c5aa0; border-color: #2c5aa0; color: #fff; }
+  .survey-day-chip { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 1px solid #e0d194; background: #fff; color: #402a1f; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+  .survey-day-chip--active { background: #275f8c; border-color: #275f8c; color: #fff; }
   .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
   .toolbar .btn { font-size: 13px; padding: 8px 11px; }
-  .toolbar .btn.active { background: #2c5aa0; color: #fff; }
-  .driver-block { background: #fff; border: 1px solid #e4ddd2; border-radius: 14px; margin: 0 0 12px; overflow: hidden; }
+  .toolbar .btn.active { background: #275f8c; color: #fff; }
+  .driver-block { background: #fff; border: 1px solid #eddbce; border-radius: 14px; margin: 0 0 12px; overflow: hidden; }
   .driver-block > summary { list-style: none; cursor: pointer; padding: 14px 14px; font-weight: 700; font-size: 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; -webkit-tap-highlight-color: transparent; }
   .driver-block > summary::-webkit-details-marker { display: none; }
   .driver-block > summary::after { content: "▾"; opacity: .45; font-size: 14px; }
   .driver-block[open] > summary::after { content: "▴"; }
   .driver-block .body { padding: 0 12px 12px; }
-  .count-chip { font-size: 12px; font-weight: 700; background: #e8f3ea; color: #276b33; padding: 4px 8px; border-radius: 999px; }
-  .links-card a, .links-card button.linkish { font: inherit; color: #2c5aa0; background: none; border: none; padding: 0; cursor: pointer; font-weight: 600; text-align: left; }
-  .links-card .row { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid #efe9df; align-items: center; }
+  .count-chip { font-size: 12px; font-weight: 700; background: #e4f4ec; color: #276b46; padding: 4px 8px; border-radius: 999px; }
+  .links-card a, .links-card button.linkish { font: inherit; color: #275f8c; background: none; border: none; padding: 0; cursor: pointer; font-weight: 600; text-align: left; }
+  .links-card .row { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid #f3e7e0; align-items: center; }
   .links-card .row:last-child { border-bottom: none; }
-  .move-panel { display: none; background: #eef3fa; border: 1px solid #c9d7ea; border-radius: 12px; padding: 10px 12px; margin: 0 0 12px; }
+  .move-panel { display: none; background: #ecf3f9; border: 1px solid #c5d9e8; border-radius: 12px; padding: 10px 12px; margin: 0 0 12px; }
   body.move-mode .move-panel { display: block; }
-  .move-panel select { width: 100%; font: inherit; padding: 10px; border-radius: 10px; border: 1px solid #d8d0c2; margin-top: 6px; }
+  .move-panel select { width: 100%; font: inherit; padding: 10px; border-radius: 10px; border: 1px solid #e0d194; margin-top: 6px; }
   .lang-row { display: flex; justify-content: flex-end; margin: 0 0 10px; }
   .bakery-lang-switch--inline { background: rgba(0,0,0,.06); border-radius: 999px; display: inline-flex; gap: 2px; padding: 3px; }
-  .bakery-lang-switch--inline .bakery-lang-switch__btn { border-radius: 999px; color: #6b6256; font-size: .82rem; padding: 6px 12px; text-decoration: none; }
-  .bakery-lang-switch--inline .bakery-lang-switch__btn--active { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.12); color: #24303e; font-weight: 600; }
+  .bakery-lang-switch--inline .bakery-lang-switch__btn { border-radius: 999px; color: #6d6156; font-size: .82rem; padding: 6px 12px; text-decoration: none; }
+  .bakery-lang-switch--inline .bakery-lang-switch__btn--active { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.12); color: #402a1f; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -885,7 +885,7 @@ if ($showStoreVerify || $isHqStoreVerify) {
     }
   ?></h1>
   <?php if ($siblingOrderUrl !== ''): ?>
-  <p class="sub"><a href="<?php echo $esc($siblingOrderUrl); ?>" style="color:#2c5aa0;font-weight:700;"><?php echo $esc(bakery_survey_text('survey.sibling_to_order', [], 'Next: set delivery order →')); ?></a></p>
+  <p class="sub"><a href="<?php echo $esc($siblingOrderUrl); ?>" style="color:#275f8c;font-weight:700;"><?php echo $esc(bakery_survey_text('survey.sibling_to_order', [], 'Next: set delivery order →')); ?></a></p>
   <?php endif; ?>
   <?php if ($isHqStoreVerify): ?>
   <p class="who"><?php echo $esc(bakery_survey_text('survey.store_verify_all_drivers', [], 'Every active driver. Assigned stores start ON; other stores start OFF. One send texts headquarters.')); ?></p>

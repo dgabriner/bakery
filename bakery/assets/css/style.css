@@ -9,8 +9,8 @@
 body {
     font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
     line-height: 1.6;
-    color: #333;
-    background: #f8f9fa;
+    color: #452e22;
+    background: #fbf8f4;
     padding-top: 60px; /* Added to account for fixed nav */
 }
 
@@ -38,7 +38,7 @@ body {
 .nav-brand a {
     font-size: 1.4rem;
     font-weight: 600;
-    color: #2c3e50;
+    color: #513628;
     text-decoration: none;
     display: flex;
     align-items: center;
@@ -51,7 +51,7 @@ body {
 }
 
 .nav-links a {
-    color: #576574;
+    color: #6e6156;
     text-decoration: none;
     padding: 0.5rem 1rem;
     border-radius: 6px;
@@ -62,13 +62,13 @@ body {
 }
 
 .nav-links a:hover {
-    background: #f1f3f5;
-    color: #2c3e50;
+    background: #f7f3ea;
+    color: #513628;
 }
 
 .nav-links a.active {
-    background: #e3f2fd;
-    color: #1e88e5;
+    background: #e3f1fd;
+    color: #1a88e3;
 }
 
 .nav-icon {
@@ -85,7 +85,7 @@ body {
 /* Typography */
 h1 {
     font-size: 2.5rem;
-    color: #2c3e50;
+    color: #513628;
     margin-bottom: 2rem;
     text-align: center;
     position: relative;
@@ -100,13 +100,13 @@ h1::after {
     transform: translateX(-50%);
     width: 100px;
     height: 4px;
-    background: linear-gradient(to right, #3498db, #2ecc71);
+    background: linear-gradient(to right, #4096dd, #2ecc77);
     border-radius: 2px;
 }
 
 h2 {
     font-size: 1.8rem;
-    color: #34495e;
+    color: #60402f;
     margin: 2rem 0 1rem;
     padding: 0.5rem 1rem;
     background: #fff;
@@ -116,7 +116,7 @@ h2 {
 
 h3 {
     font-size: 1.4rem;
-    color: #576574;
+    color: #6e6156;
     margin: 1.5rem 0 1rem;
 }
 
@@ -135,11 +135,11 @@ table {
 th, td {
     padding: 1rem;
     text-align: left;
-    border-bottom: 1px solid #eee;
+    border-bottom: 1px solid #f3eee2;
 }
 
 th {
-    background: #2c3e50;
+    background: #513628;
     color: #fff;
     font-weight: 600;
     text-transform: uppercase;
@@ -152,16 +152,16 @@ tr:last-child td {
 }
 
 tr:nth-child(even) {
-    background: #f8f9fa;
+    background: #fbf8f4;
 }
 
 tr:hover {
-    background: #f1f3f5;
+    background: #f7f3ea;
 }
 
 /* Table Structure Specific */
 .table-structure th {
-    background: #34495e;
+    background: #60402f;
 }
 
 /* Table Contents Specific */
@@ -171,13 +171,13 @@ tr:hover {
 
 /* Error Messages */
 .error {
-    background: #fff3f3;
-    color: #dc3545;
+    background: #fff3f2;
+    color: #da3b2c;
     padding: 1rem;
-    border-left: 4px solid #dc3545;
+    border-left: 4px solid #da3b2c;
     border-radius: 4px;
     margin: 1rem 0;
-    box-shadow: 0 2px 4px rgba(220,53,69,0.1);
+    box-shadow: 0 2px 4px rgba(218, 59, 44, 0.1);
 }
 
 .error strong {
@@ -189,7 +189,7 @@ tr:hover {
 .empty-state {
     text-align: center;
     padding: 2rem;
-    color: #6c757d;
+    color: #807165;
     font-style: italic;
 }
 
@@ -267,7 +267,7 @@ tr:hover {
 }
 
 .controls-panel {
-    background: #f5f5f5;
+    background: #f8f4ee;
     padding: 15px;
     border-radius: 8px;
     box-shadow: 0 2px 4px rgba(0,0,0,0.1);
@@ -290,7 +290,7 @@ tr:hover {
 .default-quantity-card h3 {
     margin-top: 0;
     margin-bottom: 10px;
-    color: #333;
+    color: #452e22;
 }
 
 .default-quantity-input {
@@ -302,7 +302,7 @@ tr:hover {
 .default-quantity-input input {
     width: 80px;
     padding: 8px;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 4px;
 }
 
@@ -314,7 +314,7 @@ tr:hover {
 }
 
 .zone-header {
-    background: #4a6fa5;
+    background: #447298;
     color: white;
     padding: 12px 15px;
     font-weight: bold;
@@ -337,14 +337,14 @@ tr:hover {
 }
 
 .customer-card {
-    background: #f9f9f9;
+    background: #fbf8f4;
     border-radius: 6px;
     margin-bottom: 15px;
     overflow: hidden;
 }
 
 .customer-header {
-    background: #e9ecef;
+    background: #f2ebde;
     padding: 10px 15px;
     display: flex;
     justify-content: space-between;
@@ -353,7 +353,7 @@ tr:hover {
 }
 
 .customer-header:hover {
-    background: #dee2e6;
+    background: #eae0cd;
 }
 
 .customer-name {
@@ -366,7 +366,7 @@ tr:hover {
 }
 
 .day-badge {
-    background: #4a6fa5;
+    background: #447298;
     color: white;
     padding: 3px 8px;
     border-radius: 12px;
@@ -407,25 +407,25 @@ tr:hover {
 }
 
 .product-price {
-    color: #666;
+    color: #716458;
     font-size: 0.9em;
 }
 
 .quantity-input {
     width: 100%;
     padding: 8px;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 4px;
     text-align: center;
 }
 
 .quantity-input:focus {
-    border-color: #4a6fa5;
+    border-color: #447298;
     outline: none;
 }
 
 .save-button {
-    background: #4a6fa5;
+    background: #447298;
     color: white;
     border: none;
     padding: 10px 20px;
@@ -435,11 +435,11 @@ tr:hover {
 }
 
 .save-button:hover {
-    background: #3a5a8c;
+    background: #355d7f;
 }
 
 .save-button:disabled {
-    background: #ccc;
+    background: #d1cbc5;
     cursor: not-allowed;
 }
 
@@ -450,15 +450,15 @@ tr:hover {
 }
 
 .notification.success {
-    background: #d4edda;
-    color: #155724;
-    border: 1px solid #c3e6cb;
+    background: #d3ecdf;
+    color: #155634;
+    border: 1px solid #c2e6d2;
 }
 
 .notification.error {
-    background: #f8d7da;
-    color: #721c24;
-    border: 1px solid #f5c6cb;
+    background: #f8d8d5;
+    color: #6e221b;
+    border: 1px solid #f5c7c3;
 }
 
 .product-line-section {
@@ -466,7 +466,7 @@ tr:hover {
 }
 
 .product-line-header {
-    background: #f0f0f0;
+    background: #f5efe5;
     padding: 10px 15px;
     border-radius: 6px;
     margin-bottom: 10px;
@@ -477,7 +477,7 @@ tr:hover {
 }
 
 .product-line-header:hover {
-    background: #e0e0e0;
+    background: #eadfcb;
 }
 
 .product-line-name {
@@ -498,7 +498,7 @@ tr:hover {
 }
 
 .dough-type-header {
-    background: #f5f5f5;
+    background: #f8f4ee;
     padding: 8px 12px;
     border-radius: 4px;
     margin-bottom: 8px;
@@ -509,7 +509,7 @@ tr:hover {
 }
 
 .dough-type-header:hover {
-    background: #e5e5e5;
+    background: #ede4d3;
 }
 
 .dough-type-name {
@@ -526,7 +526,7 @@ tr:hover {
 }
 
 .auto-distribute-btn {
-    background: #28a745;
+    background: #28a562;
     color: white;
     border: none;
     padding: 8px 15px;
@@ -536,16 +536,16 @@ tr:hover {
 }
 
 .auto-distribute-btn:hover {
-    background: #218838;
+    background: #218650;
 }
 
 .auto-distribute-btn:disabled {
-    background: #ccc;
+    background: #d1cbc5;
     cursor: not-allowed;
 }
 
 .distribution-summary {
-    background: #f8f9fa;
+    background: #fbf8f4;
     padding: 15px;
     border-radius: 6px;
     margin-top: 15px;
@@ -564,27 +564,27 @@ tr:hover {
 .summary-table th, .summary-table td {
     padding: 8px;
     text-align: left;
-    border-bottom: 1px solid #dee2e6;
+    border-bottom: 1px solid #eae0cd;
 }
 
 .summary-table th {
-    background: #f1f3f5;
+    background: #f7f3ea;
     font-weight: bold;
 }
 
 .summary-table tr:hover {
-    background: #f8f9fa;
+    background: #fbf8f4;
 }
 
 .summary-total {
     font-weight: bold;
-    background: #e9ecef;
+    background: #f2ebde;
 }
 
 .summary-warning {
-    color: #dc3545;
+    color: #da3b2c;
 }
 
 .summary-ok {
-    color: #28a745;
+    color: #28a562;
 } 

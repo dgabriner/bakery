@@ -23,6 +23,7 @@ require_once $root . '/includes/test_target_guard.php';
 require_once $root . '/includes/customer_order_mutations.php';
 require_once $root . '/includes/daily_order_generation.php';
 require_once $root . '/includes/customer_portal.php';
+require_once $root . '/includes/standing_orders_manager_actions.php';
 
 if (!IS_LOCAL) {
     fwrite(STDERR, "Refusing: tests must run with APP_ENV=local\n");
@@ -133,6 +134,7 @@ $cleanup = static function () use ($db, $futureDate, $pastDate, &$customerIds): 
         }
     }
     $db->prepare("DELETE FROM standing_orders WHERE customer_id IN ($ph)")->execute($customerIds);
+    $db->prepare("DELETE FROM standing_routes WHERE customer_id IN ($ph)")->execute($customerIds);
     if (table_exists($db, 'standing_order_pauses')) {
         $db->prepare("DELETE FROM standing_order_pauses WHERE customer_id IN ($ph)")->execute($customerIds);
     }
@@ -195,6 +197,146 @@ $assert($pastRow !== false && (int)$pastRow['quantity'] === 4,
     'copy-week does not rewrite past dated order lines (§4 standing edits never rewrite past dated)');
 $assert(abs((float)$pastRow['total_amount'] - 40.00) < 0.001,
     'past dated order total unchanged by standing copy');
+
+echo "\n=== Week grid, fetched when a customer opens (view=grid) ===\n";
+$gridDay = $weekday === 0 ? 7 : $weekday;
+$assert(bakery_standing_orders_manager_edit_days([], [3], false) === [1, 2, 3, 4, 5, 6, 7], 'edit days: a customer without routes gets the full week');
+$assert(bakery_standing_orders_manager_edit_days([2, 4], [5, 2], false) === [2, 4, 5], 'edit days: route days plus order days, sorted, once each');
+$assert(bakery_standing_orders_manager_edit_days([2, 4], [], true) === [1, 2, 3, 4, 5, 6, 7], 'edit days: full-week mode');
+$assert(bakery_standing_orders_manager_existing_orders($db, [0, -3]) === [], 'no customer ids, no query and no orders');
+
+// The target gets a standing route on another weekday: its grid then shows that
+// route day plus the order day, which is starred as having no route.
+$routeDay = $gridDay === 1 ? 2 : 1;
+$driverId = (int)$db->query('SELECT id FROM drivers ORDER BY id LIMIT 1')->fetchColumn();
+if ($driverId > 0) {
+    $db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, 99)')
+        ->execute([$routeDay, $driverId, $targetId]);
+}
+$db->prepare("INSERT INTO customers (name, address, is_active, sfb_origin) VALUES (?, ?, 1, 'synthetic')")
+    ->execute(['Char Standing Synthetic Baker', '12 Standing Ave']);
+$syntheticId = (int)$db->lastInsertId();
+$customerIds[] = $syntheticId;
+
+$writeCounters = static function () use ($db): array {
+    $out = [];
+    foreach ($db->query("SHOW SESSION STATUS LIKE 'Com\\_%'")->fetchAll(PDO::FETCH_NUM) as $row) {
+        if (preg_match('/^Com_(insert|insert_select|update|update_multi|delete|delete_multi|replace|replace_select|create_table|alter_table|drop_table|create_index|drop_index|truncate|rename_table)$/', $row[0])) {
+            $out[$row[0]] = (int)$row[1];
+        }
+    }
+    return $out;
+};
+$countersBefore = $writeCounters();
+$gridThrew = null;
+$gridHtml = $fullWeekHtml = $cappedHtml = '';
+$db->exec('START TRANSACTION READ ONLY');
+try {
+    $gridHtml = bakery_standing_orders_manager_grid_fragments($db, [$sourceId, $targetId, $syntheticId, 0, -5, $sourceId], false);
+    $fullWeekHtml = bakery_standing_orders_manager_grid_fragments($db, [$targetId], true);
+    $cappedHtml = bakery_standing_orders_manager_grid_fragments($db, range(1, 400), false);
+} catch (Throwable $e) {
+    $gridThrew = $e;
+}
+$db->exec('COMMIT');
+$assert($gridThrew === null, 'view=grid runs inside a READ ONLY transaction' . ($gridThrew ? ': ' . $gridThrew->getMessage() : ''));
+$assert($writeCounters() === $countersBefore, 'view=grid issues no INSERT, UPDATE, DELETE or DDL');
+
+preg_match_all('/<div class="som-grid-fragment" data-customer-id="(\d+)" data-edit-days="([0-9,]*)">/', $gridHtml, $fragmentMatches, PREG_SET_ORDER);
+$fragments = [];
+foreach ($fragmentMatches as $match) {
+    $fragments[(int)$match[1]] = $match[2];
+}
+$assert(array_keys($fragments) === [$sourceId, $targetId], 'one grid per known customer, in the order asked; synthetic, unknown and repeated ids are left out');
+$assert(substr_count($cappedHtml, 'class="som-grid-fragment"') <= 25, 'one view=grid request answers at most 25 customers');
+$fragmentFor = static function (string $html, int $customerId): string {
+    $start = strpos($html, '<div class="som-grid-fragment" data-customer-id="' . $customerId . '"');
+    if ($start === false) {
+        return '';
+    }
+    $next = strpos($html, '<div class="som-grid-fragment"', $start + 1);
+    return $next === false ? substr($html, $start) : substr($html, $start, $next - $start);
+};
+
+$sourceGrid = $fragmentFor($gridHtml, $sourceId);
+$sourceRows = substr_count($sourceGrid, '<div class="product-row ');
+$assert(($fragments[$sourceId] ?? '') === '1,2,3,4,5,6,7', 'a customer without routes edits Monday to Sunday');
+$assert($sourceRows > 0 && substr_count($sourceGrid, 'class="quantity-input"') === $sourceRows * 7, 'one field per product per weekday');
+$assert(preg_match('/value="8"\s+min="0"\s+data-customer-id="' . $sourceId . '"\s+data-product-id="' . $productId . '"\s+data-day="' . $gridDay . '"\s+data-original="8"/', $sourceGrid) === 1, 'the standing quantity fills its field, as value and data-original');
+$assert(strpos($sourceGrid, '<div class="som-day-total" data-day="' . $gridDay . '">8</div>') !== false && strpos($sourceGrid, '<div class="som-week-total">8</div>') !== false, 'the day total and the week total count it');
+$assert(substr_count($sourceGrid, '<span class="new-badge">NEW</span>') === $sourceRows, 'a customer without routes shows NEW on every row, as the page always has');
+
+if ($driverId > 0) {
+    $targetGrid = $fragmentFor($gridHtml, $targetId);
+    $targetDays = [$routeDay, $gridDay];
+    sort($targetDays);
+    $assert(($fragments[$targetId] ?? '') === implode(',', $targetDays), 'a route customer edits its route days plus the days it has orders');
+    $assert(preg_match('/<div class="day-column is-route-day" data-day="' . $routeDay . '" data-is-route-day="1" title="Route day">/', $targetGrid) === 1, 'the route day is marked as a route day');
+    $assert(preg_match('/<div class="day-column is-non-route-day" data-day="' . $gridDay . '" data-is-route-day="0" title="No standing route on this day">\s*\w{3} \*/', $targetGrid) === 1, 'an order day without a route is starred');
+    $assert(preg_match('/<div class="product-row has-orders" data-product-id="' . $productId . '"/', $targetGrid) === 1, 'the product it orders is marked has-orders');
+    $assert(substr_count($targetGrid, '<span class="new-badge">NEW</span>') === substr_count($targetGrid, '<div class="product-row ') - 1, 'NEW shows only on the products it does not order');
+    $assert(strpos($fullWeekHtml, 'data-edit-days="1,2,3,4,5,6,7"') !== false && preg_match('/<div class="day-column is-route-day" data-day="' . $routeDay . '"/', $fullWeekHtml) === 1, 'full week shows Monday to Sunday and still marks the route day');
+} else {
+    echo "NOTE  no driver on bakerysf_test — skip the route-day grid asserts\n";
+}
+
+$pageSource = (string)file_get_contents($root . '/standing_orders_manager.php');
+$gridBranch = strpos($pageSource, "(string)(\$_GET['view'] ?? '') === 'grid'");
+$schemaHeal = strpos($pageSource, 'bakery_ensure_portal_schema($db);');
+$assert($gridBranch !== false && $schemaHeal !== false && $gridBranch < $schemaHeal, 'the page answers view=grid before the portal-schema self-heal, so that GET runs no DDL');
+$assert(substr_count($pageSource, 'bakery_standing_orders_manager_grid_html(') === 2 && strpos($pageSource, 'class="quantity-input"') === false, 'the page prints grids only through the shared renderer');
+$assert(strpos($pageSource, 'Large Dataset Performance Mode') === false && strpos($pageSource, 'som-debug-info') === false, 'no debug box on the page');
+$managerScript = (string)file_get_contents($root . '/includes/standing_orders_manager.js');
+$assert(strpos($managerScript, "view: 'grid'") !== false && strpos($managerScript, 'function ensureGrid(') !== false, 'the script fetches a closed customer\'s grid when it opens');
+
+echo "\n=== Zone sections: every customer exactly once ===\n";
+$zoneFixture = [
+    ['id' => 1, 'zone' => 'North', 'order_count' => 2],
+    ['id' => 2, 'zone' => 'North', 'order_count' => 9],
+    ['id' => 3, 'zone' => 'South', 'order_count' => 1],
+    ['id' => 4, 'zone' => '', 'order_count' => 5],
+    ['id' => 5, 'zone' => null, 'order_count' => '7'],
+    ['id' => 6, 'zone' => 'West', 'order_count' => 0],
+];
+$zoneGroups = bakery_standing_orders_manager_customers_by_zone($zoneFixture);
+$zoneIds = static function (array $groups): array {
+    $ids = [];
+    foreach ($groups as $members) {
+        foreach ($members as $member) {
+            $ids[] = (int)$member['id'];
+        }
+    }
+    return $ids;
+};
+$assert(array_keys($zoneGroups) === ['North', 'South', 'No Zone', 'West'], 'zones keep arrival order; a blank or null zone is No Zone');
+$assert(array_column($zoneGroups['West'], 'id') === [6], 'the last zone keeps its own customers (the by-reference loop copied the zone before it over it)');
+$assert(array_column($zoneGroups['North'], 'id') === [2, 1] && array_column($zoneGroups['No Zone'], 'id') === [5, 4], 'most standing orders first within a zone');
+$fixtureIds = $zoneIds($zoneGroups);
+sort($fixtureIds);
+$assert($fixtureIds === [1, 2, 3, 4, 5, 6], 'every fixture customer in exactly one zone');
+
+// The page's customer list: non-synthetic customers split by whether they have
+// a standing route, each half grouped by zone. Each customer gets one section.
+$pageCustomers = $db->query('
+    SELECT c.id, c.zone, COUNT(DISTINCT so.id) AS order_count, COUNT(DISTINCT sr.id) AS route_count
+    FROM customers c
+    LEFT JOIN standing_orders so ON c.id = so.customer_id
+    LEFT JOIN standing_routes sr ON c.id = sr.customer_id
+    WHERE 1=1 ' . bakery_sfb_ops_origin_clause('c', $db) . '
+    GROUP BY c.id, c.zone
+    ORDER BY CASE WHEN c.zone IS NULL OR c.zone = \'\' THEN \'ZZZ\' ELSE c.zone END, c.name
+')->fetchAll(PDO::FETCH_ASSOC);
+$withRoutes = array_filter($pageCustomers, static fn (array $c): bool => (int)$c['route_count'] > 0);
+$withoutRoutes = array_filter($pageCustomers, static fn (array $c): bool => (int)$c['route_count'] === 0);
+$sectionIds = array_merge(
+    $zoneIds(bakery_standing_orders_manager_customers_by_zone($withoutRoutes)),
+    $zoneIds(bakery_standing_orders_manager_customers_by_zone($withRoutes))
+);
+$expectedIds = array_map('intval', array_column($pageCustomers, 'id'));
+sort($sectionIds);
+sort($expectedIds);
+$assert($sectionIds === $expectedIds, 'every non-synthetic customer (' . count($expectedIds) . ') gets exactly one zone section');
+$assert(substr_count($pageSource, 'bakery_standing_orders_manager_customers_by_zone(') === 2 && preg_match('/foreach\s*\([^)]*\bas\b[^)]*&\s*\$/', $pageSource) === 0, 'the page groups both halves through the helper and loops nothing by reference');
 
 echo "\n=== Pause suppresses generation ===\n";
 $weekStart = bakery_week_start_monday($futureDate);

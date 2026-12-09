@@ -149,8 +149,9 @@ class SfbPhotoHandler {
     }
 
     private function generateFilename($originalName, $batchId) {
+        // Image extensions only; the client file name is untrusted.
         $extension = strtolower(pathinfo((string)$originalName, PATHINFO_EXTENSION));
-        if ($extension === '' || !preg_match('/^[a-z0-9]+$/', $extension)) {
+        if (!in_array($extension, ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'], true)) {
             $extension = 'jpg';
         }
         $timestamp = date('Ymd_His');

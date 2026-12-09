@@ -8,12 +8,12 @@
 
 .route-plan-heading h2 {
     margin: 0 0 4px;
-    color: #343a40;
+    color: #4d3326;
 }
 
 .route-plan-heading p {
     margin: 0;
-    color: #6c757d;
+    color: #807165;
 }
 
 .route-summary {
@@ -32,13 +32,13 @@
 }
 
 .route-count {
-    color: #155724;
-    background: #d4edda;
+    color: #155634;
+    background: #d3ecdf;
 }
 
 .order-count {
-    color: #495057;
-    background: #e9ecef;
+    color: #584e45;
+    background: #f2ebde;
 }
 
 .route-first-guide {
@@ -48,36 +48,36 @@
     gap: 8px 14px;
     padding: 14px 16px;
     margin-top: 18px;
-    color: #495057;
-    background: #eef6ff;
-    border: 1px solid #b8daff;
+    color: #584e45;
+    background: #ecf7ff;
+    border: 1px solid #b0dcff;
     border-radius: 8px;
 }
 
 .route-first-guide strong {
-    color: #004085;
+    color: #004379;
 }
 
 .route-first-guide .guide-status {
     flex-basis: 100%;
-    color: #155724;
+    color: #155634;
     font-size: 0.9rem;
     font-weight: 600;
 }
 
 .route-first-guide .guide-status.warning {
-    color: #856404;
+    color: #8e6004;
 }
 
 .route-first-guide .guide-save {
     flex-basis: 100%;
-    color: #155724;
+    color: #155634;
     font-size: 0.9rem;
 }
 
 .driver-section {
     background: white;
-    border: 1px solid #dee2e6;
+    border: 1px solid #eae0cd;
     border-radius: 8px;
     margin-bottom: 20px;
     box-shadow: 0 2px 4px rgba(0,0,0,0.1);
@@ -88,14 +88,14 @@
     justify-content: space-between;
     align-items: center;
     padding: 15px 20px;
-    background: #f8f9fa;
-    border-bottom: 1px solid #dee2e6;
+    background: #fbf8f4;
+    border-bottom: 1px solid #eae0cd;
     border-radius: 8px 8px 0 0;
 }
 
 .driver-header h3 {
     margin: 0;
-    color: #495057;
+    color: #584e45;
 }
 
 .driver-controls {
@@ -117,23 +117,23 @@
 
 .driver-stop-summary {
     margin-bottom: 12px;
-    color: #6c757d;
+    color: #807165;
     font-size: 0.9rem;
     font-weight: 600;
 }
 
 .route-time-estimate {
-    color: #495057;
+    color: #584e45;
 }
 
 .no-orders {
     text-align: center;
     padding: 40px;
-    color: #6c757d;
+    color: #807165;
 }
 
 .route-stop-count {
-    color: #155724;
+    color: #155634;
     font-weight: 600;
 }
 
@@ -145,21 +145,21 @@
 }
 
 .route-order-list-empty {
-    border: 2px dashed #dee2e6;
+    border: 2px dashed #eae0cd;
     border-radius: 6px;
     padding: 12px;
-    background: #fcfcfd;
+    background: #fbfcfd;
 }
 
 .route-order-list.drag-over {
-    border-color: #007bff;
-    background: #f0f7ff;
+    border-color: #0081ea;
+    background: #eef8ff;
 }
 
 .no-orders-inline {
     text-align: center;
     padding: 16px;
-    color: #6c757d;
+    color: #807165;
 }
 
 .no-orders-inline p {
@@ -168,7 +168,7 @@
 
 .drop-hint {
     font-size: 0.85rem;
-    color: #adb5bd;
+    color: #bcb3aa;
     font-style: italic;
 }
 
@@ -182,20 +182,20 @@
 }
 
 .route-stop-lock-note {
-    color: #6c5a38;
+    color: #745822;
     font-size: 0.8rem;
     font-weight: 600;
     white-space: nowrap;
 }
 
 .assignment-item-locked {
-    background: #f7f4ed;
-    border-color: #d8cdb8;
+    background: #f8f5e7;
+    border-color: #e3cb9d;
 }
 
 .assignment-item-locked input:disabled {
-    background: #ece7dc;
-    color: #6c6255;
+    background: #efe8c9;
+    color: #6e6156;
     cursor: not-allowed;
 }
 
@@ -203,8 +203,8 @@
     display: inline-block;
     padding: 2px 8px;
     border-radius: 999px;
-    background: #fff3cd;
-    color: #856404;
+    background: #fff4c6;
+    color: #8e6004;
     font-size: 0.75rem;
     font-weight: 600;
     text-transform: capitalize;
@@ -232,18 +232,18 @@
     justify-content: space-between;
     align-items: center;
     padding: 15px;
-    background: #f8f9fa;
-    border: 1px solid #e9ecef;
+    background: #fbf8f4;
+    border: 1px solid #f2ebde;
     border-radius: 6px;
     transition: all 0.2s ease;
     cursor: grab;
 }
 
 .order-item:hover {
-    background: #e9ecef;
-    border-color: #dee2e6;
+    background: #f2ebde;
+    border-color: #eae0cd;
     transform: translateY(-1px);
-    box-shadow: 0 2px 8px rgba(0, 123, 255, 0.15);
+    box-shadow: 0 2px 8px rgba(0, 129, 234, 0.15);
 }
 
 .order-item.dragging {
@@ -255,8 +255,8 @@
 }
 
 .order-item.drag-over {
-    border-color: #28a745;
-    background: #d4edda;
+    border-color: #28a562;
+    background: #d3ecdf;
     transform: scale(1.02);
 }
 
@@ -266,7 +266,7 @@
     justify-content: center;
     width: 25px;
     height: 25px;
-    background: #6c757d;
+    background: #807165;
     color: white;
     border-radius: 4px;
     margin-right: 12px;
@@ -278,7 +278,7 @@
 }
 
 .order-item .drag-handle:hover {
-    background: #495057;
+    background: #584e45;
 }
 
 .order-item.dragging .drag-handle {
@@ -291,7 +291,7 @@
 
 .customer-name {
     font-weight: 600;
-    color: #495057;
+    color: #584e45;
     margin-bottom: 5px;
 }
 
@@ -301,13 +301,13 @@
 }
 
 .customer-name a.customer-hub-link:hover {
-    color: #0d6efd;
+    color: #0277d8;
     text-decoration: underline;
 }
 
 .customer-address {
     font-size: 0.9em;
-    color: #6c757d;
+    color: #807165;
     margin-bottom: 5px;
 }
 
@@ -318,7 +318,7 @@
 }
 
 .route-order {
-    background: #007bff;
+    background: #0081ea;
     color: white;
     padding: 2px 8px;
     border-radius: 12px;
@@ -326,29 +326,29 @@
 }
 
 .delivery-time {
-    color: #28a745;
+    color: #28a562;
     font-weight: 500;
 }
 
 .delivery-time.delivery-time-estimated {
-    color: #6c757d;
+    color: #807165;
     font-style: italic;
     font-weight: 500;
 }
 
 .delivery-time.delivery-time-exact {
-    color: #28a745;
+    color: #28a562;
     font-weight: 600;
 }
 
 .order-amount {
-    color: #6c757d;
+    color: #807165;
     font-weight: 500;
 }
 
 .driver-select {
     padding: 6px 12px;
-    border: 1px solid #ced4da;
+    border: 1px solid #d8d2ce;
     border-radius: 4px;
     background: white;
     font-size: 0.9em;
@@ -356,7 +356,7 @@
 
 .unassigned-section {
     background: white;
-    border: 1px solid #dee2e6;
+    border: 1px solid #eae0cd;
     border-radius: 8px;
     padding: 20px;
     margin-top: 20px;
@@ -365,12 +365,12 @@
 
 .unassigned-header h3 {
     margin: 0 0 6px 0;
-    color: #dc3545;
+    color: #da3b2c;
 }
 
 .unassigned-hint {
     margin: 0 0 14px 0;
-    color: #6c757d;
+    color: #807165;
     font-size: 0.95em;
 }
 
@@ -382,7 +382,7 @@
     padding: 12px 14px;
     margin-bottom: 14px;
     background: #fff8f8;
-    border: 1px solid #f1c0c0;
+    border: 1px solid #f0c1bc;
     border-radius: 6px;
 }
 
@@ -391,13 +391,13 @@
     align-items: center;
     gap: 8px;
     font-weight: 600;
-    color: #495057;
+    color: #584e45;
     cursor: pointer;
     margin: 0;
 }
 
 .bulk-selected-count {
-    color: #6c757d;
+    color: #807165;
     font-size: 0.9em;
     min-width: 5.5rem;
 }
@@ -423,12 +423,12 @@
 .unassigned-week-header {
     padding: 8px 12px;
     margin-bottom: 4px;
-    background: #f8f9fa;
-    border: 1px solid #e9ecef;
+    background: #fbf8f4;
+    border: 1px solid #f2ebde;
     border-radius: 6px;
     font-size: 0.8rem;
     font-weight: 700;
-    color: #495057;
+    color: #584e45;
 }
 
 .unassigned-week-header-store,
@@ -449,7 +449,7 @@
 
 .unassigned-week-header-day.is-current-day,
 .weekly-route-day.is-current-day .standing-route-select {
-    box-shadow: 0 0 0 2px rgba(78, 115, 223, 0.35);
+    box-shadow: 0 0 0 2px rgba(36, 125, 199, 0.35);
 }
 
 .weekly-route-day {
@@ -593,7 +593,7 @@
     justify-content: space-between;
     align-items: center;
     padding: 20px;
-    border-bottom: 1px solid #dee2e6;
+    border-bottom: 1px solid #eae0cd;
 }
 
 .modal-header h3 {
@@ -605,11 +605,11 @@
     border: none;
     font-size: 24px;
     cursor: pointer;
-    color: #6c757d;
+    color: #807165;
 }
 
 .close-btn:hover {
-    color: #495057;
+    color: #584e45;
 }
 
 .modal-body {
@@ -618,7 +618,7 @@
 
 .modal-footer {
     padding: 20px;
-    border-top: 1px solid #dee2e6;
+    border-top: 1px solid #eae0cd;
     display: flex;
     justify-content: flex-end;
     gap: 10px;
@@ -648,8 +648,8 @@
     display: flex;
     align-items: center;
     padding: 15px;
-    background: #f8f9fa;
-    border: 2px solid #e9ecef;
+    background: #fbf8f4;
+    border: 2px solid #f2ebde;
     border-radius: 8px;
     cursor: grab;
     transition: all 0.2s ease;
@@ -657,10 +657,10 @@
 }
 
 .route-stop-item:hover {
-    background: #e9ecef;
-    border-color: #007bff;
+    background: #f2ebde;
+    border-color: #0081ea;
     transform: translateY(-1px);
-    box-shadow: 0 2px 8px rgba(0, 123, 255, 0.15);
+    box-shadow: 0 2px 8px rgba(0, 129, 234, 0.15);
 }
 
 .route-stop-item.dragging {
@@ -672,8 +672,8 @@
 }
 
 .route-stop-item.drag-over {
-    border-color: #28a745;
-    background: #d4edda;
+    border-color: #28a562;
+    background: #d3ecdf;
     transform: scale(1.02);
 }
 
@@ -683,7 +683,7 @@
     justify-content: center;
     width: 30px;
     height: 30px;
-    background: #6c757d;
+    background: #807165;
     color: white;
     border-radius: 4px;
     margin-right: 12px;
@@ -694,7 +694,7 @@
 }
 
 .drag-handle:hover {
-    background: #495057;
+    background: #584e45;
 }
 
 .route-stop-item.dragging .drag-handle {
@@ -707,7 +707,7 @@
     justify-content: center;
     width: 35px;
     height: 35px;
-    background: #007bff;
+    background: #0081ea;
     color: white;
     border-radius: 50%;
     margin-right: 12px;
@@ -722,18 +722,18 @@
 }
 
 .stop-content strong {
-    color: #495057;
+    color: #584e45;
     font-size: 16px;
 }
 
 .stop-content small {
-    color: #6c757d;
+    color: #807165;
     font-size: 13px;
 }
 
 /* Route optimization styles */
 .route-summary {
-    background: #f8f9fa;
+    background: #fbf8f4;
     padding: 15px;
     border-radius: 8px;
     margin-bottom: 20px;
@@ -741,7 +741,7 @@
 
 .route-summary h4 {
     margin-top: 0;
-    color: #495057;
+    color: #584e45;
 }
 
 .route-stats {
@@ -751,7 +751,7 @@
 }
 
 .stat {
-    background: #007bff;
+    background: #0081ea;
     color: white;
     padding: 5px 12px;
     border-radius: 15px;
@@ -771,7 +771,7 @@
 }
 
 .copy-route-btn {
-    background: #28a745;
+    background: #28a562;
     color: white;
     border: none;
     padding: 8px 16px;
@@ -781,12 +781,12 @@
 }
 
 .copy-route-btn:hover {
-    background: #218838;
+    background: #218650;
 }
 
 .copy-status {
     font-size: 12px;
-    color: #6c757d;
+    color: #807165;
 }
 
 .route-order {
@@ -798,45 +798,45 @@
 .route-stop {
     padding: 15px;
     margin-bottom: 10px;
-    border: 1px solid #dee2e6;
+    border: 1px solid #eae0cd;
     border-radius: 6px;
     background: white;
 }
 
 .route-stop.bakery {
-    background: #fff3cd;
-    border-color: #ffeaa7;
+    background: #fff4c6;
+    border-color: #ffea98;
 }
 
 .route-stop.customer {
-    background: #f8f9fa;
+    background: #fbf8f4;
 }
 
 .route-stop.violation {
-    border-left: 4px solid #dc3545;
-    background: #f8d7da;
+    border-left: 4px solid #da3b2c;
+    background: #f8d8d5;
 }
 
 .constraint-violation {
-    color: #dc3545;
+    color: #da3b2c;
     font-weight: 600;
     margin-top: 5px;
 }
 
 .constraint-ok {
-    color: #28a745;
+    color: #28a562;
     font-weight: 600;
     margin-top: 5px;
 }
 
 .constraint-early {
-    color: #ffc107;
+    color: #ffc043;
     font-weight: 600;
     margin-top: 5px;
 }
 
 .no-constraints {
-    color: #6c757d;
+    color: #807165;
     font-style: italic;
     margin-top: 5px;
 }
@@ -847,11 +847,11 @@
     gap: 8px;
     margin-top: 10px;
     padding-top: 10px;
-    border-top: 1px solid #dee2e6;
+    border-top: 1px solid #eae0cd;
 }
 
 .lock-stop-btn, .move-up-btn, .move-down-btn, .move-to-btn {
-    background: #6c757d;
+    background: #807165;
     color: white;
     border: none;
     padding: 4px 8px;
@@ -861,13 +861,13 @@
 }
 
 .lock-stop-btn:hover, .move-up-btn:hover, .move-down-btn:hover, .move-to-btn:hover {
-    background: #495057;
+    background: #584e45;
 }
 
 .move-to-input {
     width: 50px;
     padding: 4px;
-    border: 1px solid #ced4da;
+    border: 1px solid #d8d2ce;
     border-radius: 4px;
     text-align: center;
 }
@@ -877,7 +877,7 @@
     align-items: center;
     gap: 5px;
     font-size: 12px;
-    color: #6c757d;
+    color: #807165;
 }
 
 .constraints-summary, .violations-summary {
@@ -887,17 +887,17 @@
 }
 
 .constraints-summary {
-    background: #d4edda;
-    border: 1px solid #c3e6cb;
+    background: #d3ecdf;
+    border: 1px solid #c2e6d2;
 }
 
 .violations-summary {
-    background: #f8d7da;
-    border: 1px solid #f5c6cb;
+    background: #f8d8d5;
+    border: 1px solid #f5c7c3;
 }
 
 .violations-summary h4 {
-    color: #721c24;
+    color: #6e221b;
     margin-top: 0;
 }
 
@@ -907,7 +907,7 @@
 }
 
 .violations-list li {
-    color: #721c24;
+    color: #6e221b;
     margin-bottom: 5px;
 }
 
@@ -921,7 +921,7 @@
 }
 
 .suggestions li {
-    color: #721c24;
+    color: #6e221b;
     margin-bottom: 5px;
 }
 
@@ -929,7 +929,7 @@
     position: absolute;
     top: 10px;
     right: 10px;
-    background: #28a745;
+    background: #28a562;
     color: white;
     padding: 5px 10px;
     border-radius: 4px;
@@ -946,14 +946,14 @@
 .empty-state-compact {
     margin-bottom: 1rem;
     padding: 0.85rem 1rem;
-    background: #fff3cd;
-    border: 1px solid #ffeeba;
+    background: #fff4c6;
+    border: 1px solid #ffeeac;
     border-radius: 6px;
 }
 
 .empty-state-compact p {
     margin: 0;
-    color: #856404;
+    color: #8e6004;
 }
 
 .add-customer-modal {
@@ -961,7 +961,7 @@
 }
 
 .add-customer-intro {
-    color: #555;
+    color: #5e534a;
     margin-top: 0;
     margin-bottom: 1rem;
     font-size: 0.95rem;
@@ -982,14 +982,14 @@
 .add-customer-search {
     width: 100%;
     padding: 0.5rem 0.65rem;
-    border: 1px solid #ced4da;
+    border: 1px solid #d8d2ce;
     border-radius: 4px;
 }
 
 #add-customer-select {
     width: 100%;
     min-height: 10rem;
-    border: 1px solid #ced4da;
+    border: 1px solid #d8d2ce;
     border-radius: 4px;
 }
 
@@ -1002,10 +1002,10 @@
 }
 
 .add-customer-standing-section {
-    border: 1px solid #e9ecef;
+    border: 1px solid #f2ebde;
     border-radius: 6px;
     padding: 0.85rem;
-    background: #f8f9fa;
+    background: #fbf8f4;
 }
 
 .add-customer-standing-header {
@@ -1016,7 +1016,7 @@
 }
 
 .add-customer-standing-hint {
-    color: #6c757d;
+    color: #807165;
     font-size: 0.85rem;
     font-weight: normal;
 }
@@ -1045,20 +1045,20 @@
 .add-customer-standing-row input {
     width: 100%;
     padding: 0.35rem 0.5rem;
-    border: 1px solid #ced4da;
+    border: 1px solid #d8d2ce;
     border-radius: 4px;
 }
 
 .add-customer-status {
     margin-top: 0.75rem;
-    color: #155724;
+    color: #155634;
     font-size: 0.9rem;
 }
 
 .add-customer-edit-hint {
     margin: 0.65rem 0 0;
     font-size: 0.9rem;
-    color: #6c757d;
+    color: #807165;
 }
 
 .route-load-warning {
@@ -1078,7 +1078,7 @@
 .route-load-settings {
     margin: 0 0 1rem;
     background: #fff;
-    border: 1px solid #e4ddd2;
+    border: 1px solid #eddbce;
     border-radius: 8px;
     padding: 0.6rem 0.8rem;
 }
@@ -1100,7 +1100,7 @@
 }
 
 .route-load-estimate {
-    color: #6c757d;
+    color: #807165;
     font-size: 0.85rem;
 }
 
@@ -1109,8 +1109,8 @@
     margin-left: 0.35rem;
     font-size: 0.75rem;
     font-weight: 700;
-    background: #fff6e5;
-    color: #8a5a00;
+    background: #fff8da;
+    color: #885b00;
     border-radius: 999px;
     padding: 0.1rem 0.45rem;
 }
@@ -1123,7 +1123,7 @@
 .pan-carry-remove {
     font: inherit;
     font-size: 0.8rem;
-    border: 1px solid #c9b89a;
+    border: 1px solid #d6b573;
     background: #fff;
     border-radius: 999px;
     padding: 0.15rem 0.5rem;
@@ -1133,9 +1133,17 @@
 .btn-link {
     background: none;
     border: none;
-    color: #007bff;
+    color: #0081ea;
     padding: 0;
     cursor: pointer;
     text-decoration: underline;
     font: inherit;
+}
+
+/* Usability round two (#162): AA contrast for the drop hint (was 2:1) and the stop number. */
+.drop-hint {
+    color: var(--sf-text-muted);
+}
+.route-order {
+    background: var(--sf-primary);
 }

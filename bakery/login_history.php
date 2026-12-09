@@ -25,6 +25,7 @@ if (empty($loginHistoryAccess['allowed'])) {
 }
 $loginHistoryReadOnly = !empty($loginHistoryAccess['read_only']);
 bakery_ensure_login_audit_schema($db);
+bakery_login_usage_ensure($db);
 $ready = bakery_login_history_ready($db);
 $data = bakery_login_history_load($db, $filters, $ready);
 $options = $data['options'];
@@ -284,7 +285,7 @@ function bakery_login_history_render_person_card(array $personRow, bool $compact
       <label><?php bakery_te('login_history.through'); ?> <input type="date" name="until" value="<?php echo htmlspecialchars($filters['until']); ?>"></label>
       <?php if ($view === 'client_errors'): ?>
       <label><?php bakery_te('login_history.client_errors_page'); ?>
-        <input type="search" name="page_path" value="<?php echo htmlspecialchars((string)($filters['page_path'] ?? '')); ?>" placeholder="<?php echo htmlspecialchars(bakery_t('login_history.client_errors_page_ph')); ?>">
+        <input type="search" name="page_path" enterkeyhint="search" autocomplete="off" value="<?php echo htmlspecialchars((string)($filters['page_path'] ?? '')); ?>" placeholder="<?php echo htmlspecialchars(bakery_t('login_history.client_errors_page_ph')); ?>">
       </label>
       <?php endif; ?>
       <label><?php bakery_te('login_history.person'); ?>
@@ -360,7 +361,7 @@ function bakery_login_history_render_person_card(array $personRow, bool $compact
             <?php endforeach; ?>
           </select>
         </label>
-        <label><?php bakery_te('login_history.search'); ?> <input type="search" name="q" value="<?php echo htmlspecialchars($filters['q']); ?>" placeholder="<?php echo htmlspecialchars(bakery_t('login_history.search_ph')); ?>"></label>
+        <label><?php bakery_te('login_history.search'); ?> <input type="search" name="q" enterkeyhint="search" autocomplete="off" value="<?php echo htmlspecialchars($filters['q']); ?>" placeholder="<?php echo htmlspecialchars(bakery_t('login_history.search_ph')); ?>"></label>
       </div>
     </details>
   </form>
@@ -773,6 +774,64 @@ function bakery_login_history_render_person_card(array $personRow, bool $compact
     </div>
 
   <?php elseif ($view === 'usage'): ?>
+    <?php if (empty($ready['usage'])): ?>
+    <section class="login-history-panel">
+      <h2><?php bakery_te('login_history.usage_friction_title'); ?></h2>
+      <p class="login-history-panel__lead"><?php bakery_te('login_history.schema_usage'); ?></p>
+    </section>
+    <?php else: ?>
+    <section class="login-history-panel" id="usage-friction">
+      <h2><?php bakery_te('login_history.usage_friction_title'); ?></h2>
+      <p class="login-history-panel__lead"><?php bakery_te('login_history.usage_friction_lead'); ?></p>
+      <?php if (!empty($data['usage_jobs'])): ?>
+        <div class="login-history-rank">
+          <?php foreach ($data['usage_jobs'] as $job): ?>
+            <article>
+              <div>
+                <strong><?php echo htmlspecialchars((string)$job['page_label'] . ', ' . (string)$job['action_label']); ?></strong>
+                <small>
+                  <?php echo htmlspecialchars(bakery_t('login_history.usage_started')); ?> <?php echo (int)$job['started']; ?>
+                  · <?php echo htmlspecialchars(bakery_t('login_history.usage_finished')); ?> <?php echo (int)$job['finished']; ?>
+                  · <?php echo htmlspecialchars(bakery_t('login_history.usage_backed_out')); ?> <?php echo (int)$job['backed_out']; ?>
+                  · <?php echo htmlspecialchars(bakery_t('login_history.usage_errored')); ?> <?php echo (int)$job['errored']; ?>
+                  <?php if ((int)$job['finished'] > 0 && (int)($job['avg_ms'] ?? 0) > 0): ?>
+                    · <?php echo htmlspecialchars((string)$job['avg_label']); ?>
+                  <?php endif; ?>
+                </small>
+              </div>
+            </article>
+          <?php endforeach; ?>
+        </div>
+      <?php else: ?>
+        <div class="login-history-empty"><?php bakery_te('login_history.usage_friction_empty'); ?></div>
+      <?php endif; ?>
+    </section>
+    <section class="login-history-panel" id="usage-stream">
+      <h2><?php bakery_te('login_history.usage_stream_title'); ?></h2>
+      <p class="login-history-panel__lead"><?php bakery_te('login_history.usage_stream_lead'); ?></p>
+      <?php if (!empty($data['usage_stream'])): ?>
+        <div class="login-history-rank">
+          <?php foreach ($data['usage_stream'] as $step): ?>
+            <article>
+              <div>
+                <strong><?php echo htmlspecialchars((string)$step['display_name']); ?></strong>
+                <small>
+                  <?php echo htmlspecialchars((string)$step['page_label']); ?>
+                  · <?php echo htmlspecialchars((string)$step['label']); ?>
+                  <?php if ((string)$step['duration_label'] !== ''): ?>
+                    · <?php echo htmlspecialchars((string)$step['duration_label']); ?>
+                  <?php endif; ?>
+                </small>
+              </div>
+              <b><?php echo htmlspecialchars(bakery_login_history_when((string)$step['occurred_at'])); ?></b>
+            </article>
+          <?php endforeach; ?>
+        </div>
+      <?php else: ?>
+        <div class="login-history-empty"><?php bakery_te('login_history.usage_stream_empty'); ?></div>
+      <?php endif; ?>
+    </section>
+    <?php endif; ?>
     <?php if (!empty($data['workflows'])): ?>
     <section class="login-history-panel">
       <h2><?php bakery_te('login_history.known_flows_title'); ?></h2>

@@ -18,7 +18,7 @@ require_once 'includes/nav.php';
 }
 
 .page-header {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    background: linear-gradient(135deg, #1f8ae0 0%, #8c5129 100%);
     color: white;
     padding: 40px;
     border-radius: 20px;
@@ -49,7 +49,7 @@ require_once 'includes/nav.php';
 .phone-number {
     font-size: 2.2rem;
     font-weight: bold;
-    color: #2c3e50;
+    color: #513628;
     margin: 20px 0 30px 0;
     letter-spacing: 2px;
     font-family: 'Courier New', monospace;
@@ -86,18 +86,18 @@ require_once 'includes/nav.php';
 }
 
 .call-button.phone-call {
-    background: linear-gradient(135deg, #28a745 0%, #20c997 100%);
-    box-shadow: 0 6px 20px rgba(40, 167, 69, 0.3);
+    background: linear-gradient(135deg, #28a562 0%, #20cb70 100%);
+    box-shadow: 0 6px 20px rgba(40, 165, 98, 0.3);
 }
 
 .call-button.video-call {
-    background: linear-gradient(135deg, #007bff 0%, #0056b3 100%);
-    box-shadow: 0 6px 20px rgba(0, 123, 255, 0.3);
+    background: linear-gradient(135deg, #0081ea 0%, #005aa3 100%);
+    box-shadow: 0 6px 20px rgba(0, 129, 234, 0.3);
 }
 
 .call-button.voice-call {
-    background: linear-gradient(135deg, #6f42c1 0%, #5a32a3 100%);
-    box-shadow: 0 6px 20px rgba(111, 66, 193, 0.3);
+    background: linear-gradient(135deg, #8a4f28 0%, #6d402a 100%);
+    box-shadow: 0 6px 20px rgba(138, 79, 40, 0.3);
 }
 
 .call-button:hover {
@@ -107,18 +107,18 @@ require_once 'includes/nav.php';
 }
 
 .call-button.phone-call:hover {
-    box-shadow: 0 10px 30px rgba(40, 167, 69, 0.4);
-    background: linear-gradient(135deg, #218838 0%, #1aa882 100%);
+    box-shadow: 0 10px 30px rgba(40, 165, 98, 0.4);
+    background: linear-gradient(135deg, #218650 0%, #1aab5e 100%);
 }
 
 .call-button.video-call:hover {
-    box-shadow: 0 10px 30px rgba(0, 123, 255, 0.4);
-    background: linear-gradient(135deg, #0056b3 0%, #004085 100%);
+    box-shadow: 0 10px 30px rgba(0, 129, 234, 0.4);
+    background: linear-gradient(135deg, #005aa3 0%, #004379 100%);
 }
 
 .call-button.voice-call:hover {
-    box-shadow: 0 10px 30px rgba(111, 66, 193, 0.4);
-    background: linear-gradient(135deg, #5a32a3 0%, #4c2a85 100%);
+    box-shadow: 0 10px 30px rgba(138, 79, 40, 0.4);
+    background: linear-gradient(135deg, #6d402a 0%, #5b3523 100%);
 }
 
 .call-button:active {
@@ -137,16 +137,16 @@ require_once 'includes/nav.php';
 }
 
 .contact-info {
-    background: #f8f9fa;
+    background: #fbf8f4;
     padding: 25px;
     border-radius: 12px;
     margin-top: 30px;
-    border-left: 4px solid #007bff;
+    border-left: 4px solid #0081ea;
 }
 
 .contact-info h3 {
     margin: 0 0 15px 0;
-    color: #2c3e50;
+    color: #513628;
     font-size: 1.3rem;
 }
 
@@ -157,12 +157,12 @@ require_once 'includes/nav.php';
     gap: 10px;
     margin: 10px 0;
     font-size: 1rem;
-    color: #495057;
+    color: #584e45;
 }
 
 .detail-icon {
     font-size: 1.2rem;
-    color: #007bff;
+    color: #0081ea;
     width: 20px;
     text-align: center;
 }
@@ -185,35 +185,35 @@ require_once 'includes/nav.php';
 
 .action-card:hover {
     transform: translateY(-3px);
-    border-color: #007bff;
-    box-shadow: 0 8px 25px rgba(0,123,255,0.15);
+    border-color: #0081ea;
+    box-shadow: 0 8px 25px rgba(0, 129, 234, 0.15);
 }
 
 .action-card h4 {
     margin: 0 0 10px 0;
-    color: #2c3e50;
+    color: #513628;
     font-size: 1.1rem;
 }
 
 .action-card p {
     margin: 0;
-    color: #6c757d;
+    color: #807165;
     font-size: 0.9rem;
     line-height: 1.4;
 }
 
 .device-note {
-    background: #e8f4f8;
-    border: 1px solid #bee5eb;
+    background: #e3f6ec;
+    border: 1px solid #b9e9cf;
     border-radius: 8px;
     padding: 15px;
     margin-top: 20px;
     font-size: 0.9rem;
-    color: #0c5460;
+    color: #713f26;
 }
 
 .device-note strong {
-    color: #0a4750;
+    color: #603620;
 }
 
 @media (max-width: 768px) {
@@ -282,7 +282,7 @@ require_once 'includes/nav.php';
 }
 
 .call-modal-content {
-    background: linear-gradient(135deg, #2c3e50 0%, #34495e 100%);
+    background: linear-gradient(135deg, #513628 0%, #60402f 100%);
     margin: 5% auto;
     padding: 0;
     border-radius: 20px;
@@ -316,7 +316,7 @@ require_once 'includes/nav.php';
 }
 
 .close-call {
-    background: #dc3545;
+    background: #da3b2c;
     color: white;
     border: none;
     padding: 10px 15px;
@@ -328,7 +328,7 @@ require_once 'includes/nav.php';
 }
 
 .close-call:hover {
-    background: #c82333;
+    background: #c22f22;
     transform: scale(1.05);
 }
 
@@ -347,7 +347,7 @@ require_once 'includes/nav.php';
     width: 120px;
     height: 120px;
     border-radius: 50%;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    background: linear-gradient(135deg, #1f8ae0 0%, #8c5129 100%);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -357,9 +357,9 @@ require_once 'includes/nav.php';
 }
 
 @keyframes pulse-call {
-    0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(102, 126, 234, 0.7); }
-    70% { transform: scale(1.05); box-shadow: 0 0 0 20px rgba(102, 126, 234, 0); }
-    100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(102, 126, 234, 0); }
+    0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(31, 138, 224, 0.7); }
+    70% { transform: scale(1.05); box-shadow: 0 0 0 20px rgba(31, 138, 224, 0); }
+    100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(31, 138, 224, 0); }
 }
 
 .call-info h3 {
@@ -393,44 +393,44 @@ require_once 'includes/nav.php';
 }
 
 .call-control-btn.mute {
-    background: #6c757d;
+    background: #807165;
     color: white;
 }
 
 .call-control-btn.mute:hover {
-    background: #5a6268;
+    background: #6b5f54;
 }
 
 .call-control-btn.mute.active {
-    background: #dc3545;
+    background: #da3b2c;
 }
 
 .call-control-btn.video {
-    background: #007bff;
+    background: #0081ea;
     color: white;
 }
 
 .call-control-btn.video:hover {
-    background: #0056b3;
+    background: #005aa3;
 }
 
 .call-control-btn.video.active {
-    background: #dc3545;
+    background: #da3b2c;
 }
 
 .call-control-btn.end {
-    background: #dc3545;
+    background: #da3b2c;
     color: white;
 }
 
 .call-control-btn.end:hover {
-    background: #c82333;
+    background: #c22f22;
     transform: scale(1.1);
 }
 
 .webrtc-setup {
-    background: #e8f4f8;
-    border: 1px solid #bee5eb;
+    background: #e3f6ec;
+    border: 1px solid #b9e9cf;
     border-radius: 12px;
     padding: 20px;
     margin-top: 30px;
@@ -439,13 +439,13 @@ require_once 'includes/nav.php';
 
 .webrtc-setup h4 {
     margin: 0 0 15px 0;
-    color: #0c5460;
+    color: #713f26;
     font-size: 1.1rem;
 }
 
 .webrtc-setup p {
     margin: 10px 0;
-    color: #0c5460;
+    color: #713f26;
     font-size: 0.9rem;
     line-height: 1.4;
 }
@@ -458,7 +458,7 @@ require_once 'includes/nav.php';
 }
 
 .webrtc-setup .step-number {
-    background: #007bff;
+    background: #0081ea;
     color: white;
     width: 20px;
     height: 20px;
@@ -492,14 +492,14 @@ require_once 'includes/nav.php';
         <h1>📞 <?php bakery_te('page.call_headquarters'); ?></h1>
         <p><?php bakery_te('hq.lead'); ?></p>
         <?php if (bakery_user_has_role('administrator')): ?>
-        <button type="button" id="hqDebugBtn" onclick="testFunction()" style="background: #f39c12; color: white; border: none; padding: 8px 16px; border-radius: 4px; margin: 10px 0; cursor: pointer; font-size: 0.9rem;">
+        <button type="button" id="hqDebugBtn" onclick="testFunction()" style="background: #f79758; color: white; border: none; padding: 8px 16px; border-radius: 4px; margin: 10px 0; cursor: pointer; font-size: 0.9rem;">
             <?php bakery_te('hq.debug_test'); ?>
         </button>
         <?php endif; ?>
     </div>
     
     <div class="headquarters-info">
-        <h2 style="margin: 0 0 10px 0; color: #2c3e50;"><?php bakery_te('hq.phone_heading'); ?></h2>
+        <h2 style="margin: 0 0 10px 0; color: #513628;"><?php bakery_te('hq.phone_heading'); ?></h2>
         <div class="phone-number">(415) 509-1210</div>
         
         <div class="call-options">
@@ -780,7 +780,7 @@ function showSimpleCallInterface(type) {
         
         <div style="background: rgba(255,255,255,0.1); padding: 15px; border-radius: 8px; margin: 15px 0;">
             <strong>${hqT('option_phone')}</strong><br>
-            <button onclick="window.open('tel:+14155091210')" style="background: #28a745; color: white; border: none; padding: 12px 20px; border-radius: 6px; cursor: pointer; margin: 10px 0; font-size: 1rem;">
+            <button onclick="window.open('tel:+14155091210')" style="background: #28a562; color: white; border: none; padding: 12px 20px; border-radius: 6px; cursor: pointer; margin: 10px 0; font-size: 1rem;">
                 ${hqT('call_hq')}
             </button>
         </div>
@@ -791,20 +791,20 @@ function showSimpleCallInterface(type) {
             <div style="background: rgba(0,0,0,0.3); padding: 10px; border-radius: 4px; margin: 10px 0; font-family: monospace; word-break: break-all; font-size: 0.9rem;">
                 ${meetingLink}
             </div>
-            <button onclick="copyToClipboard('${meetingLink}')" style="background: #007bff; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; margin: 5px;">
+            <button onclick="copyToClipboard('${meetingLink}')" style="background: #0081ea; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; margin: 5px;">
                 ${hqT('copy_link')}
             </button>
-            <button onclick="window.open('${meetingLink}', '_blank')" style="background: #6f42c1; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; margin: 5px;">
+            <button onclick="window.open('${meetingLink}', '_blank')" style="background: #8a4f28; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; margin: 5px;">
                 ${hqT('open_meeting')}
             </button>
         </div>
         
         <div style="background: rgba(255,255,255,0.1); padding: 15px; border-radius: 8px; margin: 15px 0;">
             <strong>${hqT('option_other')}</strong><br>
-            <button onclick="openWhatsApp()" style="background: #25D366; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; margin: 5px;">
+            <button onclick="openWhatsApp()" style="background: #25d276; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; margin: 5px;">
                 WhatsApp
             </button>
-            <button onclick="openFaceTime()" style="background: #007aff; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; margin: 5px;">
+            <button onclick="openFaceTime()" style="background: #0080e8; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; margin: 5px;">
                 FaceTime
             </button>
         </div>

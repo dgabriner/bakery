@@ -581,7 +581,7 @@ function bakery_pmd_links(string $date): array
         'ingredient_requirements' => $base . 'ingredient_requirements.php?date=' . $q . '&source=demand',
         'product_manager_plan' => $base . 'product_manager_plan.php?date=' . $q,
         'daily_orders' => $base . 'daily_orders.php?date=' . $q,
-        'daily_route' => $base . 'daily_route.php?date=' . $q,
+        'daily_route' => $base . 'driver_assignment.php?date=' . $q,
         'route_manager' => $base . 'route_manager.php?date=' . $q,
         'inventory' => $base . 'inventory.php?date=' . $q,
         'standing_routes' => $base . 'standing_routes.php',
@@ -1103,6 +1103,9 @@ function bakery_pmd_demand_vs_supply(PDO $db, string $date): array
             'net_gap' => $sumDemand - max($sumProduced, $sumOnHand),
         ],
         'incomplete' => !$inventoryReady || ($sumProduced === 0 && $sumOnHand === 0 && $sumDemand > 0),
+        'order_summary' => function_exists('bakery_production_order_changes_summary')
+            ? bakery_production_order_changes_summary($db, $date)
+            : null,
         'links' => bakery_pmd_links($date),
     ];
 }
@@ -1825,6 +1828,65 @@ function bakery_pmd_bake_day(PDO $db, string $bakeDate, array $options = []): ar
         }
     }
 
+    $coverCards = [];
+    $aggOrderStanding = 0;
+    $aggOrderDemand = 0;
+    $aggOrderItems = [];
+    $aggShortItems = [];
+    $aggOutputShortItems = [];
+    if (function_exists('bakery_production_order_changes_summary')) {
+        foreach ($coverDates as $cd) {
+            try {
+                $cs = bakery_production_order_changes_summary($db, $cd);
+                $aggOrderStanding += (int)$cs['standing_units'];
+                $aggOrderDemand += (int)$cs['demand_units'];
+                $cLinks = bakery_pmd_links($cd);
+                $outInfo = $cs['output'] ?? [];
+                $coverCards[] = [
+                    'date' => $cd,
+                    'label' => date('D n/j', strtotime($cd)),
+                    'full_label' => date('l, M j', strtotime($cd)),
+                    'standing_units' => (int)$cs['standing_units'],
+                    'demand_units' => (int)$cs['demand_units'],
+                    'order_delta' => (int)$cs['order_delta'],
+                    'bake_units' => (int)$cs['bake_units'],
+                    'working_plan_units' => (int)$cs['working_plan_units'],
+                    'committed' => !empty($cs['committed']),
+                    'drift_count' => (int)$cs['drift_count'],
+                    'made_units' => (int)($outInfo['made_units'] ?? 0),
+                    'left_units' => (int)($outInfo['left_units'] ?? 0),
+                    'pack_checked' => (int)($outInfo['pack_checked_lines'] ?? 0),
+                    'pack_total' => (int)($outInfo['pack_total_lines'] ?? 0),
+                    'drivers_loaded' => (int)($outInfo['drivers_loaded'] ?? 0),
+                    'drivers_with_work' => (int)($outInfo['drivers_with_work'] ?? 0),
+                    'short_count' => count($cs['short_products'] ?? []),
+                    'output_short_count' => count($outInfo['output_short_products'] ?? []),
+                    'links' => $cLinks,
+                ];
+                foreach ($cs['product_order_changes'] ?? [] as $chg) {
+                    $chg['date'] = $cd;
+                    $chg['date_label'] = date('D n/j', strtotime($cd));
+                    $chg['center_href'] = $cLinks['production_center'] . '#pc-' . $cd . '-' . (int)$chg['product_id'];
+                    $aggOrderItems[] = $chg;
+                }
+                foreach ($cs['short_products'] ?? [] as $sh) {
+                    $sh['date'] = $cd;
+                    $sh['date_label'] = date('D n/j', strtotime($cd));
+                    $sh['center_href'] = $cLinks['production_center'] . '#pc-' . $cd . '-' . (int)$sh['product_id'];
+                    $aggShortItems[] = $sh;
+                }
+                foreach ($outInfo['output_short_products'] ?? [] as $osh) {
+                    $osh['date'] = $cd;
+                    $osh['date_label'] = date('D n/j', strtotime($cd));
+                    $osh['center_href'] = $cLinks['production_center'] . '#pc-' . $cd . '-' . (int)$osh['product_id'];
+                    $aggOutputShortItems[] = $osh;
+                }
+            } catch (Throwable $e) {
+                error_log('pmd cover summary: ' . $e->getMessage());
+            }
+        }
+    }
+
     return [
         'date' => $bakeDate,
         'bake_date' => $bakeDate,
@@ -1834,6 +1896,15 @@ function bakery_pmd_bake_day(PDO $db, string $bakeDate, array $options = []): ar
         'quantity_date_display' => date('l, F j, Y', strtotime($bakeDate)),
         'date_mismatch' => false,
         'cover_dates' => $coverDates,
+        'cover_cards' => $coverCards,
+        'order_changes' => [
+            'standing_units' => $aggOrderStanding,
+            'demand_units' => $aggOrderDemand,
+            'order_delta' => $aggOrderDemand - $aggOrderStanding,
+            'items' => $aggOrderItems,
+            'short_items' => $aggShortItems,
+            'output_short_items' => $aggOutputShortItems,
+        ],
         'cover_label' => bakery_pmd_bake_cover_label($bakeDate),
         'families' => $families,
         'any_family_active' => $anyActive,

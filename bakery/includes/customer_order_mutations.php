@@ -509,6 +509,34 @@ function bakery_daily_order_block_standing_fill_if_empty(PDO $db, int $orderId):
     }
 }
 
+/**
+ * Remove one product from one dated order for that date only.
+ *
+ * The line stays as quantity 0 instead of being deleted. A missing line looks
+ * like "not decided yet", and the next standing sync copies standing back in;
+ * a 0 line is a decision that generation preserves (see
+ * bakery_generate_daily_orders_from_standing). When the order has no line for
+ * a product the standing template orders that weekday, a 0 line is written so
+ * the removal still sticks.
+ *
+ * @param array<string,mixed>|null $existing current daily_order_items row
+ */
+function bakery_daily_order_zero_line(PDO $db, int $dailyOrderId, int $productId, ?array $existing, int $standingQty): void
+{
+    if ($existing) {
+        $db->prepare('UPDATE daily_order_items SET quantity = 0, line_total = 0 WHERE id = ?')
+            ->execute([(int)$existing['id']]);
+        return;
+    }
+    if ($standingQty > 0) {
+        $db->prepare(
+            'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
+             VALUES (?, ?, 0, 0, 0)
+             ON DUPLICATE KEY UPDATE quantity = 0, line_total = 0'
+        )->execute([$dailyOrderId, $productId]);
+    }
+}
+
 function bakery_customer_product_row(PDO $db, $productId) {
     $stmt = $db->prepare(
         'SELECT p.id, p.name, p.price, p.wholesale_price, pl.name AS product_line_name
@@ -987,9 +1015,8 @@ function bakery_customer_save_daily_line(PDO $db, array $customer, $date, $produ
             );
             $ins->execute([$dailyOrderId, $productId, $quantity, $unitPrice, $lineTotal]);
         }
-    } elseif ($existing) {
-        $del = $db->prepare('DELETE FROM daily_order_items WHERE id = ?');
-        $del->execute([(int)$existing['id']]);
+    } else {
+        bakery_daily_order_zero_line($db, (int)$dailyOrderId, $productId, $existing ?: null, (int)$regularQty);
     }
     bakery_customer_update_daily_total($db, $dailyOrderId);
     if ($quantity <= 0) {

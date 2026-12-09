@@ -30,9 +30,63 @@ function route_manager_estimate_amount(array $delivery): float
     return $amount;
 }
 
+/**
+ * SQL for a stop's delivery status with Route Manager's delivered rule: the
+ * assignment says delivered, the order is delivered or invoiced, or the stop
+ * was confirmed. Expects the aliases doa (daily_order_assignments) and do
+ * (daily_orders). Route Manager and the manager phone both use it, so their
+ * cash panels count the same stops as delivered.
+ */
+function route_manager_cash_delivered_status_sql(bool $hasDeliveryConfirmedAt): string
+{
+    $deliveredCondition = "doa.delivery_status = 'delivered' OR do.status IN ('delivered', 'invoiced')";
+    if ($hasDeliveryConfirmedAt) {
+        $deliveredCondition .= ' OR do.delivery_confirmed_at IS NOT NULL';
+    }
+    return "CASE WHEN {$deliveredCondition} THEN 'delivered' ELSE COALESCE(doa.delivery_status, 'pending') END";
+}
+
+/**
+ * Shape the cash keys of one stop row the way route_manager_compute_cash_summary
+ * reads them. The row carries raw columns (amount_collected, payment_collection,
+ * square_invoice_id, square_status, square_paid_at, cod_square_override_reason);
+ * the result adds the derived square_prepaid and cod_override_reason keys and
+ * normalizes payment_collection and amount_collected. Route Manager and the
+ * manager phone both shape rows here, so a Square-prepaid stop is excluded on
+ * both.
+ *
+ * @param array<string,mixed> $row
+ * @return array{amount_collected:?float,payment_collection:string,square_invoice_id:string,square_status:string,square_paid_at:string,cod_override_reason:string,square_prepaid:bool}
+ */
+function route_manager_cash_shape_row(array $row): array
+{
+    if (!function_exists('bakery_stop_square_prepaid')) {
+        require_once __DIR__ . '/cod_square_guard.php';
+    }
+    $amount = $row['amount_collected'] ?? null;
+    $payment = (string)($row['payment_collection'] ?? '');
+    return [
+        'amount_collected' => $amount !== null && $amount !== '' ? (float)$amount : null,
+        // Schema default is COD; never treat a missing/blank value as signature
+        // or cash totals silently drop every stop.
+        'payment_collection' => in_array($payment, ['cod', 'signature'], true) ? $payment : 'cod',
+        'square_invoice_id' => trim((string)($row['square_invoice_id'] ?? '')),
+        'square_status' => trim((string)($row['square_status'] ?? '')),
+        'square_paid_at' => trim((string)($row['square_paid_at'] ?? '')),
+        'cod_override_reason' => trim((string)($row['cod_square_override_reason'] ?? ($row['cod_override_reason'] ?? ''))),
+        'square_prepaid' => bakery_stop_square_prepaid([
+            'square_invoice_id' => $row['square_invoice_id'] ?? '',
+            'square_status' => $row['square_status'] ?? '',
+            'square_paid_at' => $row['square_paid_at'] ?? '',
+        ]),
+    ];
+}
+
 function route_manager_compute_cash_summary(array $deliveries, ?float $cashTurnedIn = null): array
 {
     $collected = 0.0;
+    $collectedRecorded = 0.0;
+    $collectedEstimated = 0.0;
     $expectedRemaining = 0.0;
     $totalSold = 0.0;
     $codStopCount = 0;
@@ -64,11 +118,13 @@ function route_manager_compute_cash_summary(array $deliveries, ?float $cashTurne
 
         if ($status === 'delivered') {
             $codDeliveredCount++;
-            if ($delivery['amount_collected'] !== null && $delivery['amount_collected'] !== '') {
+            if (($delivery['amount_collected'] ?? null) !== null && $delivery['amount_collected'] !== '') {
                 $collected += (float)$delivery['amount_collected'];
+                $collectedRecorded += (float)$delivery['amount_collected'];
                 $cashRecordedCount++;
             } else {
                 $collected += $estimate;
+                $collectedEstimated += $estimate;
                 $cashUnrecordedCount++;
             }
         } else {
@@ -92,5 +148,8 @@ function route_manager_compute_cash_summary(array $deliveries, ?float $cashTurne
         'cash_still_owed' => $stillOwed,
         'total_sold' => round($totalSold, 2),
         'prepaid_stop_count' => $prepaidStopCount,
+        // Recorded cash and estimates kept apart, so a screen never mixes them.
+        'collected_recorded' => round($collectedRecorded, 2),
+        'collected_estimated' => round($collectedEstimated, 2),
     ];
 }

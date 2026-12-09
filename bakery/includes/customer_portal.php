@@ -336,29 +336,14 @@ function bakery_portal_sign_in_or_register(PDO $db, $phone, $code): array {
                 $db->rollBack();
                 return ['success' => false, 'error' => 'This account is unavailable. Please contact Sour Flour.'];
             }
-            $hasCredential = bakery_normalize_login_code($customer['portal_code'] ?? '') !== '';
-            if ($hasCredential) {
-                $db->rollBack();
-                return ['success' => false, 'error' => 'That phone number already has an account. Sign in with its 4-digit code.'];
-            }
-            if (!bakery_portal_code_available($db, $code, (int)$customer['id'])) {
-                $db->rollBack();
-                return ['success' => false, 'error' => 'That 4-digit code is already in use. Choose another one.'];
-            }
-
-            $sets = ['portal_phone = ?', 'portal_phone_key = ?', 'portal_enabled = 1'];
-            $values = ['+1' . $phoneNorm, $phoneNorm];
-            $firstBatch = true;
-            $sets[] = 'portal_code = ?';
-            $sets[] = 'portal_code_hash = ?';
-            $values[] = $code;
-            $values[] = password_hash($code, PASSWORD_DEFAULT);
-            if (bakery_portal_column_exists($db, 'customers', 'sf_baker_enabled')) {
-                $sets[] = 'sf_baker_enabled = 1';
-            }
-            $values[] = (int)$customer['id'];
-            $db->prepare('UPDATE customers SET ' . implode(', ', $sets) . ' WHERE id = ?')->execute($values);
-            $customer['portal_enabled'] = 1;
+            // A phone already on file never becomes a credential by itself.
+            // Anyone can learn a cafe's public phone number, so claiming an
+            // existing account here would hand over its invoices, photos, and
+            // orders. Existing customers get their code or a sign-in QR from
+            // staff. One message for both cases so this form does not reveal
+            // whether the account already has a code.
+            $db->rollBack();
+            return ['success' => false, 'error' => 'That phone number is already on file. Sign in with your 4-digit code, or ask Sour Flour for a sign-in link.'];
         } else {
             $firstBatch = true;
             if (!bakery_portal_code_available($db, $code)) {
@@ -397,6 +382,26 @@ function bakery_portal_sign_in_or_register(PDO $db, $phone, $code): array {
         error_log('Customer phone/PIN account error: ' . $e->getMessage());
         return ['success' => false, 'error' => 'We could not set up your account right now. Please try again.'];
     }
+}
+
+/**
+ * Same-site path only for post-login redirects. Rejects protocol-relative
+ * (//host), backslash, and header-injection forms that a bare leading-slash
+ * check lets through.
+ */
+function bakery_portal_safe_next($candidate, string $fallback): string
+{
+    $candidate = is_string($candidate) ? $candidate : '';
+    if ($candidate === '' || strpbrk($candidate, "\r\n\0") !== false) {
+        return $fallback;
+    }
+    if ($candidate[0] !== '/' || (isset($candidate[1]) && ($candidate[1] === '/' || $candidate[1] === '\\'))) {
+        return $fallback;
+    }
+    if (strpos($candidate, '\\') !== false || strpos($candidate, '://') !== false) {
+        return $fallback;
+    }
+    return $candidate;
 }
 
 /** Sign in with 4-digit passcode only (must match exactly one enabled customer). */
@@ -572,7 +577,7 @@ function bakery_portal_sfb_bridge_eligible(PDO $db, array $customer) {
 function bakery_portal_sfb_bridge_card(PDO $db, array $customer) {
     require_once __DIR__ . '/sf_baker.php';
     if (($_GET['sfb_bridge'] ?? '') === 'done') {
-        echo '<section class="card" style="background:var(--ok-bg,#f0fdf4);border-left:4px solid var(--ok,#16a34a)">'
+        echo '<section class="card" style="background:var(--ok-bg,#f0fdf6);border-left:4px solid var(--ok,#16a258)">'
             . '<div class="card-body" style="padding:14px 16px">'
             . '<strong>' . htmlspecialchars(bakery_t('sfb.bridge_done'), ENT_QUOTES, 'UTF-8') . '</strong>'
             . '</div></section>';
@@ -581,7 +586,7 @@ function bakery_portal_sfb_bridge_card(PDO $db, array $customer) {
     if (!bakery_portal_sfb_bridge_eligible($db, $customer)) {
         return;
     }
-    echo '<section class="card" style="border-left:4px solid var(--accent,#b45309)">'
+    echo '<section class="card" style="border-left:4px solid var(--accent,#b94f09)">'
         . '<div class="card-body" style="padding:14px 16px">'
         . '<h2 style="margin:0 0 4px;font-size:1.02rem;font-weight:600">'
         . htmlspecialchars(bakery_t('sfb.bridge_title'), ENT_QUOTES, 'UTF-8') . '</h2>'

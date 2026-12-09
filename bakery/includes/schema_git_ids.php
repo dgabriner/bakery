@@ -121,4 +121,6 @@ return [
     '112_route_load_and_carry',
     '113_sales_role',
     '116_production_day_crew',
+    '117_login_audit_actions',
+    '120_request_log',
 ];

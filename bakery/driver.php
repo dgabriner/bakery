@@ -996,7 +996,7 @@ document.body.classList.add('driver-route-prep');
 <?php endif; ?>
 </script>
 <style>
-.driver-pickup-manifest{margin:0;padding:0;border:0;background:transparent}.driver-pickup-manifest summary{list-style:none;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:14px 16px;border:1px solid #b8d8c2;border-radius:14px;background:#f2fbf4;cursor:pointer;-webkit-tap-highlight-color:transparent}.driver-pickup-manifest summary::-webkit-details-marker{display:none}.driver-pickup-manifest summary strong{font-size:1.05rem;color:#1f6637}.driver-pickup-manifest-body{padding:0 16px 14px;border:1px solid #b8d8c2;border-top:0;border-radius:0 0 14px 14px;margin-top:-8px;background:#f2fbf4}.driver-pickup-manifest-body p{margin:0;color:#536258}.driver-pickup-manifest-body ul{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0;padding:0;list-style:none}.driver-pickup-manifest-body li{padding:7px 10px;background:#fff;border-radius:8px;color:#34483a}.driver-pickup-manifest-body li strong{color:#1f6637}
+.driver-pickup-manifest{margin:0;padding:0;border:0;background:transparent}.driver-pickup-manifest summary{list-style:none;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:14px 16px;border:1px solid #abdbc1;border-radius:14px;background:#f2fbf6;cursor:pointer;-webkit-tap-highlight-color:transparent}.driver-pickup-manifest summary::-webkit-details-marker{display:none}.driver-pickup-manifest summary strong{font-size:1.05rem;color:#1f6540}.driver-pickup-manifest-body{padding:0 16px 14px;border:1px solid #abdbc1;border-top:0;border-radius:0 0 14px 14px;margin-top:-8px;background:#f2fbf6}.driver-pickup-manifest-body p{margin:0;color:#685c52}.driver-pickup-manifest-body ul{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0;padding:0;list-style:none}.driver-pickup-manifest-body li{padding:7px 10px;background:#fff;border-radius:8px;color:#5b3d2d}.driver-pickup-manifest-body li strong{color:#1f6540}
 </style>
 
 <div class="driver-route" id="driverRouteRoot" data-day-empty="<?php echo !empty($driverDayState['empty']) ? '1' : '0'; ?>"<?php echo ($selectedDriverId > 0 && !empty($driver) && empty($showSelector) && empty($routePrepMode)) ? ' data-route-view="now"' : ''; ?>
@@ -1051,6 +1051,9 @@ document.body.classList.add('driver-route-prep');
         </div>
         <?php endif; ?>
     </header>
+<?php if ((string)($routeUser['role_slug'] ?? '') === 'manager' && !empty($staffDrivingAsSelf)) { // Manager who drives: one-line pulse. Role gate first, so drivers and admins print nothing.
+    try { require_once __DIR__ . '/includes/manager_phone.php'; echo bakery_manager_phone_pulse_strip($db, (string)$selectedDate); } catch (Throwable $e) { error_log('manager pulse: ' . $e->getMessage()); }
+} ?>
 
     <div class="now-strip" id="nowStrip">
         <button type="button" class="now-strip-date" id="nowStripDate" aria-controls="routeDateDisclosure" aria-expanded="false" aria-label="<?php echo htmlspecialchars(bakery_t('nav.choose_route_date'), ENT_QUOTES, 'UTF-8'); ?>">
@@ -1315,7 +1318,7 @@ document.body.classList.add('driver-route-prep');
                 data-customer-name="<?php echo htmlspecialchars($heroStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
                 data-address="<?php echo htmlspecialchars($heroStop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
                 data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"
-                aria-label="<?php echo htmlspecialchars(bakery_t('driver.photo'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('photo', bakery_t('driver.photo')); ?></button>
+                aria-label="<?php echo htmlspecialchars(bakery_t('driver.im_here'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('photo', bakery_t('driver.im_here')); ?></button>
             <?php if ($mapsHref): ?>
                 <a class="route-btn route-btn--navigate js-navigate-link"
                 href="<?php echo htmlspecialchars($mapsHref); ?>"
@@ -1609,7 +1612,7 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
 <?php endif; ?>
 
 <div class="route-sticky-dock" id="routeStickyDock" <?php echo ($heroStop && empty($routePrepMode)) ? '' : 'hidden'; ?> aria-hidden="<?php echo ($heroStop && empty($routePrepMode)) ? 'false' : 'true'; ?>">
-    <div class="route-sticky-dock-inner" id="routeStickyDockInner"><?php if ($heroStop && empty($routePrepMode)): ?><?php $dockMapsHref = bakery_driver_maps_url($heroStop['customer_address'] ?? '', bakery_driver_stop_coords($heroStop)); ?><?php if ($dockMapsHref !== ''): ?><a class="route-sticky-btn route-sticky-btn--nav js-navigate-stop" href="<?php echo htmlspecialchars($dockMapsHref, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener" aria-label="<?php echo htmlspecialchars(bakery_t('driver.navigate'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('navigate', bakery_t('driver.navigate')); ?></a><?php endif; ?><button type="button" class="route-sticky-btn route-sticky-btn--finish photo-complete-btn" data-start-step="photo" data-driver-id="<?php echo (int)$selectedDriverId; ?>" data-driver-name="<?php echo htmlspecialchars($heroStop['driver_name'] ?? ($driver['name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" data-customer-id="<?php echo (int)$heroStop['customer_id']; ?>" data-daily-order-id="<?php echo (int)$heroStop['daily_order_id']; ?>" data-assignment-id="<?php echo (int)($heroStop['assignment_id'] ?? 0); ?>" data-customer-name="<?php echo htmlspecialchars($heroStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>" data-address="<?php echo htmlspecialchars($heroStop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php echo htmlspecialchars(bakery_t('driver.photo'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('photo', bakery_t('driver.photo')); ?></button><?php endif; ?></div>
+    <div class="route-sticky-dock-inner" id="routeStickyDockInner"><?php if ($heroStop && empty($routePrepMode)): ?><?php $dockCoords = bakery_driver_valid_latlng($heroStop['latitude'] ?? null, $heroStop['longitude'] ?? null); $dockMapsHref = bakery_driver_maps_url($heroStop['customer_address'] ?? '', $dockCoords['lat'] ?? null, $dockCoords['lng'] ?? null); ?><?php if ($dockMapsHref !== ''): ?><a class="route-sticky-btn route-sticky-btn--nav js-navigate-stop" href="<?php echo htmlspecialchars($dockMapsHref, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener" aria-label="<?php echo htmlspecialchars(bakery_t('driver.navigate'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('navigate', bakery_t('driver.navigate')); ?></a><?php endif; ?><button type="button" class="route-sticky-btn route-sticky-btn--finish photo-complete-btn" data-start-step="arrive" data-driver-id="<?php echo (int)$selectedDriverId; ?>" data-driver-name="<?php echo htmlspecialchars($heroStop['driver_name'] ?? ($driver['name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" data-customer-id="<?php echo (int)$heroStop['customer_id']; ?>" data-daily-order-id="<?php echo (int)$heroStop['daily_order_id']; ?>" data-assignment-id="<?php echo (int)($heroStop['assignment_id'] ?? 0); ?>" data-customer-name="<?php echo htmlspecialchars($heroStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>" data-address="<?php echo htmlspecialchars($heroStop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php echo htmlspecialchars(bakery_t('driver.im_here'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('photo', bakery_t('driver.im_here')); ?></button><?php endif; ?></div>
 </div>
 
 <div class="route-adjust-dock" id="routeAdjustDock" hidden>
@@ -1635,24 +1638,29 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
         </div>
 
         <nav class="delivery-wizard-steps" id="deliveryWizardSteps" aria-label="<?php echo htmlspecialchars(bakery_t('driver.delivery_steps')); ?>">
-            <button type="button" class="delivery-wizard-step is-active" data-step="photo" id="deliveryWizardStepPhoto">
+            <button type="button" class="delivery-wizard-step is-active" data-step="arrive" id="deliveryWizardStepArrive">
                 <span class="delivery-wizard-step-num">1</span>
                 <span class="delivery-wizard-step-label"><?php bakery_te('driver.arrive'); ?></span>
             </button>
-            <button type="button" class="delivery-wizard-step" data-step="delivery" id="deliveryWizardStepDelivery">
+            <button type="button" class="delivery-wizard-step" data-step="photo" id="deliveryWizardStepPhoto">
                 <span class="delivery-wizard-step-num">2</span>
-                <span class="delivery-wizard-step-label"><?php bakery_te('driver.confirm'); ?></span>
+                <span class="delivery-wizard-step-label"><?php bakery_te('driver.photo'); ?></span>
             </button>
-            <button type="button" class="delivery-wizard-step" data-step="invoice" id="deliveryWizardStepInvoice">
+            <button type="button" class="delivery-wizard-step" data-step="delivery" id="deliveryWizardStepDelivery">
                 <span class="delivery-wizard-step-num">3</span>
-                <span class="delivery-wizard-step-label"><?php bakery_te('driver.next'); ?></span>
+                <span class="delivery-wizard-step-label"><?php bakery_te('driver.step_amounts'); ?></span>
+            </button>
+            <button type="button" class="delivery-wizard-step" data-step="leave" id="deliveryWizardStepLeave">
+                <span class="delivery-wizard-step-num">4</span>
+                <span class="delivery-wizard-step-label"><?php bakery_te('driver.step_final'); ?></span>
             </button>
         </nav>
 
         <div class="photo-modal-body">
             <div class="photo-assignment-confirm" id="deliveryPhotoAssignment"></div>
 
-            <div class="delivery-step-panel is-active" id="deliveryStepPhoto" data-step-panel="photo">
+            <div class="delivery-step-panel is-active" id="deliveryStepArrive" data-step-panel="arrive">
+                <p class="delivery-step-lead" id="deliveryArriveLead"><?php bakery_te('driver.arrive_lead'); ?></p>
                 <div class="delivery-arrive-orders" id="deliveryArriveOrders">
                     <button type="button" class="delivery-orders-toggle" id="deliveryOrdersToggle"
                         aria-expanded="false" aria-controls="deliveryOrderDetails"><?php bakery_te('driver.what_delivering'); ?></button>
@@ -1661,6 +1669,9 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                         <div class="order-details-content" hidden></div>
                     </div>
                 </div>
+            </div>
+
+            <div class="delivery-step-panel" id="deliveryStepPhoto" data-step-panel="photo" hidden>
                 <div class="photo-upload-section delivery-camera-section" id="deliveryCameraSection">
                     <div class="delivery-camera-title-row">
                         <h4 id="deliveryCameraHeading"><?php bakery_te('driver.take_photo'); ?></h4>
@@ -1761,36 +1772,36 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                     </div>
                     <div class="delivery-ordered-ref" id="deliveryOrderedRef" aria-live="polite"></div>
                     <p class="delivery-confirmation-breakdown" id="deliveryConfirmationBreakdown" aria-live="polite"></p>
-                    <details class="delivery-adjust" id="deliveryAdjustDetails" open>
+                    <div class="delivery-confirmation-fields">
+                        <label class="delivery-qty-label"><?php bakery_te('driver.pieces_delivered'); ?>
+                            <div class="quantity-stepper quantity-stepper--large">
+                                <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryPiecesInput" data-quantity-step="-1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.decrease_pieces')); ?>">−</button>
+                                <input type="number" id="deliveryPiecesInput" min="0" step="1" inputmode="numeric" pattern="[0-9]*">
+                                <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryPiecesInput" data-quantity-step="1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.increase_pieces')); ?>">+</button>
+                            </div>
+                        </label>
+                        <div id="deliveryProductCounts" class="delivery-product-counts" hidden>
+                            <p id="deliveryProductCountsPrompt"></p>
+                            <div id="deliveryProductCountList"></div>
+                        </div>
+                        <div id="deliverySpecialCounts" class="delivery-special-counts" hidden>
+                            <p id="deliverySpecialCountsLabel" class="delivery-special-counts__label"></p>
+                            <div id="deliverySpecialCountList"></div>
+                        </div>
+                        <label class="delivery-qty-label"><?php bakery_te('driver.credits_back'); ?>
+                            <div class="quantity-stepper quantity-stepper--large">
+                                <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryCreditsInput" data-quantity-step="-1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.decrease_credits')); ?>">−</button>
+                                <input type="number" id="deliveryCreditsInput" min="0" step="1" value="0" inputmode="numeric" pattern="[0-9]*">
+                                <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryCreditsInput" data-quantity-step="1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.increase_credits')); ?>">+</button>
+                            </div>
+                        </label>
+                    </div>
+                    <p id="deliveryQtyError" class="delivery-qty-error" hidden role="alert"></p>
+                    <p class="delivery-credit-stock-note" id="deliveryCreditStockNote"><?php bakery_te('driver.credits_return_stock'); ?></p>
+                    <p class="delivery-credit-alloc-note" id="deliveryCreditAllocNote" hidden></p>
+                    <details class="delivery-adjust" id="deliveryAdjustDetails">
                         <summary class="delivery-adjust-summary"><?php bakery_te('driver.adjust_delivery'); ?></summary>
                         <div class="delivery-adjust-body">
-                            <div class="delivery-confirmation-fields">
-                                <label class="delivery-qty-label"><?php bakery_te('driver.pieces_delivered'); ?>
-                                    <div class="quantity-stepper quantity-stepper--large">
-                                        <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryPiecesInput" data-quantity-step="-1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.decrease_pieces')); ?>">−</button>
-                                        <input type="number" id="deliveryPiecesInput" min="0" step="1" inputmode="numeric" pattern="[0-9]*">
-                                        <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryPiecesInput" data-quantity-step="1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.increase_pieces')); ?>">+</button>
-                                    </div>
-                                </label>
-                                <div id="deliveryProductCounts" class="delivery-product-counts" hidden>
-                                    <p id="deliveryProductCountsPrompt"></p>
-                                    <div id="deliveryProductCountList"></div>
-                                </div>
-                                <div id="deliverySpecialCounts" class="delivery-special-counts" hidden>
-                                    <p id="deliverySpecialCountsLabel" class="delivery-special-counts__label"></p>
-                                    <div id="deliverySpecialCountList"></div>
-                                </div>
-                                <label class="delivery-qty-label"><?php bakery_te('driver.credits_back'); ?>
-                                    <div class="quantity-stepper quantity-stepper--large">
-                                        <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryCreditsInput" data-quantity-step="-1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.decrease_credits')); ?>">−</button>
-                                        <input type="number" id="deliveryCreditsInput" min="0" step="1" value="0" inputmode="numeric" pattern="[0-9]*">
-                                        <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryCreditsInput" data-quantity-step="1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.increase_credits')); ?>">+</button>
-                                    </div>
-                                </label>
-                            </div>
-                            <p id="deliveryQtyError" class="delivery-qty-error" hidden role="alert"></p>
-                            <p class="delivery-credit-stock-note" id="deliveryCreditStockNote"><?php bakery_te('driver.credits_return_stock'); ?></p>
-                            <p class="delivery-credit-alloc-note" id="deliveryCreditAllocNote" hidden></p>
                             <div class="delivery-pricing-row" id="deliveryPricingRow" hidden>
                                 <div class="delivery-pricing-alert" role="alert">
                                     <strong><?php bakery_te('driver.no_price_title'); ?></strong>
@@ -2216,6 +2227,12 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'totals_as_ordered' => bakery_t('driver.totals_as_ordered', ['count' => ':count']),
     'totals_delivering' => bakery_t('driver.totals_delivering', ['count' => ':count']),
     'im_here' => bakery_t('driver.im_here'),
+    'arrive' => bakery_t('driver.arrive'),
+    'step_amounts' => bakery_t('driver.step_amounts'),
+    'step_final' => bakery_t('driver.step_final'),
+    'take_final_photo' => bakery_t('driver.take_final_photo'),
+    'skip_to_amounts' => bakery_t('driver.skip_to_amounts'),
+    'finish_without_final' => bakery_t('driver.finish_without_final'),
     'problem' => bakery_t('driver.problem'),
     'view_now' => bakery_t('driver.view_now'),
     'view_route' => bakery_t('driver.view_route'),
@@ -2270,6 +2287,7 @@ window.__DRIVER_ROUTE_BOOT__ = <?php echo json_encode([
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>;
 </script>
 <?php if (!empty($mapsReady) && $selectedDriverId > 0 && $driver && empty($showSelector) && $totalStops > 0): ?>
+<style>html.driver-map-loading .route-map-fallback { visibility: hidden; }</style>
 <script>
 window.bakeryInitDriverRouteMap = window.bakeryInitDriverRouteMap || function () {
     window.__driverMapsApiReady = true;
@@ -2281,23 +2299,40 @@ window.bakeryInitDriverRouteMap = window.bakeryInitDriverRouteMap || function ()
     var src = <?php echo json_encode(GOOGLE_MAPS_JS_API_URL . '?key=' . rawurlencode((string)GOOGLE_MAPS_API_KEY) . '&callback=bakeryInitDriverRouteMap', JSON_UNESCAPED_SLASHES); ?>;
     var loadButton = document.getElementById('routeMapLoad');
     var injected = false;
+    var loadFailed = false;
     function loadMap() {
         if (injected) return;
         injected = true;
+        loadFailed = false;
         if (loadButton) loadButton.hidden = true;
         document.documentElement.classList.remove('driver-map-deferred');
+        // While the script downloads, hide the "map unavailable" note the map
+        // shows before Maps is ready. A real failure or a 20s stall shows it again.
+        var root = document.documentElement;
+        root.classList.add('driver-map-loading');
+        var stopLoading = function () { root.classList.remove('driver-map-loading'); };
+        window.setTimeout(stopLoading, 20000);
         var tag = document.createElement('script');
         tag.async = true;
         tag.src = src;
         window.__driverMapScriptPending = true;
+        // Offline or a dropped connection: forget this try so the next one
+        // (back online, the Show map button, or a Suggest tap) loads again.
         tag.onerror = function () {
             window.__driverMapScriptPending = false;
+            stopLoading();
+            if (tag.parentNode) tag.parentNode.removeChild(tag);
+            injected = false;
+            loadFailed = true;
+            if (loadButton) loadButton.hidden = false;
             if (window.DriverRouteMap && typeof window.DriverRouteMap.fail === 'function') {
                 window.DriverRouteMap.fail();
             }
         };
+        // A bad or restricted key: Maps calls this instead of the callback.
         window.gm_authFailure = function () {
             window.__driverMapScriptPending = false;
+            stopLoading();
             if (window.DriverRouteMap && typeof window.DriverRouteMap.fail === 'function') {
                 window.DriverRouteMap.fail();
             }
@@ -2305,12 +2340,85 @@ window.bakeryInitDriverRouteMap = window.bakeryInitDriverRouteMap || function ()
         document.head.appendChild(tag);
     }
     window.bakeryLoadDriverMap = loadMap;
+    if (loadButton) loadButton.addEventListener('click', loadMap);
+    window.addEventListener('online', function () {
+        if (loadFailed) loadMap();
+    });
+    // Suggest order asks the map for travel times, and Maps now loads late.
+    // A tap before the map is ready starts the load, shows "Loading", and runs
+    // Suggest once the map is up (or after 15 seconds, when it reports the
+    // failure itself). driver_route.js listens on document, so this listener
+    // on the button runs first and can hold the tap back.
+    var suggestBtn = document.getElementById('routeSuggestBtn');
+    var mapIsReady = function () {
+        var routeMap = window.DriverRouteMap;
+        return !!(routeMap && typeof routeMap.isReady === 'function' && routeMap.isReady());
+    };
+    if (suggestBtn) {
+        suggestBtn.addEventListener('click', function (event) {
+            var wait = suggestBtn.getAttribute('data-map-wait');
+            if (wait === 'go') {
+                suggestBtn.removeAttribute('data-map-wait');
+                return;
+            }
+            if (mapIsReady()) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (wait === 'wait') return;
+            suggestBtn.setAttribute('data-map-wait', 'wait');
+            var preview = document.getElementById('routeSuggestPreview');
+            var loadingText = (window.__DRIVER_PAGE_I18N__ || {}).loading || '';
+            if (preview && loadingText) {
+                var line = document.createElement('p');
+                line.textContent = loadingText;
+                preview.textContent = '';
+                preview.appendChild(line);
+                preview.hidden = false;
+            }
+            loadMap();
+            var waited = 0;
+            var poll = window.setInterval(function () {
+                waited += 250;
+                if (mapIsReady() || waited >= 15000) {
+                    window.clearInterval(poll);
+                    suggestBtn.setAttribute('data-map-wait', 'go');
+                    suggestBtn.click();
+                }
+            }, 250);
+        }, true);
+    }
     if (window.DriverDataSaver && window.DriverDataSaver.active) {
         document.documentElement.classList.add('driver-map-deferred');
-        if (loadButton) {
-            loadButton.hidden = false;
-            loadButton.addEventListener('click', loadMap);
-        }
+        if (loadButton) loadButton.hidden = false;
+    } else if ('IntersectionObserver' in window && document.getElementById('driverRouteMap')) {
+        // Google Maps is about 1 MB of script plus its own font file. Fetch it
+        // only when the map is about to be seen: the map box comes within 600px
+        // of the screen (Ruta view), or the end of the Now view does. There the
+        // small map is the last block and stays hidden until Maps has loaded,
+        // so an empty marker placed right after the map's column is watched too.
+        // No scroll listener: the touch-tokens rule forbids viewport listeners.
+        var mapBox = document.getElementById('driverRouteMap');
+        var mapEnd = document.createElement('div');
+        mapEnd.className = 'route-map-end';
+        mapEnd.setAttribute('aria-hidden', 'true');
+        // 1px tall with a -1px margin: it takes no room, and old observers
+        // (Chrome and WebView 51-57, Samsung Internet 5-6, Edge 15) report a
+        // zero-height box as never intersecting.
+        mapEnd.style.cssText = 'height:1px;margin:-1px 0 0;padding:0;border:0;';
+        var mapColumn = mapBox.parentNode;
+        mapColumn.parentNode.insertBefore(mapEnd, mapColumn.nextSibling);
+        var mapObserver = new IntersectionObserver(function (entries) {
+            for (var i = 0; i < entries.length; i++) {
+                // Those same browsers have no isIntersecting; the ratio works.
+                if (entries[i].isIntersecting || entries[i].intersectionRatio > 0) {
+                    mapObserver.disconnect();
+                    loadMap();
+                    return;
+                }
+            }
+        }, { rootMargin: '600px 0px' });
+        mapObserver.observe(mapBox);
+        mapObserver.observe(mapEnd);
     } else {
         loadMap();
     }

@@ -18,6 +18,10 @@ function bakery_hosted_migration_approval_path(): string {
 }
 
 function bakery_hosted_migration_candidates(): array {
+    static $cached = null;
+    if ($cached !== null) {
+        return $cached;
+    }
     $root = bakery_hosted_migration_source_root();
     $rows = [];
     foreach (glob($root . DIRECTORY_SEPARATOR . '[0-9][0-9][0-9]_*.sql') ?: [] as $path) {
@@ -37,7 +41,8 @@ function bakery_hosted_migration_candidates(): array {
         ];
     }
     usort($rows, static fn($a, $b) => strcmp($a['file'], $b['file']));
-    return $rows;
+    $cached = $rows;
+    return $cached;
 }
 
 function bakery_hosted_migration_latest(): ?array {
@@ -165,7 +170,7 @@ function bakery_hosted_migration_succeeded(?array $status): bool {
         && (string)($status['migration_id'] ?? '') !== '';
 }
 
-function bakery_hosted_migration_status(bool $ingestHistory = true, bool $bypassCache = false): ?array {
+function bakery_hosted_migration_status(bool $ingestHistory = true, bool $bypassCache = false, bool $allowNetwork = true): ?array {
     if (!$bypassCache && function_exists('bakery_staging_live_remote_status_cache_read')) {
         $cached = bakery_staging_live_remote_status_cache_read('database', 20);
         if (is_array($cached)) {
@@ -174,6 +179,18 @@ function bakery_hosted_migration_status(bool $ingestHistory = true, bool $bypass
             }
             return $cached;
         }
+    }
+    if (!$allowNetwork) {
+        $stale = function_exists('bakery_staging_live_remote_status_cache_read')
+            ? bakery_staging_live_remote_status_cache_read('database', 86400)
+            : null;
+        if (is_array($stale)) {
+            if ($ingestHistory && function_exists('bakery_staging_live_history_ingest_live')) {
+                bakery_staging_live_history_ingest_live($stale, 'database');
+            }
+            return $stale;
+        }
+        return null;
     }
     $fetched = bakery_hosted_fetch_json('https://bakery.sourflour.org/bake/migration_status.php', 8);
     $data = is_string($fetched['raw']) ? json_decode($fetched['raw'], true) : null;
@@ -211,11 +228,14 @@ function bakery_hosted_live_schema_inventory(bool $bypassCache = false): ?array 
     return $public;
 }
 
-function bakery_hosted_schema_compare(PDO $db, bool $forceLiveRefresh = false): array {
-    if (!$forceLiveRefresh && ($cached = bakery_hosted_live_schema_cache_read(300)) !== null) {
-        $live = $cached;
-        $reason = '';
-    } else {
+function bakery_hosted_schema_compare(PDO $db, bool $forceLiveRefresh = false, bool $allowRemote = true): array {
+    $maxAge = $allowRemote ? 300 : 86400;
+    $live = !$forceLiveRefresh ? bakery_hosted_live_schema_cache_read($maxAge) : null;
+    $reason = '';
+    if ($live === null) {
+        if (!$allowRemote) {
+            return bakery_hosted_empty_schema_compare('timeout');
+        }
         $fetched = bakery_hosted_fetch_json(
             'https://bakery.sourflour.org/bake/schema_status.php' . ($forceLiveRefresh ? '?refresh=1' : ''),
             45
@@ -228,7 +248,10 @@ function bakery_hosted_schema_compare(PDO $db, bool $forceLiveRefresh = false): 
         $live = bakery_schema_inventory_public(is_array($data) ? $data : []);
         bakery_hosted_live_schema_cache_write($live);
     }
-    $compare = bakery_schema_inventory_compare(bakery_schema_inventory_from_pdo($db), $live);
+    $stagingInventory = function_exists('bakery_schema_inventory_from_pdo_cached')
+        ? bakery_schema_inventory_from_pdo_cached($db, $forceLiveRefresh)
+        : bakery_schema_inventory_from_pdo($db);
+    $compare = bakery_schema_inventory_compare($stagingInventory, $live);
     $compare['reason'] = $reason;
     $compare['live_captured_at'] = (string)($live['captured_at'] ?? '');
     return $compare;
@@ -287,11 +310,11 @@ function bakery_staging_live_unknown_detail_key(string $reason, bool $migrationS
     return 'manager.live_db_unknown_detail';
 }
 
-function bakery_staging_live_board(?PDO $db, bool $refreshLiveSchema = false, bool $bypassStatusCache = false): array {
-    $migrationStatus = bakery_hosted_migration_status(true, $bypassStatusCache);
+function bakery_staging_live_board(?PDO $db, bool $refreshLiveSchema = false, bool $bypassStatusCache = false, bool $allowRemote = true): array {
+    $migrationStatus = bakery_hosted_migration_status(true, $bypassStatusCache, $allowRemote);
     $migrationSucceeded = bakery_hosted_migration_succeeded($migrationStatus);
     $compare = ($db instanceof PDO)
-        ? bakery_hosted_schema_compare($db, $refreshLiveSchema)
+        ? bakery_hosted_schema_compare($db, $refreshLiveSchema, $allowRemote)
         : bakery_hosted_empty_schema_compare('timeout');
     $candidates = bakery_hosted_migration_candidates();
     $recommendedAll = bakery_staging_live_recommended_migrations($compare, $candidates);
@@ -302,7 +325,7 @@ function bakery_staging_live_board(?PDO $db, bool $refreshLiveSchema = false, bo
         && isset($appliedIds[(string)($recommended['id'] ?? '')])
         && in_array((string)$recommended['id'], array_map('strval', $compare['staging_only_migrations'] ?? []), true);
     if ($staleAfterApply && $db instanceof PDO && !$refreshLiveSchema) {
-        $compare = bakery_hosted_schema_compare($db, true);
+        $compare = bakery_hosted_schema_compare($db, true, true);
         $recommendedAll = bakery_staging_live_recommended_migrations($compare, $candidates);
         $recommended = $recommendedAll[0] ?? null;
         $staleAfterApply = $migrationSucceeded
@@ -317,7 +340,7 @@ function bakery_staging_live_board(?PDO $db, bool $refreshLiveSchema = false, bo
         'recommended_all' => $recommendedAll,
         'approval' => bakery_staging_live_approval_latest(),
         'migration_approval' => bakery_hosted_migration_latest(),
-        'files_status' => bakery_staging_live_status(true, $bypassStatusCache),
+        'files_status' => bakery_staging_live_status(true, $bypassStatusCache, $allowRemote),
         'migration_status' => $migrationStatus,
         'stale_after_apply' => $staleAfterApply,
     ];
@@ -494,7 +517,7 @@ function bakery_hosted_migration_approve_jobs(array $jobs): array {
         if (!$safe) {
             throw new RuntimeException($message);
         }
-        $idRefusal = bakery_hosted_migration_id_refusal($id);
+        $idRefusal = bakery_hosted_migration_staging_id_refusal($id);
         if ($idRefusal !== '') {
             throw new RuntimeException($idRefusal);
         }
@@ -584,7 +607,7 @@ function bakery_hosted_migration_approve(string $file): array {
     [$safe, $message] = bakery_hosted_migration_sql_safe($sql);
     if (!$safe) throw new RuntimeException($message);
     $id = substr($file, 0, -4);
-    $idRefusal = bakery_hosted_migration_id_refusal($id);
+    $idRefusal = bakery_hosted_migration_staging_id_refusal($id);
     if ($idRefusal !== '') {
         throw new RuntimeException($idRefusal);
     }

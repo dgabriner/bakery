@@ -443,6 +443,88 @@ function bakery_inventory_record_production(PDO $db, string $date, int $productI
     }
 }
 
+/**
+ * Correct or set exact total produced_quantity for a product/day (mistake recovery or exact bench count).
+ * Adjusts available_quantity by the delta without driving available_quantity negative when units are loaded.
+ *
+ * @return array{changed:bool,product_id:int,produced_was:int,produced_now:int,available_now:int,delta:int}
+ */
+function bakery_inventory_set_produced_quantity(
+    PDO $db,
+    string $date,
+    int $productId,
+    int $actualProduced,
+    ?string $notes = null,
+    ?int $expectedProduced = null
+): array {
+    if ($productId <= 0 || $actualProduced < 0) {
+        throw new InvalidArgumentException('Produced quantity must be zero or more.');
+    }
+    $date = bakery_inventory_validate_date($date);
+    $ownTransaction = !$db->inTransaction();
+    if ($ownTransaction) {
+        $db->beginTransaction();
+    }
+    try {
+        bakery_inventory_ensure_day($db, $date, $productId);
+        $current = $db->prepare(
+            'SELECT available_quantity, produced_quantity, loaded_quantity
+             FROM product_inventory_days
+             WHERE delivery_date = ? AND product_id = ?
+             FOR UPDATE'
+        );
+        $current->execute([$date, $productId]);
+        $row = $current->fetch(PDO::FETCH_ASSOC) ?: [];
+        $producedWas = (int)($row['produced_quantity'] ?? 0);
+        $availableWas = (int)($row['available_quantity'] ?? 0);
+        if ($expectedProduced !== null && $producedWas !== $expectedProduced) {
+            throw new RuntimeException('stale_production_count');
+        }
+        $delta = $actualProduced - $producedWas;
+        if ($delta === 0) {
+            if ($ownTransaction) {
+                $db->commit();
+            }
+            return [
+                'changed' => false,
+                'product_id' => $productId,
+                'produced_was' => $producedWas,
+                'produced_now' => $producedWas,
+                'available_now' => $availableWas,
+                'delta' => 0,
+            ];
+        }
+        $availableDelta = $delta > 0 ? $delta : -min($availableWas, -$delta);
+        $availableNow = max(0, $availableWas + $availableDelta);
+        $stmt = $db->prepare(
+            'UPDATE product_inventory_days
+             SET available_quantity = ?, produced_quantity = ?
+             WHERE delivery_date = ? AND product_id = ?'
+        );
+        $stmt->execute([$availableNow, $actualProduced, $date, $productId]);
+        $moveNote = ($notes !== null && trim($notes) !== '')
+            ? trim($notes)
+            : ('Adjusted produced total: ' . $producedWas . ' -> ' . $actualProduced);
+        bakery_inventory_movement($db, $date, $productId, 'production', $delta, null, $moveNote);
+        if ($ownTransaction) {
+            $db->commit();
+        }
+        return [
+            'changed' => true,
+            'product_id' => $productId,
+            'produced_was' => $producedWas,
+            'produced_now' => $actualProduced,
+            'available_now' => $availableNow,
+            'delta' => $delta,
+        ];
+    } catch (Throwable $e) {
+        if ($ownTransaction && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
+    }
+}
+
 function bakery_inventory_set_count(PDO $db, string $date, int $productId, int $quantity, ?string $notes = null): void {
     if ($productId <= 0 || $quantity < 0) {
         throw new InvalidArgumentException('Count quantity cannot be negative.');
@@ -820,6 +902,30 @@ function bakery_inventory_record_delivery_credit_returns(
     $desired = $alloc['by_product'];
     $posted = bakery_inventory_posted_credit_returns_by_product($db, $dailyOrderId, $date);
     $productIds = array_unique(array_merge(array_keys($desired), array_keys($posted)));
+
+    // Closeout already balanced this van: loaded = delivered + returned +
+    // waste + door credits. Changing door credits afterwards would move stock
+    // the closeout no longer sees, so it is refused like a pickup change.
+    $creditsChange = false;
+    foreach ($productIds as $creditProductId) {
+        if ((int)($desired[$creditProductId] ?? 0) !== (int)($posted[$creditProductId] ?? 0)) {
+            $creditsChange = true;
+            break;
+        }
+    }
+    if ($creditsChange && $driverId !== null && $driverId > 0 && table_exists($db, 'driver_loads')) {
+        $closed = $db->prepare(
+            "SELECT 1 FROM driver_loads
+             WHERE driver_id = ? AND delivery_date = ? AND status = 'reconciled'
+             LIMIT 1"
+        );
+        $closed->execute([$driverId, $date]);
+        if ($closed->fetchColumn()) {
+            throw new RuntimeException(
+                'This driver route is already closed out. Reopen the closeout before changing credits taken back.'
+            );
+        }
+    }
     $deltas = [];
     $note = bakery_inventory_credit_return_note($dailyOrderId);
 

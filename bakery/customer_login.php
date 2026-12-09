@@ -15,10 +15,7 @@ if (function_exists('bakery_set_locale')) {
 }
 
 $error = '';
-$next = $_GET['next'] ?? (BASE_URL . 'customer_portal.php');
-if (strpos($next, '/') !== 0) {
-    $next = BASE_URL . 'customer_portal.php';
-}
+$next = bakery_portal_safe_next($_GET['next'] ?? '', BASE_URL . 'customer_portal.php');
 
 $nextPath = (string)(parse_url($next, PHP_URL_PATH) ?: '');
 $nextBase = basename($nextPath);
@@ -50,10 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         bakery_sfb_mark_invite_used($db, (int)$claimedInvite['id'], (int)$result['customer']['id']);
                     }
                 }
-                $dest = (string)($_POST['next'] ?? $next);
-                if (strpos($dest, '/') !== 0) {
-                    $dest = BASE_URL . 'sfb_batches.php?welcome=1';
-                }
+                $dest = bakery_portal_safe_next($_POST['next'] ?? $next, BASE_URL . 'sfb_batches.php?welcome=1');
                 // A new account starts at first batch unless returning to a
                 // paid funnel (starter jar / workshops) that already holds details.
                 if (!empty($result['first_batch'])) {
@@ -142,7 +136,7 @@ $submitLabel = $createMode ? $submitCreate : $submitSignin;
   <script src="<?php echo bakery_asset_href('includes/csrf.js'); ?>"></script>
   <title><?php echo htmlspecialchars($page_title); ?></title>
   <style>
-    :root { color-scheme: light; --ink: #1c2a26; --cream: #fffaf2; --terracotta: #c7783a; --muted: #6b7d78; }
+    :root { color-scheme: light; --ink: #35231a; --cream: #fffaf6; --terracotta: #c97740; --muted: #867769; }
     * { box-sizing: border-box; }
     body { align-items: center; background: var(--cream); color: var(--ink); display: flex; font-family: Georgia, 'Times New Roman', serif; justify-content: center; margin: 0; min-height: 100vh; min-height: 100svh; padding: 24px; }
     .wrap { max-width: 420px; text-align: center; width: 100%; }
@@ -150,13 +144,13 @@ $submitLabel = $createMode ? $submitCreate : $submitSignin;
     h1 { font-size: 1.35rem; font-weight: normal; margin: 0 0 8px; }
     .subtitle { color: var(--muted); font-size: .92rem; margin: 0 0 28px; }
     label { display: block; font-size: .88rem; margin-bottom: 8px; }
-    input[type=tel] { background: transparent; border: 0; border-bottom: 2px solid #c9b9a8; border-radius: 0; color: var(--ink); display: block; font-family: inherit; margin: 0 auto 22px; max-width: 300px; outline: none; padding: 10px 8px; text-align: center; width: 100%; }
+    input[type=tel] { background: transparent; border: 0; border-bottom: 2px solid #d9b49c; border-radius: 0; color: var(--ink); display: block; font-family: inherit; margin: 0 auto 22px; max-width: 300px; outline: none; padding: 10px 8px; text-align: center; width: 100%; }
     input[type=tel]:focus { border-bottom-color: var(--terracotta); }
     #phone { font-size: 1.25rem; letter-spacing: .05em; }
     #code { font-size: 2rem; letter-spacing: .45em; max-width: 220px; padding-left: 12px; }
     button { background: var(--terracotta); border: 0; border-radius: 8px; color: #fff; cursor: pointer; font: inherit; font-size: 1rem; padding: 12px 18px; width: 100%; }
     .privacy { color: var(--muted); font-size: .78rem; line-height: 1.4; margin: 18px auto 0; max-width: 320px; }
-    .error { color: #9b332c; font-size: .9rem; margin: 0 0 18px; }
+    .error { color: #9a352c; font-size: .9rem; margin: 0 0 18px; }
     .staff-link { color: var(--muted); display: block; font-size: .85rem; margin-top: 32px; }
     .staff-link a { color: var(--terracotta); }
   </style>

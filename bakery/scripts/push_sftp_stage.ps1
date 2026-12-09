@@ -272,6 +272,47 @@ if (-not $EnvOnly) {
 
     $schemaChanges = @(Get-BakerySchemaSqlChanges -BakeryRoot $bakeryRoot -SinceUtc $sinceUtc)
 
+    # Staging only applies migrations that are committed in git (the hosted
+    # runner refuses anything else). An uncommitted draft must not fail the
+    # whole push, and it must not be forgotten either: the mtime baseline
+    # would never select it again after it is committed. Hold it in
+    # PENDING_MIGRATIONS.json and re-check it on every push until committed.
+    $pendingMigrationsPath = Join-Path $deployDir "PENDING_MIGRATIONS.json"
+    $pendingPaths = @()
+    if (Test-Path -LiteralPath $pendingMigrationsPath) {
+        try { $pendingPaths = @((Get-Content -LiteralPath $pendingMigrationsPath -Raw -Encoding UTF8 | ConvertFrom-Json).paths) } catch { $pendingPaths = @() }
+    }
+    $knownPaths = @($schemaChanges | ForEach-Object { $_.path })
+    foreach ($pendingRel in $pendingPaths) {
+        $pendingRel = [string]$pendingRel
+        if (-not $pendingRel -or $knownPaths -contains $pendingRel) { continue }
+        $pendingFull = Join-Path $bakeryRoot ($pendingRel -replace '/', '\')
+        if (-not (Test-Path -LiteralPath $pendingFull)) { continue }
+        $pendingItem = Get-Item -LiteralPath $pendingFull
+        $schemaChanges += @{ path = $pendingRel; mtime = $pendingItem.LastWriteTimeUtc.ToString('o'); size = $pendingItem.Length }
+    }
+    $trackedSchema = $null
+    try {
+        $trackedSchema = @(& git -C $bakeryRoot ls-files -- database/schema 2>$null | ForEach-Object { ([string]$_).Trim() })
+        if ($LASTEXITCODE -ne 0) { $trackedSchema = $null }
+    } catch { $trackedSchema = $null }
+    $heldMigrations = @()
+    if ($null -ne $trackedSchema) {
+        $heldMigrations = @($schemaChanges | Where-Object { $trackedSchema -notcontains $_.path } | ForEach-Object { $_.path })
+        $schemaChanges = @($schemaChanges | Where-Object { $trackedSchema -contains $_.path } | Sort-Object { $_.path })
+    }
+    if (-not $DryRun) {
+        if ($heldMigrations.Count -gt 0) {
+            @{ paths = $heldMigrations; at = (Get-Date).ToUniversalTime().ToString("o") } |
+                ConvertTo-Json -Compress | Set-Content -LiteralPath $pendingMigrationsPath -Encoding UTF8
+        } elseif (Test-Path -LiteralPath $pendingMigrationsPath) {
+            Remove-Item -LiteralPath $pendingMigrationsPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+    foreach ($held in $heldMigrations) {
+        Write-Host ("Migration waiting until committed to git (not applied on Staging): {0}" -f $held)
+    }
+
     Write-Host ""
     Write-Host ("Push -> {0}  ({1})" -f $root, $mode)
     if ($toUpload.Count -eq 0 -and -not $uploadEnv -and $schemaChanges.Count -eq 0) {
@@ -294,6 +335,14 @@ if (-not $EnvOnly) {
         } finally {
             Remove-Item -Force -ErrorAction SilentlyContinue $listFile
         }
+    }
+
+    # A held draft may already sit in the private vault from an earlier push;
+    # the hosted runner applies everything there, so take it back out.
+    foreach ($held in $heldMigrations) {
+        $extra = @("--withdraw-migration-file", ([System.IO.Path]::GetFileName($held)))
+        if ($DryRun) { $extra += "--dry-run" }
+        Invoke-BakerySftpPython -ExtraArgs $extra
     }
 
     foreach ($schemaChange in $schemaChanges) {

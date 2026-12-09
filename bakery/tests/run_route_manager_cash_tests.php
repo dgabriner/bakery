@@ -4,6 +4,8 @@ if (PHP_SAPI !== 'cli') {
     exit(1);
 }
 
+// The cash row shaper loads cod_square_guard.php, which needs the app guard.
+define('ACCESS_ALLOWED', true);
 require_once dirname(__DIR__) . '/includes/route_manager_cash.php';
 
 function route_manager_cash_assert_same($expected, $actual, string $message): void
@@ -36,6 +38,8 @@ route_manager_cash_assert_same([
     'cash_still_owed' => 96.75,
     'total_sold' => 204.75,
     'prepaid_stop_count' => 0,
+    'collected_recorded' => 11.25,
+    'collected_estimated' => 85.5,
 ], $summary, 'Route Manager includes completed Pan Dulce cash from the final delivery total when cash was not recorded');
 
 $defaultCod = route_manager_compute_cash_summary([
@@ -56,6 +60,8 @@ route_manager_cash_assert_same([
     'cash_still_owed' => 12.5,
     'total_sold' => 12.5,
     'prepaid_stop_count' => 0,
+    'collected_recorded' => 12.5,
+    'collected_estimated' => 0.0,
 ], $defaultCod, 'Missing payment_collection defaults to COD and cancelled stops are excluded from sold');
 
 $withTurnin = route_manager_compute_cash_summary([
@@ -63,6 +69,28 @@ $withTurnin = route_manager_compute_cash_summary([
 ], 25.00);
 route_manager_cash_assert_same(25.0, $withTurnin['cash_turned_in'], 'cash summary accepts recorded turn-in amount');
 route_manager_cash_assert_same(15.0, $withTurnin['cash_still_owed'], 'still owed is collected minus turned in');
+
+$shaped = route_manager_cash_shape_row(['amount_collected' => null, 'payment_collection' => '', 'square_invoice_id' => 'inv_1', 'square_status' => null, 'square_paid_at' => null, 'cod_square_override_reason' => null]);
+route_manager_cash_assert_same(
+    ['amount_collected' => null, 'payment_collection' => 'cod', 'square_invoice_id' => 'inv_1', 'square_status' => '', 'square_paid_at' => '', 'cod_override_reason' => '', 'square_prepaid' => true],
+    $shaped,
+    'shared row shaper derives square_prepaid and cod_override_reason and defaults blank payment to COD'
+);
+$prepaidExcluded = route_manager_compute_cash_summary([
+    route_manager_cash_shape_row(['amount_collected' => null, 'payment_collection' => 'cod', 'square_invoice_id' => 'inv_1']) + ['delivery_status' => 'delivered', 'total_amount' => 30],
+    route_manager_cash_shape_row(['amount_collected' => null, 'payment_collection' => 'cod']) + ['delivery_status' => 'delivered', 'total_amount' => 9],
+    route_manager_cash_shape_row(['amount_collected' => '4.50', 'payment_collection' => 'cod']) + ['delivery_status' => 'delivered', 'total_amount' => 5],
+]);
+route_manager_cash_assert_same(
+    [2, 1, 1, 4.5, 9.0, 13.5],
+    [$prepaidExcluded['cod_stop_count'], $prepaidExcluded['prepaid_stop_count'], $prepaidExcluded['cash_unrecorded_count'], $prepaidExcluded['collected_recorded'], $prepaidExcluded['collected_estimated'], $prepaidExcluded['cash_on_hand']],
+    'a shaped Square-prepaid row is excluded; a NULL amount adds to the estimate and the unrecorded count, never to recorded cash'
+);
+route_manager_cash_assert_same(
+    "CASE WHEN doa.delivery_status = 'delivered' OR do.status IN ('delivered', 'invoiced') OR do.delivery_confirmed_at IS NOT NULL THEN 'delivered' ELSE COALESCE(doa.delivery_status, 'pending') END",
+    route_manager_cash_delivered_status_sql(true),
+    'shared delivered rule matches Route Manager'
+);
 
 $codSrc = (string)file_get_contents(dirname(__DIR__) . '/includes/cod_turnins.php');
 route_manager_cash_assert_same(
@@ -85,8 +113,9 @@ route_manager_cash_assert_same(
 route_manager_cash_assert_same(
     true,
     strpos($phone, 'phone_cod_turnin') !== false
-        && strpos($phone, 'cod_collected_vs_turned_in') !== false,
-    'manager phone Routes shows collected vs turned in and records turn-in'
+        && strpos($phone, 'ux.manager.cash_recorded') !== false
+        && strpos($phone, 'ux.manager.turnin_recorded_by') !== false,
+    'manager phone Routes shows recorded cash, who recorded the turn-in, and records turn-in'
 );
 
 $rmPhp = (string)file_get_contents(dirname(__DIR__) . '/route_manager.php');

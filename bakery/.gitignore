@@ -69,6 +69,9 @@ storage/deploy/deploy_file_sizes.json
 storage/deploy/PUSH_HISTORY.jsonl
 storage/deploy/pushes/
 storage/deploy/auto_push.log
+storage/deploy/auto_push.log.*
+storage/deploy/stage/LAST_RESULT.json
+storage/deploy/stage/PENDING_MIGRATIONS.json
 storage/deploy/.push_request
 storage/deploy/.push_lock
 storage/deploy/.push_worker
@@ -76,6 +79,7 @@ storage/deploy/.auto_push_disabled
 storage/deploy/.watch_push.pid
 storage/deploy/releases/
 storage/operations/
+storage/baker_nav_classic
 # Per-target deploy state (history, locks, and generated manifests).
 storage/deploy/*/
 .env.production.pull
@@ -137,7 +141,6 @@ get_customers_no_address.php
 simple_invoice.php
 generate_invoice_simple.php
 generate_invoice_working.php
-products_new.php
 bakerysf_schema.sql
 add_delivery_times.sql
 

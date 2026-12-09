@@ -1,0 +1,3286 @@
+/**
+ * Planning Console: week board of customers by zone and driver.
+ *
+ * Everything is pc- prefixed and built on css/tokens.css. Local tokens live on
+ * .pc and are redefined for dark mode. Rules this file keeps:
+ *  - "Not recorded" is hatched grey, never green and never a 0.
+ *  - A past cell takes its outcome color; green (pc-cell--matches) is only
+ *    ever emitted for today and later.
+ *  - The matrix scrolls inside .pc-matrix-wrap, never the page.
+ *  - Breakpoints: 1024px (two columns) and 768px (phone, one day column).
+ */
+
+.pc {
+  /* Local surfaces and text */
+  --pc-bg: var(--sf-bg-elevated);
+  --pc-surface: var(--sf-surface);
+  --pc-surface-muted: var(--sf-surface-muted);
+  --pc-surface-inset: var(--sf-surface-inset);
+  --pc-border: var(--sf-border);
+  --pc-border-strong: var(--sf-border-strong);
+  --pc-text: var(--sf-text);
+  --pc-text-2: var(--sf-text-secondary);
+  --pc-muted: var(--sf-text-muted);
+  --pc-link: var(--sf-link);
+  --pc-focus: var(--sf-focus-ring);
+  --pc-sticky-bg: var(--sf-surface);
+
+  /* Cell states */
+  --pc-state-matches-bg: var(--sf-success-bg);
+  --pc-state-matches-border: var(--sf-success-border);
+  --pc-state-matches-text: var(--sf-success);
+  --pc-state-changed-bg: var(--sf-info-bg);
+  --pc-state-changed-border: var(--sf-info-border);
+  --pc-state-changed-text: var(--sf-info);
+  --pc-state-missing-bg: var(--sf-warning-bg);
+  --pc-state-missing-border: var(--sf-warning-border);
+  --pc-state-missing-text: var(--sf-warning);
+  --pc-state-bad-bg: var(--sf-danger-bg);
+  --pc-state-bad-border: var(--sf-danger-border);
+  --pc-state-bad-text: var(--sf-danger);
+  --pc-state-carry-bg: #f7ece5;
+  --pc-state-carry-border: #e0b294;
+  --pc-state-carry-text: #6d402a;
+  --pc-state-delivered-bg: #6b4734;
+  --pc-state-delivered-text: #fbf8f0;
+  --pc-state-neutral-bg: var(--sf-surface-muted);
+  --pc-state-neutral-text: var(--sf-text-muted);
+  --pc-hatch: repeating-linear-gradient(135deg, #ece2bc 0 4px, #f7f2e2 4px 8px);
+  --pc-hatch-strong: repeating-linear-gradient(135deg, #dec48f 0 3px, #efe6c6 3px 6px);
+
+  /* Driver palette: a driver keeps the same color everywhere (id % 8). */
+  --pc-driver-0: #1e6e43;
+  --pc-driver-1: #b35f28;
+  --pc-driver-2: #31628b;
+  --pc-driver-3: #864f33;
+  --pc-driver-4: #218851;
+  --pc-driver-5: #8d5235;
+  --pc-driver-6: #1b864d;
+  --pc-driver-7: #865432;
+
+  --pc-zone-color: var(--sf-border-strong);
+  --pc-rowhead-w: 280px;
+  --pc-col-w: 128px;
+  /* Side padding of the dark panel. The wide layout grows by it, so the 7 columns still fit. */
+  --pc-pad-x: 0px;
+
+  color: var(--pc-text);
+  font-family: var(--sf-font-sans);
+  max-width: 100%;
+  min-width: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .pc {
+    color-scheme: dark;
+    --pc-bg: #2a1b14;
+    --pc-surface: #332119;
+    --pc-surface-muted: #3e291f;
+    --pc-surface-inset: #4a3124;
+    --pc-border: #593b2c;
+    --pc-border-strong: #64584f;
+    --pc-text: #f4eee4;
+    --pc-text-2: #d6d1cb;
+    --pc-muted: #b5aaa1;
+    --pc-link: #83d2a8;
+    --pc-sticky-bg: #332119;
+
+    --pc-state-matches-bg: #183c29;
+    --pc-state-matches-border: #2e6c4b;
+    --pc-state-matches-text: #9ee0bc;
+    --pc-state-changed-bg: #173349;
+    --pc-state-changed-border: #2e5a7d;
+    --pc-state-changed-text: #add1ed;
+    --pc-state-missing-bg: #3d2e12;
+    --pc-state-missing-border: #7e6025;
+    --pc-state-missing-text: #f2d394;
+    --pc-state-bad-bg: #332119;
+    --pc-state-bad-border: #93332b;
+    --pc-state-bad-text: #f2b0ab;
+    --pc-state-carry-bg: #34221a;
+    --pc-state-carry-border: #7a482e;
+    --pc-state-carry-text: #e6c1a8;
+    --pc-state-delivered-bg: #d6d1cb;
+    --pc-state-delivered-text: #2a1b14;
+    --pc-state-neutral-bg: #3e291f;
+    --pc-state-neutral-text: #b5aaa1;
+    --pc-hatch: repeating-linear-gradient(135deg, #483023 0 4px, #37241b 4px 8px);
+    --pc-hatch-strong: repeating-linear-gradient(135deg, #5f3f2f 0 3px, #402a20 3px 6px);
+
+    --pc-driver-0: #54b681;
+    --pc-driver-1: #e08a50;
+    --pc-driver-2: #60a2d9;
+    --pc-driver-3: #d29065;
+    --pc-driver-4: #6eca99;
+    --pc-driver-5: #cf895b;
+    --pc-driver-6: #32c878;
+    --pc-driver-7: #cf9d7b;
+
+    background: var(--pc-bg);
+    border-radius: var(--sf-radius-lg);
+    padding: var(--sf-space-3);
+    --pc-pad-x: var(--sf-space-3);
+  }
+}
+
+/* Wide screens: use more than the 1200px shell, still without page scroll. */
+@media (min-width: 1280px) {
+  .pc {
+    width: calc(min(1600px, calc(100vw - 64px)) + 2 * var(--pc-pad-x));
+    max-width: none;
+    margin-left: calc(50% - min(800px, 50vw - 32px) - var(--pc-pad-x));
+  }
+}
+
+.pc *,
+.pc *::before,
+.pc *::after {
+  box-sizing: border-box;
+}
+
+.pc a {
+  color: var(--pc-link);
+}
+
+.pc :focus-visible {
+  outline: none;
+  box-shadow: var(--pc-focus);
+}
+
+.pc-muted {
+  color: var(--pc-muted);
+}
+
+.pc-nr {
+  color: var(--pc-muted);
+  font-style: italic;
+}
+
+.pc-h2 {
+  margin: 0 0 var(--sf-space-3);
+  font-size: 1.05rem;
+}
+
+/* ---------- Buttons and chips ---------- */
+.pc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: var(--sf-touch-min);
+  padding: 0.45rem 0.85rem;
+  border: 1px solid var(--pc-border-strong);
+  border-radius: var(--sf-radius-sm);
+  background: var(--pc-surface);
+  color: var(--pc-text);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pc a.pc-btn {
+  color: var(--pc-text);
+}
+
+.pc-btn:hover:not(:disabled) {
+  border-color: var(--sf-primary);
+}
+
+.pc-btn:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.pc-btn.is-current {
+  background: var(--sf-brand);
+  border-color: var(--sf-brand);
+  color: var(--sf-text-inverse);
+}
+
+.pc a.pc-btn.is-current {
+  color: var(--sf-text-inverse);
+}
+
+.pc-btn--primary {
+  background: var(--sf-primary);
+  border-color: var(--sf-primary);
+  color: var(--sf-text-inverse);
+}
+
+.pc-btn--sm {
+  font-size: 0.8rem;
+  padding: 0.35rem 0.6rem;
+}
+
+/* A destructive action: outlined in the danger color, never the primary fill. */
+.pc-btn--danger {
+  background: transparent;
+  border-color: var(--pc-state-missing-border);
+  color: var(--pc-state-bad-text);
+}
+
+.pc-btn--danger:hover:not(:disabled) {
+  border-color: var(--pc-state-bad-text);
+}
+
+/* Text for screen readers only (the "+N" chip and the unpriced money mark). */
+.pc-vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.pc-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.pc-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0.1rem 0.45rem 0.1rem 0.4rem;
+  border-left: 4px solid var(--pc-chip-color, var(--pc-border-strong));
+  border-radius: 4px;
+  background: var(--pc-surface-muted);
+  color: var(--pc-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Inside a narrow day cell a chip wraps instead of widening the column. */
+.pc-cell .pc-chip {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.pc-chip[data-palette="0"] { --pc-chip-color: var(--pc-driver-0); }
+.pc-chip[data-palette="1"] { --pc-chip-color: var(--pc-driver-1); }
+.pc-chip[data-palette="2"] { --pc-chip-color: var(--pc-driver-2); }
+.pc-chip[data-palette="3"] { --pc-chip-color: var(--pc-driver-3); }
+.pc-chip[data-palette="4"] { --pc-chip-color: var(--pc-driver-4); }
+.pc-chip[data-palette="5"] { --pc-chip-color: var(--pc-driver-5); }
+.pc-chip[data-palette="6"] { --pc-chip-color: var(--pc-driver-6); }
+.pc-chip[data-palette="7"] { --pc-chip-color: var(--pc-driver-7); }
+
+.pc-chip--ghost {
+  border-left-style: dashed;
+  background: transparent;
+  color: var(--pc-muted);
+  font-weight: 500;
+}
+
+.pc-chip--none {
+  border-left-color: var(--pc-state-bad-border);
+  color: var(--pc-state-bad-text);
+  background: var(--pc-state-bad-bg);
+}
+
+.pc-flag,
+.pc-tag {
+  display: inline-block;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--pc-border);
+  border-radius: 999px;
+  background: var(--pc-surface-muted);
+  color: var(--pc-text-2);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.pc-flag--warn { background: var(--pc-state-missing-bg); border-color: var(--pc-state-missing-border); color: var(--pc-state-missing-text); }
+.pc-flag--bad { background: var(--pc-state-bad-bg); border-color: var(--pc-state-bad-border); color: var(--pc-state-bad-text); }
+.pc-flag--info { background: var(--pc-state-changed-bg); border-color: var(--pc-state-changed-border); color: var(--pc-state-changed-text); }
+.pc-flag--carry { background: var(--pc-state-carry-bg); border-color: var(--pc-state-carry-border); color: var(--pc-state-carry-text); }
+.pc-flag--nr { background: var(--pc-hatch); color: var(--pc-text-2); }
+.pc-flag--more { background: var(--pc-surface-muted); color: var(--pc-text-2); }
+.pc-flag--approx { border-style: dashed; border-color: var(--pc-forecast-border); color: var(--pc-text-2); }
+
+/* A money figure that leaves out unpriced lines: a floor, marked with "+". */
+.pc-floor {
+  position: relative;
+  text-decoration: underline dotted;
+}
+
+.pc-tag--not_closed,
+.pc-tag--no_driver { color: var(--pc-state-missing-text); border-color: var(--pc-state-missing-border); }
+.pc-tag--closed { color: var(--pc-text); border-color: var(--pc-border-strong); }
+.pc-tag--unrouted { color: var(--pc-state-bad-text); border-color: var(--pc-state-bad-border); }
+.pc-tag--missing { color: var(--pc-state-missing-text); border-color: var(--pc-state-missing-border); }
+.pc-tag--changed,
+.pc-tag--one_off { color: var(--pc-state-changed-text); border-color: var(--pc-state-changed-border); }
+
+/* ---------- Banner, header, filters ---------- */
+.pc-banner {
+  margin: 0 0 var(--sf-space-4);
+  padding: var(--sf-space-3) var(--sf-space-4);
+  border: 1px solid var(--pc-state-missing-border);
+  border-left-width: 6px;
+  border-radius: var(--sf-radius-md);
+  background: var(--pc-state-missing-bg);
+  color: var(--pc-state-missing-text);
+  font-weight: 600;
+}
+
+.pc-head {
+  display: grid;
+  gap: var(--sf-space-3);
+  padding: var(--sf-space-5);
+  border: 1px solid var(--pc-border);
+  border-radius: var(--sf-radius-lg);
+  background: var(--pc-surface);
+  box-shadow: var(--sf-shadow-sm);
+}
+
+.pc-eyebrow {
+  margin: 0;
+  color: var(--sf-primary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.pc-head h1 {
+  margin: 0.1rem 0 0;
+  color: var(--pc-text);
+  font-size: 1.6rem;
+}
+
+.pc-subtitle {
+  margin: 0.3rem 0 0;
+  color: var(--pc-text-2);
+  max-width: 48rem;
+}
+
+.pc-head__nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sf-space-3);
+}
+
+.pc-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sf-space-3);
+}
+
+.pc-field {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  color: var(--pc-text-2);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.pc-field select,
+.pc-field input {
+  min-height: var(--sf-touch-min);
+  max-width: 100%;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--pc-border-strong);
+  border-radius: var(--sf-radius-sm);
+  background: var(--pc-surface);
+  color: var(--pc-text);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.pc-field--search {
+  flex: 1 1 14rem;
+}
+
+.pc-note {
+  margin: 0;
+  color: var(--pc-muted);
+  font-size: 0.8rem;
+}
+
+/* ---------- 14-day strip ---------- */
+.pc-strip {
+  margin: var(--sf-space-4) 0;
+}
+
+.pc-strip__list {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--sf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pc-day {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--pc-border);
+  border-radius: var(--sf-radius-md);
+  background: var(--pc-surface);
+}
+
+.pc-day--past {
+  background: var(--pc-surface-muted);
+}
+
+.pc-day--hatched {
+  background: var(--pc-hatch);
+}
+
+.pc-day--today {
+  border: 2px solid var(--sf-primary);
+}
+
+.pc-day--in-matrix {
+  box-shadow: inset 0 -3px 0 var(--pc-border-strong);
+}
+
+.pc-day.is-active {
+  box-shadow: inset 0 -3px 0 var(--sf-accent);
+}
+
+.pc-day__link {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-height: var(--sf-touch-min);
+  padding: 0.5rem 0.6rem;
+  color: var(--pc-text);
+  text-decoration: none;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.pc .pc-day__link {
+  color: var(--pc-text);
+}
+
+.pc-day__link:hover .pc-day__name {
+  text-decoration: underline;
+}
+
+.pc-day__name {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--pc-text-2);
+}
+
+.pc-day__name b {
+  color: var(--pc-text);
+  font-size: 1rem;
+}
+
+.pc-day__typical {
+  color: var(--pc-text-2);
+}
+
+.pc-day__flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  margin-top: 0.25rem;
+}
+
+.pc-carry {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0 0.5rem 0.5rem;
+  font-size: 0.75rem;
+}
+
+.pc-carry .pc-btn {
+  white-space: normal;
+  text-align: left;
+}
+
+.pc-carry__out:empty {
+  display: none;
+}
+
+/* ---------- Body: main + rail ---------- */
+.pc-body {
+  display: grid;
+  gap: var(--sf-space-4);
+  min-width: 0;
+}
+
+.pc-main {
+  min-width: 0;
+}
+
+@media (min-width: 1024px) {
+  .pc-body {
+    grid-template-columns: minmax(0, 1fr) 320px;
+    align-items: start;
+  }
+}
+
+/* At 1280px and up the 7 day columns fit beside the rail: 220 + 7 x 100 = 920px of a 938px wrap.
+   The day heads wrap onto 2 lines, or their nowrap text would hold each column at ~128px. */
+@media (min-width: 1280px) {
+  .pc {
+    --pc-rowhead-w: 220px;
+    --pc-col-w: 100px;
+  }
+
+  .pc-body {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+
+  .pc-matrix thead th.pc-col {
+    white-space: normal;
+  }
+
+  .pc-col__date {
+    display: block;
+  }
+}
+
+/* The typical and kept facts need the wider row head. */
+@media (max-width: 1439px) {
+  .pc-rh__wide {
+    display: none;
+  }
+}
+
+/* ---------- State chips ---------- */
+.pc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: var(--sf-space-3);
+}
+
+.pc-chipbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: var(--sf-touch-min);
+  padding: 0.3rem 0.75rem;
+  border: 1px solid var(--pc-border-strong);
+  border-radius: 999px;
+  background: var(--pc-surface);
+  color: var(--pc-text);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.pc-chipbtn.is-on {
+  background: var(--sf-brand);
+  border-color: var(--sf-brand);
+  color: var(--sf-text-inverse);
+}
+
+.pc-chipbtn__n {
+  display: inline-block;
+  min-width: 1.4em;
+  padding: 0 0.35em;
+  border-radius: 999px;
+  background: var(--pc-surface-inset);
+  color: var(--pc-text);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.pc-empty {
+  margin: var(--sf-space-4) 0;
+  color: var(--pc-muted);
+}
+
+/* ---------- Matrix ---------- */
+.pc-matrix-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+  border: 1px solid var(--pc-border);
+  border-radius: var(--sf-radius-md);
+  background: var(--pc-surface);
+  -webkit-overflow-scrolling: touch;
+}
+
+/* From 768px the customer matrix scrolls inside its own box, so the day heads stay on top,
+   the driver loads stay at the bottom and the side scrollbar is always in view. */
+@media (min-width: 768px) {
+  .pc-matrix-wrap[data-pc-matrix] {
+    max-height: calc(100vh - 140px);
+    overflow: auto;
+  }
+
+  .pc-matrix tfoot th,
+  .pc-matrix tfoot td {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+  }
+
+  /* The footer corner sticks left and bottom: above the footer day cells, like the head corner. */
+  .pc-matrix tfoot .pc-foot__label {
+    z-index: 3;
+  }
+}
+
+.pc-matrix,
+.pc-zones {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.8rem;
+}
+
+.pc-matrix th,
+.pc-matrix td,
+.pc-zones th,
+.pc-zones td {
+  padding: 0.3rem;
+  border-bottom: 1px solid var(--pc-border);
+  vertical-align: top;
+  text-align: left;
+}
+
+.pc-matrix thead th,
+.pc-zones thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--pc-surface-muted);
+  color: var(--pc-text-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pc-col {
+  min-width: var(--pc-col-w);
+  width: var(--pc-col-w);
+}
+
+thead .pc-col.is-today {
+  color: var(--sf-primary);
+  box-shadow: inset 0 -3px 0 var(--sf-primary);
+}
+
+.pc-col.is-highlight {
+  background: var(--pc-state-missing-bg);
+  transition: background 0.3s ease;
+}
+
+.pc-col__dow {
+  font-weight: 700;
+}
+
+.pc-corner,
+.pc-rowhead,
+.pc-zone__label,
+.pc-foot__label {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--pc-sticky-bg);
+  min-width: var(--pc-rowhead-w);
+  width: var(--pc-rowhead-w);
+  max-width: var(--pc-rowhead-w);
+  box-shadow: 1px 0 0 var(--pc-border);
+}
+
+.pc-matrix thead .pc-corner,
+.pc-zones thead .pc-corner {
+  z-index: 3;
+  background: var(--pc-surface-muted);
+}
+
+.pc-zone__head th,
+.pc-zone__head td {
+  background: var(--pc-surface-muted);
+  border-top: 2px solid var(--pc-zone-color);
+}
+
+.pc-zone__label {
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pc-zone__head .pc-zone__label {
+  background: var(--pc-surface-muted);
+}
+
+.pc-zone__bar {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 0.35rem;
+  border-radius: 2px;
+  background: var(--pc-zone-color);
+  vertical-align: middle;
+}
+
+.pc-zone[hidden],
+.pc-row[hidden] {
+  display: none;
+}
+
+.pc-row--inactive .pc-rh__name {
+  text-decoration: line-through;
+}
+
+.pc-row--stale .pc-rowhead {
+  box-shadow: inset 4px 0 0 var(--sf-accent), 1px 0 0 var(--pc-border);
+}
+
+/* Row header */
+.pc-rowhead,
+.pc-zone__label,
+.pc-foot__label {
+  font-weight: 400;
+  color: var(--pc-text);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.pc-zone__label {
+  font-weight: 700;
+}
+
+.pc-rh__top,
+.pc-rh__mid,
+.pc-rh__bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.45rem;
+  min-width: 0;
+}
+
+.pc-rh__mid,
+.pc-rh__bottom {
+  margin-top: 0.2rem;
+}
+
+.pc-rh__name {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  font-weight: 700;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+
+.pc-rh__load {
+  color: var(--pc-text-2);
+  font-size: 0.75rem;
+}
+
+.pc-rh__facts,
+.pc-rh__last,
+.pc-rh__next {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 0.45rem;
+  color: var(--pc-text-2);
+  font-size: 0.72rem;
+}
+
+.pc-trend {
+  font-weight: 700;
+}
+
+.pc-thumb img {
+  display: block;
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--pc-border);
+}
+
+.pc-icon {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+}
+
+.pc-icon--icon-lapsed { color: var(--pc-state-bad-text); }
+.pc-icon--icon-sell { color: var(--pc-state-missing-text); }
+.pc-icon--icon-late { color: var(--pc-state-changed-text); border-radius: 2px; }
+.pc-icon--icon-location { color: var(--pc-muted); border-style: dashed; }
+.pc-icon--state-inactive { color: var(--pc-muted); background: var(--pc-muted); }
+
+/* Sparkline */
+.pc-spark {
+  flex: none;
+  display: block;
+}
+
+.pc-spark__bar { fill: var(--pc-border-strong); }
+.pc-spark__kept { fill: var(--pc-text-2); }
+/* Kept on a week where only some stops were closed out: never drawn like a full week. */
+.pc-spark__kept--partial { fill: var(--pc-text-2); fill-opacity: 0.45; }
+.pc-spark__zero { fill: var(--pc-border-strong); }
+.pc-spark__na {
+  fill: var(--pc-surface-inset);
+  stroke: var(--pc-border-strong);
+  stroke-dasharray: 2 2;
+  stroke-width: 1;
+}
+
+/* ---------- Cells ---------- */
+.pc-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  width: 100%;
+  min-height: var(--sf-touch-min);
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--pc-border);
+  border-radius: 6px;
+  background: var(--pc-surface);
+  color: var(--pc-text);
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pc-cell:hover {
+  border-color: var(--sf-primary);
+}
+
+.pc-cell__qty {
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-cell__state {
+  color: inherit;
+  opacity: 0.85;
+  font-size: 0.68rem;
+  overflow-wrap: anywhere;
+}
+
+/* A neutral note on a forecast cell: standing pieces ahead with no standing driver. */
+.pc-cell__note {
+  color: var(--pc-text-2);
+  font-size: 0.66rem;
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+.pc-cell__marks {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  gap: 2px;
+}
+
+.pc-mark {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pc-muted);
+}
+
+.pc-mark--photo { background: var(--pc-driver-6); }
+.pc-mark--confirmed { background: var(--pc-text); border-radius: 2px; }
+.pc-mark--unpriced { background: var(--pc-state-missing-text); }
+
+/* States. Only pc-cell--matches is green, and the renderer emits it for today and later only. */
+.pc-cell--matches {
+  background: var(--pc-state-matches-bg);
+  border-color: var(--pc-state-matches-border);
+  color: var(--pc-state-matches-text);
+}
+
+.pc-cell--changed,
+.pc-cell--one_off {
+  background: var(--pc-state-changed-bg);
+  border-color: var(--pc-state-changed-border);
+  color: var(--pc-state-changed-text);
+}
+
+.pc-cell--missing {
+  background: var(--pc-state-missing-bg);
+  border-color: var(--pc-state-missing-border);
+  color: var(--pc-state-missing-text);
+}
+
+.pc-cell--forecast {
+  background: transparent;
+  border-style: dashed;
+  color: var(--pc-text-2);
+}
+
+.pc-cell--unrouted {
+  background: var(--pc-state-bad-bg);
+  border-color: var(--pc-state-bad-border);
+  color: var(--pc-state-bad-text);
+}
+
+.pc-cell--removed_open {
+  background: var(--pc-surface);
+  border: 2px solid var(--pc-state-bad-text);
+  color: var(--pc-state-bad-text);
+}
+
+.pc-cell--carry {
+  background: var(--pc-state-carry-bg);
+  border-color: var(--pc-state-carry-border);
+  color: var(--pc-state-carry-text);
+}
+
+.pc-cell--route_empty,
+.pc-cell--empty {
+  background: transparent;
+  border-style: dashed;
+  color: var(--pc-muted);
+}
+
+.pc-cell--skipped {
+  background: var(--pc-state-neutral-bg);
+  color: var(--pc-state-neutral-text);
+}
+
+.pc-cell--inactive {
+  background: var(--pc-state-neutral-bg);
+  color: var(--pc-state-neutral-text);
+  text-decoration: line-through;
+}
+
+.pc-cell--none {
+  background: transparent;
+  border-color: transparent;
+  color: var(--pc-muted);
+}
+
+/* A past cell with no outcome color of its own: neutral, never green. */
+.pc-cell--past {
+  background: var(--pc-state-neutral-bg);
+  color: var(--pc-text-2);
+}
+
+/* "Not recorded": hatched grey, never green, never a 0. */
+.pc-cell--not_recorded,
+.pc-drawer__state.pc-cell--not_recorded,
+.pc-history__item.pc-cell--not_recorded {
+  background: var(--pc-hatch);
+  border-color: var(--pc-border-strong);
+  color: var(--pc-text-2);
+}
+
+/* Outcome overlay for past dates. */
+.pc-cell--delivered {
+  background: var(--pc-state-delivered-bg);
+  border-color: var(--pc-state-delivered-bg);
+  color: var(--pc-state-delivered-text);
+}
+
+.pc-cell--failed {
+  background: var(--pc-state-bad-bg);
+  border: 2px solid var(--pc-state-bad-text);
+  color: var(--pc-state-bad-text);
+}
+
+.pc-cell--arrived_not_closed {
+  background: var(--pc-hatch);
+  border: 2px dashed var(--pc-state-missing-border);
+  color: var(--pc-state-missing-text);
+}
+
+.pc-cell--delivered .pc-chip,
+.pc-cell--delivered .pc-mark--confirmed {
+  background: transparent;
+  color: inherit;
+}
+
+.pc-cell--delivered .pc-mark--confirmed {
+  background: var(--pc-state-delivered-text);
+}
+
+/* Footer: driver load */
+.pc-foot th,
+.pc-foot td {
+  background: var(--pc-surface-muted);
+  border-bottom: 0;
+}
+
+.pc-load {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pc-load__item {
+  display: grid;
+  gap: 0.1rem;
+  font-size: 0.7rem;
+  color: var(--pc-text-2);
+}
+
+.pc-load__item--over .pc-chip {
+  background: var(--pc-state-bad-bg);
+  color: var(--pc-state-bad-text);
+}
+
+.pc-late {
+  color: var(--pc-state-bad-text);
+}
+
+/* ---------- Zones view ---------- */
+.pc-zones th[scope="col"] {
+  min-width: 140px;
+}
+
+/* Zones view at 1280px: 7 weekday columns beside the rail, like the matrix. */
+@media (min-width: 1280px) {
+  .pc-zones th[scope="col"] {
+    min-width: 100px;
+  }
+}
+
+.pc-zrow .pc-zone__label {
+  border-left: 4px solid var(--pc-zone-color);
+}
+
+.pc-zcell {
+  border-left: 1px solid var(--pc-border);
+}
+
+.pc-zcell--split2 {
+  box-shadow: inset 0 0 0 2px var(--pc-state-missing-border);
+}
+
+.pc-zcell--split3 {
+  box-shadow: inset 0 0 0 2px var(--pc-state-bad-text);
+}
+
+.pc-zcell__link {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-height: var(--sf-touch-min);
+  color: var(--pc-text);
+  text-decoration: none;
+}
+
+.pc .pc-zcell__link {
+  color: var(--pc-text);
+}
+
+.pc-zcell__link:hover .pc-zcell__line {
+  text-decoration: underline;
+}
+
+.pc-zcell__day {
+  display: none;
+  font-weight: 700;
+}
+
+.pc-zcell__line {
+  font-size: 0.72rem;
+}
+
+/* ---------- Rail ---------- */
+.pc-rail {
+  min-width: 0;
+  padding: var(--sf-space-4);
+  border: 1px solid var(--pc-border);
+  border-radius: var(--sf-radius-lg);
+  background: var(--pc-surface);
+}
+
+.pc-rail__group {
+  margin-top: var(--sf-space-2);
+  border-top: 1px solid var(--pc-border);
+}
+
+.pc-rail__group > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: var(--sf-touch-min);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pc-rail__group--high > summary { color: var(--pc-state-bad-text); }
+.pc-rail__group--medium > summary { color: var(--pc-state-missing-text); }
+.pc-rail__group--info > summary,
+.pc-rail__group--owner > summary { color: var(--pc-text-2); }
+
+.pc-ins-list,
+.pc-owner {
+  display: grid;
+  gap: var(--sf-space-2);
+  margin: 0 0 var(--sf-space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.pc-ins {
+  padding: var(--sf-space-2) var(--sf-space-3);
+  border: 1px solid var(--pc-border);
+  border-left-width: 4px;
+  border-radius: var(--sf-radius-sm);
+  background: var(--pc-surface);
+  font-size: 0.82rem;
+}
+
+.pc-ins--high { border-left-color: var(--pc-state-bad-text); }
+.pc-ins--medium { border-left-color: var(--pc-state-missing-border); }
+.pc-ins--info { border-left-color: var(--pc-border-strong); }
+
+.pc-ins--done {
+  opacity: 0.55;
+}
+
+.pc-rule {
+  margin: 0 0 var(--sf-space-3);
+}
+
+.pc-rule__head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: var(--sf-space-2) 0;
+  color: var(--pc-text-2);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.pc-rail__more > summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--sf-touch-min);
+  color: var(--pc-link);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pc-rail__more > .pc-ins-list {
+  margin-top: var(--sf-space-2);
+}
+
+.pc-ins p {
+  margin: 0.2rem 0;
+}
+
+/* Rail buttons name the customer and the date, so they wrap inside the rail. */
+.pc-ins .pc-btn {
+  max-width: 100%;
+  white-space: normal;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.pc-ins__text {
+  font-weight: 600;
+}
+
+.pc-ins__sub {
+  color: var(--pc-text-2);
+  font-size: 0.76rem;
+}
+
+.pc-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.75rem;
+  margin: 0.3rem 0 0;
+}
+
+.pc-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  font-size: 0.8rem;
+}
+
+.pc-owner li {
+  padding: var(--sf-space-2) var(--sf-space-3);
+  border-radius: var(--sf-radius-sm);
+  background: var(--pc-surface-muted);
+  font-size: 0.8rem;
+  color: var(--pc-text-2);
+}
+
+/* ---------- Drawer ---------- */
+.pc-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1150;
+  width: 440px;
+  max-width: 100vw;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sf-space-4);
+  border-left: 1px solid var(--pc-border-strong);
+  background: var(--pc-surface);
+  color: var(--pc-text);
+  box-shadow: var(--sf-shadow-lg);
+}
+
+.pc-drawer[hidden] {
+  display: none;
+}
+
+.pc-drawer__loading {
+  color: var(--pc-muted);
+}
+
+.pc-drawer__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.2rem var(--sf-space-3);
+  align-items: start;
+  margin-bottom: var(--sf-space-3);
+}
+
+.pc-drawer__head h2 {
+  grid-column: 1;
+  margin: 0;
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+
+.pc-drawer__close {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+}
+
+.pc-drawer__date,
+.pc-drawer__state {
+  grid-column: 1;
+  margin: 0;
+}
+
+.pc-drawer__state {
+  justify-self: start;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--pc-border);
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.pc-drawer h3 {
+  margin: var(--sf-space-4) 0 var(--sf-space-2);
+  font-size: 0.95rem;
+}
+
+.pc-drawer__summary {
+  margin: 0 0 var(--sf-space-2);
+  color: var(--pc-text-2);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.pc-batch,
+.pc-route-remove {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sf-space-2);
+  margin: var(--sf-space-3) 0;
+}
+
+.pc-batch .pc-btn,
+.pc-route-remove .pc-btn {
+  white-space: normal;
+}
+
+.pc-qty.is-dirty {
+  border-color: var(--sf-primary);
+  box-shadow: 0 0 0 1px var(--sf-primary);
+}
+
+.pc-lines tr.is-failed td:first-child {
+  color: var(--pc-state-bad-text);
+  font-weight: 700;
+}
+
+.pc-lock {
+  margin: 0 0 var(--sf-space-2);
+  padding: var(--sf-space-2) var(--sf-space-3);
+  border-radius: var(--sf-radius-sm);
+  background: var(--pc-surface-muted);
+  color: var(--pc-text-2);
+  font-weight: 600;
+}
+
+.pc-lines {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.pc-lines th:first-child {
+  width: 30%;
+}
+
+.pc-lines--delivered th:last-child {
+  width: 18%;
+}
+
+.pc-lines th {
+  text-transform: none;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+
+.pc-lines td {
+  overflow-wrap: anywhere;
+}
+
+.pc-lines td .pc-btn {
+  display: flex;
+  width: 100%;
+}
+
+.pc-lines th,
+.pc-lines td {
+  padding: 0.35rem 0.25rem;
+  border-bottom: 1px solid var(--pc-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.pc-lines td .pc-btn {
+  margin-top: 0.25rem;
+  white-space: normal;
+}
+
+.pc-qty {
+  width: 100%;
+  max-width: 6rem;
+  min-height: var(--sf-touch-min);
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--pc-border-strong);
+  border-radius: 6px;
+  background: var(--pc-surface);
+  color: var(--pc-text);
+  font: inherit;
+}
+
+.pc-select {
+  min-height: var(--sf-touch-min);
+  max-width: 100%;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--pc-border-strong);
+  border-radius: 6px;
+  background: var(--pc-surface);
+  color: var(--pc-text);
+  font: inherit;
+}
+
+.pc-route {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.3rem var(--sf-space-3);
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.pc-route dt {
+  color: var(--pc-text-2);
+}
+
+.pc-route dd {
+  margin: 0;
+}
+
+.pc-route-edit,
+.pc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sf-space-2);
+  margin: var(--sf-space-3) 0;
+}
+
+.pc-route-edit .pc-btn,
+.pc-actions .pc-btn {
+  white-space: normal;
+}
+
+.pc-history {
+  display: grid;
+  gap: var(--sf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pc-history__item {
+  padding: var(--sf-space-2);
+  border: 1px solid var(--pc-border);
+  border-radius: var(--sf-radius-sm);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.pc-history__item img {
+  float: right;
+  margin-left: var(--sf-space-2);
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.pc-history__item.pc-cell--delivered {
+  background: var(--pc-surface-muted);
+  border-left: 4px solid var(--pc-state-delivered-bg);
+  color: var(--pc-text);
+}
+
+.pc-history__item.pc-cell--failed {
+  border-left-width: 4px;
+}
+
+.pc-history__item.pc-cell--no_driver {
+  border-left: 4px solid var(--pc-state-missing-border);
+}
+
+/* ---------- Toast ---------- */
+.pc-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 1160;
+  max-width: calc(100vw - 32px);
+  padding: 0.6rem 1rem;
+  border-radius: var(--sf-radius-md);
+  background: var(--sf-brand);
+  color: var(--sf-text-inverse);
+  font-size: 0.88rem;
+  font-weight: 600;
+  box-shadow: var(--sf-shadow-md);
+  transform: translateX(-50%);
+}
+
+.pc-toast[hidden] {
+  display: none;
+}
+
+.pc-toast--error {
+  background: var(--sf-danger);
+}
+
+/* ---------- 768 to 1023px ---------- */
+@media (max-width: 1023px) {
+  .pc {
+    --pc-rowhead-w: 210px;
+    --pc-col-w: 112px;
+  }
+
+  .pc-rail {
+    order: 1;
+  }
+
+  /* Row header uses 2 lines: name and load, then sparkline and next. */
+  .pc-rh__more {
+    display: none;
+  }
+
+  .pc-drawer {
+    width: 380px;
+  }
+}
+
+/* ---------- Phone: under 768px ---------- */
+@media (max-width: 767px) {
+  /* 16px gutter: the .container shell pads 20px here and 12px at 720px and under (base.css). */
+  .pc {
+    margin-inline: -4px;
+    width: auto;
+    max-width: none;
+  }
+
+  .pc-head {
+    padding: var(--sf-space-4);
+  }
+
+  .pc-head h1 {
+    font-size: 1.3rem;
+  }
+
+  .pc-field,
+  .pc-field--search {
+    flex: 1 1 100%;
+  }
+
+  .pc-filters .pc-btn {
+    flex: 1 1 100%;
+  }
+
+  /* The strip scrolls inside itself, never the page. */
+  .pc-strip__list {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    padding-bottom: var(--sf-space-2);
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .pc-day {
+    flex: 0 0 136px;
+    scroll-snap-align: start;
+  }
+
+  /* One date column: rows become zone-grouped cards. */
+  .pc-matrix-wrap {
+    overflow: visible;
+    border: 0;
+    background: transparent;
+  }
+
+  .pc-matrix,
+  .pc-matrix thead,
+  .pc-matrix tbody,
+  .pc-matrix tfoot,
+  .pc-matrix tr,
+  .pc-matrix th,
+  .pc-matrix td {
+    display: block;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .pc-matrix [data-pc-col]:not(.is-active) {
+    display: none;
+  }
+
+  .pc-matrix .pc-zone[hidden],
+  .pc-matrix .pc-row[hidden] {
+    display: none;
+  }
+
+  .pc-matrix thead tr {
+    display: flex;
+  }
+
+  .pc-matrix thead .pc-corner {
+    display: none;
+  }
+
+  .pc-matrix thead th.is-active {
+    position: static;
+    flex: 1;
+    padding: var(--sf-space-2) 0;
+    background: transparent;
+    border: 0;
+    font-size: 0.95rem;
+  }
+
+  .pc-corner,
+  .pc-rowhead,
+  .pc-zone__label,
+  .pc-foot__label {
+    position: static;
+    box-shadow: none;
+  }
+
+  .pc-zone {
+    margin-bottom: var(--sf-space-3);
+  }
+
+  .pc-matrix .pc-zone__head {
+    display: flex;
+    align-items: center;
+    gap: var(--sf-space-2);
+    padding: var(--sf-space-2) 0;
+  }
+
+  .pc-zone__head th,
+  .pc-zone__head td {
+    border: 0;
+    background: transparent;
+    padding: 0;
+  }
+
+  .pc-matrix .pc-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(110px, 40%);
+    gap: var(--sf-space-2);
+    margin-bottom: var(--sf-space-2);
+    padding: var(--sf-space-2);
+    border: 1px solid var(--pc-border);
+    border-left: 4px solid var(--pc-zone-color);
+    border-radius: var(--sf-radius-md);
+    background: var(--pc-surface);
+  }
+
+  .pc-row > th,
+  .pc-row > td {
+    padding: 0;
+    border: 0;
+  }
+
+  .pc-row--stale {
+    border-left-color: var(--sf-accent);
+  }
+
+  .pc-row--stale .pc-rowhead {
+    box-shadow: none;
+  }
+
+  .pc-matrix .pc-foot {
+    display: grid;
+    gap: var(--sf-space-2);
+    padding: var(--sf-space-3);
+    border-radius: var(--sf-radius-md);
+    background: var(--pc-surface-muted);
+  }
+
+  .pc-foot th,
+  .pc-foot td {
+    padding: 0;
+  }
+
+  /* Zones view: weekday cells stack under each zone. */
+  .pc-zones thead {
+    display: none;
+  }
+
+  .pc-zones,
+  .pc-zones tbody,
+  .pc-zones tr,
+  .pc-zones th,
+  .pc-zones td {
+    display: block;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .pc-zones .pc-zone__label {
+    position: static;
+    box-shadow: none;
+    padding-top: var(--sf-space-3);
+  }
+
+  .pc-zcell--blank {
+    display: none;
+  }
+
+  .pc-zcell__day {
+    display: block;
+  }
+
+  /* Drawer becomes a bottom sheet. */
+  .pc-drawer {
+    top: auto;
+    left: 0;
+    width: 100%;
+    height: 90vh;
+    border-left: 0;
+    border-top: 1px solid var(--pc-border-strong);
+    border-radius: var(--sf-radius-lg) var(--sf-radius-lg) 0 0;
+    padding: var(--sf-space-4) 16px;
+  }
+
+  .pc-lines th:first-child {
+    width: 24%;
+  }
+
+  .pc-lines td .pc-btn {
+    padding: 0.35rem 0.4rem;
+    font-size: 0.75rem;
+  }
+
+
+}
+
+@media (max-width: 720px) {
+  .pc {
+    margin-inline: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pc-col.is-highlight {
+    transition: none;
+  }
+}
+
+/* =====================================================================
+ * v2: one URL, five lenses (today, week, plan, kitchen, results).
+ * Shared chrome and the building blocks every lens uses. Lens-specific
+ * rules follow in their own sections below.
+ * ===================================================================== */
+
+/* Forecast and basis colors, shared by every lens. */
+.pc {
+  --pc-forecast-border: var(--pc-border-strong);
+  --pc-band-bg: repeating-linear-gradient(90deg, var(--pc-surface-muted) 0 6px, transparent 6px 10px);
+}
+
+/* ---------- Trust chip (replaces the always-on banner) ---------- */
+.pc-trust {
+  justify-self: start;
+  max-width: 48rem;
+  border: 1px solid var(--pc-state-missing-border);
+  border-radius: var(--sf-radius-md);
+  background: var(--pc-state-missing-bg);
+  color: var(--pc-state-missing-text);
+  font-size: 0.85rem;
+}
+
+.pc-trust > summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--sf-touch-min);
+  padding: 0 var(--sf-space-3);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pc-trust > p {
+  margin: 0;
+  padding: 0 var(--sf-space-3) var(--sf-space-3);
+}
+
+/* ---------- Lens bar ---------- */
+.pc-lenses {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  margin: var(--sf-space-3) 0;
+  padding: var(--sf-space-1) 0;
+  background: var(--pc-bg);
+}
+
+.pc-lenses ul {
+  display: flex;
+  gap: var(--sf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.pc-lens {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--sf-touch-min);
+  padding: 0.4rem 1rem;
+  border: 1px solid var(--pc-border-strong);
+  border-radius: 999px;
+  background: var(--pc-surface);
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.pc a.pc-lens {
+  color: var(--pc-text);
+}
+
+.pc a.pc-lens.is-current {
+  background: var(--sf-brand);
+  border-color: var(--sf-brand);
+  color: var(--sf-text-inverse);
+}
+
+/* ---------- How to read, week totals ---------- */
+.pc-howto {
+  margin: var(--sf-space-3) 0;
+  color: var(--pc-text-2);
+  font-size: 0.85rem;
+}
+
+.pc-howto > summary {
+  min-height: var(--sf-touch-min);
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pc-howto .pc-note + .pc-note {
+  margin-top: var(--sf-space-2);
+}
+
+.pc-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sf-space-2) var(--sf-space-4);
+  margin: var(--sf-space-3) 0 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.pc-body--full {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 1024px) {
+  .pc-body.pc-body--full {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A dated order made before generation reached its date: it routes to the standing driver. */
+.pc-cell--planned {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--pc-state-changed-border);
+  color: var(--pc-state-changed-text);
+}
+
+/* ---------- Building blocks for lenses ---------- */
+.pc-section {
+  margin: 0 0 var(--sf-space-5);
+}
+
+.pc-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sf-space-2) var(--sf-space-4);
+  margin: 0 0 var(--sf-space-3);
+}
+
+.pc-section__head h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.pc-section__head p {
+  margin: 0;
+  color: var(--pc-text-2);
+  font-size: 0.85rem;
+}
+
+.pc-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: var(--sf-space-3);
+}
+
+.pc-card {
+  min-width: 0;
+  padding: var(--sf-space-3) var(--sf-space-4);
+  border: 1px solid var(--pc-border);
+  border-radius: var(--sf-radius-md);
+  background: var(--pc-surface);
+}
+
+.pc-card h3,
+.pc-card__title {
+  margin: 0 0 var(--sf-space-2);
+  font-size: 0.95rem;
+}
+
+.pc-card__title {
+  font-weight: 600;
+}
+
+.pc-card--forecast {
+  border-style: dashed;
+  border-color: var(--pc-forecast-border);
+  background: transparent;
+}
+
+.pc-card--past {
+  background: var(--pc-surface-muted);
+}
+
+.pc-card--hatched {
+  background: var(--pc-hatch);
+}
+
+.pc-card--warn {
+  border-color: var(--pc-state-missing-border);
+}
+
+.pc-card--bad {
+  border-color: var(--pc-state-bad-border);
+}
+
+/* Holidays are information: the bakery stays open. */
+.pc-card--holiday {
+  border-left: 6px solid var(--pc-state-changed-border);
+}
+
+.pc-big {
+  display: block;
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.pc-kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.15rem var(--sf-space-3);
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.pc-kv dt {
+  color: var(--pc-text-2);
+}
+
+.pc-kv dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+
+/* Data tables scroll inside their own wrapper, never the page. */
+.pc-table-wrap {
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--pc-border);
+  border-radius: var(--sf-radius-md);
+  background: var(--pc-surface);
+}
+
+.pc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-table th,
+.pc-table td {
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--pc-border);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.pc-table th:first-child,
+.pc-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--pc-surface);
+  text-align: left;
+}
+
+.pc-table thead th {
+  color: var(--pc-text-2);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+/* Row heads read as text, not as the brand's uppercase column heads (base.css table th). */
+.pc-table tbody th,
+.pc-table tfoot th {
+  color: var(--pc-text);
+  font-size: inherit;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.pc-table tfoot td,
+.pc-table tfoot th {
+  font-weight: 800;
+  border-top: 2px solid var(--pc-border-strong);
+  border-bottom: 0;
+}
+
+.pc-table tr.is-hatched td {
+  background: var(--pc-hatch);
+}
+
+.pc-table tr.is-group th,
+.pc-table tr.is-group td {
+  background: var(--pc-surface-muted);
+  font-weight: 700;
+}
+
+/* Basis chips: every number names where it comes from. */
+.pc-basis {
+  display: inline-block;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--pc-border);
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.pc-basis--committed {
+  border-color: var(--pc-border-strong);
+  background: var(--pc-surface);
+  color: var(--pc-text);
+}
+
+.pc-basis--forecast {
+  border-style: dashed;
+  border-color: var(--pc-forecast-border);
+  background: transparent;
+  color: var(--pc-text-2);
+}
+
+.pc-basis--past {
+  background: var(--pc-surface-muted);
+  color: var(--pc-text-2);
+}
+
+/* Likely extras: shown beside a forecast, never added into it. */
+.pc-band {
+  display: inline-block;
+  padding: 0.05rem 0.45rem;
+  border: 1px dotted var(--pc-border-strong);
+  border-radius: 999px;
+  background: var(--pc-band-bg);
+  color: var(--pc-text-2);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.pc-approx {
+  color: var(--pc-text-2);
+}
+
+/* Horizontal bars (share of a whole). Width comes from a data-w step class, never style="". */
+.pc-meter {
+  position: relative;
+  display: block;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--pc-surface-muted);
+  overflow: hidden;
+}
+
+.pc-meter > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background: var(--sf-primary);
+}
+
+.pc-meter--nr > span {
+  background: var(--pc-hatch-strong);
+}
+
+.pc-meter > span[data-w="0"] { width: 0; }
+.pc-meter > span[data-w="5"] { width: 5%; }
+.pc-meter > span[data-w="10"] { width: 10%; }
+.pc-meter > span[data-w="15"] { width: 15%; }
+.pc-meter > span[data-w="20"] { width: 20%; }
+.pc-meter > span[data-w="25"] { width: 25%; }
+.pc-meter > span[data-w="30"] { width: 30%; }
+.pc-meter > span[data-w="35"] { width: 35%; }
+.pc-meter > span[data-w="40"] { width: 40%; }
+.pc-meter > span[data-w="45"] { width: 45%; }
+.pc-meter > span[data-w="50"] { width: 50%; }
+.pc-meter > span[data-w="55"] { width: 55%; }
+.pc-meter > span[data-w="60"] { width: 60%; }
+.pc-meter > span[data-w="65"] { width: 65%; }
+.pc-meter > span[data-w="70"] { width: 70%; }
+.pc-meter > span[data-w="75"] { width: 75%; }
+.pc-meter > span[data-w="80"] { width: 80%; }
+.pc-meter > span[data-w="85"] { width: 85%; }
+.pc-meter > span[data-w="90"] { width: 90%; }
+.pc-meter > span[data-w="95"] { width: 95%; }
+.pc-meter > span[data-w="100"] { width: 100%; }
+
+.pc-linklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sf-space-2);
+  margin: var(--sf-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (max-width: 767px) {
+  .pc-lens {
+    padding: 0.4rem 0.8rem;
+  }
+
+  .pc-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pc-big {
+    font-size: 1.3rem;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .pc {
+    --pc-band-bg: repeating-linear-gradient(90deg, #3e291f 0 6px, transparent 6px 10px);
+  }
+}
+
+/* =====================================================================
+ * v2 Today lens
+ * ===================================================================== */
+
+/* ---------- Today lens (cockpit) ---------- */
+.pc-today {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.pc-today-built {
+  margin: 0 0 var(--sf-space-3);
+  font-size: 0.8rem;
+}
+
+.pc-today-sec .pc-section__head p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.4rem;
+}
+
+.pc-today-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.5rem;
+}
+
+.pc-today .pc-card > p {
+  margin: 0 0 var(--sf-space-2);
+}
+
+.pc-today .pc-card .pc-meter {
+  margin: 0 0 var(--sf-space-2);
+}
+
+.pc-today .pc-card .pc-linklist {
+  gap: 0.2rem var(--sf-space-3);
+}
+
+.pc-today-part {
+  font-weight: 700;
+}
+
+.pc-today-apart {
+  margin: var(--sf-space-2) 0 0;
+}
+
+.pc-today-alert {
+  margin: var(--sf-space-3) 0 0;
+}
+
+.pc-today-alert > p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.6rem;
+  margin: 0;
+}
+
+/* Customers behind a count: folded, each name opens the drawer. */
+.pc-today-who {
+  margin: var(--sf-space-2) 0 0;
+  font-size: 0.85rem;
+}
+
+.pc-today-who > summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--sf-touch-min);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pc-today-who__head {
+  margin: var(--sf-space-2) 0 0.2rem;
+  color: var(--pc-text-2);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.pc-today-who__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.15rem var(--sf-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pc-today-who__list li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pc-today-drivers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.pc-today-drivers li {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.pc-today-lines {
+  margin: var(--sf-space-2) 0 0;
+}
+
+/* Next 7 days: small day cards, each opens the week lens at its date. */
+.pc-today-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--sf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pc-today-days > li {
+  min-width: 0;
+}
+
+.pc a.pc-today-day {
+  display: grid;
+  align-content: start;
+  gap: 0.2rem;
+  height: 100%;
+  padding: var(--sf-space-2) var(--sf-space-3);
+  color: var(--pc-text);
+  font-size: 0.8rem;
+  text-decoration: none;
+}
+
+.pc a.pc-today-day:hover {
+  border-color: var(--pc-border-strong);
+}
+
+.pc a.pc-today-day[aria-current="date"] {
+  border-color: var(--sf-brand);
+  border-width: 2px;
+}
+
+.pc-today-day__name {
+  color: var(--pc-text-2);
+}
+
+.pc-today-day__pcs {
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+.pc-today-day__flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+
+@media (max-width: 1199px) {
+  .pc-today-days {
+    grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .pc-today-days {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pc-today-who__list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pc-today .pc-linklist .pc-btn {
+    flex: 1 1 auto;
+    white-space: normal;
+    text-align: center;
+  }
+}
+
+/* =====================================================================
+ * v2 Plan lens
+ * ===================================================================== */
+
+/* ---------- Plan lens: the next 4 weeks ---------- */
+
+/* Headline: on the books, forecast and the extras band, side by side, never one number. */
+.pc-plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sf-space-3) var(--sf-space-5);
+  margin: 0 0 var(--sf-space-2);
+}
+
+.pc-plan-head__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  min-width: 0;
+  max-width: 22rem;
+}
+
+.pc-plan-head__sub {
+  display: block;
+  color: var(--pc-text-2);
+  font-size: 0.85rem;
+}
+
+.pc-plan-note {
+  margin: 0 0 var(--sf-space-3);
+  font-size: 0.8rem;
+}
+
+/* Calendar: Mon..Sun columns. Between phone and wide desktop the grid scrolls inside its own box. */
+.pc-plan-cal__scroll {
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-bottom: var(--sf-space-1);
+}
+
+.pc-plan-dows,
+.pc-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(7.25rem, 1fr));
+  gap: var(--sf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pc-plan-dows {
+  margin-bottom: var(--sf-space-1);
+  color: var(--pc-text-2);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.pc-plan-dows li {
+  padding: 0 var(--sf-space-1);
+}
+
+.pc-plan-grid + .pc-plan-grid {
+  margin-top: var(--sf-space-2);
+}
+
+.pc-plan-day {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: var(--sf-space-2) 0.6rem;
+  font-size: 0.8rem;
+}
+
+.pc-plan-day .pc-big {
+  font-size: 1.15rem;
+}
+
+.pc-plan-day--focus {
+  box-shadow: var(--pc-focus);
+}
+
+.pc-plan-day--today {
+  border-color: var(--sf-brand);
+  border-width: 2px;
+}
+
+.pc-card.pc-plan-day h3.pc-plan-day__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  margin: 0 0 0.15rem;
+  font-size: 0.82rem;
+}
+
+.pc-plan-day__head a {
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.pc-plan-day__head a:hover {
+  text-decoration: underline;
+}
+
+.pc-plan-day__line {
+  display: block;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.pc-plan-flags,
+.pc-plan-drivers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pc-plan-flags .pc-flag {
+  white-space: normal;
+  font-size: 0.7rem;
+  line-height: 1.3;
+}
+
+.pc-plan-drivers li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Above the driver's own usual most stops: needs a person, kept to the warn tone. */
+.pc-chip.pc-plan-over {
+  background: var(--pc-state-missing-bg);
+  color: var(--pc-state-missing-text);
+  font-weight: 800;
+}
+
+.pc-table td.pc-plan-over {
+  background: var(--pc-state-missing-bg);
+  color: var(--pc-state-missing-text);
+}
+
+/* Above the upper limit (the max_stops route setting): the bad tone. */
+.pc-chip.pc-plan-over--cap,
+.pc-table td.pc-plan-over--cap {
+  background: var(--pc-state-bad-bg);
+  color: var(--pc-state-bad-text);
+}
+
+/* Stacked lines inside a table cell (pieces, then money). */
+.pc-plan-cell {
+  display: block;
+  line-height: 1.35;
+}
+
+.pc-plan-table td {
+  vertical-align: top;
+}
+
+/* Secondary lines (money, unpriced, notes) wrap so they never widen a column. */
+.pc-plan-table td .pc-plan-cell + .pc-plan-cell {
+  min-width: 7rem;
+  max-width: 11rem;
+  margin-left: auto;
+  font-size: 0.75rem;
+  white-space: normal;
+}
+
+.pc-plan-table tbody th,
+.pc-plan-table tfoot th {
+  font-size: 0.85rem;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.pc-plan-table th[scope="row"] a {
+  font-weight: 700;
+}
+
+/* Coming up: one list in date order. */
+.pc-plan-up__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--pc-border);
+  border-radius: var(--sf-radius-md);
+  background: var(--pc-surface);
+}
+
+.pc-plan-up__item {
+  padding: var(--sf-space-2) var(--sf-space-3);
+  border-bottom: 1px solid var(--pc-border);
+  font-size: 0.88rem;
+}
+
+.pc-plan-up__item:last-child {
+  border-bottom: 0;
+}
+
+/* Holidays are information: the bakery stays open; some customers close. */
+.pc-plan-up__item--holiday,
+.pc-plan-up__item--holiday_bake {
+  border-left: 4px solid var(--pc-state-changed-border);
+}
+
+.pc-plan-up__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sf-space-2);
+  margin: 0 0 0.15rem;
+}
+
+.pc-plan-up__date {
+  font-weight: 800;
+}
+
+.pc-plan-up__text {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pc-plan-up__sub {
+  margin: 0.1rem 0 0;
+  color: var(--pc-text-2);
+  font-size: 0.82rem;
+}
+
+.pc-plan-up__more {
+  margin: 0.25rem 0 0;
+  font-size: 0.82rem;
+}
+
+.pc-plan-up__more > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--sf-touch-min);
+  cursor: pointer;
+  color: var(--pc-link);
+  font-weight: 600;
+}
+
+.pc-plan-up__more ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  columns: 2 16rem;
+  column-gap: var(--sf-space-4);
+}
+
+.pc-plan-up__more li {
+  break-inside: avoid;
+  padding: 0.1rem 0;
+  overflow-wrap: anywhere;
+}
+
+.pc-plan-up__item .pc-links {
+  margin: 0.25rem 0 0;
+}
+
+/* The second line of a customer in a coming-up list (what that day holds for them). */
+.pc-plan-up__rowsub {
+  display: block;
+  color: var(--pc-text-2);
+  font-size: 0.78rem;
+}
+
+@media (max-width: 767px) {
+  /* Phone: the calendar becomes a vertical list of days. */
+  .pc-plan-cal__scroll {
+    overflow-x: visible;
+  }
+
+  .pc-plan-dows {
+    display: none;
+  }
+
+  .pc-plan-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pc-plan-grid + .pc-plan-grid {
+    margin-top: var(--sf-space-4);
+  }
+
+  /* A compact day: the figures run on one wrapped line under the date. */
+  .pc-plan-day {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.15rem 0.75rem;
+  }
+
+  .pc-card.pc-plan-day h3.pc-plan-day__head,
+  .pc-plan-flags,
+  .pc-plan-drivers {
+    flex-basis: 100%;
+  }
+
+  .pc-plan-day .pc-big {
+    font-size: 1.2rem;
+  }
+
+  .pc-plan-head {
+    gap: var(--sf-space-3);
+  }
+
+  .pc-plan-up__more ul {
+    columns: 1;
+  }
+}
+
+/* =====================================================================
+ * v2 Kitchen lens
+ * ===================================================================== */
+
+/* ---------- Kitchen lens ---------- */
+.pc-kitchen-intro {
+  margin: 0 0 var(--sf-space-4);
+  padding: var(--sf-space-2) var(--sf-space-3);
+  border: 1px solid var(--pc-border);
+  border-radius: var(--sf-radius-md);
+  background: var(--pc-surface-muted);
+  font-size: 0.85rem;
+}
+
+.pc-kitchen-intro p {
+  margin: 0;
+}
+
+.pc-kitchen-intro p + p {
+  margin-top: var(--sf-space-1);
+}
+
+/* Runs are wider than the shared cards: a run lists lines, days and links. */
+.pc-cards.pc-kitchen-runs {
+  grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+  align-items: start;
+}
+
+.pc-kitchen-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sf-space-2);
+}
+
+.pc-kitchen-run__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sf-space-1) var(--sf-space-2);
+}
+
+.pc-kitchen-run__head h3 {
+  margin: 0;
+}
+
+.pc-kitchen-run__total p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sf-space-1) var(--sf-space-2);
+  margin: 0;
+}
+
+.pc-kitchen-run__covers {
+  margin: 0;
+  color: var(--pc-text-2);
+  font-size: 0.85rem;
+}
+
+.pc-kitchen-notes {
+  display: grid;
+  gap: var(--sf-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8rem;
+}
+
+.pc-kitchen-note {
+  color: var(--pc-text-2);
+}
+
+.pc-kitchen-note--warn {
+  padding: var(--sf-space-1) var(--sf-space-2);
+  border: 1px solid var(--pc-state-missing-border);
+  border-radius: var(--sf-radius-sm);
+  background: var(--pc-state-missing-bg);
+  color: var(--pc-state-missing-text);
+}
+
+.pc-kitchen-note .pc-btn {
+  margin-top: var(--sf-space-1);
+}
+
+.pc-kitchen-h4 {
+  margin: var(--sf-space-1) 0 0;
+  color: var(--pc-text-2);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.pc-kitchen-lines {
+  display: grid;
+  gap: var(--sf-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.pc-kitchen-lines li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.15rem var(--sf-space-2);
+  align-items: baseline;
+}
+
+.pc-kitchen-lines__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pc-kitchen-lines__n {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.pc-kitchen-lines .pc-meter {
+  grid-column: 1 / -1;
+}
+
+.pc-kitchen-meter--fc > span {
+  background: var(--pc-hatch-strong);
+}
+
+.pc-kitchen-days {
+  display: grid;
+  gap: var(--sf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.pc-kitchen-day {
+  padding-top: var(--sf-space-2);
+  border-top: 1px solid var(--pc-border);
+}
+
+.pc-kitchen-day:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.pc-kitchen-day__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sf-space-1) var(--sf-space-2);
+}
+
+.pc-kitchen-day__name {
+  font-weight: 700;
+}
+
+.pc-kitchen-day__n {
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-kitchen-day__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sf-space-1);
+  margin-top: var(--sf-space-1);
+}
+
+.pc-kitchen-more {
+  font-size: 0.85rem;
+}
+
+.pc-kitchen-more > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: var(--sf-touch-min);
+  color: var(--pc-link);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* A flex summary loses its marker: draw a small chevron that turns when open. */
+.pc-kitchen-more > summary::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  flex: none;
+}
+
+.pc-kitchen-more[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+/* Names take the room and wrap; numbers keep their width. A max-content name column
+   would push a long product name past the card on a phone. */
+.pc-kitchen-more .pc-kv {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-bottom: var(--sf-space-2);
+}
+
+.pc-kitchen-more .pc-kv dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pc-kitchen-n {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A forecast figure: muted and italic, always with its "≈". */
+.pc-kitchen-fc {
+  color: var(--pc-text-2);
+  font-style: italic;
+}
+
+/* Row heads read as names, not as the shared uppercase column heads. */
+.pc-kitchen-grid tbody th,
+.pc-kitchen-grid tfoot th,
+.pc-kitchen-rec-table tbody th {
+  color: var(--pc-text);
+  font-size: 0.85rem;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* Delivery days: recorded side and date-wide facts. */
+.pc-kitchen-rec-table td,
+.pc-kitchen-rec-table th {
+  text-align: left;
+}
+
+.pc-kitchen-notes-cell {
+  min-width: 16rem;
+}
+
+.pc-kitchen-rec-table td.pc-kitchen-notes-cell {
+  white-space: normal;
+}
+
+.pc-kitchen-notes-cell .pc-flag {
+  margin: 0.1rem 0;
+}
+
+.pc-kitchen-row--fc td {
+  background: var(--pc-surface-muted);
+}
+
+.pc-kitchen-caveat {
+  margin-top: var(--sf-space-2);
+}
+
+/* Product x day grid. */
+.pc-kitchen-grid thead th a {
+  display: block;
+  color: var(--pc-link);
+  font-weight: 700;
+}
+
+.pc-kitchen-th-chip {
+  display: block;
+  margin-top: 0.15rem;
+}
+
+.pc-kitchen-grid td.pc-kitchen-col--fc,
+.pc-kitchen-grid th.pc-kitchen-col--fc {
+  border-left: 1px dashed var(--pc-forecast-border);
+}
+
+.pc-kitchen-grid .pc-kitchen-col--total {
+  border-left: 2px solid var(--pc-border-strong);
+  font-weight: 700;
+}
+
+.pc-kitchen-grid tr.pc-kitchen-line-row th,
+.pc-kitchen-grid tr.pc-kitchen-line-row td {
+  border-top: 2px solid var(--pc-border-strong);
+  font-weight: 800;
+}
+
+.pc-kitchen-grid tr.pc-kitchen-dough-row th,
+.pc-kitchen-grid tr.pc-kitchen-dough-row td {
+  background: transparent;
+  color: var(--pc-text-2);
+}
+
+.pc-kitchen-grid tr.pc-kitchen-dough-row th {
+  padding-left: 1rem;
+  background: var(--pc-surface);
+}
+
+.pc-kitchen-grid tr.pc-kitchen-product-row th {
+  padding-left: 1.75rem;
+  font-weight: 400;
+}
+
+.pc-kitchen-grid tr.pc-kitchen-carry-row th,
+.pc-kitchen-grid tr.pc-kitchen-carry-row td {
+  border-top: 1px solid var(--pc-border);
+  color: var(--pc-state-carry-text);
+  font-weight: 600;
+}
+
+@media (max-width: 767px) {
+  .pc-cards.pc-kitchen-runs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pc-kitchen-notes-cell {
+    min-width: 12rem;
+  }
+
+  .pc-kitchen-grid tr.pc-kitchen-product-row th {
+    padding-left: 1rem;
+  }
+
+  .pc-kitchen-grid th:first-child {
+    min-width: 8.5rem;
+    max-width: 10rem;
+    white-space: normal;
+  }
+}
+
+/* =====================================================================
+ * v2 Results lens
+ * ===================================================================== */
+
+/* ---------- Results lens ---------- */
+.pc-results {
+  --pc-results-bar: var(--pc-link);
+  min-width: 0;
+}
+
+.pc-results-intro {
+  margin: 0 0 var(--sf-space-3);
+  color: var(--pc-text-2);
+  font-size: 0.9rem;
+}
+
+.pc-results-cards {
+  margin-bottom: var(--sf-space-5);
+}
+
+/* Weekly pieces chart: inline SVG, colors from these classes only. */
+.pc-results-figure {
+  margin: 0 0 var(--sf-space-3);
+}
+
+.pc-results-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 260px;
+}
+
+.pc-results-chart__base {
+  stroke: var(--pc-border-strong);
+  stroke-width: 1;
+}
+
+.pc-results-bar--clean {
+  fill: var(--pc-results-bar);
+}
+
+.pc-results-bar--partial {
+  fill: transparent;
+  stroke: var(--pc-results-bar);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.pc-results-bar--hatched {
+  fill: var(--pc-surface-muted);
+  stroke: var(--pc-border-strong);
+  stroke-width: 1;
+}
+
+.pc-results-bar--ahead {
+  fill: var(--pc-border);
+}
+
+.pc-results-bar__stripes {
+  fill: none;
+  stroke: var(--pc-border-strong);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.pc-results-chart__avg {
+  stroke: var(--pc-text-2);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+
+.pc-results-chart__lbl {
+  fill: var(--pc-text-2);
+  font-size: 11px;
+  text-anchor: middle;
+}
+
+.pc-results-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sf-space-1) var(--sf-space-4);
+  margin: var(--sf-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--pc-text-2);
+  font-size: 0.8rem;
+}
+
+.pc-results-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.pc-results-swatch {
+  display: inline-block;
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 2px;
+}
+
+.pc-results-swatch--clean {
+  background: var(--pc-results-bar);
+}
+
+.pc-results-swatch--hatched {
+  border: 1px solid var(--pc-border-strong);
+  background: var(--pc-hatch-strong);
+}
+
+.pc-results-swatch--partial {
+  border: 2px dashed var(--pc-results-bar);
+}
+
+.pc-results-swatch--avg {
+  width: 1.2rem;
+  height: 0;
+  border-top: 2px dashed var(--pc-text-2);
+  border-radius: 0;
+}
+
+/* Headings and column heads follow the console tokens, so dark mode keeps its contrast
+   (base.css paints h2, h3 and table th in light-only colors). */
+.pc-results h2,
+.pc-results h3 {
+  color: var(--pc-text);
+}
+
+.pc-results .pc-table thead th:not(.pc-results-wk--hatched) {
+  background: var(--pc-surface-muted);
+}
+
+/* Tables: row heads read as names, not as column captions. */
+.pc-results tbody th,
+.pc-results tfoot th {
+  color: var(--pc-text);
+  font-size: 0.85rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.pc-results-sub {
+  display: block;
+  color: var(--pc-muted);
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+
+.pc-results-ahead td {
+  text-align: left;
+}
+
+.pc-table .pc-results-wk--hatched,
+.pc-table td.pc-results-nrcell {
+  background: var(--pc-hatch);
+}
+
+.pc-results-trust td {
+  min-width: 8rem;
+}
+
+.pc-results-trust .pc-meter {
+  margin: 0.15rem 0;
+}
+
+.pc-results-trust .pc-meter:not(.pc-meter--nr) > span {
+  background: var(--pc-results-bar);
+}
+
+/* Customer lists */
+.pc-results-list {
+  display: grid;
+  gap: var(--sf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pc-results-list li {
+  padding-bottom: var(--sf-space-2);
+  border-bottom: 1px solid var(--pc-border);
+}
+
+.pc-results-list li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.pc-results-list p {
+  margin: 0;
+}
+
+.pc-results-who {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.pc-results-said {
+  overflow-wrap: anywhere;
+}
+
+/* What is still being baked for a customer: basis chip, date and pieces, driver. */
+.pc-results-list .pc-results-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.4rem;
+  margin-top: var(--sf-space-1);
+  color: var(--pc-text-2);
+  font-size: 0.8rem;
+}
+
+.pc-results-list .pc-links {
+  margin-top: 0.15rem;
+}
+
+/* A week's bar lightens under the pointer, so its tooltip is easy to match. */
+.pc-results-chart__wk:hover .pc-results-bar {
+  opacity: 0.8;
+}
+
+/* Week-by-driver and week-by-line grids: room for a share and its stops. */
+.pc-results-grid td {
+  min-width: 4.5rem;
+}
+
+.pc-results-move {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pc-results-notes {
+  display: grid;
+  gap: var(--sf-space-1);
+  margin: var(--sf-space-3) 0 0;
+  padding-left: 1.1rem;
+}
+
+@media (max-width: 767px) {
+  /* The chart scales to the phone width: bigger user-space text, every other label. */
+  .pc-results-chart__lbl {
+    font-size: 20px;
+  }
+
+  .pc-results-chart__lbl--alt {
+    display: none;
+  }
+
+  /* Keep the sticky week column narrow: its flag goes under the date. */
+  .pc-results tbody th {
+    max-width: 8rem;
+    white-space: normal;
+  }
+
+  .pc-results tbody th .pc-flag {
+    display: table;
+    margin-top: 0.2rem;
+  }
+
+  .pc-results-trust td {
+    min-width: 7rem;
+  }
+}
+
+/* Kitchen lens: orders vs the kitchen list. */
+.pc-kitchen-list__run + .pc-kitchen-list__run {
+  margin-top: 1.25rem;
+}
+
+.pc-kitchen-list__run h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.pc-kitchen-list__status p {
+  margin: 0 0 0.35rem;
+}
+
+.pc-kitchen-list-table td {
+  vertical-align: top;
+}
+
+.pc-kitchen-unit {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--pc-text-2);
+}
+
+.pc-kitchen-short {
+  color: var(--pc-state-missing-text);
+  font-weight: 600;
+}
+
+.pc-today-cutoff {
+  margin: 0 0 0.35rem;
+  font-size: 0.85rem;
+}
+
+/* Usability round two (#162): links in the owner rail are 44px tap targets on touch screens. */
+@media (pointer: coarse), (max-width: 767px) {
+  .pc-link {
+    min-height: var(--sf-touch-min, 44px);
+  }
+}

@@ -223,8 +223,6 @@ assert_true(function_exists('bakery_zone_route_color'), 'bakery_zone_route_color
 
 $zonePageContract = [
     'driver.php' => ['bakery_zones_catalog(', 'bakery_zone_display_cycle(', 'bakery_zone_route_color('],
-    'driver_overview.php' => ['bakery_zones_catalog(', 'bakery_zone_display_cycle(', 'bakery_zone_route_color('],
-    'driver_list.php' => ['bakery_zones_catalog(', 'bakery_zone_display_cycle(', 'bakery_zone_route_color('],
     'customers.php' => ['bakery_zones_catalog('],
     'customer_schedule.php' => ['bakery_zones_catalog('],
 ];

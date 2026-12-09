@@ -213,7 +213,7 @@ require_once 'includes/nav.php';
                 <?php if ($lastDoughType !== $type['dough_type_name']): $lastDoughType = $type['dough_type_name']; ?>
                     <tr class="dough-group-row"><th colspan="3"><?= htmlspecialchars($lastDoughType) ?></th></tr>
                 <?php endif; ?>
-                <tr>
+                <tr id="product-<?= (int)$type['product_id'] ?>">
                     <td class="dough-type-repeat"><?= htmlspecialchars($type['dough_type_name']) ?></td>
                     <td><strong><?= htmlspecialchars($type['product_name']) ?></strong></td>
                     <td><input class="standard-quantity-input" type="number" min="0" max="1000" step="1" inputmode="numeric" name="standard_quantity[<?= (int)$type['product_id'] ?>]" value="<?= (int)$type['standard_quantity'] ?>"></td>
@@ -363,8 +363,8 @@ require_once 'includes/nav.php';
     <?php endif; ?>
 </div>
 <style>
-.dough-group-row th{padding:9px 10px;background:#f4ebe5;color:#5d3b2d;text-align:left;font-size:.95rem}
-.dough-type-repeat{color:#6d7771;font-size:.9rem}
+.dough-group-row th{padding:9px 10px;background:#f5eae4;color:#5a3c2d;text-align:left;font-size:.95rem}
+.dough-type-repeat{color:#807265;font-size:.9rem}
 .pack-yield-table input[type=number],.pack-yield-table select{max-width:7.5rem}
 @media(max-width:600px){.items-table th,.items-table td{padding:9px 7px;vertical-align:top}.standard-quantity-input{width:90px;min-height:42px;font-size:16px}}
 </style>

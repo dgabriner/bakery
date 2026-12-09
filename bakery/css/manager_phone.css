@@ -1,7 +1,7 @@
 /* Phone-first Manager workspace (manager role). */
 
 body.workspace-manager {
-  background: var(--sf-bg-elevated, #f4f7f5);
+  background: var(--sf-bg-elevated, #f9f6f0);
 }
 
 .manager-phone {
@@ -13,7 +13,7 @@ body.workspace-manager {
 }
 
 .manager-phone__hero {
-  background: linear-gradient(135deg, #173f3c 0%, #28615d 100%);
+  background: linear-gradient(135deg, #56301d 0%, #296344 100%);
   color: #fff;
   border-radius: 16px;
   padding: 1rem 1rem 0.85rem;
@@ -25,7 +25,7 @@ body.workspace-manager {
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #bfe5df;
+  color: #c0e6d2;
 }
 
 .manager-phone__hero h1 {
@@ -69,7 +69,7 @@ body.workspace-manager {
 
 .manager-phone__today {
   background: #fff !important;
-  color: #173f3c !important;
+  color: #56301d !important;
   border-color: #fff !important;
 }
 
@@ -101,9 +101,10 @@ body.workspace-manager {
 .manager-phone__driver,
 .manager-phone__score,
 .manager-phone__tomorrow,
-.manager-phone__pickups {
+.manager-phone__pickups,
+.manager-phone__myroute {
   background: #fff;
-  border: 1px solid var(--sf-border, #d5e0dc);
+  border: 1px solid var(--sf-border, #e1dcd9);
   border-radius: 14px;
   padding: 0.9rem;
 }
@@ -114,17 +115,21 @@ body.workspace-manager {
 }
 
 .manager-phone__next--attention {
-  border-top: 4px solid var(--sf-warning, #c77c31);
+  border-top: 4px solid var(--sf-warning, #cf773c);
 }
 
 .manager-phone__next--ready {
-  border-top: 4px solid var(--sf-success, #2f7d4a);
+  border-top: 4px solid var(--sf-success, #2f7d53);
+}
+
+.manager-phone__next--neutral {
+  border-top: 4px solid var(--sf-border, #e1dcd9);
 }
 
 .manager-phone__next span,
 .manager-phone__score span,
 .manager-phone__zone {
-  color: var(--sf-text-secondary, #536258);
+  color: var(--sf-text-secondary, #685c52);
   font-size: 0.72rem;
   font-weight: 800;
   letter-spacing: 0.05em;
@@ -155,18 +160,19 @@ body.workspace-manager {
 
 .manager-phone__score small {
   font-size: 0.8rem;
-  color: var(--sf-text-muted, #7a8a84);
+  color: var(--sf-text-muted, #938476);
   font-weight: 650;
 }
 
 .manager-phone__score.is-loud,
 .manager-phone__panel--loud,
 .manager-phone__driver.is-loud {
-  border-top: 4px solid var(--sf-warning, #c77c31);
+  border-top: 4px solid var(--sf-warning, #cf773c);
 }
 
 .manager-phone__tomorrow,
-.manager-phone__pickups {
+.manager-phone__pickups,
+.manager-phone__myroute {
   display: grid;
   gap: 0.2rem;
   text-decoration: none;
@@ -175,14 +181,14 @@ body.workspace-manager {
 }
 
 .manager-phone__pickups {
-  border-top: 4px solid var(--sf-warning, #c77c31);
+  border-top: 4px solid var(--sf-warning, #cf773c);
 }
 
 .manager-phone__tomorrow--missing,
 .manager-phone__tomorrow--incomplete,
 .manager-phone__tomorrow--empty,
 .manager-phone__tomorrow--needs {
-  border-top: 4px solid var(--sf-warning, #c77c31);
+  border-top: 4px solid var(--sf-warning, #cf773c);
 }
 
 .manager-phone__btn {
@@ -192,9 +198,9 @@ body.workspace-manager {
   min-height: 48px;
   padding: 0.5rem 0.8rem;
   border-radius: 12px;
-  border: 1px solid var(--sf-border-strong, #b7c7c2);
+  border: 1px solid var(--sf-border-strong, #cac2bc);
   background: #fff;
-  color: var(--sf-text, #17332f);
+  color: var(--sf-text, #3f291f);
   font: inherit;
   font-weight: 750;
   text-decoration: none;
@@ -203,8 +209,8 @@ body.workspace-manager {
 }
 
 .manager-phone__btn--primary {
-  background: var(--sf-primary, #1a6b63);
-  border-color: var(--sf-primary, #1a6b63);
+  background: var(--sf-primary, #1b6d41);
+  border-color: var(--sf-primary, #1b6d41);
   color: #fff;
 }
 
@@ -213,8 +219,8 @@ body.workspace-manager {
   text-align: left;
   justify-content: flex-start;
   height: auto;
-  background: #fff7ed;
-  border-color: #fdba74;
+  background: #fff6f1;
+  border-color: #fdb88b;
 }
 
 .manager-phone__drivers,
@@ -238,8 +244,8 @@ body.workspace-manager {
   justify-content: center;
   padding: 0.35rem 0.4rem;
   border-radius: 12px;
-  background: #eef6f3;
-  color: #173f3c;
+  background: #ecf7f1;
+  color: #56301d;
   font-weight: 750;
   font-size: 0.82rem;
   text-align: center;
@@ -248,7 +254,7 @@ body.workspace-manager {
 }
 
 .manager-phone__adjust-btn--photo {
-  background: #156c43;
+  background: #156c3e;
   color: #fff;
 }
 
@@ -267,7 +273,7 @@ body.workspace-manager {
 }
 
 .manager-phone__live {
-  color: var(--sf-primary, #1a6b63);
+  color: var(--sf-primary, #1b6d41);
   font-size: 0.78rem;
   font-weight: 800;
 }
@@ -275,7 +281,7 @@ body.workspace-manager {
 .manager-phone__counts,
 .manager-phone__cadence,
 .manager-phone__panel p {
-  color: var(--sf-text-secondary, #536258);
+  color: var(--sf-text-secondary, #685c52);
   font-size: 0.9rem;
   margin: 0 0 0.55rem;
 }
@@ -293,11 +299,11 @@ body.workspace-manager {
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.4rem 0;
-  border-bottom: 1px solid var(--sf-border, #d5e0dc);
+  border-bottom: 1px solid var(--sf-border, #e1dcd9);
 }
 
 .manager-phone__list small {
-  color: var(--sf-text-secondary, #536258);
+  color: var(--sf-text-secondary, #685c52);
 }
 
 .manager-phone__list a {
@@ -309,12 +315,12 @@ body.workspace-manager {
 
 .manager-phone__list .is-failed strong,
 .manager-phone__list .is-failed {
-  color: var(--sf-danger, #c0392b);
+  color: var(--sf-danger, #c0382b);
 }
 
 .manager-phone__bar {
   height: 8px;
-  background: #e3ebe8;
+  background: #f0e9da;
   border-radius: 999px;
   overflow: hidden;
   margin: 0.4rem 0 0.6rem;
@@ -323,7 +329,7 @@ body.workspace-manager {
 .manager-phone__bar span {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, #237064, #469789);
+  background: linear-gradient(90deg, #247248, #42996b);
 }
 
 .manager-phone-sheet {
@@ -338,7 +344,7 @@ body.workspace-manager {
 .manager-phone-sheet__backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(15, 23, 42, 0.5);
+  background: rgba(12, 24, 34, 0.5);
 }
 
 .manager-phone-sheet__card {
@@ -378,7 +384,7 @@ body.workspace-manager {
   font: inherit;
   padding: 0.4rem 0.6rem;
   border-radius: 10px;
-  border: 1px solid var(--sf-border-strong, #b7c7c2);
+  border: 1px solid var(--sf-border-strong, #cac2bc);
 }
 
 .manager-phone__driver details summary {
@@ -404,19 +410,19 @@ body.workspace-manager {
 
 .manager-phone__chip {
   display: inline-block;
-  border: 1px solid var(--sf-border, #d5e0dc);
+  border: 1px solid var(--sf-border, #e1dcd9);
   border-radius: 999px;
   padding: 4px 10px;
   font-size: 0.78rem;
   font-weight: 750;
   background: #fff;
-  color: var(--sf-text-secondary, #536258);
+  color: var(--sf-text-secondary, #685c52);
 }
 
 .manager-phone__chip--loud {
-  border-color: var(--sf-danger, #c0392b);
-  color: var(--sf-danger, #c0392b);
-  background: #fdeeec;
+  border-color: var(--sf-danger, #c0382b);
+  color: var(--sf-danger, #c0382b);
+  background: #fdedec;
 }
 
 .manager-phone__driver--mission header {
@@ -426,13 +432,13 @@ body.workspace-manager {
 .manager-phone__mission-progress {
   font-size: 0.95rem;
   font-weight: 800;
-  color: #173f3c;
+  color: #56301d;
   white-space: nowrap;
 }
 
 .manager-phone__mission-glance {
   margin: 0 0 0.45rem;
-  color: #24352f;
+  color: #432d21;
   font-size: 0.95rem;
   font-weight: 650;
   line-height: 1.35;
@@ -441,7 +447,7 @@ body.workspace-manager {
 .manager-phone__mission-last {
   display: block;
   margin-top: 0.15rem;
-  color: var(--sf-text-secondary, #536258);
+  color: var(--sf-text-secondary, #685c52);
   font-size: 0.82rem;
   font-weight: 600;
 }
@@ -455,7 +461,7 @@ body.workspace-manager {
   display: flex;
   align-items: center;
   font-weight: 750;
-  color: #173f3c;
+  color: #56301d;
   cursor: pointer;
 }
 
@@ -465,7 +471,7 @@ body.workspace-manager {
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #5a726a;
+  color: #786b5e;
 }
 
 .manager-phone__mission-list {
@@ -482,11 +488,11 @@ body.workspace-manager {
   gap: 0.55rem;
   align-items: baseline;
   padding: 0.4rem 0.35rem;
-  border-bottom: 1px solid var(--sf-border, #d5e0dc);
+  border-bottom: 1px solid var(--sf-border, #e1dcd9);
 }
 
 .manager-phone__mission-list li.is-current {
-  background: #e8f4f1;
+  background: #e7f5ed;
   border-radius: 8px;
   border-bottom-color: transparent;
   margin: 0.1rem 0;
@@ -500,12 +506,12 @@ body.workspace-manager {
 
 .manager-phone__mission-stop strong {
   font-size: 0.92rem;
-  color: #1c2c27;
+  color: #37241b;
 }
 
 .manager-phone__mission-stop small,
 .manager-phone__mission-list time {
-  color: var(--sf-text-secondary, #536258);
+  color: var(--sf-text-secondary, #685c52);
   font-size: 0.78rem;
   font-weight: 650;
   white-space: nowrap;
@@ -513,7 +519,7 @@ body.workspace-manager {
 
 .manager-phone__mission-list .is-failed strong,
 .manager-phone__mission-list .is-failed {
-  color: var(--sf-danger, #c0392b);
+  color: var(--sf-danger, #c0382b);
 }
 
 .manager-phone__cash-details {
@@ -525,7 +531,7 @@ body.workspace-manager {
   display: flex;
   align-items: center;
   font-weight: 700;
-  color: #536258;
+  color: #685c52;
   cursor: pointer;
 }
 
@@ -542,4 +548,183 @@ body.workspace-manager {
   }
 }
 
-.manager-phone__driver-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.65rem}.manager-phone__closeout-lines{list-style:none;margin:0;padding:0;display:grid;gap:.75rem}.manager-phone__closeout-lines li{display:grid;gap:.35rem;padding:.75rem;border:1px solid #d7e4df;border-radius:12px;background:#fff}.manager-phone__van-math{font-weight:750;color:#1f4f49}.manager-desktop-only-hint{display:none;margin:0.75rem 1rem;padding:0.85rem 1rem;border-radius:12px;background:#fff8e9;border:1px solid #f0d7a0;color:#5f4d2d;font-weight:650}@media (max-width:720px){.manager-desktop-only{display:none!important}.manager-desktop-only-hint{display:block}}
+.manager-phone__driver-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.65rem}.manager-phone__closeout-lines{list-style:none;margin:0;padding:0;display:grid;gap:.75rem}.manager-phone__closeout-lines li{display:grid;gap:.35rem;padding:.75rem;border:1px solid #eae0cd;border-radius:12px;background:#fff}.manager-phone__van-math{font-weight:750;color:#6b3b24}.manager-desktop-only-hint{display:none;margin:0.75rem 1rem;padding:0.85rem 1rem;border-radius:12px;background:#fff8de;border:1px solid #f0d7a3;color:#6b4735;font-weight:650}@media (max-width:720px){.manager-desktop-only{display:none!important}.manager-desktop-only-hint{display:block}}
+
+/* Not recorded and not available read as neutral grey, never as 0 or green (P3). */
+.manager-phone__metric--muted {
+  color: var(--sf-text-secondary, #685c52);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.manager-phone__why {
+  margin: 0.15rem 0 0;
+  color: var(--sf-text-secondary, #685c52);
+  font-size: 0.9rem;
+}
+
+.manager-phone__score .manager-phone__score-note {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--sf-text-muted, #938476);
+}
+
+/* Routes cash, proof and load lines (P6). Recorded cash and estimates stay apart; not recorded is grey. */
+.manager-phone__cash-note {
+  color: var(--sf-text-secondary, #685c52);
+  font-size: 0.85rem;
+  margin: 0 0 0.45rem;
+}
+
+.manager-phone__counts--muted {
+  color: var(--sf-text-muted, #938476);
+  font-weight: 700;
+}
+
+.manager-phone__cod-turnin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.manager-phone__cod-turnin input[type="number"] {
+  min-height: 44px;
+  max-width: 9rem;
+  font-size: 1rem;
+}
+
+/* Kitchen bake-day header (P7): delivery date, bake date and the days the bake covers. */
+.manager-phone__kitchen-head {
+  margin: 0 0 0.75rem;
+}
+
+.manager-phone__kitchen-title {
+  margin: 0 0 0.25rem;
+  font-size: 1.05rem;
+  color: var(--sf-text, #36231a);
+}
+
+/* One manager page for both roles (P8): in-page tabs, Personalizar, annotate and the wide grid. */
+.manager-phone__tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.manager-phone__tab {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: #ecf7f1;
+  color: #56301d;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.manager-phone__tab.is-active {
+  background: #56301d;
+  color: #fff;
+}
+
+.manager-phone__hero-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.4rem 0 0;
+}
+
+.manager-phone__hero-links a {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  color: #fff;
+  font-weight: 700;
+}
+
+.manager-phone__prefs > summary,
+.manager-card-folded > summary,
+.manager-deploy-board > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-weight: 700;
+  color: #685c52;
+  cursor: pointer;
+}
+
+.manager-phone__prefs-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 0.6rem;
+}
+
+.manager-phone__prefs-table th,
+.manager-phone__prefs-table td {
+  padding: 0.3rem 0.25rem;
+  text-align: left;
+}
+
+.manager-phone__prefs-table input[type="checkbox"] {
+  width: 24px;
+  height: 24px;
+}
+
+.manager-phone__prefs-form select {
+  min-height: 44px;
+}
+
+.manager-phone__prefs-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+
+.manager-card-annotate {
+  margin: 0;
+  padding: 0.2rem 0.5rem;
+  border: 1px dashed #ce7940;
+  border-radius: 8px;
+  background: #fff8de;
+  color: #6b4735;
+  font: 600 0.75rem/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.manager-admin {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+@media (min-width: 900px) {
+  .manager-phone {
+    max-width: 72rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .manager-phone > .manager-phone__hero,
+  .manager-phone > .manager-phone__tabs,
+  .manager-phone > .sf-alert,
+  .manager-phone > .manager-phone__next,
+  .manager-phone > .manager-phone__drivers,
+  .manager-phone > .manager-phone__adjust,
+  .manager-phone > .manager-phone__prefs,
+  .manager-phone > .manager-admin,
+  .manager-phone > .manager-card-annotate,
+  .manager-phone > .exception-desk {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Usability round two (#162): the date Go button and the small text links are 44px tap targets. */
+.manager-phone__dates button {
+  min-width: var(--sf-touch-min, 44px);
+}
+.manager-phone__cadence a,
+.manager-phone__hero-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--sf-touch-min, 44px);
+}

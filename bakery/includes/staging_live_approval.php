@@ -265,7 +265,7 @@ function bakery_staging_live_decorate_status(?array $data): ?array {
     return $data;
 }
 
-function bakery_staging_live_status(bool $ingestHistory = true, bool $bypassCache = false): ?array {
+function bakery_staging_live_status(bool $ingestHistory = true, bool $bypassCache = false, bool $allowNetwork = true): ?array {
     if (!$bypassCache) {
         $cached = bakery_staging_live_remote_status_cache_read('files', 20);
         if (is_array($cached)) {
@@ -274,6 +274,16 @@ function bakery_staging_live_status(bool $ingestHistory = true, bool $bypassCach
             }
             return $cached;
         }
+    }
+    if (!$allowNetwork) {
+        $stale = bakery_staging_live_remote_status_cache_read('files', 86400);
+        if (is_array($stale)) {
+            if ($ingestHistory) {
+                bakery_staging_live_history_ingest_live($stale, 'files');
+            }
+            return $stale;
+        }
+        return null;
     }
     $context = stream_context_create(['http' => ['timeout' => 3, 'ignore_errors' => true]]);
     $raw = @file_get_contents('https://bakery.sourflour.org/bake/deploy_status.php', false, $context);
@@ -591,11 +601,117 @@ function bakery_staging_live_read_files_only_manifest(string $manifestPath, stri
     return ['commit' => $commit, 'paths' => $paths, 'hashes' => $hashes];
 }
 
+/**
+ * @param list<array<string, mixed>> $files
+ * @return array<string, string>
+ */
+function bakery_staging_live_file_hash_map(array $files): array {
+    $map = [];
+    foreach ($files as $entry) {
+        if (!is_array($entry)) {
+            continue;
+        }
+        $path = (string)($entry['path'] ?? '');
+        $hash = strtolower((string)($entry['sha256'] ?? ''));
+        if ($path === '' || !preg_match('/^[a-f0-9]{64}$/', $hash)) {
+            continue;
+        }
+        $map[$path] = $hash;
+    }
+    return $map;
+}
+
+/**
+ * Files whose bytes are new or different. Same hash is not sent again.
+ *
+ * @param list<array<string, mixed>> $current
+ * @param list<array<string, mixed>> $baseline
+ * @return list<array<string, mixed>>
+ */
+function bakery_staging_live_changed_files(array $current, array $baseline): array {
+    $prior = bakery_staging_live_file_hash_map($baseline);
+    $changed = [];
+    foreach ($current as $entry) {
+        if (!is_array($entry)) {
+            continue;
+        }
+        $path = (string)($entry['path'] ?? '');
+        $hash = strtolower((string)($entry['sha256'] ?? ''));
+        if ($path === '' || ($prior[$path] ?? '') !== $hash) {
+            $changed[] = $entry;
+        }
+    }
+    return $changed;
+}
+
+/**
+ * The last Staging manifest Live actually accepted. Null means the next
+ * send must package the full set, because a short export would not match
+ * what the Live worker asks to fetch.
+ *
+ * @return list<array<string, mixed>>|null
+ */
+function bakery_staging_live_confirmed_baseline(): ?array {
+    $latest = bakery_staging_live_approval_latest();
+    if (!is_array($latest)) {
+        return null;
+    }
+    if ((string)($latest['scope'] ?? 'snapshot') !== 'snapshot') {
+        return null;
+    }
+    $release = (string)($latest['release_id'] ?? '');
+    if (!preg_match('/^stage-\d{8}-\d{6}-[a-f0-9]{6}$/', $release)) {
+        return null;
+    }
+    $files = $latest['files'] ?? null;
+    if (!is_array($files) || count($files) < 50) {
+        return null;
+    }
+    $live = bakery_staging_live_status(false, true);
+    if (!is_array($live) || (string)($live['status'] ?? '') !== 'succeeded') {
+        return null;
+    }
+    if (!hash_equals($release, (string)($live['release_id'] ?? ''))) {
+        return null;
+    }
+    return $files;
+}
+
 function bakery_staging_live_approval_submit(string $releaseId = '', string $commit = ''): array {
     if (!bakery_staging_live_approval_available()) {
         throw new RuntimeException('Live promotion is available only to administrators on Staging.');
     }
-    return bakery_staging_live_approval_publish(bakery_staging_live_snapshot_files(), []);
+    if (function_exists('set_time_limit')) {
+        @set_time_limit(600);
+    }
+    $files = bakery_staging_live_snapshot_files();
+    $baseline = bakery_staging_live_confirmed_baseline();
+    if ($baseline === null) {
+        return bakery_staging_live_approval_publish($files, [
+            'export_mode' => 'full',
+            'changed_file_count' => count($files),
+        ]);
+    }
+    $changed = bakery_staging_live_changed_files($files, $baseline);
+    if ($changed === []) {
+        $latest = bakery_staging_live_approval_latest();
+        return [
+            'status' => 'already_current',
+            'release_id' => (string)($latest['release_id'] ?? ''),
+            'file_count' => count($files),
+            'changed_file_count' => 0,
+            'export_mode' => 'diff',
+        ];
+    }
+    $paths = [];
+    foreach ($changed as $entry) {
+        $paths[] = (string)($entry['path'] ?? '');
+    }
+    return bakery_staging_live_approval_publish($files, [
+        'export_mode' => 'diff',
+        'changed_file_count' => count($paths),
+        'export_paths' => $paths,
+    ]);
 }
 
 /**
@@ -635,6 +751,14 @@ function bakery_staging_live_approval_publish(array $files, array $extra): array
     $releasesRoot = $exportRoot . DIRECTORY_SEPARATOR . 'releases';
     if (!is_dir($releasesRoot) && !@mkdir($releasesRoot, 0700, true) && !is_dir($releasesRoot)) {
         throw new RuntimeException('Staging approval storage is not writable.');
+    }
+    $exportOnly = null;
+    if (array_key_exists('export_paths', $extra)) {
+        $listed = $extra['export_paths'];
+        unset($extra['export_paths']);
+        if (is_array($listed)) {
+            $exportOnly = array_fill_keys(array_map('strval', $listed), true);
+        }
     }
     $user = bakery_current_user();
     $record = [
@@ -680,6 +804,9 @@ function bakery_staging_live_approval_publish(array $files, array $extra): array
     $webRoot = dirname(__DIR__);
     foreach ($files as $entry) {
         $relative = (string)$entry['path'];
+        if ($exportOnly !== null && !isset($exportOnly[$relative])) {
+            continue;
+        }
         $source = $webRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
         $destination = $releaseTemp . DIRECTORY_SEPARATOR . 'files' . DIRECTORY_SEPARATOR
             . str_replace('/', DIRECTORY_SEPARATOR, $relative);
@@ -693,7 +820,7 @@ function bakery_staging_live_approval_publish(array $files, array $extra): array
         ) {
             $priorFile = $previousFilesRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
             if (is_file($priorFile) && !is_link($priorFile) && @link($priorFile, $destination)) {
-                if (hash_equals((string)$entry['sha256'], (string)hash_file('sha256', $destination))) {
+                if ((int)filesize($destination) === (int)($entry['size'] ?? -1)) {
                     $linked = true;
                 } else {
                     @unlink($destination);
@@ -721,4 +848,180 @@ function bakery_staging_live_approval_publish(array $files, array $extra): array
     bakery_staging_live_remote_status_cache_clear('files');
     bakery_staging_live_history_append(bakery_staging_live_history_from_approval($record, 'files'));
     return $record;
+}
+
+/**
+ * Staging home actions for a file send. Status does not compare schemas,
+ * and neither path loads Manager Mode.
+ */
+function bakery_staging_live_files_home_request(): void
+{
+    if (PHP_SAPI === 'cli' || !defined('IS_STAGING') || !IS_STAGING) {
+        return;
+    }
+    $isStatus = (string)($_GET['live_files_status'] ?? '') === '1';
+    $isSend = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST'
+        && (string)($_POST['action'] ?? '') === 'send_files_live';
+    if (!$isStatus && !$isSend) {
+        return;
+    }
+    if (!bakery_staging_live_approval_available()) {
+        http_response_code(403);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo "Forbidden\n";
+        exit;
+    }
+    if ($isStatus) {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store, max-age=0');
+        $status = bakery_staging_live_status(false, true);
+        if (!is_array($status)) {
+            $status = [
+                'status' => 'unavailable',
+                'message' => 'Live status is temporarily unavailable.',
+            ];
+        }
+        echo json_encode([
+            'status' => (string)($status['status'] ?? 'unknown'),
+            'message' => (string)($status['message'] ?? ''),
+            'release_id' => (string)($status['release_id'] ?? ''),
+            'completed_at_display' => (string)($status['completed_at_display'] ?? ''),
+            'file_count' => (int)($status['file_count'] ?? 0),
+            'changed_file_count' => (int)($status['changed_file_count'] ?? 0),
+        ], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+    bakery_require_csrf();
+    if (function_exists('set_time_limit')) {
+        @set_time_limit(120);
+    }
+    @ignore_user_abort(true);
+    $target = (defined('BASE_URL') ? BASE_URL : '/') . 'index.php';
+    try {
+        $record = bakery_staging_live_approval_submit();
+        if ((string)($record['status'] ?? '') === 'already_current') {
+            header('Location: ' . $target . '?files_live=current');
+            exit;
+        }
+        $release = rawurlencode((string)($record['release_id'] ?? ''));
+        $mode = (string)($record['export_mode'] ?? 'full') === 'diff' ? 'diff' : 'full';
+        $count = (int)($record['changed_file_count'] ?? 0);
+        header('Location: ' . $target . '?files_live=queued&release=' . $release . '&count=' . $count . '&mode=' . $mode);
+        exit;
+    } catch (Throwable $e) {
+        error_log('staging live files send: ' . $e->getMessage());
+        $note = trim((string)(preg_replace('/\s+/', ' ', $e->getMessage()) ?? ''));
+        if (strlen($note) > 180) {
+            $note = substr($note, 0, 180);
+        }
+        header('Location: ' . $target . '?files_live=failed&files_live_note=' . rawurlencode($note));
+        exit;
+    }
+}
+
+function bakery_staging_live_files_release_label(string $release): string
+{
+    return preg_match('/^stage-\d{8}-\d{6}-[a-f0-9]{6}$/', $release) === 1 ? $release : '';
+}
+
+/** Administrator controls on the Staging banner. No schema compare. */
+function bakery_staging_live_files_banner_controls(): string
+{
+    if (!defined('IS_STAGING') || !IS_STAGING || !function_exists('bakery_csrf_field') || !function_exists('bakery_t')) {
+        return '';
+    }
+    if (!function_exists('bakery_user_has_role') || !bakery_user_has_role(['administrator'])) {
+        return '';
+    }
+    $action = (defined('BASE_URL') ? BASE_URL : '/') . 'index.php';
+    $flag = (string)($_GET['files_live'] ?? '');
+    $release = bakery_staging_live_files_release_label((string)($_GET['release'] ?? ''));
+    $count = (int)($_GET['count'] ?? 0);
+    if ($count < 0) {
+        $count = 0;
+    }
+    $mode = (string)($_GET['mode'] ?? '') === 'diff' ? 'diff' : 'full';
+    $note = '';
+    if ($flag === 'current') {
+        $note = bakery_t('env.live_current');
+    } elseif ($flag === 'queued') {
+        $note = bakery_t($mode === 'diff' ? 'env.live_queued' : 'env.live_queued_full', [
+            'release' => $release !== '' ? $release : bakery_t('manager.live_queued'),
+            'count' => (string)$count,
+        ]);
+    } elseif ($flag === 'failed') {
+        $detail = trim((string)($_GET['files_live_note'] ?? ''));
+        $detail = trim((string)(preg_replace('/\s+/', ' ', $detail) ?? ''));
+        if ($detail === '' || strlen($detail) > 180 || strpbrk($detail, "<>\r\n") !== false) {
+            $detail = '';
+        }
+        $note = bakery_t('env.live_failed');
+        if ($detail !== '') {
+            $note .= ' ' . $detail;
+        }
+    }
+    $esc = static function (string $value): string {
+        return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+    };
+    $html = '<form method="post" action="' . $esc($action) . '" class="staging-live-files" data-live-files'
+        . ' data-sending="' . $esc(bakery_t('env.live_sending')) . '"'
+        . ' data-checking="' . $esc(bakery_t('env.live_checking')) . '"'
+        . ' data-unavailable="' . $esc(bakery_t('env.live_status_unavailable')) . '"'
+        . ' data-status-template="' . $esc(bakery_t('env.live_status')) . '"'
+        . ' data-status-url="' . $esc($action . '?live_files_status=1') . '">';
+    $html .= bakery_csrf_field();
+    $html .= '<input type="hidden" name="action" value="send_files_live">';
+    $html .= '<button type="submit" class="staging-live-files__send" data-live-files-send>'
+        . $esc(bakery_t('env.live_send_files')) . '</button>';
+    $html .= '<button type="button" class="staging-live-files__check" data-live-files-check>'
+        . $esc(bakery_t('env.live_check_status')) . '</button>';
+    $html .= '<span class="staging-live-files__note" data-live-files-note role="status"'
+        . ($note === '' ? ' hidden' : '') . '>' . $esc($note) . '</span>';
+    $html .= '</form>';
+    $html .= <<<'JS'
+<script>
+(function () {
+  var root = document.querySelector("[data-live-files]");
+  if (!root) return;
+  var send = root.querySelector("[data-live-files-send]");
+  var check = root.querySelector("[data-live-files-check]");
+  var note = root.querySelector("[data-live-files-note]");
+  if (send) {
+    root.addEventListener("submit", function () {
+      send.disabled = true;
+      send.textContent = root.getAttribute("data-sending") || "Sending files...";
+    });
+  }
+  if (!check || !note) return;
+  check.addEventListener("click", function () {
+    check.disabled = true;
+    note.hidden = false;
+    note.textContent = root.getAttribute("data-checking") || "Checking Live...";
+    fetch(root.getAttribute("data-status-url"), {
+      credentials: "same-origin",
+      headers: { "Accept": "application/json" }
+    }).then(function (response) {
+      if (!response.ok) throw new Error("status");
+      return response.json();
+    }).then(function (data) {
+      var template = root.getAttribute("data-status-template") || ":status. :message";
+      var status = String((data && data.status) || "unknown").replace(/_/g, " ");
+      var message = String((data && data.message) || "");
+      var when = String((data && data.completed_at_display) || "");
+      var line = template.replace(":status", status).replace(":message", message);
+      if (when) line += " " + when;
+      note.textContent = line;
+    }).catch(function () {
+      note.textContent = root.getAttribute("data-unavailable") || "Live status is temporarily unavailable.";
+    }).then(function () {
+      check.disabled = false;
+    });
+  });
+}());
+</script>
+JS;
+    return $html;
 }

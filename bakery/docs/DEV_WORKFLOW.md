@@ -7,12 +7,12 @@ database or local files directly to production.
 
 1. Work against `bakerysf_stage_local`.
 2. Run the local test gate; tests use only `bakerysf_test`.
-3. Auto-sync deployable edits to `https://staging.sourflour.org/`.
+3. Auto-sync deployable edits to `https://staging.sourflour.org/`. This laptop is the Staging writer unless the owner names another for the day.
 4. Test staging from the phone.
 5. On Staging Manager, follow the one **Next** action. Apply an exact named
    database migration before files when the board says Live is behind; then
    wait for **Match** and a successful file worker.
-6. Commit finished work to GitHub **`dgabriner/bakery`**. Canonical branch is `main`. Feature work uses additive `cursor/…` / `codex/…` branches off `main`. Do not push product work to `SheepMiner/Bakery`.
+6. Commit finished work to GitHub **`dgabriner/bakery`**. Canonical branch is `main`. Feature work uses additive `grok/…`, `cursor/…`, `codex/…`, or `claude/…` branches off `main`, one loop per branch. Two agents do not edit the same checkout. See the "Three agents" section in `AGENTS.md`. Do not push product work to `SheepMiner/Bakery`.
 
 Git stores application history. It does not contain database dumps or secrets,
 and commit/push does not deploy production. Git HEAD, a clean local tree, and a

@@ -179,7 +179,7 @@
 .exception-workshop__row.is-selected,
 .exception-workshop__row:focus {
   border-color: var(--sf-primary);
-  box-shadow: 0 0 0 2px rgba(23, 63, 60, .12);
+  box-shadow: 0 0 0 2px rgba(86, 48, 29, .12);
   outline: none;
 }
 
@@ -213,7 +213,7 @@
 }
 
 .exception-workshop__panel {
-  background: linear-gradient(180deg, #f7fbfa 0%, #fff 42%);
+  background: linear-gradient(180deg, #f7fbf9 0%, #fff 42%);
   border: 1px solid var(--sf-border);
   border-radius: var(--sf-radius-sm);
   min-width: 0;

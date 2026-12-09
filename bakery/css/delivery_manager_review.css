@@ -1,15 +1,15 @@
 .delivery-review {
-  --dr-ink: #3b2a1d;
-  --dr-muted: #6d5a48;
-  --dr-accent: #7c2d12;
-  --dr-line: #e8dccb;
-  --dr-soft: #f7f2ea;
-  --dr-good: #1f7a4d;
-  --dr-good-bg: #2e8b57;
-  --dr-warn: #8a5300;
-  --dr-warn-bg: #f2b84b;
-  --dr-bad: #b42318;
-  --dr-bad-bg: #c0392b;
+  --dr-ink: #3e291e;
+  --dr-muted: #835232;
+  --dr-accent: #703610;
+  --dr-line: #eddbce;
+  --dr-soft: #f8f2ed;
+  --dr-good: #1f7a4a;
+  --dr-good-bg: #2e8b59;
+  --dr-warn: #a44100;
+  --dr-warn-bg: #f2b946;
+  --dr-bad: #b32518;
+  --dr-bad-bg: #c0382b;
   max-width: 88rem;
   margin: 0 auto;
   padding: 1rem 1rem 2.5rem;
@@ -175,7 +175,7 @@
   min-width: 1.5rem;
   padding: 0 0.4rem;
   border-radius: 999px;
-  background: #efe6d8;
+  background: #f2e4dc;
   color: var(--dr-ink);
   font-size: 0.78rem;
   font-weight: 700;
@@ -201,7 +201,7 @@
 
 .delivery-review__kpi {
   border: 1px solid var(--dr-line);
-  border-top: 4px solid #cbbba4;
+  border-top: 4px solid #dab79f;
   border-radius: 0.7rem;
   background: #fff;
 }
@@ -317,7 +317,7 @@
   width: 0.6rem;
   height: 0.6rem;
   border-radius: 50%;
-  background: #b9a78f;
+  background: #cfa080;
 }
 
 .delivery-review__findings li.is-danger::before {
@@ -335,7 +335,7 @@
 .delivery-review .delivery-review__findings a {
   color: var(--dr-ink);
   font-weight: 500;
-  text-decoration-color: #cbbba4;
+  text-decoration-color: #dab79f;
   text-underline-offset: 0.18em;
 }
 
@@ -418,7 +418,7 @@
 }
 
 .delivery-review__table tr.is-current {
-  background: #fbf1e1;
+  background: #fcf0e9;
 }
 
 .delivery-review__table tr.is-problem td:first-child {
@@ -464,11 +464,11 @@
 }
 
 .delivery-review__bar-track {
-  fill: #ece2d3;
+  fill: #f0e1d6;
 }
 
 .delivery-review__bar-fill {
-  fill: #b9a78f;
+  fill: #cfa080;
 }
 
 .delivery-review__bar.is-good .delivery-review__bar-fill {
@@ -531,29 +531,29 @@
 }
 
 .delivery-review .delivery-review__cell.is-cancelled {
-  background: #d9d2c7;
-  color: #5b4a3a;
+  background: #d7d2cd;
+  color: #684533;
 }
 
 .delivery-review .delivery-review__cell.is-not_out {
   background: #fff;
-  border: 1px dashed #b39b7c;
-  color: #a08a6c;
+  border: 1px dashed #c99370;
+  color: #be7f54;
 }
 
 .delivery-review .delivery-review__cell.is-covered {
-  background: #e7eef7;
-  border-color: #c3d3e8;
-  color: #3b5b85;
+  background: #e5eef6;
+  border-color: #bfd4e6;
+  color: #375d7c;
 }
 
 .delivery-review .delivery-review__cell.is-paused {
-  background: #f1ece4;
-  color: #a08a6c;
+  background: #f5eae4;
+  color: #be7f54;
 }
 
 .delivery-review__cell.is-idle {
-  border-color: #f1e9dd;
+  border-color: #f3e8e0;
 }
 
 .delivery-review a.delivery-review__cell:hover,
@@ -682,7 +682,7 @@
 
 .delivery-review__day {
   margin: 0.4rem 0;
-  border-left: 5px solid #d9cdb9;
+  border-left: 5px solid #e4cab8;
 }
 
 .delivery-review__day.is-clean {
@@ -698,7 +698,7 @@
 }
 
 .delivery-review__day.is-covered {
-  border-left-color: #a9c0df;
+  border-left-color: #a2c2dd;
 }
 
 .delivery-review__day summary,
@@ -830,18 +830,18 @@ p.delivery-review__day-facts {
 }
 
 .delivery-review__hero.is-warn {
-  background: #fff4dc;
+  background: #fff6d0;
   color: var(--dr-warn);
 }
 
 .delivery-review__hero.is-good {
-  background: #e5f6ec;
+  background: #e4f6ed;
   color: var(--dr-good);
 }
 
 .delivery-review__hero.is-info {
   background: #eef3f8;
-  color: #2c4a6e;
+  color: #294c67;
 }
 
 .delivery-review__score {
@@ -886,7 +886,7 @@ p.delivery-review__day-facts {
 }
 
 .delivery-review__card.is-info {
-  border-left-color: #7ea0c4;
+  border-left-color: #7aa1c2;
 }
 
 .delivery-review__card p {
@@ -1092,4 +1092,14 @@ p.delivery-review__day-facts {
   .delivery-review__hero {
     font-size: 1.45rem;
   }
+}
+
+/* Usability round two (#162): AA contrast in the review grid. White on the old
+   green was 4.25:1, and the not-out and paused labels were 3.3:1. */
+.delivery-review {
+  --dr-good-bg: #237047;
+}
+.delivery-review .delivery-review__cell.is-not_out,
+.delivery-review .delivery-review__cell.is-paused {
+  color: #75614a;
 }
