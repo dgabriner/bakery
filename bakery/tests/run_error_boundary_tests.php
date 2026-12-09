@@ -66,6 +66,23 @@ $json = json_decode((string)ob_get_clean(), true);
 $_SERVER['SCRIPT_NAME'] = '';
 $assert(is_array($json) && ($json['success'] ?? null) === false && ($json['error'] ?? '') === 'internal' && ($json['error_id'] ?? '') === '0904-DEF456', '*_api.php gets {success:false,error:internal,error_id}');
 
+// ---- a failure after the page started is visible, not a white screen -------------------
+$mid = bakery_error_boundary_midpage_html('1208-AB12CD', 'Something went wrong.');
+$assert(strpos($mid, 'id="bakeryMidpageError"') !== false && strpos($mid, '1208-AB12CD') !== false, 'mid-page failure draws the error card with the error id');
+$assert(strpos($mid, 'position:fixed') !== false && strpos($mid, 'z-index:2147483647') !== false, 'mid-page card covers the half-drawn page');
+$assert(strpos($mid, '</script></style></textarea>') !== false, 'mid-page card first closes an open script, style or textarea');
+$assert(strpos($mid, 'location.reload()') !== false && strpos($mid, 'history.back()') !== false, 'mid-page card offers Reload and Back');
+$assert(strpos($mid, 'document.body.appendChild(o)') !== false, 'mid-page card moves itself to <body> so a hidden parent cannot hide it');
+$assert(strpos($mid, '<!-- error_id 1208-AB12CD -->') !== false, 'mid-page failure keeps the traceable error_id marker');
+$hostile = bakery_error_boundary_midpage_html('x"><script>alert(1)</script>', '<b>msg</b>');
+$assert(strpos($hostile, '<script>alert(1)') === false && strpos($hostile, '<b>msg</b>') === false, 'mid-page card escapes the id and message');
+$assert($root === '' || strpos($mid, $root) === false, 'mid-page card shows no path');
+$assert(bakery_error_boundary_response_is_html([]), 'no declared Content-Type counts as HTML (PHP default)');
+$assert(bakery_error_boundary_response_is_html(['Content-Type: text/html; charset=utf-8']), 'text/html counts as HTML');
+$assert(!bakery_error_boundary_response_is_html(['Content-Type: text/csv; charset=utf-8']), 'a CSV download gets no HTML appended');
+$assert(!bakery_error_boundary_response_is_html(['Content-Type: application/pdf']), 'a PDF gets no HTML appended');
+$assert(!bakery_error_boundary_response_is_html(['Content-Type: text/html', 'Content-Type: image/jpeg']), 'the last declared Content-Type wins');
+
 // ---- safe_execute cannot look like success ----------------------------------------
 $threw = false;
 try {
