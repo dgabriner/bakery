@@ -52,7 +52,7 @@ $portalCustomerName = $customer['name'];
   <?php require __DIR__ . '/includes/portal_styles.php'; ?>
   <style>
     .page-intro { margin-bottom: 18px; }
-    .btn-teal { background: #0f766e; color: #fff; }
+    .btn-teal { background: #0f7941; color: #fff; }
     .note { color: var(--muted); font-size: .82rem; line-height: 1.45; margin: 0 0 12px; }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
     .empty { color: var(--muted); font-size: .9rem; padding: 12px 0; }

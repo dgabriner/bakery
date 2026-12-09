@@ -56,17 +56,17 @@ require_once __DIR__ . '/includes/nav.php';
 .service-issues { max-width: 1200px; margin: 0 auto; padding: 16px; }
 .service-issues__grid { display: grid; grid-template-columns: 1fr 1.2fr; gap: 20px; }
 @media (max-width: 900px) { .service-issues__grid { grid-template-columns: 1fr; } }
-.issue-queue-item { display: block; padding: 12px; border: 1px solid var(--border, #ddd); border-radius: 8px; margin-bottom: 8px; text-decoration: none; color: inherit; }
-.issue-queue-item.is-active { border-color: #b75c3f; background: #fdf8f6; }
-.issue-queue-item:hover { background: #fafafa; }
-.issue-meta { font-size: .85rem; color: #666; margin-top: 4px; }
+.issue-queue-item { display: block; padding: 12px; border: 1px solid var(--border, #e8dcc5); border-radius: 8px; margin-bottom: 8px; text-decoration: none; color: inherit; }
+.issue-queue-item.is-active { border-color: #c84d42; background: #fdf8f6; }
+.issue-queue-item:hover { background: #fcfaf6; }
+.issue-meta { font-size: .85rem; color: #716458; margin-top: 4px; }
 .issue-detail dl { display: grid; grid-template-columns: 140px 1fr; gap: 8px 12px; font-size: .92rem; }
-.issue-detail dt { color: #666; }
+.issue-detail dt { color: #716458; }
 .issue-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
 .issue-links a { font-size: .88rem; }
-.flash-ok { background: #e8f5e9; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; }
-.flash-error { background: #fde8e8; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; }
-.credit-note { background: #fff8e6; border: 1px solid #e6d9a8; padding: 10px 14px; border-radius: 8px; font-size: .88rem; margin: 12px 0; }
+.flash-ok { background: #e7f5ed; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; }
+.flash-error { background: #fde8e7; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; }
+.credit-note { background: #fff8de; border: 1px solid #e9d7b4; padding: 10px 14px; border-radius: 8px; font-size: .88rem; margin: 12px 0; }
 </style>
 
 <div class="service-issues">

@@ -348,9 +348,9 @@ try {
 }
 
 .formula-header {
-    background-color: #f8f9fa;
+    background-color: #fbf8f4;
     padding: 1.5rem;
-    border-bottom: 1px solid #e9ecef;
+    border-bottom: 1px solid #f2ebde;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -358,13 +358,13 @@ try {
 
 .formula-header h2 {
     margin: 0;
-    color: #2c3e50;
+    color: #513628;
     font-size: 1.4rem;
 }
 
 .total-percentage {
-    background: #e3f2fd;
-    color: #1976d2;
+    background: #e3f1fd;
+    color: #1879c8;
     padding: 0.5rem 1rem;
     border-radius: 20px;
     font-weight: 500;
@@ -384,12 +384,12 @@ try {
     display: flex;
     align-items: center;
     padding: 1rem;
-    border-bottom: 1px solid #e9ecef;
+    border-bottom: 1px solid #f2ebde;
     transition: background-color 0.2s;
 }
 
 .ingredient-item:hover {
-    background-color: #f8f9fa;
+    background-color: #fbf8f4;
 }
 
 .ingredient-item:last-child {
@@ -399,7 +399,7 @@ try {
 .ingredient-name {
     flex: 1;
     font-weight: 500;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .ingredient-percentage {
@@ -408,7 +408,7 @@ try {
     margin-right: 1rem;
     font-family: monospace;
     font-size: 1.1em;
-    color: #1976d2;
+    color: #1879c8;
 }
 
 .ingredient-actions {
@@ -417,7 +417,7 @@ try {
 }
 
 .quick-add-form {
-    background: #f8f9fa;
+    background: #fbf8f4;
     padding: 1rem;
     border-radius: 8px;
     margin-top: 1rem;
@@ -438,7 +438,7 @@ try {
 .quick-add-form input {
     width: 100%;
     padding: 0.75rem;
-    border: 1px solid #dee2e6;
+    border: 1px solid #eae0cd;
     border-radius: 6px;
     font-size: 0.95rem;
 }
@@ -446,14 +446,14 @@ try {
 .quick-add-form select:focus,
 .quick-add-form input:focus {
     outline: none;
-    border-color: #1976d2;
-    box-shadow: 0 0 0 3px rgba(25, 118, 210, 0.1);
+    border-color: #1879c8;
+    box-shadow: 0 0 0 3px rgba(24, 121, 200, 0.1);
 }
 
 .quick-add-form button {
     width: 100%;
     padding: 0.75rem;
-    background: #1976d2;
+    background: #1879c8;
     color: white;
     border: none;
     border-radius: 6px;
@@ -462,7 +462,7 @@ try {
 }
 
 .quick-add-form button:hover {
-    background: #1565c0;
+    background: #1368ae;
 }
 
 .btn-icon {
@@ -472,7 +472,7 @@ try {
     padding: 0.5rem;
     border-radius: 50%;
     transition: all 0.2s;
-    color: #666;
+    color: #716458;
 }
 
 .btn-icon:hover {
@@ -481,17 +481,17 @@ try {
 }
 
 .btn-edit:hover {
-    color: #1976d2;
+    color: #1879c8;
 }
 
 .btn-delete:hover {
-    color: #d32f2f;
+    color: #ce392b;
 }
 
 .empty-state {
     text-align: center;
     padding: 2rem;
-    color: #666;
+    color: #716458;
     font-style: italic;
 }
 
@@ -507,7 +507,7 @@ try {
 }
 
 .percentage-input span {
-    color: #666;
+    color: #716458;
 }
 
 /* Enhanced Modal Styles */
@@ -545,8 +545,8 @@ try {
 }
 
 .success-message {
-    background: #e8f5e9;
-    color: #2e7d32;
+    background: #e7f5ed;
+    color: #2d7b52;
     padding: 1rem;
     border-radius: 8px;
     margin-bottom: 1.5rem;
@@ -555,8 +555,8 @@ try {
 }
 
 .error-message {
-    background: #ffebee;
-    color: #c62828;
+    background: #ffebea;
+    color: #c03327;
     padding: 1rem;
     border-radius: 8px;
     margin-bottom: 1.5rem;
@@ -567,12 +567,12 @@ try {
 
 <style>
 .formulas-page {
-    --formula-ink: #18312f;
-    --formula-muted: #687874;
-    --formula-line: #dbe5e1;
-    --formula-soft: #f4f7f6;
-    --formula-brand: #176b5d;
-    --formula-brand-dark: #115348;
+    --formula-ink: #3d281e;
+    --formula-muted: #807265;
+    --formula-line: #ebe2cf;
+    --formula-soft: #f9f7f1;
+    --formula-brand: #176d3f;
+    --formula-brand-dark: #6e3d25;
     max-width: 1280px;
     margin: 0 auto;
     padding: 32px 24px 60px;
@@ -618,7 +618,7 @@ try {
     justify-content: center;
     min-height: 42px;
     padding: 9px 15px;
-    border: 1px solid #c9d6d1;
+    border: 1px solid #d8d2ce;
     border-radius: 8px;
     background: #fff;
     color: var(--formula-ink);
@@ -627,7 +627,7 @@ try {
     text-decoration: none;
     white-space: nowrap;
 }
-.formula-secondary-action:hover { border-color: #96aaa3; background: var(--formula-soft); }
+.formula-secondary-action:hover { border-color: #afa399; background: var(--formula-soft); }
 
 .formulas-page .success-message, .formulas-page .error-message { text-align: left; }
 .formula-tools {
@@ -646,14 +646,14 @@ try {
     width: 100%;
     height: 42px;
     padding: 0 13px;
-    border: 1px solid #c9d6d1;
+    border: 1px solid #d8d2ce;
     border-radius: 8px;
     color: var(--formula-ink);
     font: inherit;
 }
 .formula-tools > span { color: var(--formula-muted); font-size: .82rem; font-weight: 650; }
 .formulas-page input:focus-visible, .formulas-page select:focus-visible, .formulas-page button:focus-visible, .formulas-page a:focus-visible {
-    outline: 3px solid rgba(23, 107, 93, .2);
+    outline: 3px solid rgba(23, 109, 63, .2);
     outline-offset: 2px;
 }
 
@@ -673,31 +673,31 @@ try {
     gap: 12px;
     min-height: 46px;
     padding: 9px 12px;
-    border-bottom: 1px solid #e7eeeb;
-    color: #435550;
+    border-bottom: 1px solid #f2ecdf;
+    color: #6e4936;
     font-size: .84rem;
     font-weight: 700;
     text-decoration: none;
 }
 .formula-nav a:last-child { border-bottom: 0; }
 .formula-nav a:hover { background: var(--formula-soft); color: var(--formula-ink); }
-.formula-nav a.is-current { border-left: 4px solid var(--formula-brand); background: #e9f2ef; color: var(--formula-ink); }
-.formula-nav small { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 999px; background: #edf2f0; color: #61716c; font-size: .7rem; }
+.formula-nav a.is-current { border-left: 4px solid var(--formula-brand); background: #e4f4eb; color: var(--formula-ink); }
+.formula-nav small { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 999px; background: #f5f1e7; color: #796c5f; font-size: .7rem; }
 
 .formulas-page .formula-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 0; padding: 0; }
 .formulas-page .formula-card {
     scroll-margin-top: 20px;
     border: 1px solid var(--formula-line);
     border-radius: 11px;
-    box-shadow: 0 3px 12px rgba(24, 49, 47, .05);
+    box-shadow: 0 3px 12px rgba(61, 40, 30, .05);
     transform: none;
 }
-.formulas-page .formula-card:hover { transform: none; box-shadow: 0 5px 16px rgba(24, 49, 47, .08); }
-.formulas-page .formula-card.is-selected { border-color: var(--formula-brand); box-shadow: 0 0 0 3px rgba(23, 107, 93, .12); }
+.formulas-page .formula-card:hover { transform: none; box-shadow: 0 5px 16px rgba(61, 40, 30, .08); }
+.formulas-page .formula-card.is-selected { border-color: var(--formula-brand); box-shadow: 0 0 0 3px rgba(23, 109, 63, .12); }
 .formulas-page .formula-header { padding: 18px 20px; border-bottom-color: var(--formula-line); background: var(--formula-soft); }
 .formulas-page .formula-header h2 { color: var(--formula-ink); font-size: 1.25rem; }
-.formulas-page .total-percentage { display: flex; align-items: baseline; gap: 6px; padding: 6px 10px; background: #e5f1ed; color: var(--formula-brand-dark); font-variant-numeric: tabular-nums; font-weight: 800; }
-.formulas-page .total-percentage span { color: #60716c; font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.formulas-page .total-percentage { display: flex; align-items: baseline; gap: 6px; padding: 6px 10px; background: #e2f2ea; color: var(--formula-brand-dark); font-variant-numeric: tabular-nums; font-weight: 800; }
+.formulas-page .total-percentage span { color: #786b5f; font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
 .formulas-page .formula-content { padding: 18px 20px 20px; }
 .formulas-page .ingredients-list { margin: 0 0 18px; border: 1px solid var(--formula-line); border-radius: 9px; overflow: hidden; }
 .formulas-page .ingredient-item { display: grid; grid-template-columns: minmax(170px, 1fr) auto auto; gap: 12px; padding: 11px 12px; }
@@ -707,7 +707,7 @@ try {
 .ingredient-identity small { margin-top: 2px; color: var(--formula-muted); font-size: .72rem; }
 .inline-percentage-form { display: flex; align-items: center; gap: 7px; }
 .inline-percentage-form label { display: flex; align-items: center; gap: 4px; color: var(--formula-muted); }
-.inline-percentage-form input { width: 82px; height: 36px; padding: 0 8px; border: 1px solid #c9d6d1; border-radius: 7px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; }
+.inline-percentage-form input { width: 82px; height: 36px; padding: 0 8px; border: 1px solid #d8d2ce; border-radius: 7px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; }
 .formula-save-button, .formula-remove-button {
     min-height: 34px;
     padding: 7px 10px;
@@ -718,36 +718,36 @@ try {
     font-weight: 750;
     cursor: pointer;
 }
-.formula-save-button { border: 1px solid #9fb8b0; color: var(--formula-brand-dark); }
-.formula-save-button:hover { border-color: var(--formula-brand); background: #eef6f3; }
+.formula-save-button { border: 1px solid #bab1a8; color: var(--formula-brand-dark); }
+.formula-save-button:hover { border-color: var(--formula-brand); background: #ecf7f1; }
 .formula-save-button:disabled { opacity: .65; cursor: wait; }
-.formula-remove-button { border: 1px solid transparent; color: #a63d3d; }
-.formula-remove-button:hover { background: #fff0f0; }
-.formula-empty-state { padding: 24px 16px; margin-bottom: 18px; border: 1px dashed #c8d5d0; border-radius: 9px; text-align: center; }
+.formula-remove-button { border: 1px solid transparent; color: #a93b31; }
+.formula-remove-button:hover { background: #fff0ef; }
+.formula-empty-state { padding: 24px 16px; margin-bottom: 18px; border: 1px dashed #d7d2cc; border-radius: 9px; text-align: center; }
 .formula-empty-state strong, .formula-empty-state span { display: block; }
 .formula-empty-state strong { color: var(--formula-ink); }
 .formula-empty-state span { margin-top: 3px; color: var(--formula-muted); font-size: .82rem; }
 
-.formulas-page .quick-add-form { margin: 0; padding: 14px; border: 1px solid #dce6e2; background: var(--formula-soft); }
+.formulas-page .quick-add-form { margin: 0; padding: 14px; border: 1px solid #ece3d0; background: var(--formula-soft); }
 .formulas-page .quick-add-form .form-row { align-items: flex-end; margin-bottom: 10px; }
 .formulas-page .quick-add-form .form-group { position: relative; }
-.formulas-page .quick-add-form label { display: block; margin-bottom: 5px; color: #52645f; font-size: .73rem; font-weight: 750; }
-.formulas-page .quick-add-form select, .formulas-page .quick-add-form input { height: 40px; border-color: #c9d6d1; color: var(--formula-ink); }
+.formulas-page .quick-add-form label { display: block; margin-bottom: 5px; color: #6b5e54; font-size: .73rem; font-weight: 750; }
+.formulas-page .quick-add-form select, .formulas-page .quick-add-form input { height: 40px; border-color: #d8d2ce; color: var(--formula-ink); }
 .formulas-page .quick-add-form .percentage-input { display: grid; grid-template-columns: 1fr auto; gap: 6px; max-width: 150px; }
 .formulas-page .quick-add-form .percentage-input label { grid-column: 1 / -1; }
 .formulas-page .quick-add-form button { background: var(--formula-brand); font-weight: 750; }
 .formulas-page .quick-add-form button:hover { background: var(--formula-brand-dark); }
-.formula-complete-note { margin: 0; padding: 12px 14px; border-radius: 8px; background: #edf4f1; color: #526b64; font-size: .8rem; font-weight: 650; }
-.formula-no-results { padding: 60px 20px; border: 1px dashed #c8d5d0; border-radius: 10px; text-align: center; color: var(--formula-muted); }
+.formula-complete-note { margin: 0; padding: 12px 14px; border-radius: 8px; background: #e9f5ef; color: #706458; font-size: .8rem; font-weight: 650; }
+.formula-no-results { padding: 60px 20px; border: 1px dashed #d7d2cc; border-radius: 10px; text-align: center; color: var(--formula-muted); }
 .formula-no-results strong, .formula-no-results span { display: block; }
 .formula-no-results strong { margin-bottom: 4px; color: var(--formula-ink); }
 
 .formula-starter-panel {
     margin-bottom: 18px;
     padding: 16px;
-    border: 1px solid #d4e3dd;
+    border: 1px solid #c7e7d6;
     border-radius: 10px;
-    background: linear-gradient(180deg, #f7fbf9 0%, #f0f6f3 100%);
+    background: linear-gradient(180deg, #f6fbf9 0%, #edf7f2 100%);
 }
 .formula-starter-panel > strong { display: block; margin-bottom: 4px; color: var(--formula-ink); font-size: .92rem; }
 .formula-starter-panel > span { display: block; margin-bottom: 12px; color: var(--formula-muted); font-size: .8rem; }
@@ -758,7 +758,7 @@ try {
     align-items: flex-start;
     gap: 4px;
     padding: 12px 13px;
-    border: 1px solid #c5d8d1;
+    border: 1px solid #d8d2ce;
     border-radius: 9px;
     background: #fff;
     color: var(--formula-ink);
@@ -767,7 +767,7 @@ try {
     cursor: pointer;
     transition: border-color .15s, box-shadow .15s, background .15s;
 }
-.starter-template-button:hover { border-color: var(--formula-brand); background: #f3faf7; box-shadow: 0 2px 8px rgba(23, 107, 93, .08); }
+.starter-template-button:hover { border-color: var(--formula-brand); background: #f3faf7; box-shadow: 0 2px 8px rgba(23, 109, 63, .08); }
 .starter-template-button:disabled { opacity: .6; cursor: wait; }
 .starter-template-button strong { font-size: .84rem; }
 .starter-template-button small { color: var(--formula-muted); font-size: .72rem; line-height: 1.35; }
@@ -779,7 +779,7 @@ try {
     align-items: center;
     gap: 6px;
     padding: 6px 11px;
-    border: 1px solid #c9d6d1;
+    border: 1px solid #d8d2ce;
     border-radius: 999px;
     background: #fff;
     color: var(--formula-brand-dark);
@@ -789,7 +789,7 @@ try {
     cursor: pointer;
     transition: background .15s, border-color .15s;
 }
-.suggestion-chip:hover { border-color: var(--formula-brand); background: #eef6f3; }
+.suggestion-chip:hover { border-color: var(--formula-brand); background: #ecf7f1; }
 .suggestion-chip:disabled { opacity: .55; cursor: wait; }
 .suggestion-chip em { color: var(--formula-muted); font-style: normal; font-weight: 650; }
 
@@ -800,16 +800,16 @@ try {
     gap: 10px;
     margin-bottom: 14px;
     padding: 12px 14px;
-    border: 1px dashed #c8d5d0;
+    border: 1px dashed #d7d2cc;
     border-radius: 9px;
-    background: #fafcfb;
+    background: #f9fdfb;
 }
-.formula-copy-row label { display: block; margin-bottom: 5px; color: #52645f; font-size: .73rem; font-weight: 750; }
+.formula-copy-row label { display: block; margin-bottom: 5px; color: #6b5e54; font-size: .73rem; font-weight: 750; }
 .formula-copy-row select {
     min-width: 180px;
     height: 40px;
     padding: 0 10px;
-    border: 1px solid #c9d6d1;
+    border: 1px solid #d8d2ce;
     border-radius: 7px;
     color: var(--formula-ink);
     font: inherit;
@@ -817,7 +817,7 @@ try {
 .formula-copy-button {
     min-height: 40px;
     padding: 8px 14px;
-    border: 1px solid #9fb8b0;
+    border: 1px solid #bab1a8;
     border-radius: 7px;
     background: #fff;
     color: var(--formula-brand-dark);
@@ -826,15 +826,15 @@ try {
     font-weight: 750;
     cursor: pointer;
 }
-.formula-copy-button:hover { border-color: var(--formula-brand); background: #eef6f3; }
+.formula-copy-button:hover { border-color: var(--formula-brand); background: #ecf7f1; }
 .formula-copy-button:disabled { opacity: .65; cursor: wait; }
 
 .formula-structure {
     margin: 16px 0 8px;
     padding: 14px;
-    border: 1px solid #d5e4de;
+    border: 1px solid #c9e8d7;
     border-radius: 10px;
-    background: #f7fbf9;
+    background: #f6fbf9;
 }
 .formula-structure h3, .formula-structure h4 { margin: 0 0 8px; color: var(--formula-ink); }
 .formula-structure h4 { margin-top: 14px; font-size: .95rem; }
@@ -845,11 +845,11 @@ try {
     gap: 10px;
     margin-bottom: 10px;
 }
-.formula-structure-field, .formula-structure-line label { display: flex; flex-direction: column; gap: 4px; font-size: .75rem; font-weight: 700; color: #52645f; }
+.formula-structure-field, .formula-structure-line label { display: flex; flex-direction: column; gap: 4px; font-size: .75rem; font-weight: 700; color: #6b5e54; }
 .formula-structure input, .formula-structure select {
     min-height: 40px;
     padding: 0 10px;
-    border: 1px solid #c9d6d1;
+    border: 1px solid #d8d2ce;
     border-radius: 7px;
     font: inherit;
     font-weight: 500;
@@ -861,7 +861,7 @@ try {
     padding: 8px 14px;
     border: 0;
     border-radius: 7px;
-    background: var(--formula-brand, #176b5d);
+    background: var(--formula-brand, #176d3f);
     color: #fff;
     font: inherit;
     font-weight: 750;
@@ -872,9 +872,9 @@ try {
     padding: 10px 12px;
     border-radius: 8px;
     background: #fff;
-    border: 1px solid #e1ebe6;
+    border: 1px solid #efe8d9;
 }
-.formula-structure-saved p, .formula-structure-saved ul { margin: 6px 0; padding-left: 18px; color: #3d514c; font-size: .82rem; }
+.formula-structure-saved p, .formula-structure-saved ul { margin: 6px 0; padding-left: 18px; color: #684533; font-size: .82rem; }
 .formula-structure-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .formula-structure-lines li, .formula-structure-lines li.is-prep {
     display: flex;
@@ -883,14 +883,14 @@ try {
     padding: 8px 10px;
     border-radius: 8px;
     background: #fff;
-    border: 1px solid #e1ebe6;
+    border: 1px solid #efe8d9;
     font-size: .82rem;
 }
-.formula-structure-lines li.is-prep { background: #f3f7f5; }
+.formula-structure-lines li.is-prep { background: #eff8f4; }
 .formula-readout { margin-top: 14px; }
 .formula-readout h5 { margin: 12px 0 6px; font-size: .92rem; color: var(--formula-ink); }
 .formula-readout-form fieldset {
-    border: 1px solid #d5e4de;
+    border: 1px solid #c9e8d7;
     border-radius: 8px;
     margin: 0 0 10px;
     padding: 10px;
@@ -905,10 +905,10 @@ try {
 .formula-readout-flag {
     margin: 0;
     padding: 8px 10px;
-    border: 1px solid var(--sf-portal-amber, #b8860b);
+    border: 1px solid var(--sf-portal-amber, #be830b);
     border-radius: 8px;
-    background: #fff6df;
-    color: #6d5208;
+    background: #fff6d4;
+    color: #735008;
 }
 
 .ingredient-picker { position: relative; }
@@ -916,7 +916,7 @@ try {
     width: 100%;
     height: 40px;
     padding: 0 12px;
-    border: 1px solid #c9d6d1;
+    border: 1px solid #d8d2ce;
     border-radius: 7px;
     color: var(--formula-ink);
     font: inherit;
@@ -932,10 +932,10 @@ try {
     margin: 0;
     padding: 6px;
     list-style: none;
-    border: 1px solid #c9d6d1;
+    border: 1px solid #d8d2ce;
     border-radius: 8px;
     background: #fff;
-    box-shadow: 0 8px 24px rgba(24, 49, 47, .12);
+    box-shadow: 0 8px 24px rgba(61, 40, 30, .12);
 }
 .ingredient-picker-list[hidden] { display: none; }
 .ingredient-picker-option {
@@ -953,17 +953,17 @@ try {
     text-align: left;
     cursor: pointer;
 }
-.ingredient-picker-option:hover, .ingredient-picker-option.is-highlighted { background: #eef6f3; }
+.ingredient-picker-option:hover, .ingredient-picker-option.is-highlighted { background: #ecf7f1; }
 .ingredient-picker-option small { color: var(--formula-muted); font-size: .72rem; }
 .ingredient-picker-empty { padding: 10px; color: var(--formula-muted); font-size: .8rem; text-align: center; }
 .formula-action-feedback { margin: 0 0 10px; color: var(--formula-brand-dark); font-size: .78rem; font-weight: 650; }
-.formula-action-feedback.is-error { color: #a63d3d; }
+.formula-action-feedback.is-error { color: #a93b31; }
 
 @media (max-width: 820px) {
     .formulas-page { padding: 24px 14px 44px; }
     .formula-workspace { grid-template-columns: 1fr; }
     .formula-nav { position: static; display: flex; overflow-x: auto; }
-    .formula-nav a { flex: 0 0 auto; border-right: 1px solid #e7eeeb; border-bottom: 0; }
+    .formula-nav a { flex: 0 0 auto; border-right: 1px solid #f2ecdf; border-bottom: 0; }
     .formula-nav a.is-current { border-left: 0; border-bottom: 3px solid var(--formula-brand); }
 }
 

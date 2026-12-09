@@ -201,7 +201,7 @@ require __DIR__ . '/includes/sfb_admin_styles.php';
         <?php endif; ?>
       </p>
       <?php $preview = bakery_sfb_intensive_present($db, $enrollment, false); ?>
-      <section class="sfb-admin__panel" style="margin:16px 0;background:#fffaf2;">
+      <section class="sfb-admin__panel" style="margin:16px 0;background:#fffaf6;">
         <p class="page-eyebrow">What they see</p>
         <p class="muted" style="margin:0;">Loaf <?php echo (int)$preview['progress_n']; ?> of 3</p>
         <h2 style="margin:6px 0 12px;"><?php echo nl2br(htmlspecialchars((string)$preview['instruction'], ENT_QUOTES, 'UTF-8')); ?></h2>

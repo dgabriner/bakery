@@ -325,12 +325,12 @@ foreach ($dough_types_rows as $dough_type) {
 
 .page-title {
     font-size: 2rem;
-    color: #2c3e50;
+    color: #513628;
     margin: 0;
 }
 
 .btn-primary {
-    background-color: #3498db;
+    background-color: #4096dd;
     color: white;
     border: none;
     padding: 0.75rem 1.5rem;
@@ -344,11 +344,11 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .btn-primary:hover {
-    background-color: #2980b9;
+    background-color: #2b7fc3;
 }
 
 .btn-secondary {
-    background-color: #95a5a6;
+    background-color: #ac9f95;
     color: white;
     border: none;
     padding: 0.75rem 1.5rem;
@@ -359,11 +359,11 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .btn-secondary:hover {
-    background-color: #7f8c8d;
+    background-color: #968779;
 }
 
 .btn-danger {
-    background-color: #e74c3c;
+    background-color: #e74b3d;
     color: white;
     border: none;
     padding: 0.75rem 1.5rem;
@@ -374,7 +374,7 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .btn-danger:hover {
-    background-color: #c0392b;
+    background-color: #c0382b;
 }
 
 .dough-types-grid {
@@ -398,9 +398,9 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .card-header {
-    background-color: #f8f9fa;
+    background-color: #fbf8f4;
     padding: 1.25rem;
-    border-bottom: 1px solid #e9ecef;
+    border-bottom: 1px solid #f2ebde;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -409,7 +409,7 @@ foreach ($dough_types_rows as $dough_type) {
 .card-header h2 {
     margin: 0;
     font-size: 1.25rem;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .card-actions {
@@ -431,11 +431,11 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .edit-btn {
-    color: #3498db;
+    color: #4096dd;
 }
 
 .delete-btn {
-    color: #e74c3c;
+    color: #e74b3d;
 }
 
 .card-content {
@@ -443,20 +443,20 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .card-description {
-    color: #666;
+    color: #716458;
     margin-bottom: 1.25rem;
     line-height: 1.5;
 }
 
 .card-section {
-    border-top: 1px solid #e9ecef;
+    border-top: 1px solid #f2ebde;
     padding: 1.25rem;
 }
 
 .card-section h3 {
     margin: 0 0 1rem 0;
     font-size: 1rem;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .products-list {
@@ -470,21 +470,21 @@ foreach ($dough_types_rows as $dough_type) {
     margin: 0.25rem 0;
     border-radius: 6px;
     background-color: white;
-    border: 1px solid #e9ecef;
+    border: 1px solid #f2ebde;
 }
 
 .products-list a {
-    color: #3498db;
+    color: #4096dd;
     text-decoration: none;
     transition: color 0.2s;
 }
 
 .products-list a:hover {
-    color: #2980b9;
+    color: #2b7fc3;
 }
 
 .no-items {
-    color: #95a5a6;
+    color: #ac9f95;
     font-style: italic;
 }
 
@@ -512,7 +512,7 @@ foreach ($dough_types_rows as $dough_type) {
 
 .modal-content h2 {
     margin: 0 0 1.5rem 0;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .close {
@@ -521,7 +521,7 @@ foreach ($dough_types_rows as $dough_type) {
     top: 1.5rem;
     font-size: 1.5rem;
     cursor: pointer;
-    color: #95a5a6;
+    color: #ac9f95;
 }
 
 .form-group {
@@ -531,14 +531,14 @@ foreach ($dough_types_rows as $dough_type) {
 .form-group label {
     display: block;
     margin-bottom: 0.5rem;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .form-group input,
 .form-group textarea {
     width: 100%;
     padding: 0.75rem;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 8px;
     font-size: 1rem;
 }
@@ -546,8 +546,8 @@ foreach ($dough_types_rows as $dough_type) {
 .form-group input:focus,
 .form-group textarea:focus {
     outline: none;
-    border-color: #3498db;
-    box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
+    border-color: #4096dd;
+    box-shadow: 0 0 0 2px rgba(64, 150, 221, 0.2);
 }
 
 .form-actions {
@@ -558,16 +558,16 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .error {
-    background-color: #fde8e8;
-    color: #c0392b;
+    background-color: #fde8e7;
+    color: #c0382b;
     padding: 1rem;
     border-radius: 8px;
     margin-bottom: 1.5rem;
 }
 
 .success-message {
-    background-color: #d4edda;
-    color: #155724;
+    background-color: #d3ecdf;
+    color: #155634;
     padding: 1rem;
     border-radius: 8px;
     margin-bottom: 1.5rem;
@@ -583,9 +583,9 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .unclassified-header {
-    background-color: #f8f9fa;
+    background-color: #fbf8f4;
     padding: 1.25rem;
-    border-bottom: 1px solid #e9ecef;
+    border-bottom: 1px solid #f2ebde;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -594,7 +594,7 @@ foreach ($dough_types_rows as $dough_type) {
 .unclassified-header h2 {
     margin: 0;
     font-size: 1.25rem;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .unclassified-content {
@@ -612,7 +612,7 @@ foreach ($dough_types_rows as $dough_type) {
     justify-content: space-between;
     align-items: center;
     padding: 0.75rem;
-    border: 1px solid #e9ecef;
+    border: 1px solid #f2ebde;
     border-radius: 6px;
     background: white;
 }
@@ -633,9 +633,9 @@ foreach ($dough_types_rows as $dough_type) {
 .dough-type-btn {
     width: 28px;
     height: 28px;
-    border: 1px solid #3498db;
+    border: 1px solid #4096dd;
     background: white;
-    color: #3498db;
+    color: #4096dd;
     border-radius: 4px;
     cursor: pointer;
     display: flex;
@@ -647,12 +647,12 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .dough-type-btn:hover {
-    background: #3498db;
+    background: #4096dd;
     color: white;
 }
 
 .unclassified-count {
-    background-color: #e74c3c;
+    background-color: #e74b3d;
     color: white;
     padding: 0.25rem 0.5rem;
     border-radius: 4px;
@@ -719,16 +719,16 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .unassigned-section {
-    background: #f8f9fa;
-    border: 2px dashed #dee2e6;
+    background: #fbf8f4;
+    border: 2px dashed #eae0cd;
     border-radius: 12px;
     margin-bottom: 3rem;
 }
 
 .unassigned-header {
     padding: 1.5rem 2rem;
-    border-bottom: 1px solid #dee2e6;
-    background: #e9ecef;
+    border-bottom: 1px solid #eae0cd;
+    background: #f2ebde;
     border-radius: 10px 10px 0 0;
 }
 
@@ -751,7 +751,7 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .management-header {
-    background: #34495e;
+    background: #60402f;
     color: white;
     padding: 1.5rem 2rem;
     display: flex;
@@ -772,7 +772,7 @@ foreach ($dough_types_rows as $dough_type) {
 
 .product-line-item {
     background: white;
-    border: 1px solid #e9ecef;
+    border: 1px solid #f2ebde;
     border-radius: 8px;
     padding: 1rem;
     display: flex;
@@ -794,34 +794,34 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .dough-type-card.drop-target-active {
-    border: 2px dashed #3498db;
-    background-color: rgba(52, 152, 219, 0.1);
+    border: 2px dashed #4096dd;
+    background-color: rgba(64, 150, 221, 0.1);
 }
 
 /* Color variables for each product line */
 .product-line-sour-flour {
-    --product-line-color: #e67e22;
-    --product-line-color-dark: #d35400;
+    --product-line-color: #e87c35;
+    --product-line-color-dark: #d25400;
 }
 
 .product-line-pan-dulce {
-    --product-line-color: #e74c3c;
-    --product-line-color-dark: #c0392b;
+    --product-line-color: #e74b3d;
+    --product-line-color-dark: #c0382b;
 }
 
 .product-line-pan-grande {
-    --product-line-color: #2ecc71;
-    --product-line-color-dark: #27ae60;
+    --product-line-color: #2ecc77;
+    --product-line-color-dark: #27ae66;
 }
 
 .product-line-traditional {
-    --product-line-color: #3498db;
-    --product-line-color-dark: #2980b9;
+    --product-line-color: #4096dd;
+    --product-line-color-dark: #2b7fc3;
 }
 
 .product-line-unassigned {
-    --product-line-color: #95a5a6;
-    --product-line-color-dark: #7f8c8d;
+    --product-line-color: #ac9f95;
+    --product-line-color-dark: #968779;
 }
 
 .color-input {
@@ -870,22 +870,22 @@ foreach ($dough_types_rows as $dough_type) {
 }
 
 .product-line-assign-btn.unassign-btn {
-    background-color: #95a5a6;
-    border-color: #95a5a6;
+    background-color: #ac9f95;
+    border-color: #ac9f95;
 }
 
 .product-line-assign-btn.unassign-btn:hover {
-    background-color: #7f8c8d;
-    border-color: #7f8c8d;
+    background-color: #968779;
+    border-color: #968779;
 }
 
 .current-assignment {
-    border-left: 4px solid #3498db;
+    border-left: 4px solid #4096dd;
 }
 
 .current-assignment.assigned {
-    border-left-color: #27ae60;
-    background-color: #d5f4e6 !important;
+    border-left-color: #27ae66;
+    background-color: #d6f4e4 !important;
 }
 
 .loading {
@@ -902,8 +902,8 @@ foreach ($dough_types_rows as $dough_type) {
     width: 20px;
     height: 20px;
     margin: -10px 0 0 -10px;
-    border: 2px solid #f3f3f3;
-    border-top: 2px solid #3498db;
+    border: 2px solid #f7f3ea;
+    border-top: 2px solid #4096dd;
     border-radius: 50%;
     animation: spin 1s linear infinite;
     z-index: 1000;
@@ -922,13 +922,13 @@ foreach ($dough_types_rows as $dough_type) {
     margin: 0.25rem 0;
     border-radius: 6px;
     background-color: white;
-    border: 1px solid #e9ecef;
+    border: 1px solid #f2ebde;
     transition: all 0.2s;
 }
 
 .product-item:hover {
-    border-color: #3498db;
-    box-shadow: 0 2px 4px rgba(52, 152, 219, 0.1);
+    border-color: #4096dd;
+    box-shadow: 0 2px 4px rgba(64, 150, 221, 0.1);
 }
 
 .product-info {
@@ -940,7 +940,7 @@ foreach ($dough_types_rows as $dough_type) {
 
 .product-name {
     font-weight: 500;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .product-weight {
@@ -948,13 +948,13 @@ foreach ($dough_types_rows as $dough_type) {
     align-items: center;
     gap: 0.5rem;
     font-size: 0.9rem;
-    color: #666;
+    color: #716458;
 }
 
 .weight-input {
     width: 60px;
     padding: 0.25rem 0.5rem;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 4px;
     font-size: 0.9rem;
     text-align: center;
@@ -962,17 +962,17 @@ foreach ($dough_types_rows as $dough_type) {
 
 .weight-input:focus {
     outline: none;
-    border-color: #3498db;
-    box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
+    border-color: #4096dd;
+    box-shadow: 0 0 0 2px rgba(64, 150, 221, 0.2);
 }
 
 .weight-unit {
-    color: #95a5a6;
+    color: #ac9f95;
     font-size: 0.8rem;
 }
 
 .no-weight {
-    color: #e74c3c;
+    color: #e74b3d;
     font-style: italic;
     font-size: 0.8rem;
 }
@@ -1013,11 +1013,11 @@ foreach ($dough_types_rows as $dough_type) {
                     <?php foreach ($product_lines as $line): ?>
                         <div class="product-line-item" data-line-id="<?php echo (int)$line['id']; ?>">
                             <div class="product-line-info">
-                                <span class="product-line-color" style="background-color: <?php echo htmlspecialchars($line['color_code'] ?? '#3498db'); ?>;"></span>
+                                <span class="product-line-color" style="background-color: <?php echo htmlspecialchars($line['color_code'] ?? '#4096dd'); ?>;"></span>
                                 <div>
                                     <strong><?php echo htmlspecialchars($line['name']); ?></strong>
                                     <?php if (!empty($line['description'])): ?>
-                                        <div style="color:#666; font-size:0.85rem;"><?php echo htmlspecialchars($line['description']); ?></div>
+                                        <div style="color:#716458; font-size:0.85rem;"><?php echo htmlspecialchars($line['description']); ?></div>
                                     <?php endif; ?>
                                 </div>
                             </div>
@@ -1046,7 +1046,7 @@ foreach ($dough_types_rows as $dough_type) {
                 </h2>
             </div>
             <div class="unclassified-content">
-                <p style="color:#666; margin-top:0;">Assign each product to a dough type.</p>
+                <p style="color:#716458; margin-top:0;">Assign each product to a dough type.</p>
                 <div class="unclassified-grid">
                     <?php foreach ($unclassified_products as $product): ?>
                         <div class="unclassified-product" data-product-id="<?php echo (int)$product['id']; ?>">

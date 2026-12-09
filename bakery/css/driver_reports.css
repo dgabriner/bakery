@@ -2,7 +2,7 @@
   max-width: 40rem;
   margin: 0 auto;
   padding: 1rem 1rem 2.5rem;
-  color: #3b2a1d;
+  color: #3e291e;
 }
 
 .driver-reports__header h1 {
@@ -20,7 +20,7 @@
 .driver-reports__note,
 .driver-reports__kicker,
 .driver-reports__empty {
-  color: #6d5a48;
+  color: #835232;
 }
 
 .driver-reports__tabs {
@@ -36,18 +36,18 @@
   justify-content: center;
   min-height: 44px;
   padding: 0.4rem 0.85rem;
-  border: 1px solid #e0d4c4;
+  border: 1px solid #e8d1c2;
   border-radius: 999px;
   background: #fff;
-  color: #3b2a1d;
+  color: #3e291e;
   text-decoration: none;
   font-weight: 700;
 }
 
 .driver-reports__tab.is-active {
-  background: #3b2a1d;
+  background: #3e291e;
   color: #fff;
-  border-color: #3b2a1d;
+  border-color: #3e291e;
 }
 
 .driver-reports__date {
@@ -76,7 +76,7 @@
 .driver-reports__driver {
   margin: 0 0 1.25rem;
   padding-top: 0.75rem;
-  border-top: 1px solid #e8dccb;
+  border-top: 1px solid #eddbce;
 }
 
 .driver-reports__driver h2 {
@@ -97,7 +97,7 @@
 
 .driver-reports__flag,
 .driver-reports__flags li {
-  background: #fff6e8;
+  background: #fff6ef;
   border-radius: 8px;
   padding: 0.45rem 0.6rem;
   margin: 0.35rem 0;
@@ -113,13 +113,13 @@
 }
 
 .driver-reports__mark {
-  color: #6d5a48;
+  color: #835232;
   font-size: 0.92rem;
 }
 
 .driver-reports__sheet-stop {
   padding: 0.75rem 0;
-  border-bottom: 1px solid #f0e6d8;
+  border-bottom: 1px solid #f2e4dc;
 }
 
 .driver-reports__sheet-stop h3 {
@@ -154,7 +154,7 @@
   height: 72px;
   object-fit: cover;
   border-radius: 8px;
-  background: #f6f1ea;
+  background: #f8f0ec;
 }
 
 @media (max-width: 640px) {

@@ -1079,8 +1079,8 @@ function bakery_manager_phone_pulse_html(?array $pulse): string
     $text = $parts === [] ? bakery_t('ux.manager.pulse_quiet') : implode(' · ', $parts);
     $tone = (string)$pulse['tone'] === 'attention' ? 'attention' : 'neutral';
     return '<style>'
-        . '.manager-pulse{margin:8px 0;padding:0 12px;border:1px solid #d5e0dc;border-radius:12px;background:#f4f7f5;color:#22302a;line-height:1.3}'
-        . '.manager-pulse--attention{border-color:#e0b07c;background:#fff6ec}'
+        . '.manager-pulse{margin:8px 0;padding:0 12px;border:1px solid #e1dcd9;border-radius:12px;background:#f9f6f0;color:#3d281e;line-height:1.3}'
+        . '.manager-pulse--attention{border-color:#e3ad8a;background:#fff6ef}'
         . '.manager-pulse summary{float:left;margin-right:8px;padding:12px 0;min-height:44px;box-sizing:border-box;font-weight:700;cursor:pointer;list-style:none}'
         . '.manager-pulse summary::-webkit-details-marker{display:none}'
         . '.manager-pulse:not([open]){display:inline-block}'

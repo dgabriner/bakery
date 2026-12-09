@@ -339,42 +339,42 @@ $formAction = 'billing_center.php?panel=invoices';
 ?>
 <style>
 .ic-att{display:inline-flex;align-items:center;min-height:24px;padding:3px 8px;border-radius:999px;font-size:.68rem;font-weight:850}
-.ic-att--danger{background:#fef2f2;color:#b91c1c}.ic-att--warn{background:#fff7ed;color:#c2410c}
-.ic-att--alert{background:#fffbeb;color:#b45309}.ic-att--ok{background:#ecfdf5;color:#047857}.ic-att--muted{background:#f1f5f9;color:#475569}
+.ic-att--danger{background:#fef3f1;color:#b3281b}.ic-att--warn{background:#fff6f1;color:#b44e0b}
+.ic-att--alert{background:#fffbea;color:#b94f09}.ic-att--ok{background:#ecfdf4;color:#9d5734}.ic-att--muted{background:#f1f5f9;color:#5d5349}
 .ic-attention-strip{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
 .ic-balance-strip{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
-.ic-bal-summary{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#fff7ed;color:#9a3412;font-size:.78rem;font-weight:800}
-.ic-bal-summary.is-none{background:#f1f5f9;color:#64748b;font-weight:650}
-.ic-chip{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:6px 12px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;color:#334155;font-size:.78rem;font-weight:750;text-decoration:none}
-.ic-chip.is-active{border-color:#0f766e;background:#0f766e;color:#fff}
-.ic-exception-box{padding:12px 14px;margin-bottom:14px;border-radius:12px;background:#fff7ed;border:1px solid #fdba74;font-size:.84rem}
-.ic-exception-box.is-ok{background:#ecfdf5;border-color:#a7f3d0}
-.ic-exception-box.is-danger{background:#fef2f2;border-color:#fecaca}
-.ic-var-neg{color:#b91c1c}.ic-var-pos{color:#047857}
-.ic-more-filters{margin-top:4px;font-size:.82rem;color:#475569}
+.ic-bal-summary{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#fff6f1;color:#8b4110;font-size:.78rem;font-weight:800}
+.ic-bal-summary.is-none{background:#f1f5f9;color:#7f7064;font-weight:650}
+.ic-chip{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:6px 12px;border:1px solid #d9d3ce;border-radius:999px;background:#fff;color:#573a2b;font-size:.78rem;font-weight:750;text-decoration:none}
+.ic-chip.is-active{border-color:#0f7941;background:#0f7941;color:#fff}
+.ic-exception-box{padding:12px 14px;margin-bottom:14px;border-radius:12px;background:#fff6f1;border:1px solid #fdb88b;font-size:.84rem}
+.ic-exception-box.is-ok{background:#ecfdf4;border-color:#a9f3cc}
+.ic-exception-box.is-danger{background:#fef3f1;border-color:#fecac6}
+.ic-var-neg{color:#b3281b}.ic-var-pos{color:#9d5734}
+.ic-more-filters{margin-top:4px;font-size:.82rem;color:#5d5349}
 .ic-more-filters summary{cursor:pointer;font-weight:700}
 .invoice-center{max-width:none;padding:0;margin:0}
 .invoice-center-filters,.invoice-list-panel,.invoice-detail-panel,.invoice-center-stats,.invoice-center-layout{font-family:inherit}
-.invoice-center-filters{display:flex;flex-direction:column;gap:12px;padding:14px;margin-bottom:18px;border:1px solid #dbe4ea;border-radius:16px;background:#f8fbfb}
+.invoice-center-filters{display:flex;flex-direction:column;gap:12px;padding:14px;margin-bottom:18px;border:1px solid #ebe1ce;border-radius:16px;background:#f7fbf9}
 .ic-filter-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-.ic-btn{display:inline-flex;align-items:center;min-height:40px;padding:8px 14px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;font-weight:700;text-decoration:none;cursor:pointer;font-size:.86rem}
-.ic-btn-primary{background:#0f766e;border-color:#0f766e;color:#fff}
+.ic-btn{display:inline-flex;align-items:center;min-height:40px;padding:8px 14px;border:1px solid #d9d3ce;border-radius:10px;background:#fff;font-weight:700;text-decoration:none;cursor:pointer;font-size:.86rem}
+.ic-btn-primary{background:#0f7941;border-color:#0f7941;color:#fff}
 .invoice-center-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(360px,.8fr);gap:18px}
-.invoice-list-panel,.invoice-detail-panel{border:1px solid #e2e8f0;border-radius:16px;background:#fff;overflow:hidden}
-.invoice-card{display:grid;grid-template-columns:1.2fr 1fr auto;gap:10px;padding:14px 16px;border-bottom:1px solid #edf2f4;text-decoration:none;color:inherit;flex:1}
-.invoice-card-row{display:flex;align-items:center;border-bottom:1px solid #edf2f4}
+.invoice-list-panel,.invoice-detail-panel{border:1px solid #eee6d7;border-radius:16px;background:#fff;overflow:hidden}
+.invoice-card{display:grid;grid-template-columns:1.2fr 1fr auto;gap:10px;padding:14px 16px;border-bottom:1px solid #ecf2f6;text-decoration:none;color:inherit;flex:1}
+.invoice-card-row{display:flex;align-items:center;border-bottom:1px solid #ecf2f6}
 .invoice-card-row .invoice-card{border-bottom:none}
-.invoice-card-row .ic-bulk-check{margin:0 0 0 14px;width:18px;height:18px;accent-color:#0f766e;cursor:pointer}
-.ic-bulk-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;border-bottom:1px solid #e2e8f0;background:#f8fbfb}
-.ic-bulk-select-all{display:flex;align-items:center;gap:8px;font-size:.82rem;font-weight:700;color:#334155;cursor:pointer}
-.invoice-card:hover,.invoice-card.is-selected{background:#f0fdfa}
+.invoice-card-row .ic-bulk-check{margin:0 0 0 14px;width:18px;height:18px;accent-color:#0f7941;cursor:pointer}
+.ic-bulk-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;border-bottom:1px solid #eee6d7;background:#f7fbf9}
+.ic-bulk-select-all{display:flex;align-items:center;gap:8px;font-size:.82rem;font-weight:700;color:#573a2b;cursor:pointer}
+.invoice-card:hover,.invoice-card.is-selected{background:#f1fdf7}
 .invoice-table{width:100%;border-collapse:collapse;font-size:.82rem}
-.invoice-table th,.invoice-table td{padding:10px 12px;border-bottom:1px solid #edf2f4}
+.invoice-table th,.invoice-table td{padding:10px 12px;border-bottom:1px solid #ecf2f6}
 .invoice-detail{padding:18px}
 .invoice-detail-table{width:100%;border-collapse:collapse;font-size:.82rem}
-.invoice-detail-table th,.invoice-detail-table td{padding:8px 4px;border-bottom:1px solid #edf2f4}
-.invoice-detail-summary{margin-top:12px;padding-top:10px;border-top:2px solid #e2e8f0;font-size:.84rem}
-.ic-header-mismatch{margin-top:4px;color:#9a3412;font-size:.72rem;font-weight:700}
+.invoice-detail-table th,.invoice-detail-table td{padding:8px 4px;border-bottom:1px solid #ecf2f6}
+.invoice-detail-summary{margin-top:12px;padding-top:10px;border-top:2px solid #eee6d7;font-size:.84rem}
+.ic-header-mismatch{margin-top:4px;color:#8b4110;font-size:.72rem;font-weight:700}
 .invoice-detail-footer{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 @media(max-width:980px){.invoice-center-layout{grid-template-columns:1fr}}
 </style>
@@ -437,7 +437,7 @@ $formAction = 'billing_center.php?panel=invoices';
     <div class="invoice-center-layout">
         <section class="invoice-list-panel">
             <?php if (!$orders): ?>
-                <div style="padding:24px;color:#64748b"><?php echo htmlspecialchars(bakery_t('billing.empty_queue')); ?></div>
+                <div style="padding:24px;color:#7f7064"><?php echo htmlspecialchars(bakery_t('billing.empty_queue')); ?></div>
             <?php else: ?>
                 <?php
                 $confirmedCount = 0;
@@ -467,7 +467,7 @@ $formAction = 'billing_center.php?panel=invoices';
                     <?php endif; ?>
                 <?php foreach ($groupedOrders as $groupLabel => $groupOrders): ?>
                     <?php if ($groupBy !== 'none' && $groupLabel !== ''): ?>
-                        <div style="padding:10px 16px;background:#f8fbfb;font-size:.75rem;font-weight:800;color:#0f766e"><?php
+                        <div style="padding:10px 16px;background:#f7fbf9;font-size:.75rem;font-weight:800;color:#0f7941"><?php
                         if ($groupBy === 'attention') {
                             echo htmlspecialchars($attentionMeta[$groupLabel]['label'] ?? $groupLabel);
                         } elseif ($groupBy === 'date') {
@@ -486,7 +486,7 @@ $formAction = 'billing_center.php?panel=invoices';
                             <a class="invoice-card <?php echo $selectedInvoiceId === (int)$order['id'] ? 'is-selected' : ''; ?>" href="<?php echo htmlspecialchars($query(['invoice_id' => $order['id']])); ?>">
                                 <div>
                                     <strong><?php echo htmlspecialchars($order['customer_name']); ?></strong>
-                                    <div style="font-size:.75rem;color:#64748b"><?php echo htmlspecialchars($order['invoice_number']); ?> · <?php echo date('M j', strtotime($order['order_date'])); ?></div>
+                                    <div style="font-size:.75rem;color:#7f7064"><?php echo htmlspecialchars($order['invoice_number']); ?> · <?php echo date('M j', strtotime($order['order_date'])); ?></div>
                                     <?php
                                     $queueLabel = bakery_t('billing.queue_' . (string)($order['work_queue'] ?? 'other'));
                                     if (($order['work_queue'] ?? '') === 'other') {
@@ -499,8 +499,8 @@ $formAction = 'billing_center.php?panel=invoices';
                                     $squareLabel = $settle['square_status'] !== '' ? $settle['square_status'] : '-';
                                     $sendLabel = (string)bakery_t('billing.settlement_send_' . $settle['send_status'], [], $settle['send_status']);
                                     ?>
-                                    <div style="font-size:.7rem;margin-top:2px;color:#334155"><?php echo htmlspecialchars($queueLabel); ?></div>
-                                    <div class="ic-settlement" style="font-size:.68rem;margin-top:4px;color:#475569;line-height:1.35">
+                                    <div style="font-size:.7rem;margin-top:2px;color:#573a2b"><?php echo htmlspecialchars($queueLabel); ?></div>
+                                    <div class="ic-settlement" style="font-size:.68rem;margin-top:4px;color:#5d5349;line-height:1.35">
                                         <?php echo htmlspecialchars(bakery_t('billing.settlement_row', [
                                             'snapshot' => number_format((float)$settle['snapshot_total'], 2),
                                             'cod' => $codLabel,
@@ -515,7 +515,7 @@ $formAction = 'billing_center.php?panel=invoices';
                                     <?php endif; ?>
                                 </div>
                                 <div><span class="ic-att <?php echo $attentionClassFor($order['category']); ?>"><?php echo htmlspecialchars($order['category_meta']['short']); ?></span></div>
-                                <div style="text-align:right"><strong style="color:#0f766e">$<?php echo number_format($order['display_amount'], 2); ?></strong></div>
+                                <div style="text-align:right"><strong style="color:#0f7941">$<?php echo number_format($order['display_amount'], 2); ?></strong></div>
                             </a>
                             <?php
                             $invFlags = [];
@@ -611,7 +611,7 @@ $formAction = 'billing_center.php?panel=invoices';
 
                     <div class="invoice-detail-summary">
                         <?php if ($selectedInvoice['pricing_issue']): ?>
- <div style="color:#b45309"><strong>Pricing issue. Amount may not be trustworthy</strong></div>
+ <div style="color:#b94f09"><strong>Pricing issue. Amount may not be trustworthy</strong></div>
                         <?php endif; ?>
                         <div><span><?php echo htmlspecialchars(bakery_t('billing.collection_filter')); ?></span><strong><?php echo htmlspecialchars(!empty($selectedInvoice['is_cod']) ? bakery_t('billing.collection_cod') : bakery_t('billing.collection_invoice')); ?></strong></div>
                         <div><span>Payment / AR</span><strong title="<?php echo htmlspecialchars($selectedInvoice['payment_status']['detail']); ?>"><?php echo htmlspecialchars($selectedInvoice['payment_status']['label']); ?></strong></div>
@@ -644,7 +644,7 @@ $formAction = 'billing_center.php?panel=invoices';
                             && in_array((string)$selectedInvoice['category'], ['ready', 'already_invoiced'], true);
                         ?>
                         <?php if ($canSquare): ?>
-                            <form method="post" action="billing_api.php" style="display:flex;flex-direction:column;gap:8px;width:100%;padding:12px;border:1px solid #d1fae5;border-radius:12px;background:#f0fdfa">
+                            <form method="post" action="billing_api.php" style="display:flex;flex-direction:column;gap:8px;width:100%;padding:12px;border:1px solid #d1fae4;border-radius:12px;background:#f1fdf7">
                                 <?php echo function_exists('bakery_csrf_field') ? bakery_csrf_field() : ''; ?>
                                 <input type="hidden" name="action" value="send_square_invoice">
                                 <input type="hidden" name="daily_order_id" value="<?php echo (int)$selectedInvoice['id']; ?>">
@@ -676,7 +676,7 @@ $formAction = 'billing_center.php?panel=invoices';
                         <?php endif; ?>
                         <a class="ic-btn" href="customer_record.php?customer_id=<?php echo (int)$selectedInvoice['customer_id']; ?>&amp;date=<?php echo urlencode($selectedInvoice['order_date']); ?>">Customer hub</a>
                         <details style="width:100%;margin-top:8px">
-                            <summary style="cursor:pointer;font-size:.82rem;font-weight:700;color:#475569"><?php echo htmlspecialchars(bakery_t('billing.more_actions')); ?></summary>
+                            <summary style="cursor:pointer;font-size:.82rem;font-weight:700;color:#5d5349"><?php echo htmlspecialchars(bakery_t('billing.more_actions')); ?></summary>
                             <div class="invoice-detail-footer" style="margin-top:8px">
                         <?php if ($selectedInvoice['delivery_confirmed_at'] && $selectedInvoice['status'] !== 'invoiced'): ?>
                             <form method="post" action="billing_api.php" style="display:inline" onsubmit="return confirm(<?php echo htmlspecialchars(json_encode(bakery_t('billing.mark_invoiced_confirm_one')), ENT_QUOTES, 'UTF-8'); ?>);">
@@ -712,7 +712,7 @@ $formAction = 'billing_center.php?panel=invoices';
                         ? (bakery_billing_failed_sends($db, [(int)$selectedInvoice['id']])[(int)$selectedInvoice['id']] ?? null)
                         : null;
                     if ($failedSend && (empty($selectedInvoice['invoice_sent_at']) || (string)$failedSend['sent_at'] > (string)$selectedInvoice['invoice_sent_at'])): ?>
-                        <p class="ic-note ic-note--warn" role="status" style="color:#b45309;font-weight:600"><?php
+                        <p class="ic-note ic-note--warn" role="status" style="color:#b94f09;font-weight:600"><?php
                             echo htmlspecialchars(bakery_t('billing.send_failed_note'));
                             echo ' · ' . htmlspecialchars((string)$failedSend['sent_at']);
                             if (!empty($failedSend['failure_reason'])) {
@@ -723,7 +723,7 @@ $formAction = 'billing_center.php?panel=invoices';
                     <p class="ic-note"><?php echo htmlspecialchars(bakery_t('billing.snapshot_note')); ?></p>
                 </article>
             <?php else: ?>
-                <div style="padding:24px;color:#64748b">Select a delivery to review billing details.</div>
+                <div style="padding:24px;color:#7f7064">Select a delivery to review billing details.</div>
             <?php endif; ?>
         </aside>
     </div>

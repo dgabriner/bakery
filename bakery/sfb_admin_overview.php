@@ -233,7 +233,7 @@ require __DIR__ . '/includes/sfb_admin_styles.php';
           </label>
           <button type="submit" class="sfb-admin__button--secondary"><?php bakery_te('sfb.admin_open_as_baker_button'); ?></button>
         </form>
-        <p style="color:#78675b; font-size:.86rem; margin:8px 0 0;"><?php bakery_te('sfb.admin_open_as_baker_desc'); ?></p>
+        <p style="color:#75685c; font-size:.86rem; margin:8px 0 0;"><?php bakery_te('sfb.admin_open_as_baker_desc'); ?></p>
       <?php endif; ?>
     </aside>
   </div>

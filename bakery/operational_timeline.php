@@ -132,7 +132,7 @@ require_once __DIR__ . '/includes/nav.php';
 <style>
 .ot-wrap { max-width: 960px; margin: 0 auto; padding: 20px; }
 .ot-header {
-    background: linear-gradient(135deg, #1a365d 0%, #2c5282 100%);
+    background: linear-gradient(135deg, #173854 0%, #295578 100%);
     color: #fff; border-radius: 14px; padding: 22px 26px; margin-bottom: 20px;
 }
 .ot-header h1 { margin: 0 0 6px; font-size: 1.65rem; }
@@ -142,51 +142,51 @@ require_once __DIR__ . '/includes/nav.php';
     gap: 12px; background: #fff; border-radius: 12px; padding: 16px;
     box-shadow: 0 2px 12px rgba(0,0,0,0.06); margin-bottom: 20px;
 }
-.ot-filters label { display: block; font-size: 0.78rem; font-weight: 600; color: #555; margin-bottom: 4px; }
+.ot-filters label { display: block; font-size: 0.78rem; font-weight: 600; color: #5e534a; margin-bottom: 4px; }
 .ot-filters select, .ot-filters input[type=date] {
-    width: 100%; padding: 8px 10px; border: 1px solid #cbd5e0; border-radius: 8px;
+    width: 100%; padding: 8px 10px; border: 1px solid #d9d3ce; border-radius: 8px;
 }
 .ot-context-tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
 .ot-context-tabs a {
     padding: 8px 14px; border-radius: 999px; text-decoration: none; font-size: 0.9rem;
-    background: #edf2f7; color: #2d3748;
+    background: #ecf2f7; color: #4a3124;
 }
-.ot-context-tabs a.is-active { background: #2b6cb0; color: #fff; }
+.ot-context-tabs a.is-active { background: #296da6; color: #fff; }
 .ot-timeline { list-style: none; margin: 0; padding: 0; }
 .ot-entry {
     display: grid; grid-template-columns: 72px 1fr; gap: 16px; padding: 16px 0;
-    border-bottom: 1px solid #e2e8f0;
+    border-bottom: 1px solid #eee6d7;
 }
 .ot-entry:last-child { border-bottom: none; }
-.ot-time { font-size: 0.85rem; color: #718096; font-weight: 600; padding-top: 2px; }
-.ot-summary { font-size: 1rem; color: #1a202c; margin: 0 0 6px; line-height: 1.4; }
-.ot-meta { font-size: 0.82rem; color: #718096; margin: 0 0 4px; }
+.ot-time { font-size: 0.85rem; color: #8d7c6e; font-weight: 600; padding-top: 2px; }
+.ot-summary { font-size: 1rem; color: #2b1c15; margin: 0 0 6px; line-height: 1.4; }
+.ot-meta { font-size: 0.82rem; color: #8d7c6e; margin: 0 0 4px; }
 .ot-details { margin: 8px 0 0; padding: 0; list-style: none; }
 .ot-details li {
-    font-size: 0.88rem; color: #4a5568; padding: 2px 0 2px 14px;
+    font-size: 0.88rem; color: #5d5349; padding: 2px 0 2px 14px;
     position: relative;
 }
 .ot-details li::before {
-    content: '·'; position: absolute; left: 0; color: #a0aec0;
+    content: '·'; position: absolute; left: 0; color: #b6aba1;
 }
 .ot-links { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; }
 .ot-links a {
     font-size: 0.78rem; padding: 3px 10px; border-radius: 999px;
-    background: #ebf8ff; color: #2b6cb0; text-decoration: none;
+    background: #eef8ff; color: #296da6; text-decoration: none;
 }
 .ot-badge {
     display: inline-block; font-size: 0.7rem; font-weight: 600; text-transform: uppercase;
     letter-spacing: 0.03em; padding: 2px 8px; border-radius: 4px; margin-left: 8px;
     vertical-align: middle;
 }
-.ot-badge--delivery { background: #c6f6d5; color: #22543d; }
-.ot-badge--demand { background: #bee3f8; color: #2a4365; }
-.ot-badge--production { background: #feebc8; color: #7b341e; }
-.ot-badge--inventory { background: #e9d8fd; color: #44337a; }
-.ot-badge--billing { background: #fed7d7; color: #742a2a; }
-.ot-badge--closeout { background: #e2e8f0; color: #2d3748; }
-.ot-badge--bot { background: #feebc8; color: #7b341e; text-transform: none; letter-spacing: 0; }
-.ot-empty { text-align: center; padding: 48px 20px; color: #718096; background: #fff; border-radius: 12px; }
+.ot-badge--delivery { background: #c3f6db; color: #22553a; }
+.ot-badge--demand { background: #c5e2f9; color: #27455d; }
+.ot-badge--production { background: #feeead; color: #852921; }
+.ot-badge--inventory { background: #f0dbcc; color: #5c3623; }
+.ot-badge--billing { background: #fed8d4; color: #762922; }
+.ot-badge--closeout { background: #eee6d7; color: #4a3124; }
+.ot-badge--bot { background: #feeead; color: #852921; text-transform: none; letter-spacing: 0; }
+.ot-empty { text-align: center; padding: 48px 20px; color: #8d7c6e; background: #fff; border-radius: 12px; }
 .ot-panel { background: #fff; border-radius: 12px; padding: 8px 20px; box-shadow: 0 2px 12px rgba(0,0,0,0.06); }
 </style>
 

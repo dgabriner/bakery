@@ -2,7 +2,7 @@
 
 .kitchen-segments {
   background: var(--sf-surface, #fff);
-  border-bottom: 1px solid var(--sf-border, #d7e4df);
+  border-bottom: 1px solid var(--sf-border, #eae0cd);
   display: flex;
   gap: 0;
   margin: 0 0 0.75rem;
@@ -17,7 +17,7 @@
   background: transparent;
   border: 0;
   border-bottom: 3px solid transparent;
-  color: var(--sf-text-secondary, #5a6f69);
+  color: var(--sf-text-secondary, #76685d);
   display: inline-flex;
   flex: 1 1 0;
   font: inherit;
@@ -30,19 +30,19 @@
 }
 
 .kitchen-segments__btn.is-active {
-  border-bottom-color: var(--sf-primary, #1f4f49);
-  color: var(--sf-primary, #1f4f49);
+  border-bottom-color: var(--sf-primary, #6b3b24);
+  color: var(--sf-primary, #6b3b24);
 }
 
 .kitchen-segments__btn:focus-visible {
-  outline: 2px solid var(--sf-primary, #1f4f49);
+  outline: 2px solid var(--sf-primary, #6b3b24);
   outline-offset: -2px;
 }
 
 .pack-phone-focus {
   align-items: center;
   background: var(--sf-surface, #fff);
-  border: 1px solid var(--sf-border, #d7e4df);
+  border: 1px solid var(--sf-border, #eae0cd);
   border-radius: 12px;
   display: none;
   gap: 0.5rem;
@@ -56,10 +56,10 @@
 
 .pack-phone-focus__btn {
   align-items: center;
-  background: #f3f7f5;
-  border: 1px solid #c9d9d3;
+  background: #eff8f4;
+  border: 1px solid #dad5d0;
   border-radius: 10px;
-  color: #1f4f49;
+  color: #6b3b24;
   display: inline-flex;
   font: inherit;
   font-weight: 700;
@@ -76,7 +76,7 @@
 }
 
 .pack-phone-focus__meta {
-  color: #3f5852;
+  color: #714a37;
   flex: 1 1 auto;
   font-size: 0.9rem;
   font-weight: 700;

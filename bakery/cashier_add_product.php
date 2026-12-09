@@ -79,7 +79,7 @@ require_once __DIR__ . '/includes/nav.php';
   margin: 0 0 .35rem;
 }
 .cashier-add .lead {
-  color: #5c6b66;
+  color: #73655a;
   margin: 0 0 1.25rem;
   font-size: .95rem;
 }
@@ -98,7 +98,7 @@ require_once __DIR__ . '/includes/nav.php';
 }
 .kind-toggle label {
   display: block;
-  border: 2px solid #d5ddd9;
+  border: 2px solid #dfdbd6;
   border-radius: 14px;
   padding: .85rem .75rem;
   text-align: center;
@@ -113,15 +113,15 @@ require_once __DIR__ . '/includes/nav.php';
 }
 .kind-toggle input:checked + span,
 .kind-toggle label:has(input:checked) {
-  border-color: #2f6f5e;
-  background: #e8f5f0;
-  color: #1d4a3e;
+  border-color: #30714e;
+  background: #e8f5ee;
+  color: #633721;
 }
 .kind-toggle .sub {
   display: block;
   font-weight: 400;
   font-size: .78rem;
-  color: #6b7d78;
+  color: #867769;
   margin-top: .25rem;
 }
 .cashier-add label.field {
@@ -140,22 +140,22 @@ require_once __DIR__ . '/includes/nav.php';
   box-sizing: border-box;
   font-size: 1.05rem;
   padding: .75rem .85rem;
-  border: 1px solid #c9d2cd;
+  border: 1px solid #d5cec9;
   border-radius: 12px;
   background: #fff;
 }
 .cashier-add textarea { min-height: 4rem; resize: vertical; }
 .cashier-add .hint {
   font-size: .8rem;
-  color: #6b7d78;
+  color: #867769;
   margin: .3rem 0 0;
 }
 .photo-box {
-  border: 2px dashed #b7c4be;
+  border: 2px dashed #c8c0b8;
   border-radius: 14px;
   padding: 1rem;
   text-align: center;
-  background: #f7faf8;
+  background: #f5fbf7;
   margin-bottom: 1.25rem;
 }
 .photo-source-btns {
@@ -170,16 +170,16 @@ require_once __DIR__ . '/includes/nav.php';
   justify-content: center;
   gap: .4rem;
   background: #fff;
-  border: 1.5px solid #c3cec9;
+  border: 1.5px solid #d1cbc5;
   border-radius: 12px;
   padding: .75rem .5rem;
   font-size: .95rem;
   font-weight: 600;
   cursor: pointer;
-  color: #1d4a3e;
+  color: #633721;
 }
-.photo-source-btn:active { background: #e8f5f0; }
-.photo-source-btn--chosen { border-color: #2f6f5e; background: #e8f5f0; }
+.photo-source-btn:active { background: #e8f5ee; }
+.photo-source-btn--chosen { border-color: #30714e; background: #e8f5ee; }
 .photo-preview-wrap {
   margin-top: .75rem;
   display: flex;
@@ -211,7 +211,7 @@ require_once __DIR__ . '/includes/nav.php';
   width: 100%;
   border: 0;
   border-radius: 14px;
-  background: #2f6f5e;
+  background: #30714e;
   color: #fff;
   font-size: 1.1rem;
   font-weight: 700;
@@ -221,7 +221,7 @@ require_once __DIR__ . '/includes/nav.php';
 .cashier-add .btn-secondary {
   display: block;
   text-align: center;
-  color: #2f6f5e;
+  color: #30714e;
   font-weight: 600;
   padding: .5rem;
   text-decoration: none;
