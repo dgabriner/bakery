@@ -107,7 +107,7 @@ $assert(strpos($guard, '.loading') !== false && strpos($guard, 'loadMap();') !==
 $assert(strpos($guard, 'waited >= 15000') !== false && strpos($guard, "setAttribute('data-map-wait', 'go')") !== false && strpos($guard, 'suggestBtn.click();') !== false, 'Suggest runs once the map is ready, or after 15 seconds reports the failure itself');
 $assert(strpos($guard, '}, true);') !== false, 'the Suggest guard listens in the capture phase');
 $suggestJs = $read('includes/driver_route.js');
-$assert(strpos($suggestJs, "document.addEventListener('click', function (e) {") !== false && strpos($suggestJs, "e.target.closest('#routeSuggestBtn')") !== false, 'driver_route.js still handles Suggest from a document listener, so the button guard runs first');
+$assert(strpos($suggestJs, "document.addEventListener('click', function (e) {") !== false && (strpos($suggestJs, "e.target.closest('#routeSuggestBtn')") !== false || strpos($suggestJs, "targetEl.closest('#routeSuggestBtn')") !== false), 'driver_route.js still handles Suggest from a document listener, so the button guard runs first');
 
 // ---- Round two (#162): overlays, Back, forms, best practices ---------------
 // The browser walk that proves these is in docs/MOBILE_USABILITY_AUDIT.md; these

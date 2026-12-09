@@ -122,7 +122,7 @@
   display: inline;
 }
 
-@media (min-width: 721px) {
+@media (min-width: 721px) and (not ((pointer: coarse) and (max-height: 499px))) {
   /* The wide bar already shows these as pills. Phones hide those pills, so Today stays in the menu. */
   .bakery-nav__group--mode_focus {
     display: none;
@@ -753,6 +753,12 @@
   background: rgba(255, 255, 255, 0.2);
 }
 
+.bakery-nav--driver .bakery-nav__more-link.bakery-nav__more-link--closeout {
+  background: #f3fff8;
+  color: #0d5c56;
+  font-weight: 800;
+}
+
 .bakery-nav--manager .bakery-nav__more {
   position: relative;
   min-width: 0;
@@ -1199,7 +1205,7 @@
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 720px), ((pointer: coarse) and (max-height: 499px)) {
   body.workspace-driver,
   body.workspace-baker,
   body.workspace-manager,
@@ -1616,10 +1622,16 @@
   }
 
   .bakery-nav--driver.bakery-nav--focused .bakery-nav__direct,
-  .bakery-nav--driver.bakery-nav--focused .bakery-nav__logout-btn {
+  .bakery-nav--driver.bakery-nav--focused .bakery-nav__logout-btn,
+  .bakery-nav--driver.bakery-nav--focused .bakery-nav__more-toggle {
+    min-width: 0;
+    max-width: 100%;
     font-size: 0.68rem;
+    line-height: 1.15;
     min-height: 48px;
-    padding: 5px 2px;
+    padding: 4px 2px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 
@@ -1720,7 +1732,7 @@
   display: none;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 720px), ((pointer: coarse) and (max-height: 499px)) {
   body.workspace-sales {
     padding-bottom: 1.5rem;
   }
@@ -1776,6 +1788,73 @@
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+/* Now / Route / Problem live on the phone route bar. Desktop keeps My Route. */
+.bakery-nav__route-tab {
+  display: none;
+}
+
+.bakery-nav--driver .bakery-nav__more-link.bakery-nav__more-link--survey-phone,
+.bakery-nav--driver .bakery-nav__more-link.bakery-nav__more-link--tomorrow-phone {
+  display: none;
+}
+
+@media (max-width: 720px), ((pointer: coarse) and (max-height: 499px)) {
+  .bakery-nav--driver-route .bakery-nav__driver-bar,
+  .bakery-nav--driver-route .bakery-nav__my-route,
+  .bakery-nav--driver-route .bakery-nav__date-toggle,
+  .bakery-nav--driver-route .bakery-nav__survey {
+    display: none !important;
+  }
+
+  .bakery-nav--driver-route .bakery-nav__route-tab {
+    display: flex;
+  }
+
+  .bakery-nav--driver-route .bakery-nav__route-tab[aria-pressed="true"] {
+    background: rgba(255, 255, 255, 0.2);
+  }
+
+  .bakery-nav--driver-route .bakery-nav__more-link.bakery-nav__more-link--survey-phone,
+  .bakery-nav--driver-route .bakery-nav__more-link.bakery-nav__more-link--tomorrow-phone {
+    display: flex;
+  }
+
+  body.driver-route-prep .bakery-nav--driver-route .bakery-nav__route-tab,
+  body.driver-route-prep .bakery-nav--driver-route .bakery-nav__more-link.bakery-nav__more-link--survey-phone {
+    display: none !important;
+  }
+
+.bakery-nav--driver .bakery-nav__more-sheet .bakery-lang-switch {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+}
+
+.bakery-nav--driver .bakery-nav__more-sheet .bakery-lang-switch__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 8px 14px;
+}
+
+.bakery-nav--driver .bakery-nav__more-clock {
+  white-space: normal;
+}
+
+.bakery-nav--driver .bakery-nav__more-link {
+  min-height: 44px;
+  white-space: normal;
+}
+
+  body.driver-route-prep .bakery-nav--driver-route .bakery-nav__my-route,
+  body.driver-route-prep .bakery-nav--driver-route .bakery-nav__date-toggle,
+  body.driver-route-prep .bakery-nav--driver-route .bakery-nav__survey {
+    display: flex !important;
+  }
 }
 /* Focused-nav More sheet (driver, manager, baker, cashier). shell.js sets
    body.bakery-nav-more-open while a sheet is open. The route docks sit at

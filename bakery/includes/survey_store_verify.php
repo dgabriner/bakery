@@ -131,6 +131,90 @@ function bakery_survey_next_delivery_date(string $fromDate, array $deliveryWeekd
 }
 
 /**
+ * The sell day a driver is on now. Today when today itself sells, otherwise
+ * the next sell day. Headquarters planning still uses bakery_survey_next_sell_date,
+ * which always starts tomorrow.
+ *
+ * @param list<int> $deliveryWeekdays ISO-8601 weekdays (1=Mon through 7=Sun)
+ * @param list<string> $datedSellDates Y-m-d dates that have dated orders
+ */
+function bakery_survey_current_sell_date(string $fromDate, array $deliveryWeekdays = [1, 2, 3, 4, 5, 6, 7], array $datedSellDates = []): string
+{
+    $fromDate = bakery_survey_validate_ymd($fromDate);
+    $days = bakery_survey_weekday_set($deliveryWeekdays);
+    $extra = [];
+    foreach ($datedSellDates as $date) {
+        $date = trim((string)$date);
+        if ($date === '') {
+            continue;
+        }
+        try {
+            $extra[bakery_survey_validate_ymd($date)] = true;
+        } catch (RuntimeException $e) {
+            continue;
+        }
+    }
+    $cursor = new DateTime($fromDate);
+    $weekday = (int)$cursor->format('N');
+    if (isset($days[$weekday]) || isset($extra[$fromDate])) {
+        return $fromDate;
+    }
+    return bakery_survey_next_sell_date($fromDate, $deliveryWeekdays, array_keys($extra));
+}
+
+/**
+ * Drivers do not open the day's surveys. Headquarters does.
+ */
+function bakery_survey_hub_open_button_for_role(string $roleSlug): bool
+{
+    if (function_exists('bakery_is_driver_route_role') && bakery_is_driver_route_role($roleSlug)) {
+        return false;
+    }
+    return true;
+}
+
+/**
+ * A driver, or anyone already in the driver workspace, lands on today's sell
+ * day (or the next sell day when today does not deliver). Managers planning
+ * from the office still start tomorrow.
+ *
+ * @param list<int> $deliveryWeekdays
+ * @param list<string> $datedSellDates
+ */
+function bakery_survey_hub_date_for_role(
+    string $roleSlug,
+    string $today,
+    array $deliveryWeekdays,
+    array $datedSellDates,
+    bool $inDriverWorkspace = false
+): string {
+    $driverRole = function_exists('bakery_is_driver_route_role') && bakery_is_driver_route_role($roleSlug);
+    if ($inDriverWorkspace || $driverRole) {
+        return bakery_survey_current_sell_date($today, $deliveryWeekdays, $datedSellDates);
+    }
+    return bakery_survey_next_sell_date($today, $deliveryWeekdays, $datedSellDates);
+}
+
+function bakery_survey_hub_date_for_viewer(PDO $db, string $roleSlug, string $today, bool $inDriverWorkspace = false): string
+{
+    $dated = bakery_survey_dated_sell_dates($db, $today);
+    if (function_exists('table_exists') && table_exists($db, 'daily_orders')) {
+        $todayOrders = $db->prepare('SELECT 1 FROM daily_orders WHERE order_date = ? LIMIT 1');
+        $todayOrders->execute([$today]);
+        if ($todayOrders->fetchColumn()) {
+            $dated[] = $today;
+        }
+    }
+    return bakery_survey_hub_date_for_role(
+        $roleSlug,
+        $today,
+        bakery_survey_delivery_weekdays($db),
+        $dated,
+        $inDriverWorkspace
+    );
+}
+
+/**
  * @param list<array{id:int,name:string}> $stores
  * @param list<int> $assignedIds
  * @return array{assigned:list<array{id:int,name:string}>,other:list<array{id:int,name:string}>}
@@ -903,6 +987,24 @@ function bakery_survey_next_sell_date_from_db(PDO $db, string $fromDate): string
         $fromDate,
         bakery_survey_delivery_weekdays($db),
         bakery_survey_dated_sell_dates($db, $fromDate)
+    );
+}
+
+function bakery_survey_current_sell_date_from_db(PDO $db, string $fromDate): string
+{
+    $fromDate = bakery_survey_validate_ymd($fromDate);
+    $dated = bakery_survey_dated_sell_dates($db, $fromDate);
+    if (function_exists('table_exists') && table_exists($db, 'daily_orders')) {
+        $todayOrders = $db->prepare('SELECT 1 FROM daily_orders WHERE order_date = ? LIMIT 1');
+        $todayOrders->execute([$fromDate]);
+        if ($todayOrders->fetchColumn()) {
+            $dated[] = $fromDate;
+        }
+    }
+    return bakery_survey_current_sell_date(
+        $fromDate,
+        bakery_survey_delivery_weekdays($db),
+        $dated
     );
 }
 
