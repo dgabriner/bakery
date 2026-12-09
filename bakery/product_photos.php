@@ -273,13 +273,13 @@ require_once __DIR__ . '/includes/nav.php';
 
 <style>
 .photo-app {
-  --ink: #33251f;
-  --cream: #fffdf8;
-  --terracotta: #b75c3f;
-  --muted: #7a6a5c;
-  --border: #e8ddd2;
-  --green: #2d6a4f;
-  --amber: #b8860b;
+  --ink: #37241b;
+  --cream: #fffef8;
+  --terracotta: #c84d42;
+  --muted: #786b5e;
+  --border: #eddcd0;
+  --green: #2d6a4a;
+  --amber: #be830b;
   max-width: 920px;
   margin: 0 auto;
   padding: 12px 14px calc(24px + env(safe-area-inset-bottom));
@@ -308,7 +308,7 @@ require_once __DIR__ . '/includes/nav.php';
 .photo-app__add-wrap { margin: 0 0 12px; }
 .photo-app__add {
   display: inline-block;
-  background: #2f6f5e;
+  background: #30714e;
   color: #fff;
   font-weight: 700;
   text-decoration: none;
@@ -317,9 +317,9 @@ require_once __DIR__ . '/includes/nav.php';
   font-size: .95rem;
 }
 .photo-app__notice--warn {
-  background: #fff4e5;
-  border: 1px solid #f0c36d;
-  color: #7a4e00;
+  background: #fff4ec;
+  border: 1px solid #f0c36b;
+  color: #774f00;
   border-radius: 12px;
   padding: 12px 14px;
   margin: 0 0 12px;
@@ -432,10 +432,10 @@ require_once __DIR__ . '/includes/nav.php';
   transition: transform .12s ease, box-shadow .12s ease;
 }
 .photo-product:active { transform: scale(.98); }
-.photo-product.needs-photo { border-color: #f0d9a8; }
+.photo-product.needs-photo { border-color: #f0d8a9; }
 .photo-product__thumb {
   aspect-ratio: 1;
-  background: #f3ece4;
+  background: #f5ece5;
   overflow: hidden;
   position: relative;
 }
@@ -446,7 +446,7 @@ require_once __DIR__ . '/includes/nav.php';
 }
 .photo-product__no-img {
   align-items: center;
-  color: #c4b5a5;
+  color: #d7af95;
   display: flex;
   font-size: 2rem;
   height: 100%;
@@ -463,8 +463,8 @@ require_once __DIR__ . '/includes/nav.php';
   position: absolute;
 }
 .photo-product__badge--missing {
-  background: #fff3cd;
-  color: #856404;
+  background: #fff4c6;
+  color: #8e6004;
 }
 .photo-product__name {
   font-size: .88rem;
@@ -508,7 +508,7 @@ require_once __DIR__ . '/includes/nav.php';
 }
 .photo-capture__hero {
   aspect-ratio: 4/3;
-  background: #f3ece4;
+  background: #f5ece5;
   border-radius: 16px;
   margin-bottom: 16px;
   overflow: hidden;
@@ -623,12 +623,12 @@ require_once __DIR__ . '/includes/nav.php';
   padding: 4px 10px;
 }
 .photo-btn--ghost {
-  background: #faf6f1;
+  background: #faf5f2;
   color: var(--ink);
 }
 .photo-btn--danger {
-  background: #fde8e8;
-  color: #9b332c;
+  background: #fde8e7;
+  color: #9a352c;
 }
 
 @media (min-width: 640px) {

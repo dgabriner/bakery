@@ -88,7 +88,7 @@ try {
     $html = '<div class="order-details-content">';
     
     if (empty($groupedItems) && $specialLines === []) {
-        $html .= '<div style="text-align: center; color: #6c757d; font-style: italic; padding: 20px;">No products found for this order.</div>';
+        $html .= '<div style="text-align: center; color: #807165; font-style: italic; padding: 20px;">No products found for this order.</div>';
     } else {
         foreach ($groupedItems as $productLine => $doughTypes) {
             $html .= '<div class="product-line-group">';

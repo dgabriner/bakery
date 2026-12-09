@@ -1365,7 +1365,7 @@ $summary = $demandSummaryAll['summary'];
     flex-wrap: wrap;
     margin: 0 0 30px;
     padding: 15px 20px;
-    background-color: #f8f9fa;
+    background-color: #fbf8f4;
     border-radius: 10px;
 }
 
@@ -1377,13 +1377,13 @@ $summary = $demandSummaryAll['summary'];
 
 .filter-group label {
     font-weight: bold;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .filter-group select {
     min-width: 190px;
     padding: 8px;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 5px;
     font-size: 14px;
 }
@@ -1391,17 +1391,17 @@ $summary = $demandSummaryAll['summary'];
 .empty-state {
     text-align: center;
     padding: 60px 20px;
-    background-color: #f8f9fa;
+    background-color: #fbf8f4;
     border-radius: 10px;
 }
 
 .empty-state h3 {
-    color: #6c757d;
+    color: #807165;
     margin-bottom: 10px;
 }
 
 .empty-state p {
-    color: #6c757d;
+    color: #807165;
     margin-bottom: 20px;
 }
 
@@ -1413,19 +1413,19 @@ $summary = $demandSummaryAll['summary'];
 
 .order-group h2 {
     margin: 10px 0;
-    color: #2c3e50;
+    color: #513628;
     font-size: 20px;
 }
 
 .order-group h2 span {
-    color: #6c757d;
+    color: #807165;
     font-size: 14px;
     font-weight: normal;
 }
 
 .order-card {
     background-color: white;
-    border: 1px solid #e9ecef;
+    border: 1px solid #f2ebde;
     border-radius: 10px;
     box-shadow: 0 2px 4px rgba(0,0,0,0.1);
 }
@@ -1435,19 +1435,19 @@ $summary = $demandSummaryAll['summary'];
     justify-content: space-between;
     align-items: center;
     padding: 20px;
-    background-color: #f8f9fa;
-    border-bottom: 1px solid #e9ecef;
+    background-color: #fbf8f4;
+    border-bottom: 1px solid #f2ebde;
     border-radius: 10px 10px 0 0;
 }
 
 .customer-info h3 {
     margin: 0 0 5px 0;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .customer-info .address {
     margin: 0;
-    color: #6c757d;
+    color: #807165;
     font-size: 14px;
 }
 
@@ -1459,17 +1459,17 @@ $summary = $demandSummaryAll['summary'];
     text-transform: uppercase;
 }
 
-.status-pending { background-color: #6c757d; color: white; }
-.status-confirmed { background-color: #17a2b8; color: white; }
-.status-in_production { background-color: #ffc107; color: #212529; }
-.status-ready { background-color: #007bff; color: white; }
-.status-out_for_delivery { background-color: #17a2b8; color: white; }
-.status-delivered { background-color: #28a745; color: white; }
-.status-invoiced { background-color: #343a40; color: white; }
+.status-pending { background-color: #807165; color: white; }
+.status-confirmed { background-color: #15a95a; color: white; }
+.status-in_production { background-color: #ffc043; color: #312018; }
+.status-ready { background-color: #0081ea; color: white; }
+.status-out_for_delivery { background-color: #15a95a; color: white; }
+.status-delivered { background-color: #28a562; color: white; }
+.status-invoiced { background-color: #4d3326; color: white; }
 
 .order-total {
     font-size: 18px;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .order-body {
@@ -1489,19 +1489,19 @@ $summary = $demandSummaryAll['summary'];
 .items-table th, .items-table td {
     padding: 10px;
     text-align: left;
-    border-bottom: 1px solid #e9ecef;
+    border-bottom: 1px solid #f2ebde;
 }
 
 .items-table th {
-    background-color: #f8f9fa;
+    background-color: #fbf8f4;
     font-weight: bold;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .quantity-input {
     width: 80px;
     padding: 5px;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 3px;
 }
 
@@ -1520,13 +1520,13 @@ $summary = $demandSummaryAll['summary'];
     display: block;
     margin-bottom: 5px;
     font-weight: bold;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .status-select, .product-select {
     width: 100%;
     padding: 8px;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 5px;
     font-size: 14px;
 }
@@ -1547,13 +1547,13 @@ $summary = $demandSummaryAll['summary'];
 
 .pan-dulce-multiplier {
     padding: 8px;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 5px;
 }
 
 .pan-dulce-note {
     display: block;
-    color: #6c757d;
+    color: #807165;
     margin-top: 5px;
 }
 
@@ -1584,12 +1584,12 @@ $summary = $demandSummaryAll['summary'];
     justify-content: space-between;
     align-items: center;
     padding: 20px;
-    border-bottom: 1px solid #e9ecef;
+    border-bottom: 1px solid #f2ebde;
 }
 
 .modal-header h3 {
     margin: 0;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .modal-close {
@@ -1597,7 +1597,7 @@ $summary = $demandSummaryAll['summary'];
     border: none;
     font-size: 24px;
     cursor: pointer;
-    color: #6c757d;
+    color: #807165;
     padding: 0;
     width: 30px;
     height: 30px;
@@ -1615,7 +1615,7 @@ $summary = $demandSummaryAll['summary'];
 }
 
 .modal-note {
-    color: #6c757d;
+    color: #807165;
     font-style: italic;
     margin-top: 10px;
 }
@@ -1625,7 +1625,7 @@ $summary = $demandSummaryAll['summary'];
     justify-content: flex-end;
     gap: 10px;
     padding: 20px;
-    border-top: 1px solid #e9ecef;
+    border-top: 1px solid #f2ebde;
 }
 
 .source-legend {
@@ -1635,20 +1635,20 @@ $summary = $demandSummaryAll['summary'];
     margin: -10px 0 24px;
 }
 .source-legend > div {
-    background: #f4f7fb;
-    border-left: 4px solid #4e73df;
+    background: #f3f7fb;
+    border-left: 4px solid #247dc7;
     padding: 12px 14px;
 }
 .source-legend > div:last-child {
-    border-left-color: #1cc88a;
+    border-left-color: #1cca6d;
 }
 .source-legend strong {
     display: block;
     margin-bottom: 4px;
-    color: #2c3e50;
+    color: #513628;
 }
 .source-legend span {
-    color: #5a6a7a;
+    color: #73665b;
     font-size: 13px;
 }
 
@@ -1669,13 +1669,13 @@ $summary = $demandSummaryAll['summary'];
     font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: #6c757d;
+    color: #807165;
     margin: 0 0 4px;
 }
 .visit-meta dd {
     margin: 0;
     font-size: 13px;
-    color: #2c3e50;
+    color: #513628;
 }
 .standing-week {
     display: flex;
@@ -1691,23 +1691,23 @@ $summary = $demandSummaryAll['summary'];
     border-radius: 999px;
     font-size: 11px;
     font-weight: 600;
-    background: #eef1f4;
-    color: #8a96a3;
+    background: #f5f1e7;
+    color: #a09286;
 }
 .standing-day.is-on {
-    background: #d4edda;
-    color: #155724;
+    background: #d3ecdf;
+    color: #155634;
 }
 .standing-day.is-today {
-    box-shadow: 0 0 0 2px #2c3e50;
+    box-shadow: 0 0 0 2px #513628;
 }
 .standing-day.is-prior.is-on {
-    background: #fff3cd;
-    color: #856404;
+    background: #fff4c6;
+    color: #8e6004;
 }
 .qty-prior {
     font-weight: 700;
-    color: #0c5460;
+    color: #713f26;
 }
 .visit-line-actions {
     white-space: nowrap;
@@ -1728,7 +1728,7 @@ $summary = $demandSummaryAll['summary'];
     margin: 0 0 20px;
     padding: 16px;
     background: #fff;
-    border: 1px solid #e3e8ef;
+    border: 1px solid #efe7d7;
     border-radius: 10px;
 }
 .visit-driver-head {
@@ -1743,7 +1743,7 @@ $summary = $demandSummaryAll['summary'];
 }
 .visit-driver-head p {
     margin: 0;
-    color: #6c757d;
+    color: #807165;
     font-size: 13px;
 }
 .visit-route-scan {
@@ -1754,14 +1754,14 @@ $summary = $demandSummaryAll['summary'];
 }
 .visit-route-col {
     background: #fbfcfe;
-    border: 1px solid #eef2f6;
+    border: 1px solid #f6f1e8;
     border-radius: 8px;
     padding: 10px 12px;
 }
 .visit-route-col h4 {
     margin: 0 0 8px;
     font-size: 13px;
-    color: #5a6a7a;
+    color: #73665b;
     font-weight: 700;
 }
 .visit-stop-pills {
@@ -1774,24 +1774,24 @@ $summary = $demandSummaryAll['summary'];
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    background: #eef2f6;
+    background: #f6f1e8;
     border-radius: 999px;
     padding: 4px 10px;
     font-size: 13px;
-    color: #2c3e50;
+    color: #513628;
 }
 .visit-pill em {
     font-style: normal;
     font-size: 11px;
-    color: #856404;
+    color: #8e6004;
 }
 .visit-pill.is-extra {
-    background: #fff3cd;
-    border: 1px solid #f6c23e;
+    background: #fff4c6;
+    border: 1px solid #f7c053;
 }
 .visit-no-look {
     margin: 0;
-    color: #215c36;
+    color: #215c3c;
     font-size: 14px;
 }
 .visit-route-table {
@@ -1810,24 +1810,24 @@ $summary = $demandSummaryAll['summary'];
     margin-bottom: 28px;
     padding: 20px;
     background: #fbfcfe;
-    border: 1px solid #e3e8ef;
+    border: 1px solid #efe7d7;
     border-radius: 10px;
 }
 .demand-review-header h2,
 .dated-orders-section .demand-review-header h2 {
     margin: 0 0 8px;
-    color: #2c3e50;
+    color: #513628;
 }
 .demand-review-header p {
     margin: 0 0 16px;
-    color: #5a6a7a;
+    color: #73665b;
 }
 .date-scope-banner {
-    background: #eaf7f0;
-    border: 1px solid #b7e0c5;
+    background: #e9f7f0;
+    border: 1px solid #b6e0c9;
     padding: 12px 14px;
     border-radius: 8px;
-    color: #215c36 !important;
+    color: #215c3c !important;
 }
 
 .demand-summary-grid {
@@ -1838,42 +1838,42 @@ $summary = $demandSummaryAll['summary'];
 }
 .demand-stat {
     background: white;
-    border: 1px solid #e3e8ef;
+    border: 1px solid #efe7d7;
     border-radius: 8px;
     padding: 12px;
 }
 .demand-stat.is-alert {
     border-color: #e74a3b;
-    background: #fff5f5;
+    background: #fff5f4;
 }
 .demand-stat.is-warn {
-    border-color: #f6c23e;
-    background: #fffbeb;
+    border-color: #f7c053;
+    background: #fffbea;
 }
 .demand-stat-label {
     display: block;
     font-size: 12px;
-    color: #6c757d;
+    color: #807165;
     margin-bottom: 6px;
 }
 .demand-stat-value {
     display: block;
     font-size: 28px;
     font-weight: 700;
-    color: #2c3e50;
+    color: #513628;
     line-height: 1.1;
 }
 .demand-stat-sub {
     display: block;
     margin-top: 4px;
     font-size: 12px;
-    color: #6c757d;
+    color: #807165;
 }
 
 .demand-ops-warning {
-    background: #fff4e5;
-    border: 1px solid #f0ad4e;
-    color: #8a5a00;
+    background: #fff4ec;
+    border: 1px solid #f4a977;
+    color: #885b00;
     padding: 12px 14px;
     border-radius: 8px;
     margin-bottom: 16px;
@@ -1909,17 +1909,17 @@ $summary = $demandSummaryAll['summary'];
 .product-diff-panel h3,
 .review-customer-list h3 {
     margin: 0 0 10px;
-    color: #2c3e50;
+    color: #513628;
 }
 .review-customer-list h3 span {
-    color: #6c757d;
+    color: #807165;
     font-size: 14px;
     font-weight: normal;
 }
 
 .review-card {
     background: white;
-    border: 1px solid #e3e8ef;
+    border: 1px solid #efe7d7;
     border-radius: 8px;
     padding: 14px;
     margin-bottom: 12px;
@@ -1927,14 +1927,14 @@ $summary = $demandSummaryAll['summary'];
 .review-card.state-missing_daily,
 .order-card.state-missing_daily { border-left: 4px solid #e74a3b; }
 .review-card.state-changed,
-.order-card.state-changed { border-left: 4px solid #f6c23e; }
+.order-card.state-changed { border-left: 4px solid #f7c053; }
 .review-card.state-one_off,
-.order-card.state-one_off { border-left: 4px solid #36b9cc; }
+.order-card.state-one_off { border-left: 4px solid #31c174; }
 .review-card.state-empty_daily,
-.order-card.state-empty_daily { border-left: 4px solid #858796; }
-.review-card.state-paused { border-left: 4px solid #6f42c1; }
+.order-card.state-empty_daily { border-left: 4px solid #958578; }
+.review-card.state-paused { border-left: 4px solid #8a4f28; }
 .review-card.state-matches,
-.order-card.state-matches { border-left: 4px solid #1cc88a; }
+.order-card.state-matches { border-left: 4px solid #1cca6d; }
 
 .review-card-header {
     display: flex;
@@ -1945,11 +1945,11 @@ $summary = $demandSummaryAll['summary'];
 }
 .review-card-header h4 {
     margin: 0 0 4px;
-    color: #2c3e50;
+    color: #513628;
 }
 .review-card-header p {
     margin: 0;
-    color: #6c757d;
+    color: #807165;
     font-size: 13px;
 }
 .review-badges {
@@ -1966,16 +1966,16 @@ $summary = $demandSummaryAll['summary'];
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.02em;
-    background: #e9ecef;
-    color: #2c3e50;
+    background: #f2ebde;
+    color: #513628;
 }
-.state-badge.state-missing_daily { background: #fdecea; color: #c0392b; }
-.state-badge.state-changed { background: #fff3cd; color: #856404; }
-.state-badge.state-one_off { background: #d1ecf1; color: #0c5460; }
-.state-badge.state-empty_daily { background: #e2e3e5; color: #383d41; }
-.state-badge.state-paused { background: #efe8ff; color: #5a3d9e; }
-.state-badge.state-matches { background: #d4edda; color: #155724; }
-.state-badge.state-advanced { background: #ffe8cc; color: #9a5b00; }
+.state-badge.state-missing_daily { background: #fdebea; color: #c0382b; }
+.state-badge.state-changed { background: #fff4c6; color: #8e6004; }
+.state-badge.state-one_off { background: #ccefdd; color: #713f26; }
+.state-badge.state-empty_daily { background: #ece2d0; color: #513628; }
+.state-badge.state-paused { background: #f6e9e0; color: #73442c; }
+.state-badge.state-matches { background: #d3ecdf; color: #155634; }
+.state-badge.state-advanced { background: #ffe7d8; color: #b44800; }
 
 .review-card-actions {
     display: flex;
@@ -1985,36 +1985,36 @@ $summary = $demandSummaryAll['summary'];
     margin-top: 10px;
 }
 .review-hint {
-    color: #6c757d;
+    color: #807165;
     font-size: 13px;
 }
 .compact-table th, .compact-table td {
     padding: 7px 8px;
     font-size: 13px;
 }
-.row-diff { background: #fffaf0; }
+.row-diff { background: #fffae8; }
 .row-match { background: transparent; }
 .qty-standing {
     display: inline-block;
     min-width: 2ch;
-    color: #4e73df;
+    color: #247dc7;
     font-weight: 700;
 }
 .qty-daily {
     display: inline-block;
     min-width: 2ch;
-    color: #1cc88a;
+    color: #1cca6d;
     font-weight: 700;
 }
-.delta-up { color: #1cc88a; font-weight: 700; }
+.delta-up { color: #1cca6d; font-weight: 700; }
 .delta-down { color: #e74a3b; font-weight: 700; }
-.muted { color: #95a5a6; }
+.muted { color: #ac9f95; }
 .source-tag {
     font-size: 11px;
-    color: #856404;
+    color: #8e6004;
     margin-top: 2px;
 }
-.source-tag.quiet { color: #6c757d; }
+.source-tag.quiet { color: #807165; }
 .order-status {
     display: flex;
     flex-direction: column;
@@ -2027,14 +2027,14 @@ $summary = $demandSummaryAll['summary'];
 .edit-view-nudge {
     margin: 10px 0 30px;
     padding: 14px 16px;
-    background: #f8f9fa;
+    background: #fbf8f4;
     border-radius: 8px;
-    color: #5a6a7a;
+    color: #73665b;
 }
 .order-filters input[type="search"] {
     min-width: 190px;
     padding: 8px;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 5px;
     font-size: 14px;
 }
@@ -2042,8 +2042,8 @@ $summary = $demandSummaryAll['summary'];
     max-width: 720px;
 }
 .generate-preview {
-    background: #f8f9fa;
-    border: 1px solid #e3e8ef;
+    background: #fbf8f4;
+    border: 1px solid #efe7d7;
     border-radius: 8px;
     padding: 12px 14px;
     margin: 12px 0;
@@ -2059,7 +2059,7 @@ $summary = $demandSummaryAll['summary'];
     align-items: flex-start;
     margin: 12px 0 0;
     font-weight: 600;
-    color: #2c3e50;
+    color: #513628;
 }
 .dated-orders-section {
     margin-top: 10px;

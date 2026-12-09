@@ -188,7 +188,7 @@ require_once 'includes/nav.php';
 }
 
 .page-header {
-    background: #f8f9fa;
+    background: #fbf8f4;
     padding: 20px;
     border-radius: 10px;
     margin-bottom: 20px;
@@ -197,13 +197,13 @@ require_once 'includes/nav.php';
 
 .page-header h1 {
     margin: 0 0 10px 0;
-    color: #2c3e50;
+    color: #513628;
     font-size: 1.8rem;
 }
 
 .page-header p {
     margin: 0;
-    color: #6c757d;
+    color: #807165;
     font-size: 1rem;
 }
 
@@ -227,7 +227,7 @@ require_once 'includes/nav.php';
     background: white;
     border-radius: 10px;
     box-shadow: 0 2px 8px rgba(0,0,0,0.1);
-    border: 1px solid #dee2e6;
+    border: 1px solid #eae0cd;
     overflow: hidden;
     transition: transform 0.2s ease;
 }
@@ -258,12 +258,12 @@ require_once 'includes/nav.php';
 .zone-name {
     font-size: 1.2rem;
     font-weight: 600;
-    color: #2c3e50;
+    color: #513628;
     margin-bottom: 8px;
 }
 
 .zone-description {
-    color: #6c757d;
+    color: #807165;
     margin-bottom: 15px;
     line-height: 1.4;
 }
@@ -273,12 +273,12 @@ require_once 'includes/nav.php';
     justify-content: space-between;
     align-items: center;
     padding-top: 15px;
-    border-top: 1px solid #f1f3f4;
+    border-top: 1px solid #f7f3ea;
 }
 
 .customer-count {
-    background: #e3f2fd;
-    color: #1976d2;
+    background: #e3f1fd;
+    color: #1879c8;
     padding: 4px 8px;
     border-radius: 4px;
     font-size: 0.85rem;
@@ -308,31 +308,31 @@ require_once 'includes/nav.php';
 }
 
 .btn-primary {
-    background: #007bff;
+    background: #0081ea;
     color: white;
 }
 
 .btn-primary:hover {
-    background: #0056b3;
+    background: #005aa3;
     transform: translateY(-1px);
 }
 
 .btn-secondary {
-    background: #6c757d;
+    background: #807165;
     color: white;
 }
 
 .btn-secondary:hover {
-    background: #545b62;
+    background: #64584f;
 }
 
 .btn-danger {
-    background: #dc3545;
+    background: #da3b2c;
     color: white;
 }
 
 .btn-danger:hover {
-    background: #c82333;
+    background: #c22f22;
 }
 
 .btn-sm {
@@ -365,7 +365,7 @@ require_once 'includes/nav.php';
 }
 
 .close {
-    color: #aaa;
+    color: #b3a99f;
     float: right;
     font-size: 28px;
     font-weight: bold;
@@ -387,13 +387,13 @@ require_once 'includes/nav.php';
     display: block;
     font-weight: 600;
     margin-bottom: 8px;
-    color: #495057;
+    color: #584e45;
 }
 
 .form-control {
     width: 100%;
     padding: 12px;
-    border: 2px solid #ddd;
+    border: 2px solid #e8dcc5;
     border-radius: 6px;
     font-size: 1rem;
     transition: border-color 0.3s ease;
@@ -401,8 +401,8 @@ require_once 'includes/nav.php';
 
 .form-control:focus {
     outline: none;
-    border-color: #007bff;
-    box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.1);
+    border-color: #0081ea;
+    box-shadow: 0 0 0 3px rgba(0, 129, 234, 0.1);
 }
 
 .color-picker-container {
@@ -426,7 +426,7 @@ require_once 'includes/nav.php';
     justify-content: flex-end;
     margin-top: 25px;
     padding-top: 20px;
-    border-top: 1px solid #dee2e6;
+    border-top: 1px solid #eae0cd;
 }
 
 /* Message Styles */
@@ -444,15 +444,15 @@ require_once 'includes/nav.php';
 }
 
 .message-bar.success {
-    background: #d4edda;
-    border: 1px solid #c3e6cb;
-    color: #155724;
+    background: #d3ecdf;
+    border: 1px solid #c2e6d2;
+    color: #155634;
 }
 
 .message-bar.error {
-    background: #f8d7da;
-    border: 1px solid #f5c6cb;
-    color: #721c24;
+    background: #f8d8d5;
+    border: 1px solid #f5c7c3;
+    color: #6e221b;
 }
 
 @keyframes slideIn {
@@ -465,12 +465,12 @@ require_once 'includes/nav.php';
 .empty-state {
     text-align: center;
     padding: 60px 20px;
-    color: #6c757d;
+    color: #807165;
 }
 
 .empty-state h3 {
     margin-bottom: 10px;
-    color: #495057;
+    color: #584e45;
 }
 
 /* Responsive */

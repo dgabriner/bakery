@@ -28,27 +28,27 @@ require_once __DIR__ . '/includes/nav.php';
 <link rel="stylesheet" href="<?php echo htmlspecialchars(BASE_URL); ?>css/dashboard.css">
 <style>
   .radar-page { margin: 0 auto; max-width: 1100px; padding: 28px 20px 54px; }
-  .radar-hero { background: #f5eee1; border: 1px solid #e2cfaa; border-radius: 15px; color: #503f25; padding: clamp(18px, 3vw, 28px); }
-  .radar-hero h1 { color: #503f25; margin: 0; padding: 0; text-align: left; }
+  .radar-hero { background: #f4efd9; border: 1px solid #e4cea3; border-radius: 15px; color: #593b2c; padding: clamp(18px, 3vw, 28px); }
+  .radar-hero h1 { color: #593b2c; margin: 0; padding: 0; text-align: left; }
   .radar-hero h1::after { display: none; }
   .radar-hero p { line-height: 1.55; margin: 10px 0 0; max-width: 820px; }
-  .radar-date-note { color: #6a5840; font-size: .92rem; margin-top: 8px; }
+  .radar-date-note { color: #7f4f30; font-size: .92rem; margin-top: 8px; }
   .radar-verdict { border-radius: 12px; margin-top: 18px; padding: 16px 18px; }
   .radar-verdict h2 { font-size: 1.2rem; margin: 0 0 6px; }
   .radar-verdict p { margin: 0; }
-  .radar-verdict--yes { background: #e5f5e9; border: 1px solid #b7dfc0; color: #195f35; }
-  .radar-verdict--not-yet { background: #fdeaea; border: 1px solid #efc2c2; color: #9f2727; }
+  .radar-verdict--yes { background: #e4f5ec; border: 1px solid #b4dfc8; color: #195f39; }
+  .radar-verdict--not-yet { background: #fdebe9; border: 1px solid #eec3bf; color: #992f26; }
   .radar-section { margin-top: 28px; }
-  .radar-section h2 { color: #254632; font-size: 1.12rem; margin: 0 0 10px; }
-  .radar-table { background: #fff; border: 1px solid #dce8df; border-collapse: collapse; border-radius: 10px; overflow: hidden; width: 100%; }
-  .radar-table th, .radar-table td { border-bottom: 1px solid #edf1ed; padding: 12px 14px; text-align: left; vertical-align: top; }
-  .radar-table th { background: #f7faf7; color: #597064; font-size: .78rem; letter-spacing: .03em; text-transform: uppercase; }
+  .radar-section h2 { color: #55392a; font-size: 1.12rem; margin: 0 0 10px; }
+  .radar-table { background: #fff; border: 1px solid #d2ecde; border-collapse: collapse; border-radius: 10px; overflow: hidden; width: 100%; }
+  .radar-table th, .radar-table td { border-bottom: 1px solid #f5efe5; padding: 12px 14px; text-align: left; vertical-align: top; }
+  .radar-table th { background: #f5fbf7; color: #76685d; font-size: .78rem; letter-spacing: .03em; text-transform: uppercase; }
   .radar-table tr:last-child td { border-bottom: 0; }
   .radar-status { border-radius: 999px; display: inline-block; font-size: .78rem; font-weight: 700; padding: 3px 9px; }
-  .radar-status--blocked { background: #fdeaea; color: #9f2727; }
-  .radar-status--clear { background: #e5f5e9; color: #195f35; }
-  .radar-empty { background: #fff; border: 1px solid #dce8df; border-radius: 10px; color: #66786c; margin: 0; padding: 16px; }
-  .radar-fix { color: #1f5b53; font-weight: 700; text-decoration: none; }
+  .radar-status--blocked { background: #fdebe9; color: #992f26; }
+  .radar-status--clear { background: #e4f5ec; color: #195f39; }
+  .radar-empty { background: #fff; border: 1px solid #d2ecde; border-radius: 10px; color: #807165; margin: 0; padding: 16px; }
+  .radar-fix { color: #7a4429; font-weight: 700; text-decoration: none; }
   .radar-fix:hover, .radar-fix:focus-visible { text-decoration: underline; }
   @media (max-width: 640px) {
     .radar-page { padding: 18px 12px 42px; }

@@ -137,28 +137,28 @@ function bakery_billing_invoice_document_html(array $invoice, array $options = [
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Invoice ' . $esc($invoiceNumber) . '</title>
   <style>
-    body { font-family: Georgia, \'Times New Roman\', serif; max-width: 820px; margin: 0 auto; padding: 28px; color: #1a202c; line-height: 1.45; }
+    body { font-family: Georgia, \'Times New Roman\', serif; max-width: 820px; margin: 0 auto; padding: 28px; color: #2b1c15; line-height: 1.45; }
     .toolbar { position: fixed; top: 16px; right: 16px; display: flex; flex-wrap: wrap; gap: 8px; font-family: system-ui, sans-serif; z-index: 10; }
-    .toolbar button, .toolbar a { padding: 8px 14px; border: 1px solid #cbd5e0; border-radius: 8px; background: #fff; text-decoration: none; color: #2d3748; font-size: 14px; cursor: pointer; }
-    .toolbar .primary { background: #0f766e; color: #fff; border-color: #0f766e; }
-    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #0f766e; padding-bottom: 20px; margin-bottom: 24px; gap: 16px; }
+    .toolbar button, .toolbar a { padding: 8px 14px; border: 1px solid #d9d3ce; border-radius: 8px; background: #fff; text-decoration: none; color: #4a3124; font-size: 14px; cursor: pointer; }
+    .toolbar .primary { background: #0f7941; color: #fff; border-color: #0f7941; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #0f7941; padding-bottom: 20px; margin-bottom: 24px; gap: 16px; }
     .brand-logo { display: block; height: auto; margin: 0 0 8px; max-width: 220px; mix-blend-mode: multiply; width: min(52vw, 220px); }
-    .tagline { color: #718096; font-style: italic; margin: 4px 0 0; font-size: 14px; }
+    .tagline { color: #8d7c6e; font-style: italic; margin: 4px 0 0; font-size: 14px; }
     .inv-meta { text-align: right; font-size: 14px; }
     .inv-meta h1 { margin: 0 0 8px; font-size: 22px; letter-spacing: 0.06em; }
     .bill-to { margin-bottom: 24px; }
-    .bill-to h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #718096; margin: 0 0 6px; }
+    .bill-to h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #8d7c6e; margin: 0 0 6px; }
     table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
-    th, td { border-bottom: 1px solid #e2e8f0; padding: 10px 8px; text-align: left; }
-    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #718096; border-bottom-width: 2px; }
+    th, td { border-bottom: 1px solid #eee6d7; padding: 10px 8px; text-align: left; }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #8d7c6e; border-bottom-width: 2px; }
     .num { text-align: right; font-variant-numeric: tabular-nums; }
-    .summary { margin-top: 16px; padding-top: 12px; border-top: 2px solid #0f766e; }
+    .summary { margin-top: 16px; padding-top: 12px; border-top: 2px solid #0f7941; }
     .summary-row { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 15px; }
     .summary-row.total { font-size: 18px; font-weight: bold; }
-    .note { margin-top: 28px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-size: 12px; color: #718096; font-family: system-ui, sans-serif; }
+    .note { margin-top: 28px; padding-top: 16px; border-top: 1px solid #eee6d7; font-size: 12px; color: #8d7c6e; font-family: system-ui, sans-serif; }
     .delivery-link { margin-top: 12px; font-family: system-ui, sans-serif; font-size: 13px; }
-    .delivery-link a { color: #0f766e; }
-    .adjustment { color: #92400e; font-size: 13px; margin-top: 8px; }
+    .delivery-link a { color: #0f7941; }
+    .adjustment { color: #90420e; font-size: 13px; margin-top: 8px; }
     @media print { .toolbar { display: none; } body { padding: 0; } }
   </style>
 </head>

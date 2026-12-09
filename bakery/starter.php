@@ -161,7 +161,7 @@ $signedIn = $customerId > 0;
   <meta name="csrf-token" content="<?php echo htmlspecialchars(bakery_csrf_token(), ENT_QUOTES, 'UTF-8'); ?>">
   <title><?php echo htmlspecialchars($page_title); ?></title>
   <style>
-    :root { color-scheme: light; --ink: #1c2a26; --cream: #fffaf2; --terracotta: #c7783a; --muted: #6b7d78; --line: #e8ddcf; }
+    :root { color-scheme: light; --ink: #35231a; --cream: #fffaf6; --terracotta: #c97740; --muted: #867769; --line: #eddcd0; }
     * { box-sizing: border-box; }
     body { background: var(--cream); color: var(--ink); font-family: Georgia, 'Times New Roman', serif; margin: 0; padding: 32px 20px 48px; }
     .wrap { margin: 0 auto; max-width: 520px; }
@@ -188,8 +188,8 @@ $signedIn = $customerId > 0;
     button:disabled { cursor: progress; opacity: 0.65; }
     a.quiet { background: transparent; border: 1px solid var(--line); color: var(--ink); margin-top: 10px; }
     .notice { border-radius: 8px; margin: 0 0 14px; padding: 10px 12px; }
-    .notice--info { background: #eef6f1; }
-    .notice--warn { background: #f8ebe6; color: #7a2e24; }
+    .notice--info { background: #ebf7f0; }
+    .notice--warn { background: #f7ece4; color: #7d2c24; }
     .muted { color: var(--muted); }
     .staff { color: var(--muted); display: block; font-size: .85rem; margin-top: 22px; text-align: center; }
     .staff a { color: var(--terracotta); }

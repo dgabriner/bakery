@@ -17,13 +17,13 @@ if ($isDriverNav):
     $driverNavName = $navSelectedDriverName !== '' ? $navSelectedDriverName : ($navUser['display_name'] ?? 'Driver');
 ?>
 <style>
-.driver-nav { background: #123047; border-bottom: 1px solid #28536d; position: sticky; top: 0; z-index: 1000; }
+.driver-nav { background: #122f48; border-bottom: 1px solid #2a5273; position: sticky; top: 0; z-index: 1000; }
 .driver-nav-inner { max-width: 760px; margin: 0 auto; min-height: 56px; padding: .55rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .driver-nav-brand { color: #fff; font-size: 1rem; font-weight: 700; text-decoration: none; }
-.driver-nav-context { color: #d9edf7; font-size: .85rem; }
+.driver-nav-context { color: #ddecf8; font-size: .85rem; }
 .driver-nav-links { display: flex; align-items: center; gap: .45rem; }
-.driver-nav-links a { color: #fff; background: #1f6880; border: 1px solid #5bb5c5; border-radius: 7px; padding: .55rem .75rem; text-decoration: none; font-size: .85rem; font-weight: 700; }
-.driver-nav-links a:hover, .driver-nav-links a:focus-visible { background: #2a879d; }
+.driver-nav-links a { color: #fff; background: #1b6d41; border: 1px solid #46be7e; border-radius: 7px; padding: .55rem .75rem; text-decoration: none; font-size: .85rem; font-weight: 700; }
+.driver-nav-links a:hover, .driver-nav-links a:focus-visible { background: #268e56; }
 @media (max-width: 520px) {
     .driver-nav-inner { min-height: 50px; padding: .45rem .75rem; gap: .5rem; }
     .driver-nav-context { display: none; }
@@ -54,7 +54,7 @@ if ($isBakerNav):
 ?>
 <style>
 .baker-nav {
-    background: #2c3e50;
+    background: #513628;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     position: sticky;
     top: 0;
@@ -79,7 +79,7 @@ if ($isBakerNav):
     letter-spacing: 0.01em;
 }
 .baker-nav-brand:hover {
-    color: #d6eaf8;
+    color: #d7eaf8;
 }
 .baker-nav-links {
     display: flex;
@@ -93,7 +93,7 @@ if ($isBakerNav):
     border-radius: 6px;
     background: rgba(255, 255, 255, 0.1);
     border: 1px solid rgba(255, 255, 255, 0.14);
-    color: #ecf0f1;
+    color: #f4eee4;
     font-family: Segoe UI, sans-serif;
     font-size: 0.95rem;
     font-weight: 600;
@@ -101,13 +101,13 @@ if ($isBakerNav):
     white-space: nowrap;
 }
 .baker-nav-links a:hover {
-    background: #3498db;
-    border-color: #2980b9;
+    background: #4096dd;
+    border-color: #2b7fc3;
     color: #fff;
 }
 .baker-nav-links a.active {
-    background: #e74c3c;
-    border-color: #c0392b;
+    background: #e74b3d;
+    border-color: #c0382b;
     color: #fff;
 }
 @media (max-width: 520px) {
@@ -560,7 +560,7 @@ body.nav-open {
 }
 
 .main-nav {
-    background: linear-gradient(135deg, #2c3e50 0%, #34495e 100%);
+    background: linear-gradient(135deg, #513628 0%, #60402f 100%);
     box-shadow: 0 2px 10px rgba(0,0,0,0.15);
     position: sticky;
     top: 0;
@@ -606,7 +606,7 @@ body.nav-open {
 }
 
 .nav-brand a:hover {
-    color: #3498db;
+    color: #4096dd;
 }
 
 .mobile-menu-toggle {
@@ -669,7 +669,7 @@ body.nav-open {
 
 /* Navigation Links */
 .nav-link {
-    color: #ecf0f1;
+    color: #f4eee4;
     text-decoration: none;
     padding: 0.6rem 1rem;
     border-radius: 6px;
@@ -687,18 +687,18 @@ body.nav-open {
 }
 
 .nav-link:hover {
-    background-color: #3498db;
-    border-color: #2980b9;
+    background-color: #4096dd;
+    border-color: #2b7fc3;
     transform: translateY(-1px);
     box-shadow: 0 4px 8px rgba(0,0,0,0.2);
 }
 
 .nav-link.active {
-    background-color: #e74c3c;
-    border-color: #c0392b;
+    background-color: #e74b3d;
+    border-color: #c0382b;
     color: white;
     font-weight: 600;
-    box-shadow: 0 2px 4px rgba(231, 76, 60, 0.3);
+    box-shadow: 0 2px 4px rgba(231, 75, 61, 0.3);
 }
 
 .nav-icon {
@@ -734,7 +734,7 @@ body.nav-open {
     position: absolute;
     top: 100%;
     left: 0;
-    background: linear-gradient(135deg, #34495e 0%, #2c3e50 100%);
+    background: linear-gradient(135deg, #60402f 0%, #513628 100%);
     border: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 8px;
     box-shadow: 0 8px 20px rgba(0,0,0,0.3);
@@ -758,7 +758,7 @@ body.nav-open {
     align-items: center;
     gap: 0.5rem;
     padding: 0.7rem 1rem;
-    color: #ecf0f1;
+    color: #f4eee4;
     text-decoration: none;
     font-size: 0.85rem;
     transition: all 0.2s ease;
@@ -769,14 +769,14 @@ body.nav-open {
 }
 
 .dropdown-link:hover {
-    background-color: #3498db;
+    background-color: #4096dd;
     transform: none;
     box-shadow: none;
     border: none;
 }
 
 .dropdown-link.active {
-    background-color: #e74c3c;
+    background-color: #e74b3d;
     color: white;
     font-weight: 600;
 }
@@ -831,7 +831,7 @@ body.nav-open {
         left: 0;
         right: 0;
         bottom: 0;
-        background: linear-gradient(135deg, #2c3e50 0%, #34495e 100%);
+        background: linear-gradient(135deg, #513628 0%, #60402f 100%);
         padding: 1.5rem;
         transform: translateX(-100%);
         transition: transform 0.3s ease;
@@ -861,12 +861,12 @@ body.nav-open {
     }
     
     .nav-section-title {
-        color: #3498db;
+        color: #4096dd;
         font-size: 1rem;
         font-weight: 600;
         margin: 0 0 1rem 0;
         padding-bottom: 0.5rem;
-        border-bottom: 2px solid #3498db;
+        border-bottom: 2px solid #4096dd;
         letter-spacing: 0.5px;
         text-transform: uppercase;
     }
@@ -878,7 +878,7 @@ body.nav-open {
     }
     
     .nav-section .nav-link {
-        color: #ecf0f1;
+        color: #f4eee4;
         padding: 1rem 1.25rem;
         font-size: 1rem;
         border-radius: 8px;
@@ -895,18 +895,18 @@ body.nav-open {
     
     .nav-section .nav-link:hover,
     .nav-section .nav-link:active {
-        background-color: #3498db;
-        border-color: #2980b9;
+        background-color: #4096dd;
+        border-color: #2b7fc3;
         color: white;
         transform: none;
         box-shadow: 0 2px 4px rgba(0,0,0,0.2);
     }
     
     .nav-section .nav-link.active {
-        background-color: #e74c3c;
-        border-color: #c0392b;
+        background-color: #e74b3d;
+        border-color: #c0382b;
         color: white;
-        box-shadow: 0 2px 6px rgba(231, 76, 60, 0.4);
+        box-shadow: 0 2px 6px rgba(231, 75, 61, 0.4);
     }
     
     .nav-section .nav-icon {

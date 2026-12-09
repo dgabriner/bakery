@@ -28,7 +28,7 @@
 .workshop-tools a,
 .workshop-bar .bakery-lang-switch__btn {
   align-items: center;
-  color: #6a5142;
+  color: #784b2e;
   display: inline-flex;
   font-size: 1rem;
   min-height: 44px;
@@ -69,7 +69,7 @@
 
 .ws-line {
   align-items: center;
-  border-bottom: 1px solid rgba(83, 51, 32, .12);
+  border-bottom: 1px solid rgba(82, 51, 31, .12);
   display: grid;
   gap: 8px 12px;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -81,10 +81,10 @@
 .ws-line__pct { font-variant-numeric: tabular-nums; min-width: 4.5rem; text-align: right; }
 
 .ws-dock {
-  background: #fffaf2;
-  border-top: 1px solid rgba(83, 51, 32, .16);
+  background: #fffaf6;
+  border-top: 1px solid rgba(82, 51, 31, .16);
   bottom: 0;
-  box-shadow: 0 -8px 24px rgba(53, 34, 25, .08);
+  box-shadow: 0 -8px 24px rgba(52, 34, 26, .08);
   display: flex;
   gap: 8px;
   left: 0;

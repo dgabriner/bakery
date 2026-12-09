@@ -105,10 +105,26 @@ function bakery_planning_thresholds(): array
     ];
 }
 
-/** The five lenses on one URL, in lens-bar order. Unknown values fall back to today. */
-function bakery_planning_lenses(): array
+// bakery_planning_lenses() (the five lenses, in lens-bar order) lives in
+// operational_exceptions.php, so a return link can check a lens without this file.
+
+/**
+ * The lens and date the page is showing. The page sets it once, so every
+ * return link it builds brings the user back to the same lens and date.
+ *
+ * @return array{lens:string, date:string}
+ */
+function bakery_planning_link_context(?array $set = null): array
 {
-    return ['today', 'week', 'plan', 'kitchen', 'results'];
+    static $ctx = ['lens' => '', 'date' => ''];
+    if ($set !== null) {
+        $lens = is_string($set['lens'] ?? null) ? $set['lens'] : '';
+        $ctx = [
+            'lens' => in_array($lens, bakery_planning_lenses(), true) ? $lens : '',
+            'date' => bakery_planning_valid_ymd($set['date'] ?? null) ?? '',
+        ];
+    }
+    return $ctx;
 }
 
 /** Strict Y-m-d, or null. */
@@ -578,11 +594,9 @@ function bakery_planning_link(string $target, array $params = []): string
         $href .= '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
     }
     if ($spec['return']) {
-        if (function_exists('bakery_ops_return_targets') && isset(bakery_ops_return_targets()['planning'])) {
-            $href = bakery_ops_link_append_return($href, 'planning');
-        } elseif (preg_match('/(?:^|[?&])return=/', $href) !== 1) {
-            $href .= (strpos($href, '?') !== false ? '&' : '?') . 'return=planning';
-        }
+        // Back from the target page reopens the console on this lens and date.
+        $ctx = bakery_planning_link_context();
+        $href = bakery_ops_link_append_return($href, bakery_ops_return_value('planning', $ctx['lens'], $ctx['date']));
     }
     if ($target === 'daily_orders' && !empty($params['order_id']) && (int)$params['order_id'] > 0) {
         $href .= '#order-' . (int)$params['order_id'];

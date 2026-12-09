@@ -11,22 +11,22 @@ require_once 'includes/nav.php';
 ?>
 <style>
   .pg-scope {
-    --pg-dough: #e9d9b8;
-    --pg-crust: #b4712f;
+    --pg-dough: #e6daab;
+    --pg-crust: #bf6a32;
     max-width: 1100px;
     margin: 0 auto;
   }
   .pg-scope.pg-dark {
-    --sf-bg: #141b19;
-    --sf-bg-elevated: #1a2320;
-    --sf-surface: #1e2926;
-    --sf-surface-muted: #24302c;
-    --sf-surface-inset: #16201d;
-    --sf-text: #ecf3f0;
-    --sf-text-secondary: #b7c6c1;
-    --sf-text-muted: #8a9a95;
-    --sf-border: #33413c;
-    --sf-border-strong: #46564f;
+    --sf-bg: #231711;
+    --sf-bg-elevated: #2d1d16;
+    --sf-surface: #34221a;
+    --sf-surface-muted: #3d281e;
+    --sf-surface-inset: #291b14;
+    --sf-text: #e7f5ed;
+    --sf-text-secondary: #c9c1bb;
+    --sf-text-muted: #a29589;
+    --sf-border: #543829;
+    --sf-border-strong: #5b5047;
     background: var(--sf-bg);
     color: var(--sf-text);
     border-radius: var(--sf-radius-lg);
@@ -57,7 +57,7 @@ require_once 'includes/nav.php';
   }
   .pg-hero p {
     margin: 0;
-    color: rgba(248, 250, 249, 0.85);
+    color: rgba(251, 249, 246, 0.85);
     max-width: 46ch;
   }
   .pg-toolbar {
@@ -213,7 +213,7 @@ require_once 'includes/nav.php';
   }
   .pg-steps li.pg-active::before {
     border-color: var(--sf-accent);
-    box-shadow: 0 0 0 3px rgba(199, 120, 58, 0.25);
+    box-shadow: 0 0 0 3px rgba(201, 119, 64, 0.25);
   }
   .pg-note {
     margin-top: var(--sf-space-5);

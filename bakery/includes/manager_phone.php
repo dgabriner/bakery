@@ -1079,8 +1079,8 @@ function bakery_manager_phone_pulse_html(?array $pulse): string
     $text = $parts === [] ? bakery_t('ux.manager.pulse_quiet') : implode(' · ', $parts);
     $tone = (string)$pulse['tone'] === 'attention' ? 'attention' : 'neutral';
     return '<style>'
-        . '.manager-pulse{margin:8px 0;padding:0 12px;border:1px solid #d5e0dc;border-radius:12px;background:#f4f7f5;color:#22302a;line-height:1.3}'
-        . '.manager-pulse--attention{border-color:#e0b07c;background:#fff6ec}'
+        . '.manager-pulse{margin:8px 0;padding:0 12px;border:1px solid #e1dcd9;border-radius:12px;background:#f9f6f0;color:#3d281e;line-height:1.3}'
+        . '.manager-pulse--attention{border-color:#e3ad8a;background:#fff6ef}'
         . '.manager-pulse summary{float:left;margin-right:8px;padding:12px 0;min-height:44px;box-sizing:border-box;font-weight:700;cursor:pointer;list-style:none}'
         . '.manager-pulse summary::-webkit-details-marker{display:none}'
         . '.manager-pulse:not([open]){display:inline-block}'
@@ -1635,10 +1635,13 @@ function bakery_manager_phone_render(array $ctx): void
       <a href="<?php echo $h(bakery_manager_phone_href($ctx['nextDate'], $view)); ?>"><?php bakery_te('common.next'); ?></a>
     </nav>
     <p class="manager-phone__when"><?php echo $h((string)$ctx['dateDisplay']); ?></p>
-    <?php if (($ctx['viewer_role'] ?? '') === 'administrator'): ?>
+    <?php if (in_array(($ctx['viewer_role'] ?? ''), ['administrator', 'manager'], true)): ?>
       <p class="manager-phone__hero-links">
+        <a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'planning_console.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('nav.item.planning_console'); ?></a>
+        <?php if (($ctx['viewer_role'] ?? '') === 'administrator'): ?>
         <a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'daily_run.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('nav.item.daily_run'); ?></a>
         <a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'daily_brief.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('nav.item.daily_brief'); ?></a>
+        <?php endif; ?>
       </p>
     <?php endif; ?>
   </header>
