@@ -432,7 +432,7 @@ $sameDay = bakery_time_clock_autoclose_stale($db, $sameDayNow, false);
 $thirteen = $loadPunch($thirteenId);
 $fifteen = $loadPunch($fifteenId);
 tc_assert(($thirteen['clock_out_at'] ?? null) === null, 'an open punch of 13 hours today is untouched');
-tc_assert(($fifteen['clock_out_at'] ?? '') === '2026-11-17 13:00:00', 'an open punch of 15 hours is closed at the cap of 12 hours');
+tc_assert(($fifteen['clock_out_at'] ?? '') === '2026-11-17 09:00:00', 'an open punch of 15 hours with no activity closes at clock in plus 8 hours');
 $sameDayClosed = array_map(static function ($row) {
     return (int)($row['id'] ?? 0);
 }, $sameDay['closed'] ?? []);
@@ -444,8 +444,8 @@ foreach ($capWeek['people'] as $person) {
         $capPerson = $person;
     }
 }
-tc_assert(is_array($capPerson) && (int)$capPerson['minutes'] === 720, 'week totals use the closed hours');
-tc_assert(($capPerson['days']['2026-11-17'] ?? 0) === 720, 'the closed hours land on the clock-in day');
+tc_assert(is_array($capPerson) && (int)$capPerson['minutes'] === 480, 'week totals use the closed hours');
+tc_assert(($capPerson['days']['2026-11-17'] ?? 0) === 480, 'the closed hours land on the clock-in day');
 $capFlags = $capPerson['flagged'][0]['flags'] ?? [];
 tc_assert($capFlags === ['auto_closed'], 'the correction card says review instead of missing');
 
@@ -465,14 +465,23 @@ $activity = $loadPunch($activityId);
 tc_assert(($activity['clock_out_at'] ?? '') === '2026-11-16 17:02:00', 'driver activity at 4:47 PM closes the punch at 5:02 PM');
 
 $db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$autoOther]);
-$quietNow = strtotime('2026-11-17 08:00:00');
 $quietId = $insertOpen($autoOther, '2026-11-16 22:00:00');
-bakery_time_clock_autoclose_stale($db, $quietNow, false);
+bakery_time_clock_autoclose_stale($db, strtotime('2026-11-17 02:00:00'), false);
+$overnight = $loadPunch($quietId);
+tc_assert(($overnight['clock_out_at'] ?? null) === null, 'a 10 PM punch is still open at 2 AM: midnight does not close a night shift');
+bakery_time_clock_autoclose_stale($db, strtotime('2026-11-17 08:00:00'), false);
+$overnight = $loadPunch($quietId);
+tc_assert(($overnight['clock_out_at'] ?? null) === null, 'a night shift open 10 hours is not stale yet');
+bakery_time_clock_autoclose_stale($db, strtotime('2026-11-17 13:00:00'), false);
 $quiet = $loadPunch($quietId);
 tc_assert(($quiet['clock_out_at'] ?? '') === '2026-11-17 06:00:00', 'with no activity the punch closes at clock-in plus 8 hours');
+tc_assert(bakery_time_clock_autoclose_out_ts(1000, 1000 + 13 * 3600, 1000 + 15 * 3600) === 1000 + 12 * 3600, 'late activity is capped at clock in plus 12 hours');
+tc_assert(bakery_time_clock_autoclose_out_ts(1000, null, 1000 + 6 * 3600) === 1000 + 6 * 3600, 'a clock out is never later than now');
 
 $db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$autoUser]);
-$blockedIn = '2026-11-16 09:30:00';
+// Two days back keeps the punch past 14 hours and inside the 7-day window on any run date.
+$blockedDay = date('Y-m-d', strtotime('-2 days'));
+$blockedIn = $blockedDay . ' 09:30:00';
 $blockedId = $insertOpen($autoUser, $blockedIn);
 $stillOpen = bakery_time_clock_who_is_in($db);
 $stillOpenIds = array_map(static function ($row) {
@@ -490,15 +499,15 @@ $managerFix = bakery_time_clock_override(
     $managerId,
     'manager',
     $blockedId,
-    '2026-11-16T09:30',
-    '2026-11-16T15:00',
+    $blockedDay . 'T09:30',
+    $blockedDay . 'T15:00',
     'Real out was 3'
 );
 tc_assert(!empty($managerFix['ok']), 'a manager override after an auto-close still works');
 $afterManager = $loadPunch($blockedId);
 tc_assert(($afterManager['original_clock_in_at'] ?? '') === $blockedIn, 'the manager override keeps the first original clock in');
 tc_assert(($afterManager['original_clock_out_at'] ?? null) === null, 'the manager override keeps the first original missing clock out');
-tc_assert(($afterManager['clock_out_at'] ?? '') === '2026-11-16 15:00:00', 'the manager out replaces the estimated out');
+tc_assert(($afterManager['clock_out_at'] ?? '') === $blockedDay . ' 15:00:00', 'the manager out replaces the estimated out');
 tc_assert(($afterManager['override_note'] ?? '') === 'Real out was 3', 'the manager note replaces the system note');
 
 $db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$autoOther]);

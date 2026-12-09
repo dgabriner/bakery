@@ -109,15 +109,11 @@ function bakery_time_clock_stamp_from(int $ts): string
 }
 
 /**
- * A punch is stale when it is still open and started before today in
- * America/Los_Angeles, or it has been open for more than 14 hours.
+ * A punch is stale when it has been open for more than 14 hours. Midnight is
+ * not a rule: a baker who clocks in at 10 PM is still on shift at 2 AM.
  */
 function bakery_time_clock_punch_is_stale(int $inTs, int $now): bool
 {
-    $todayStart = bakery_time_clock_pt($now)->setTime(0, 0, 0);
-    if (bakery_time_clock_pt($inTs) < $todayStart) {
-        return true;
-    }
     return ($now - $inTs) > 14 * 3600;
 }
 
@@ -202,21 +198,14 @@ function bakery_time_clock_last_activity_ts(PDO $db, int $userId, int $inTs): ?i
 }
 
 /**
- * Activity plus 15 minutes, otherwise clock in plus 8 hours.
- * A punch already open more than 12 hours, with no activity, closes at the
- * 12 hour cap. Nothing is ever later than clock in plus 12 hours.
+ * Activity plus 15 minutes, otherwise clock in plus 8 hours. Nothing is ever
+ * later than clock in plus 12 hours, or later than now.
  */
 function bakery_time_clock_autoclose_out_ts(int $inTs, ?int $activityTs, int $now): int
 {
-    $cap = $inTs + 12 * 3600;
+    $cap = min($inTs + 12 * 3600, $now);
     $eight = $inTs + 8 * 3600;
-    if ($activityTs !== null) {
-        $out = $activityTs + 15 * 60;
-    } elseif (($now - $inTs) > 12 * 3600) {
-        $out = $cap;
-    } else {
-        $out = $eight;
-    }
+    $out = $activityTs !== null ? $activityTs + 15 * 60 : $eight;
     if ($out > $cap) {
         $out = $cap;
     }
