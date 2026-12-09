@@ -1393,13 +1393,15 @@
     to { transform: rotate(360deg); }
 }
 
-/* Loading optimization - show skeleton loading */
-.customer-section.loading {
+/* Loading optimization - show skeleton loading while a week grid is fetched */
+.customer-section.loading,
+.customer-summary-card.loading {
     opacity: 0.6;
     pointer-events: none;
 }
 
-.customer-section.loading .customer-orders {
+.customer-section.loading .customer-orders,
+.customer-summary-card.loading .customer-full-details {
     min-height: 200px;
     background: linear-gradient(90deg, #f5efe5 25%, #eadfcb 50%, #f5efe5 75%);
     background-size: 200% 100%;
@@ -1409,4 +1411,61 @@
 @keyframes loading {
     0% { background-position: 200% 0; }
     100% { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .customer-section.loading .customer-orders,
+    .customer-summary-card.loading .customer-full-details {
+        animation: none;
+    }
+}
+
+/* A week grid that could not be fetched */
+.som-grid-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid #f1aeb5;
+    border-radius: 8px;
+    background: #fdecea;
+    color: #7a1b18;
+}
+
+.som-grid-error p {
+    margin: 0;
+    flex: 1 1 14rem;
+}
+
+/* Above the customer list: customers start closed; open or close them all */
+.som-list-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+    margin-bottom: 20px;
+    padding: 12px 15px;
+    border: 1px solid #dee2e6;
+    border-radius: 8px;
+    background: #fff;
+    color: #343a40;
+}
+
+.som-list-notice p {
+    margin: 0;
+    flex: 1 1 18rem;
+}
+
+.som-list-notice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+@media (max-width: 420px) {
+    .som-list-notice-actions .btn,
+    .som-grid-retry {
+        min-height: 44px;
+    }
 }
