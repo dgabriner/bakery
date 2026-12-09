@@ -649,30 +649,44 @@ function bakery_resolve_customer_price(PDO $db, array $customer, array $product)
 }
 
 /**
- * Paused week starts (Monday) for one customer — cached per request.
+ * Request cache for bakery_customer_paused_week_starts(), keyed by connection.
+ *
+ * @return array<int, array<int, array<string, true>>>
+ */
+function &bakery_customer_paused_week_starts_cache(): array {
+    static $cache = [];
+    return $cache;
+}
+
+/** Drop cached week pauses. Every writer of standing_order_pauses calls this. */
+function bakery_customer_paused_week_starts_forget(): void {
+    $cache = &bakery_customer_paused_week_starts_cache();
+    $cache = [];
+}
+
+/**
+ * Paused week starts (Monday) for one customer, cached per request.
+ *
+ * Demand builders ask for every customer, so the first call loads all paused
+ * weeks in one query (the table holds a handful of rows) instead of one query
+ * per customer.
  *
  * @return array<string, true>
  */
 function bakery_customer_paused_week_starts(PDO $db, $customerId) {
-    static $cache = [];
-    $customerId = (int)$customerId;
-    if (array_key_exists($customerId, $cache)) {
-        return $cache[$customerId];
+    $cache = &bakery_customer_paused_week_starts_cache();
+    $key = spl_object_id($db);
+    if (!isset($cache[$key])) {
+        $byCustomer = [];
+        if (table_exists($db, 'standing_order_pauses')) {
+            $rows = $db->query('SELECT customer_id, week_start FROM standing_order_pauses')->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($rows as $row) {
+                $byCustomer[(int)$row['customer_id']][(string)$row['week_start']] = true;
+            }
+        }
+        $cache[$key] = $byCustomer;
     }
-    if (!table_exists($db, 'standing_order_pauses')) {
-        $cache[$customerId] = [];
-        return $cache[$customerId];
-    }
-    $stmt = $db->prepare(
-        'SELECT week_start FROM standing_order_pauses WHERE customer_id = ?'
-    );
-    $stmt->execute([$customerId]);
-    $weeks = [];
-    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $weekStart) {
-        $weeks[(string)$weekStart] = true;
-    }
-    $cache[$customerId] = $weeks;
-    return $cache[$customerId];
+    return $cache[$key][(int)$customerId] ?? [];
 }
 
 function bakery_customer_week_is_paused(PDO $db, $customerId, $weekStart) {

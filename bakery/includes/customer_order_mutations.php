@@ -291,30 +291,70 @@ function bakery_portal_record_event(PDO $db, $eventType, $summary, $customerId, 
     ));
 }
 
+/**
+ * Request cache for bakery_customer_delivery_blocks_for_date(), keyed by
+ * connection and date.
+ *
+ * @return array<string, array{skips: array<int, true>, pauses: array<int, true>}>
+ */
+function &bakery_customer_delivery_blocks_cache(): array {
+    static $cache = [];
+    return $cache;
+}
+
+/** Drop cached skips and pause ranges. Every writer of those tables calls this. */
+function bakery_customer_delivery_blocks_forget(): void {
+    $cache = &bakery_customer_delivery_blocks_cache();
+    $cache = [];
+}
+
+/**
+ * Customers with an explicit skip, and customers inside a date-range pause, on one date.
+ *
+ * Demand builders ask once per customer, and one page can build demand several
+ * times, so asking per customer cost hundreds of queries per view (797 on Baker
+ * Day). Two queries per date answer every customer with the same predicates.
+ *
+ * @return array{skips: array<int, true>, pauses: array<int, true>}
+ */
+function bakery_customer_delivery_blocks_for_date(PDO $db, $date): array {
+    $cache = &bakery_customer_delivery_blocks_cache();
+    $key = spl_object_id($db) . '|' . (string)$date;
+    if (isset($cache[$key])) {
+        return $cache[$key];
+    }
+    $blocks = ['skips' => [], 'pauses' => []];
+    if (table_exists($db, 'customer_delivery_skips')) {
+        $stmt = $db->prepare('SELECT DISTINCT customer_id FROM customer_delivery_skips WHERE skip_date = ?');
+        $stmt->execute([$date]);
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $customerId) {
+            $blocks['skips'][(int)$customerId] = true;
+        }
+    }
+    if (table_exists($db, 'customer_delivery_pauses')) {
+        $stmt = $db->prepare(
+            'SELECT DISTINCT customer_id FROM customer_delivery_pauses
+             WHERE pause_start <= ? AND pause_end >= ?'
+        );
+        $stmt->execute([$date, $date]);
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $customerId) {
+            $blocks['pauses'][(int)$customerId] = true;
+        }
+    }
+    $cache[$key] = $blocks;
+    return $blocks;
+}
+
 function bakery_customer_delivery_is_skipped(PDO $db, $customerId, $date) {
     bakery_customer_order_ensure_schema($db);
-    if (!table_exists($db, 'customer_delivery_skips')) {
-        return false;
-    }
-    $stmt = $db->prepare(
-        'SELECT 1 FROM customer_delivery_skips WHERE customer_id = ? AND skip_date = ? LIMIT 1'
-    );
-    $stmt->execute([(int)$customerId, $date]);
-    return (bool)$stmt->fetchColumn();
+    $blocks = bakery_customer_delivery_blocks_for_date($db, $date);
+    return isset($blocks['skips'][(int)$customerId]);
 }
 
 function bakery_customer_delivery_in_pause_range(PDO $db, $customerId, $date) {
     bakery_customer_order_ensure_schema($db);
-    if (!table_exists($db, 'customer_delivery_pauses')) {
-        return false;
-    }
-    $stmt = $db->prepare(
-        'SELECT 1 FROM customer_delivery_pauses
-         WHERE customer_id = ? AND pause_start <= ? AND pause_end >= ?
-         LIMIT 1'
-    );
-    $stmt->execute([(int)$customerId, $date, $date]);
-    return (bool)$stmt->fetchColumn();
+    $blocks = bakery_customer_delivery_blocks_for_date($db, $date);
+    return isset($blocks['pauses'][(int)$customerId]);
 }
 
 /** True when deliveries should not occur (week pause, date-range pause, or explicit skip). */
@@ -1080,6 +1120,7 @@ function bakery_customer_skip_delivery(PDO $db, array $customer, $date, $note = 
          ON DUPLICATE KEY UPDATE note = VALUES(note)'
     );
     $stmt->execute([$customerId, $date, $note !== '' ? $note : null]);
+    bakery_customer_delivery_blocks_forget();
 
     $daily = bakery_customer_daily_order_row($db, $customerId, $date);
     if ($daily && !$state['locked']) {
@@ -1119,6 +1160,7 @@ function bakery_customer_unskip_delivery(PDO $db, array $customer, $date) {
         'DELETE FROM customer_delivery_skips WHERE customer_id = ? AND skip_date = ?'
     );
     $stmt->execute([$customerId, $date]);
+    bakery_customer_delivery_blocks_forget();
 
     bakery_portal_record_event($db, BAKERY_OP_PORTAL_DELIVERY_UNSKIPPED,
         $customer['name'] . ' restored delivery ' . $date,
@@ -1153,6 +1195,7 @@ function bakery_customer_create_pause_range(PDO $db, array $customer, $pauseStar
     );
     $stmt->execute([$customerId, $pauseStart, $pauseEnd, $note !== '' ? $note : null]);
     $pauseId = (int)$db->lastInsertId();
+    bakery_customer_delivery_blocks_forget();
 
     bakery_portal_record_event($db, BAKERY_OP_PORTAL_PAUSE_CREATED,
         $customer['name'] . ' paused deliveries ' . $pauseStart . ' through ' . $pauseEnd,
@@ -1187,6 +1230,7 @@ function bakery_customer_remove_pause_range(PDO $db, array $customer, $pauseId) 
 
     $db->prepare('DELETE FROM customer_delivery_pauses WHERE id = ? AND customer_id = ?')
         ->execute([$pauseId, $customerId]);
+    bakery_customer_delivery_blocks_forget();
 
     bakery_portal_record_event($db, BAKERY_OP_PORTAL_PAUSE_REMOVED,
         $customer['name'] . ' resumed deliveries (removed pause ' . $row['pause_start'] . ' ' . bakery_locale_range_word() . ' ' . $row['pause_end'] . ')',

@@ -140,6 +140,7 @@ try {
                  ON DUPLICATE KEY UPDATE note = VALUES(note)'
             );
             $stmt->execute([$customerId, $weekStart, $note !== '' ? $note : null]);
+            bakery_customer_paused_week_starts_forget();
             bakery_portal_record_event($db, BAKERY_OP_PORTAL_PAUSE_CREATED,
                 $customer['name'] . ' paused week starting ' . $weekStart,
                 $customerId,
@@ -157,6 +158,7 @@ try {
                 'DELETE FROM standing_order_pauses WHERE customer_id = ? AND week_start = ?'
             );
             $stmt->execute([$customerId, $weekStart]);
+            bakery_customer_paused_week_starts_forget();
             bakery_portal_record_event($db, BAKERY_OP_PORTAL_PAUSE_REMOVED,
                 $customer['name'] . ' resumed week starting ' . $weekStart,
                 $customerId,

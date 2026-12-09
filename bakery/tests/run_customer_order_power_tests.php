@@ -117,6 +117,59 @@ $db->prepare("UPDATE daily_orders SET status = 'in_production' WHERE id = ?")->e
 $lockedState = bakery_customer_delivery_state($db, $customerId, $nextFriday);
 test_assert($lockedState['locked'] === true, 'in_production order is locked');
 
+// Batched skip and pause lookups. Demand builders ask once per customer and a
+// page builds demand several times, so the helpers answer every customer from
+// one query per table and date, and still see writes made earlier in the same
+// request.
+$statementCount = static function (PDO $db): int {
+    return (int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetchColumn(1);
+};
+$probeIds = array_map('intval', $db->query('SELECT id FROM customers WHERE is_active = 1 ORDER BY id LIMIT 25')->fetchAll(PDO::FETCH_COLUMN));
+$probeIds = array_values(array_unique(array_merge([$customerId], $probeIds)));
+table_exists($db, 'customer_delivery_skips');
+table_exists($db, 'customer_delivery_pauses');
+table_exists($db, 'standing_order_pauses');
+
+bakery_customer_delivery_blocks_forget();
+$before = $statementCount($db);
+$skippedSeen = [];
+foreach ($probeIds as $probeId) {
+    if (bakery_customer_delivery_is_skipped($db, $probeId, $thirdFriday)) {
+        $skippedSeen[] = $probeId;
+    }
+    bakery_customer_delivery_in_pause_range($db, $probeId, $thirdFriday);
+}
+$used = $statementCount($db) - $before - 1;
+test_assert(in_array($customerId, $skippedSeen, true), 'Batched lookup still sees the skipped customer');
+test_assert($used <= 2, 'Skip and pause checks for ' . count($probeIds) . " customers on one date use at most 2 statements (used {$used})");
+
+bakery_customer_unskip_delivery($db, $customer, $thirdFriday);
+test_assert(!bakery_customer_delivery_is_skipped($db, $customerId, $thirdFriday), 'Unskip shows in the next check of the same request');
+bakery_customer_skip_delivery($db, $customer, $thirdFriday, 'Test skip again');
+test_assert(bakery_customer_delivery_is_skipped($db, $customerId, $thirdFriday), 'Skip shows in the next check of the same request');
+
+$pauseWeek = bakery_week_start_monday('2099-01-07');
+$db->prepare(
+    'INSERT INTO standing_order_pauses (customer_id, week_start, note) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE note = VALUES(note)'
+)->execute([$customerId, $pauseWeek, 'Test week pause']);
+// customer_portal_api.php calls this after its own INSERT and DELETE.
+bakery_customer_paused_week_starts_forget();
+$before = $statementCount($db);
+$pausedSeen = [];
+foreach ($probeIds as $probeId) {
+    if (bakery_customer_week_is_paused($db, $probeId, $pauseWeek)) {
+        $pausedSeen[] = $probeId;
+    }
+}
+$used = $statementCount($db) - $before - 1;
+test_assert($pausedSeen === [$customerId], 'Week pause is seen for its customer only');
+test_assert($used <= 1, 'Week-pause checks for ' . count($probeIds) . " customers use at most 1 statement (used {$used})");
+$db->prepare('DELETE FROM standing_order_pauses WHERE customer_id = ? AND week_start = ?')
+    ->execute([$customerId, $pauseWeek]);
+bakery_customer_paused_week_starts_forget();
+test_assert(!bakery_customer_week_is_paused($db, $customerId, $pauseWeek), 'Removed week pause is gone after the refresh');
+
 // Cleanup test artifacts
 $db->prepare('DELETE FROM customer_delivery_skips WHERE customer_id = ? AND skip_date = ?')
     ->execute([$customerId, $thirdFriday]);
