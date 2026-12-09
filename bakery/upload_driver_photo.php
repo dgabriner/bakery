@@ -8,6 +8,7 @@ define('ACCESS_ALLOWED', true);
 require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/photo_handler.php';
+require_once __DIR__ . '/includes/photo_capture.php';
 require_once __DIR__ . '/includes/driver_assignments.php';
 require_once __DIR__ . '/includes/staff_driver_profile.php';
 require_once __DIR__ . '/includes/client_request_id.php';
@@ -302,6 +303,31 @@ function bakery_upload_driver_photo(PDO $db, PhotoHandler $photoHandler) {
         $photoType = 'After';
     }
 
+    $postedCapturedAt = bakery_photo_normalize_captured_at($_POST['captured_at'] ?? '');
+    $postedSource = strtolower(trim((string)($_POST['capture_source'] ?? '')));
+    if (!in_array($postedSource, ['browser', 'exif'], true)) {
+        $postedSource = '';
+    }
+    $exif = ['captured_at' => null, 'latitude' => null, 'longitude' => null];
+    $tmpPhoto = isset($_FILES['photo']['tmp_name']) ? (string)$_FILES['photo']['tmp_name'] : '';
+    if ($tmpPhoto !== '' && is_file($tmpPhoto)) {
+        $exif = bakery_photo_exif_capture($tmpPhoto);
+    }
+    $capturedAt = $postedCapturedAt ?? $exif['captured_at'];
+    $captureSource = $postedSource;
+    if ($postedCapturedAt === null && $exif['captured_at'] !== null) {
+        $captureSource = 'exif';
+    } elseif ($capturedAt !== null && $captureSource === '') {
+        $captureSource = 'browser';
+    }
+    if ($latitude === null && $exif['latitude'] !== null && $exif['longitude'] !== null) {
+        $latitude = $exif['latitude'];
+        $longitude = $exif['longitude'];
+        if ($captureSource === '') {
+            $captureSource = 'exif';
+        }
+    }
+
     $assignment = null;
     if ($dailyOrderId > 0) {
         $assignment = $photoHandler->verifyDeliveryAssignment($db, $driverId, $customerId, $dailyOrderId, $date);
@@ -389,6 +415,10 @@ function bakery_upload_driver_photo(PDO $db, PhotoHandler $photoHandler) {
     $photoData = $uploadResult['data'];
     $photoData['delivery_date'] = $date;
     $photoData['daily_order_id'] = $dailyOrderId;
+    $photoData['latitude'] = $latitude;
+    $photoData['longitude'] = $longitude;
+    $photoData['captured_at'] = $capturedAt;
+    $photoData['capture_source'] = $captureSource !== '' ? $captureSource : null;
     if ($clientRequestId !== '') {
         $photoData['client_request_id'] = $clientRequestId;
     }

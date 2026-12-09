@@ -6546,6 +6546,11 @@ return [
     'production_manager.order_changes_summary' => 'Fijo :standing -> Pedidos :orders (:delta) en :items producto(s) con cambio',
     'production_manager.output_short_heading' => 'Producción confirmada por debajo de pedidos (ajustar tiendas):',
     'production_manager.plan_short_heading' => 'Plan por debajo de los pedidos de clientes:',
+    'driver.photo2_pending' => 'Foto 2 pendiente',
+    'driver.photo2_pending_hint' => 'Esta parada quedó entregada solo con la foto de llegada. Toma la foto de salida.',
+    'driver_reports.mark_doubtful' => 'Foto dudosa',
+    'driver_reports.proof_tally' => ':after con foto, :arrival entregadas sin foto, :none sin info',
+    'driver_reports.doubtful_photos' => 'Fotos dudosas: :stores',
 
     // UX audit 2026-10 staff copy. Keep this block together at the end of the catalog.
     'store_photo.fab' => 'Foto',
