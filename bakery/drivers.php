@@ -347,11 +347,11 @@ require_once 'includes/nav.php';
                             </div>
                             <div class="driver-list-actions" onclick="event.preventDefault(); event.stopPropagation();">
                                 <button type="button" class="btn-icon" title="Edit name"
-                                        onclick="openDriverModal(<?php echo $driverId; ?>, '<?php echo htmlspecialchars($driverInfo['name'], ENT_QUOTES); ?>')">✏️</button>
+                                        onclick="openDriverModal(<?php echo (int)$driverId; ?>, <?php echo bakery_json_for_attr($driverInfo['name']); ?>)">✏️</button>
                                 <button type="button" class="btn-icon btn-icon-archive" title="Archive driver"
-                                        onclick="archiveDriver(<?php echo $driverId; ?>, '<?php echo htmlspecialchars($driverInfo['name'], ENT_QUOTES); ?>')">📦</button>
+                                        onclick="archiveDriver(<?php echo (int)$driverId; ?>, <?php echo bakery_json_for_attr($driverInfo['name']); ?>)">📦</button>
                                 <button type="button" class="btn-icon btn-icon-danger" title="Delete driver"
-                                        onclick="deleteDriver(<?php echo $driverId; ?>, '<?php echo htmlspecialchars($driverInfo['name'], ENT_QUOTES); ?>')">🗑️</button>
+                                        onclick="deleteDriver(<?php echo (int)$driverId; ?>, <?php echo bakery_json_for_attr($driverInfo['name']); ?>)">🗑️</button>
                             </div>
                         </a>
                     <?php endforeach; ?>
@@ -377,7 +377,7 @@ require_once 'includes/nav.php';
                                 </div>
                                 <div class="driver-list-actions" onclick="event.preventDefault(); event.stopPropagation();">
                                     <button type="button" class="btn-icon btn-icon-restore" title="Restore driver"
-                                            onclick="unarchiveDriver(<?php echo $driverId; ?>, '<?php echo htmlspecialchars($driverInfo['name'], ENT_QUOTES); ?>')">↩️</button>
+                                            onclick="unarchiveDriver(<?php echo (int)$driverId; ?>, <?php echo bakery_json_for_attr($driverInfo['name']); ?>)">↩️</button>
                                 </div>
                             </a>
                         <?php endforeach; ?>
@@ -405,16 +405,16 @@ require_once 'includes/nav.php';
                     <div class="panel-header-actions">
                         <?php if ($viewingArchived): ?>
                             <button type="button" class="btn btn-primary btn-sm"
-                                    onclick="unarchiveDriver(<?php echo $selectedDriverId; ?>, '<?php echo htmlspecialchars($selectedDriver['name'], ENT_QUOTES); ?>')">
+                                    onclick="unarchiveDriver(<?php echo (int)$selectedDriverId; ?>, <?php echo bakery_json_for_attr($selectedDriver['name']); ?>)">
                                 ↩️ Restore Driver
                             </button>
                         <?php else: ?>
                             <button type="button" class="btn btn-secondary btn-sm"
-                                    onclick="openDriverModal(<?php echo $selectedDriverId; ?>, '<?php echo htmlspecialchars($selectedDriver['name'], ENT_QUOTES); ?>')">
+                                    onclick="openDriverModal(<?php echo (int)$selectedDriverId; ?>, <?php echo bakery_json_for_attr($selectedDriver['name']); ?>)">
                                 ✏️ Edit Name
                             </button>
                             <button type="button" class="btn btn-secondary btn-sm"
-                                    onclick="archiveDriver(<?php echo $selectedDriverId; ?>, '<?php echo htmlspecialchars($selectedDriver['name'], ENT_QUOTES); ?>')">
+                                    onclick="archiveDriver(<?php echo (int)$selectedDriverId; ?>, <?php echo bakery_json_for_attr($selectedDriver['name']); ?>)">
                                 📦 Archive
                             </button>
                         <?php endif; ?>

@@ -1028,7 +1028,7 @@ foreach ($dough_types_rows as $dough_type) {
                                     'color_code' => $line['color_code'] ?? '#3498db',
                                     'sort_order' => (int)($line['sort_order'] ?? 0),
                                 ]); ?>)'>&#9998;</button>
-                                <button type="button" class="btn-icon delete-btn" title="Delete product line" onclick="confirmDeleteProductLine(<?php echo (int)$line['id']; ?>, <?php echo bakery_json_for_html($line['name']); ?>)">&#128465;</button>
+                                <button type="button" class="btn-icon delete-btn" title="Delete product line" onclick="confirmDeleteProductLine(<?php echo (int)$line['id']; ?>, <?php echo bakery_json_for_attr($line['name']); ?>)">&#128465;</button>
                             </div>
                         </div>
                     <?php endforeach; ?>
@@ -1107,7 +1107,7 @@ foreach ($dough_types_rows as $dough_type) {
                                                 'pieces_per_batch' => $dough_type['pieces_per_batch'] ?? '',
                                             ]); ?>)'>&#9998;</button>
                                         <button type="button" class="btn-icon delete-btn" title="Delete dough type"
-                                            onclick="confirmDeleteDoughType(<?php echo $dough_id; ?>, <?php echo bakery_json_for_html($dough_type['name']); ?>)">&#128465;</button>
+                                            onclick="confirmDeleteDoughType(<?php echo (int)$dough_id; ?>, <?php echo bakery_json_for_attr($dough_type['name']); ?>)">&#128465;</button>
                                     </div>
                                 </div>
                                 <div class="card-content">
@@ -1226,7 +1226,7 @@ foreach ($dough_types_rows as $dough_type) {
                                             'pieces_per_batch' => $dough_type['pieces_per_batch'] ?? '',
                                         ]); ?>)'>&#9998;</button>
                                     <button type="button" class="btn-icon delete-btn" title="Delete dough type"
-                                        onclick="confirmDeleteDoughType(<?php echo $dough_id; ?>, <?php echo bakery_json_for_html($dough_type['name']); ?>)">&#128465;</button>
+                                        onclick="confirmDeleteDoughType(<?php echo (int)$dough_id; ?>, <?php echo bakery_json_for_attr($dough_type['name']); ?>)">&#128465;</button>
                                 </div>
                             </div>
                             <div class="card-content">

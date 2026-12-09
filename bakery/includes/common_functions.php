@@ -26,6 +26,23 @@ function bakery_json_for_html($data, $default = 'null')
     return $json === false ? $default : $json;
 }
 
+/**
+ * A JavaScript value for an HTML attribute such as onclick="fn(<?= ... ?>)".
+ *
+ * json_encode() alone ends a double-quoted attribute at its first quote, and a
+ * name escaped into a hand-quoted '...' JS string is unescaped by the browser
+ * before the script runs. Escaping the whole JSON for HTML avoids both.
+ */
+function bakery_json_for_attr($data): string
+{
+    $flags = JSON_UNESCAPED_UNICODE;
+    if (defined('JSON_INVALID_UTF8_SUBSTITUTE')) {
+        $flags |= JSON_INVALID_UTF8_SUBSTITUTE;
+    }
+    $json = json_encode($data, $flags);
+    return htmlspecialchars($json === false ? 'null' : $json, ENT_QUOTES, 'UTF-8');
+}
+
 /** True when bakerysf_local still has the fictional demo fixture set. */
 function bakery_local_using_demo_fixtures($db) {
     if (!($db instanceof PDO) || !defined('IS_LOCAL') || !IS_LOCAL) {

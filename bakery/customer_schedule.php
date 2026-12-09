@@ -472,7 +472,7 @@ require_once 'includes/nav.php';
                     <span class="zone-name">No Zone</span>
                 </div>
                 <?php foreach ($zones as $zone): ?>
-                    <div class="zone-option" onclick="selectZone('<?php echo htmlspecialchars($zone); ?>')">
+                    <div class="zone-option" onclick="selectZone(<?php echo bakery_json_for_attr($zone); ?>)">
                         <span class="zone-name"><?php echo htmlspecialchars($zone); ?></span>
                     </div>
                 <?php endforeach; ?>

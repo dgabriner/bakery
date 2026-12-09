@@ -546,10 +546,10 @@ require_once 'includes/nav.php';
                         <span><?php echo htmlspecialchars($zone['name']); ?></span>
                         <?php if (!$salesReadOnly): ?>
                         <div class="zone-actions">
-                            <button type="button" class="btn btn-sm btn-secondary" onclick="openEditModal(<?php echo $zone['id']; ?>, '<?php echo htmlspecialchars($zone['name'], ENT_QUOTES); ?>', '<?php echo htmlspecialchars($zone['description'], ENT_QUOTES); ?>', '<?php echo htmlspecialchars($zone['color']); ?>')">
+                            <button type="button" class="btn btn-sm btn-secondary" onclick="openEditModal(<?php echo (int)$zone['id']; ?>, <?php echo bakery_json_for_attr($zone['name']); ?>, <?php echo bakery_json_for_attr($zone['description']); ?>, <?php echo bakery_json_for_attr($zone['color']); ?>)">
                                 ✏️ Edit
                             </button>
-                            <button type="button" class="btn btn-sm btn-danger" onclick="deleteZone(<?php echo $zone['id']; ?>, '<?php echo htmlspecialchars($zone['name'], ENT_QUOTES); ?>')">
+                            <button type="button" class="btn btn-sm btn-danger" onclick="deleteZone(<?php echo (int)$zone['id']; ?>, <?php echo bakery_json_for_attr($zone['name']); ?>)">
                                 🗑️ Delete
                             </button>
                         </div>
