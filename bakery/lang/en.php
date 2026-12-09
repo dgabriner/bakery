@@ -6549,6 +6549,11 @@ return [
     'production_manager.order_changes_summary' => 'Standing :standing -> Orders :orders (:delta) across :items changed product(s)',
     'production_manager.output_short_heading' => 'Confirmed bake below customer orders (adjust store orders):',
     'production_manager.plan_short_heading' => 'Plan below customer orders:',
+    'driver.photo2_pending' => 'Photo 2 pending',
+    'driver.photo2_pending_hint' => 'This stop was delivered with only the arrival photo. Take the after photo.',
+    'driver_reports.mark_doubtful' => 'Doubtful photo',
+    'driver_reports.proof_tally' => ':after with photo, :arrival delivered without a leaving photo, :none no info',
+    'driver_reports.doubtful_photos' => 'Doubtful photos: :stores',
 
     // UX audit 2026-10 staff copy. Keep this block together at the end of the catalog.
     'store_photo.fab' => 'Photo',
