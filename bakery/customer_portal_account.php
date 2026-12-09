@@ -84,7 +84,7 @@ $portalCustomerName = $customer['name'];
     .request-panel p { margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.45; }
     .section-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-top: 4px; }
     .section-status { color: var(--green); font-size: .82rem; min-height: 1.2em; }
-    .section-status.is-error { color: #b42318; }
+    .section-status.is-error { color: #b32518; }
     .users-note { padding: 0 16px 16px; color: var(--muted); font-size: .88rem; line-height: 1.5; }
     @media (max-width: 520px) {
       .account-form .time-row { grid-template-columns: 1fr; }

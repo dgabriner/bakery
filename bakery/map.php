@@ -197,7 +197,7 @@ foreach ($customers as $customer) {
             <h4>Select New Zone:</h4>
             <div class="zone-options">
                 <div class="zone-option no-zone" onclick="selectZone('')" data-zone="">
-                    <span class="zone-color" style="background-color: #6c757d;"></span>
+                    <span class="zone-color" style="background-color: #807165;"></span>
                     <span class="zone-name">No Zone</span>
                 </div>
                 <?php foreach ($zones as $zone): ?>
@@ -722,7 +722,7 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 
 <style>
 #map { 
-    border: 2px solid #ccc; 
+    border: 2px solid #d1cbc5; 
     border-radius: 8px; 
     box-shadow: 0 2px 10px rgba(0,0,0,0.1);
 }
@@ -735,7 +735,7 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 }
 
 .stat-card {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    background: linear-gradient(135deg, #1f8ae0 0%, #8c5129 100%);
     color: white;
     padding: 15px 20px;
     border-radius: 8px;
@@ -760,8 +760,8 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 
 /* Geocoding Status */
 .geocoding-status {
-    background: #e3f2fd;
-    border: 2px solid #2196f3;
+    background: #e3f1fd;
+    border: 2px solid #2395f3;
     border-radius: 8px;
     padding: 15px;
     margin-bottom: 20px;
@@ -774,7 +774,7 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
     justify-content: center;
     gap: 10px;
     font-weight: 500;
-    color: #1976d2;
+    color: #1879c8;
 }
 
 .status-icon {
@@ -788,7 +788,7 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 }
 
 .status-progress {
-    background: rgba(33, 150, 243, 0.1);
+    background: rgba(35, 149, 243, 0.1);
     padding: 4px 8px;
     border-radius: 12px;
     font-size: 14px;
@@ -798,7 +798,7 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 /* Zone Legend Styles */
 .zone-legend {
     background: white;
-    border: 2px solid #ddd;
+    border: 2px solid #e8dcc5;
     border-radius: 8px;
     padding: 15px;
     margin-bottom: 20px;
@@ -807,7 +807,7 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 
 .zone-legend h3 {
     margin: 0 0 15px 0;
-    color: #333;
+    color: #452e22;
     font-size: 18px;
 }
 
@@ -835,7 +835,7 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 
 .legend-text {
     font-weight: 500;
-    color: #333;
+    color: #452e22;
 }
 
 .map-controls {
@@ -855,52 +855,52 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 }
 
 .btn-primary {
-    background-color: #007bff;
+    background-color: #0081ea;
     color: white;
 }
 
 .btn-primary:hover {
-    background-color: #0056b3;
+    background-color: #005aa3;
 }
 
 .btn-secondary {
-    background-color: #6c757d;
+    background-color: #807165;
     color: white;
 }
 
 .btn-secondary:hover {
-    background-color: #545b62;
+    background-color: #64584f;
 }
 
 .btn-info {
-    background-color: #17a2b8;
+    background-color: #15a95a;
     color: white;
 }
 
 .btn-info:hover {
-    background-color: #138496;
+    background-color: #128a4a;
 }
 
 .btn-warning {
-    background-color: #ffc107;
-    color: #212529;
+    background-color: #ffc043;
+    color: #312018;
 }
 
 .btn-warning:hover {
-    background-color: #e0a800;
+    background-color: #f1a000;
 }
 
 .note { 
-    color: #666; 
+    color: #716458; 
     font-size: 0.95em; 
     padding: 10px;
-    background-color: #f8f9fa;
+    background-color: #fbf8f4;
     border-radius: 4px;
-    border-left: 4px solid #007bff;
+    border-left: 4px solid #0081ea;
 }
 
 .note a {
-    color: #007bff;
+    color: #0081ea;
     text-decoration: none;
 }
 
@@ -913,12 +913,12 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 }
 
 .customer-popup strong {
-    color: #333;
+    color: #452e22;
     font-size: 16px;
 }
 
 .customer-popup .address {
-    color: #666;
+    color: #716458;
     font-size: 14px;
     line-height: 1.4;
     margin-bottom: 5px;
@@ -926,7 +926,7 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 }
 
 .zone-edit-hint {
-    color: #007bff;
+    color: #0081ea;
     font-size: 11px;
     font-style: italic;
     margin-top: 4px;
@@ -967,12 +967,12 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 
 .modal-content h2 {
     margin: 0 0 20px 0;
-    color: #2c3e50;
+    color: #513628;
     font-size: 1.5rem;
 }
 
 .close {
-    color: #aaa;
+    color: #b3a99f;
     float: right;
     font-size: 28px;
     font-weight: bold;
@@ -987,21 +987,21 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 }
 
 #customerInfo {
-    background: #f8f9fa;
+    background: #fbf8f4;
     border-radius: 8px;
     padding: 15px;
     margin-bottom: 25px;
-    border-left: 4px solid #007bff;
+    border-left: 4px solid #0081ea;
 }
 
 #customerInfo p {
     margin: 5px 0;
-    color: #495057;
+    color: #584e45;
 }
 
 .zone-selection h4 {
     margin-bottom: 15px;
-    color: #495057;
+    color: #584e45;
     font-size: 1.1rem;
 }
 
@@ -1016,7 +1016,7 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
     align-items: center;
     gap: 12px;
     padding: 12px 15px;
-    border: 2px solid #dee2e6;
+    border: 2px solid #eae0cd;
     border-radius: 8px;
     cursor: pointer;
     transition: all 0.3s ease;
@@ -1024,16 +1024,16 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 }
 
 .zone-option:hover {
-    border-color: #007bff;
-    background-color: #f8f9fa;
+    border-color: #0081ea;
+    background-color: #fbf8f4;
     transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0,123,255,0.15);
+    box-shadow: 0 4px 12px rgba(0, 129, 234, 0.15);
 }
 
 .zone-option.selected {
-    border-color: #007bff;
-    background-color: #e3f2fd;
-    box-shadow: 0 0 0 3px rgba(0,123,255,0.1);
+    border-color: #0081ea;
+    background-color: #e3f1fd;
+    box-shadow: 0 0 0 3px rgba(0, 129, 234, 0.1);
 }
 
 .zone-color {
@@ -1047,7 +1047,7 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 
 .zone-name {
     font-weight: 500;
-    color: #495057;
+    color: #584e45;
     flex: 1;
 }
 
@@ -1057,7 +1057,7 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
     justify-content: flex-end;
     margin-top: 25px;
     padding-top: 20px;
-    border-top: 1px solid #dee2e6;
+    border-top: 1px solid #eae0cd;
 }
 
 /* Message Bar */
@@ -1078,15 +1078,15 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 }
 
 .message-bar.success {
-    background-color: #28a745;
+    background-color: #28a562;
 }
 
 .message-bar.error {
-    background-color: #dc3545;
+    background-color: #da3b2c;
 }
 
 .message-bar.info {
-    background-color: #17a2b8;
+    background-color: #15a95a;
 }
 
 @keyframes slideIn {
@@ -1097,27 +1097,27 @@ console.log(`Loading ${customers.length} customers on map with accurate address-
 
 /* Cluster customization */
 .marker-cluster-small {
-    background-color: rgba(181, 226, 140, 0.6);
-    border: 1px solid rgba(181, 226, 140, 0.8);
+    background-color: rgba(150, 228, 187, 0.6);
+    border: 1px solid rgba(150, 228, 187, 0.8);
 }
 .marker-cluster-small div {
-    background-color: rgba(110, 204, 57, 0.6);
+    background-color: rgba(63, 206, 129, 0.6);
 }
 
 .marker-cluster-medium {
-    background-color: rgba(241, 211, 87, 0.6);
-    border: 1px solid rgba(241, 211, 87, 0.8);
+    background-color: rgba(245, 208, 133, 0.6);
+    border: 1px solid rgba(245, 208, 133, 0.8);
 }
 .marker-cluster-medium div {
-    background-color: rgba(240, 194, 12, 0.6);
+    background-color: rgba(246, 191, 79, 0.6);
 }
 
 .marker-cluster-large {
-    background-color: rgba(253, 156, 115, 0.6);
-    border: 1px solid rgba(253, 156, 115, 0.8);
+    background-color: rgba(253, 158, 94, 0.6);
+    border: 1px solid rgba(253, 158, 94, 0.8);
 }
 .marker-cluster-large div {
-    background-color: rgba(241, 128, 23, 0.6);
+    background-color: rgba(243, 127, 49, 0.6);
 }
 
 /* Responsive design */

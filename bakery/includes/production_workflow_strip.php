@@ -131,21 +131,21 @@ function bakery_production_workflow_strip_css(): string
     $printed = true;
     return <<<'CSS'
 <style>
-.pw-strip{margin:0 0 16px;padding:14px 16px;border:1px solid #d7e4da;border-radius:12px;background:linear-gradient(180deg,#f7fbf8 0%,#eef6f0 100%)}
+.pw-strip{margin:0 0 16px;padding:14px 16px;border:1px solid #eadfcb;border-radius:12px;background:linear-gradient(180deg,#f6fbf9 0%,#ebf7f0 100%)}
 .pw-strip__head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;margin:0 0 10px}
-.pw-strip__head strong{color:#1d3f2c;font-size:.95rem}
-.pw-strip__head span{color:#5a6f61;font-size:.85rem}
+.pw-strip__head strong{color:#4c3326;font-size:.95rem}
+.pw-strip__head span{color:#75685c;font-size:.85rem}
 .pw-strip__list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .pw-strip--wide .pw-strip__list{grid-template-columns:repeat(6,minmax(0,1fr))}
-.pw-strip__step{border:1px solid #c9d9ce;border-radius:10px;background:#fff;min-width:0}
+.pw-strip__step{border:1px solid #dad4d0;border-radius:10px;background:#fff;min-width:0}
 .pw-strip__step>a,.pw-strip__step>div{display:flex;flex-direction:column;gap:4px;padding:10px 12px;text-decoration:none;color:inherit;min-height:100%;box-sizing:border-box}
-.pw-strip__step>a:hover{background:#f3faf5}
-.pw-strip__label{font-weight:700;font-size:.86rem;color:#1f4630}
-.pw-strip__summary{font-size:.75rem;line-height:1.35;color:#617268}
-.pw-strip__step.is-current{border-color:#2f7a4a;box-shadow:0 0 0 2px rgba(47,122,74,.18)}
-.pw-strip__step--complete{border-color:#8fceb0;background:#f1faf4}
-.pw-strip__step--needs_attention,.pw-strip__step--in_progress{border-color:#e2b46a;background:#fffaf0}
-.pw-strip__step--not_started{border-color:#d0d8d2}
+.pw-strip__step>a:hover{background:#f3faf6}
+.pw-strip__label{font-weight:700;font-size:.86rem;color:#54382a}
+.pw-strip__summary{font-size:.75rem;line-height:1.35;color:#796c5f}
+.pw-strip__step.is-current{border-color:#2f7a52;box-shadow:0 0 0 2px rgba(47, 122, 82, .18)}
+.pw-strip__step--complete{border-color:#8eceac;background:#f1faf5}
+.pw-strip__step--needs_attention,.pw-strip__step--in_progress{border-color:#e8b08a;background:#fffae8}
+.pw-strip__step--not_started{border-color:#dbd5d1}
 .pw-strip__step--unavailable,.pw-strip__step--empty{opacity:.78}
 .pw-strip--compact .pw-strip__summary{display:none}
 .pw-strip--compact .pw-strip__step>a,.pw-strip--compact .pw-strip__step>div{padding:8px 10px}

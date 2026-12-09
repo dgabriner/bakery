@@ -331,18 +331,18 @@ require_once 'includes/nav.php';
 
 <style>
 .pan-dulce-pricing-page .instruction-text {
-    background: #eef6ff;
-    border: 1px solid #b8daff;
+    background: #ecf7ff;
+    border: 1px solid #b0dcff;
     border-radius: 8px;
     padding: 12px 16px;
     margin-bottom: 20px;
-    color: #004085;
+    color: #004379;
 }
 
 .standard-price-panel {
     background: #fff;
-    border: 1px solid #dee2e6;
-    border-left: 4px solid #e74c3c;
+    border: 1px solid #eae0cd;
+    border-left: 4px solid #e74b3d;
     border-radius: 8px;
     padding: 16px 20px;
     margin-bottom: 20px;
@@ -360,13 +360,13 @@ require_once 'includes/nav.php';
 .standard-price-header h3 {
     margin: 0;
     font-size: 1.05rem;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .standard-product-count {
     font-size: 0.85rem;
-    color: #6c757d;
-    background: #f8f9fa;
+    color: #807165;
+    background: #fbf8f4;
     padding: 4px 10px;
     border-radius: 12px;
 }
@@ -374,18 +374,18 @@ require_once 'includes/nav.php';
 .standard-price-note {
     margin: 0 0 14px;
     font-size: 0.9rem;
-    color: #6c757d;
+    color: #807165;
 }
 
 .standard-price-note.mixed {
-    color: #856404;
+    color: #8e6004;
 }
 
 .standard-price-form label {
     display: block;
     font-size: 0.85rem;
     font-weight: 600;
-    color: #495057;
+    color: #584e45;
     margin-bottom: 8px;
 }
 
@@ -399,31 +399,31 @@ require_once 'includes/nav.php';
 .price-prefix {
     font-size: 1.1rem;
     font-weight: 600;
-    color: #495057;
+    color: #584e45;
 }
 
 #standard-price-input {
     width: 120px;
     padding: 10px 12px;
-    border: 1px solid #ced4da;
+    border: 1px solid #d8d2ce;
     border-radius: 6px;
     font-size: 1rem;
 }
 
 #standard-price-input:focus {
     outline: none;
-    border-color: #007bff;
-    box-shadow: 0 0 0 3px rgba(0,123,255,0.15);
+    border-color: #0081ea;
+    box-shadow: 0 0 0 3px rgba(0, 129, 234, 0.15);
 }
 
 #standard-price-input:disabled {
-    background: #e9ecef;
+    background: #f2ebde;
     cursor: not-allowed;
 }
 
 .btn-save-standard {
     padding: 10px 18px;
-    background: #e74c3c;
+    background: #e74b3d;
     color: #fff;
     border: none;
     border-radius: 6px;
@@ -434,11 +434,11 @@ require_once 'includes/nav.php';
 }
 
 .btn-save-standard:hover:not(:disabled) {
-    background: #c0392b;
+    background: #c0382b;
 }
 
 .btn-save-standard:disabled {
-    background: #adb5bd;
+    background: #bcb3aa;
     cursor: not-allowed;
 }
 
@@ -455,28 +455,28 @@ require_once 'includes/nav.php';
 
 .summary-card {
     background: #fff;
-    border: 1px solid #dee2e6;
+    border: 1px solid #eae0cd;
     border-radius: 8px;
     padding: 14px 20px;
     min-width: 140px;
     box-shadow: 0 1px 3px rgba(0,0,0,0.06);
 }
 
-.summary-card.custom { border-left: 4px solid #28a745; }
-.summary-card.standard { border-left: 4px solid #6c757d; }
-.summary-card.reference { border-left: 4px solid #e74c3c; }
+.summary-card.custom { border-left: 4px solid #28a562; }
+.summary-card.standard { border-left: 4px solid #807165; }
+.summary-card.reference { border-left: 4px solid #e74b3d; }
 
 .summary-value {
     display: block;
     font-size: 1.5rem;
     font-weight: 700;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .summary-label {
     display: block;
     font-size: 0.85rem;
-    color: #6c757d;
+    color: #807165;
     margin-top: 4px;
 }
 
@@ -492,7 +492,7 @@ require_once 'includes/nav.php';
     flex: 1;
     min-width: 220px;
     padding: 10px 14px;
-    border: 1px solid #ced4da;
+    border: 1px solid #d8d2ce;
     border-radius: 6px;
     font-size: 0.95rem;
 }
@@ -502,14 +502,14 @@ require_once 'includes/nav.php';
     align-items: center;
     gap: 8px;
     font-size: 0.9rem;
-    color: #495057;
+    color: #584e45;
     cursor: pointer;
     user-select: none;
 }
 
 .zone-legend {
-    background: #f8f9fa;
-    border: 1px solid #dee2e6;
+    background: #fbf8f4;
+    border: 1px solid #eae0cd;
     border-radius: 8px;
     padding: 12px 16px;
     margin-bottom: 24px;
@@ -518,7 +518,7 @@ require_once 'includes/nav.php';
 .zone-legend h4 {
     margin: 0 0 10px;
     font-size: 0.95rem;
-    color: #495057;
+    color: #584e45;
 }
 
 .zone-colors {
@@ -537,7 +537,7 @@ require_once 'includes/nav.php';
 
 .zone-group-block {
     margin-bottom: 24px;
-    border: 1px solid #dee2e6;
+    border: 1px solid #eae0cd;
     border-radius: 8px;
     overflow: hidden;
     background: #fff;
@@ -583,21 +583,21 @@ require_once 'includes/nav.php';
     display: none;
 }
 
-.zone-group-header.zone-centro { background: #007bff; }
-.zone-group-header.zone-mission { background: #28a745; }
-.zone-group-header.zone-ruta-sour-flour { background: #fd7e14; }
-.zone-group-header.zone-daly-city-san-mateo { background: #6f42c1; }
-.zone-group-header.zone-north-bay { background: #20c997; }
-.zone-group-header.zone-east-bay { background: #dc3545; }
-.zone-group-header.zone-no-zone { background: #6c757d; }
+.zone-group-header.zone-centro { background: #0081ea; }
+.zone-group-header.zone-mission { background: #28a562; }
+.zone-group-header.zone-ruta-sour-flour { background: #fd7e28; }
+.zone-group-header.zone-daly-city-san-mateo { background: #8a4f28; }
+.zone-group-header.zone-north-bay { background: #20cb70; }
+.zone-group-header.zone-east-bay { background: #da3b2c; }
+.zone-group-header.zone-no-zone { background: #807165; }
 
-.zone-color-item.zone-centro { background: #007bff; }
-.zone-color-item.zone-mission { background: #28a745; }
-.zone-color-item.zone-ruta-sour-flour { background: #fd7e14; }
-.zone-color-item.zone-daly-city-san-mateo { background: #6f42c1; }
-.zone-color-item.zone-north-bay { background: #20c997; }
-.zone-color-item.zone-east-bay { background: #dc3545; }
-.zone-color-item.zone-no-zone { background: #6c757d; }
+.zone-color-item.zone-centro { background: #0081ea; }
+.zone-color-item.zone-mission { background: #28a562; }
+.zone-color-item.zone-ruta-sour-flour { background: #fd7e28; }
+.zone-color-item.zone-daly-city-san-mateo { background: #8a4f28; }
+.zone-color-item.zone-north-bay { background: #20cb70; }
+.zone-color-item.zone-east-bay { background: #da3b2c; }
+.zone-color-item.zone-no-zone { background: #807165; }
 
 .pricing-table-wrap {
     overflow-x: auto;
@@ -612,30 +612,30 @@ require_once 'includes/nav.php';
 .pricing-table td {
     padding: 10px 14px;
     text-align: left;
-    border-bottom: 1px solid #eee;
+    border-bottom: 1px solid #f3eee2;
 }
 
 .pricing-table th {
-    background: #f8f9fa;
+    background: #fbf8f4;
     font-size: 0.85rem;
     font-weight: 600;
-    color: #495057;
+    color: #584e45;
     text-transform: uppercase;
     letter-spacing: 0.03em;
 }
 
 .pricing-table tbody tr:hover {
-    background: #fafbfc;
+    background: #fcfbf8;
 }
 
 .store-name {
     font-weight: 600;
-    color: #2c3e50;
+    color: #513628;
 }
 
 .store-address {
     font-size: 0.85rem;
-    color: #6c757d;
+    color: #807165;
     max-width: 280px;
 }
 
@@ -647,30 +647,30 @@ require_once 'includes/nav.php';
     cursor: pointer;
     font-size: 0.95rem;
     font-family: inherit;
-    color: #28a745;
+    color: #28a562;
     font-weight: 600;
     transition: all 0.15s ease;
 }
 
 .price-edit-btn.standard {
-    color: #6c757d;
+    color: #807165;
     font-weight: 400;
     font-style: italic;
 }
 
 .price-edit-btn:hover {
-    border-color: #007bff;
-    background: #eef6ff;
+    border-color: #0081ea;
+    background: #ecf7ff;
 }
 
 .price-edit-btn.has-custom:hover {
-    color: #1e7e34;
+    color: #1e7d4a;
 }
 
 .price-input-inline {
     width: 90px;
     padding: 4px 8px;
-    border: 2px solid #007bff;
+    border: 2px solid #0081ea;
     border-radius: 4px;
     font-size: 0.95rem;
     font-family: inherit;
@@ -687,13 +687,13 @@ require_once 'includes/nav.php';
 }
 
 .pricing-badge.custom {
-    background: #d4edda;
-    color: #155724;
+    background: #d3ecdf;
+    color: #155634;
 }
 
 .pricing-badge.standard {
-    background: #e9ecef;
-    color: #6c757d;
+    background: #f2ebde;
+    color: #807165;
 }
 
 .status-message {
@@ -710,15 +710,15 @@ require_once 'includes/nav.php';
 }
 
 .status-message.success {
-    background: #d4edda;
-    color: #155724;
-    border: 1px solid #c3e6cb;
+    background: #d3ecdf;
+    color: #155634;
+    border: 1px solid #c2e6d2;
 }
 
 .status-message.error {
-    background: #f8d7da;
-    color: #721c24;
-    border: 1px solid #f5c6cb;
+    background: #f8d8d5;
+    color: #6e221b;
+    border: 1px solid #f5c7c3;
 }
 
 .store-row.hidden {

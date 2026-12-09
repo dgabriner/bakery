@@ -17,14 +17,14 @@ $mismatchRows = bakery_billing_header_mismatch_rows($db);
     #header-mismatch-report .bc-table tr,
     #header-mismatch-report .bc-table td { display: block; width: auto; }
     #header-mismatch-report .bc-table tr {
-        border-bottom: 1px solid #e2e8f0;
+        border-bottom: 1px solid #eee6d7;
         padding: 10px 0;
     }
     #header-mismatch-report .bc-table td { padding: 2px 0; text-align: left; }
     #header-mismatch-report .bc-table td::before {
         content: attr(data-label);
         display: block;
-        color: #64748b;
+        color: #7f7064;
         font-size: .72rem;
         font-weight: 700;
     }

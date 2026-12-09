@@ -2,7 +2,7 @@
   max-width: 72rem;
   margin: 0 auto;
   padding: 1rem 1rem 2.5rem;
-  color: #3b2a1d;
+  color: #3e291e;
 }
 
 .route-health__header h1,
@@ -24,7 +24,7 @@
 
 .route-health__note,
 .route-health__empty {
-  color: #6d5a48;
+  color: #835232;
 }
 
 .route-health__range {
@@ -57,22 +57,22 @@
 .route-health__section {
   margin: 1.5rem 0 0;
   padding-top: 0.75rem;
-  border-top: 1px solid #e8dccb;
+  border-top: 1px solid #eddbce;
 }
 
 .route-health__banner {
   padding: 0.75rem 0.9rem;
   border-radius: 0.6rem;
-  background: #f4efe8;
+  background: #f6eee9;
 }
 
 .route-health__banner.is-missed,
 .route-health__table tr.is-short {
-  background: #fde8e8;
+  background: #fde8e7;
 }
 
 .route-health__table a {
-  color: #7c2d12;
+  color: #703610;
   font-weight: 700;
 }
 

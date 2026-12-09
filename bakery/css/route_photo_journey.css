@@ -1,12 +1,12 @@
 .journey {
-  --j-ink: #3b2a1d;
-  --j-brown: #5b3a20;
-  --j-cream: #faf5ec;
-  --j-line: #e8dccb;
-  --j-sage: #7a8c6e;
-  --j-accent: #b07040;
-  --j-red: #b25646;
-  --j-muted: #8a7360;
+  --j-ink: #3e291e;
+  --j-brown: #5d3921;
+  --j-cream: #f9f5e8;
+  --j-line: #eddbce;
+  --j-sage: #948476;
+  --j-accent: #b36f41;
+  --j-red: #c64539;
+  --j-muted: #847467;
   max-width: 1180px;
   margin: 0 auto;
   padding: 1.25rem 1rem 2.5rem;
@@ -40,7 +40,7 @@
 
 .journey-date {
   margin: 0.25rem 0 0;
-  color: #7a6250;
+  color: #905a36;
 }
 
 .journey-toolbar {
@@ -94,7 +94,7 @@
 
 .journey-legend p {
   margin: 0;
-  color: #5a4636;
+  color: #634231;
   font-size: 0.86rem;
 }
 
@@ -122,7 +122,7 @@
 .journey-swatch i.is-bakery,
 .journey-num.is-bakery {
   border-radius: 4px;
-  background: #6e4828;
+  background: #724629;
 }
 
 .journey-swatch i.is-pod,
@@ -170,7 +170,7 @@
   flex-wrap: wrap;
   gap: 0.2rem 0.85rem;
   margin: 0.15rem 0 0;
-  color: #5a4636;
+  color: #634231;
   font-size: 0.92rem;
 }
 
@@ -201,7 +201,7 @@
   font-size: 0.72rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #a08a76;
+  color: #9a8b7f;
   padding: 0 0.35rem 0.3rem;
   border-bottom: 1px solid var(--j-line);
   white-space: nowrap;
@@ -209,7 +209,7 @@
 
 .journey-table td {
   padding: 0.45rem 0.35rem;
-  border-bottom: 1px solid #f0e7da;
+  border-bottom: 1px solid #f2e6de;
   vertical-align: middle;
 }
 
@@ -300,7 +300,7 @@
 
 .journey-pin--bakery {
   border-radius: 4px;
-  background: #6e4828;
+  background: #724629;
 }
 
 .journey-pin--pod {
@@ -321,11 +321,11 @@
 .journey-foot,
 .journey-empty {
   margin-top: 0.55rem;
-  color: #5a4636;
+  color: #634231;
 }
 
 .journey-other {
-  background: #fcf9f4;
+  background: #fcf8f6;
   border-radius: 8px;
   padding: 0.4rem 0.7rem;
 }
@@ -336,7 +336,7 @@
 }
 
 .journey-foot {
-  color: #a08a76;
+  color: #9a8b7f;
   font-size: 0.82rem;
 }
 
@@ -363,7 +363,7 @@
   z-index: 1;
   width: min(920px, calc(100vw - 1.5rem));
   max-height: calc(100vh - 1.5rem);
-  background: #fffaf3;
+  background: #fffaf6;
   border-radius: 12px;
   padding: 0.8rem;
 }
@@ -373,7 +373,7 @@
   width: 100%;
   max-height: 72vh;
   object-fit: contain;
-  background: #1c120c;
+  background: #1d120b;
 }
 
 .journey-lightbox__caption h3,

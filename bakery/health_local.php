@@ -14,15 +14,15 @@ header('Content-Type: text/html; charset=utf-8');
   <meta charset="UTF-8">
   <title>Local Health. <?php echo htmlspecialchars(SITE_NAME); ?></title>
   <style>
-    body { font-family: Segoe UI, sans-serif; margin: 2rem; background: #f8f9fa; color: #222; }
-    .ok { color: #155724; background: #d4edda; padding: 1rem; border-radius: 6px; }
-    .banner { background: #856404; color: #fff3cd; padding: 0.75rem; font-weight: 700; margin-bottom: 1rem; }
-    code { background: #eee; padding: 0.1rem 0.3rem; }
+    body { font-family: Segoe UI, sans-serif; margin: 2rem; background: #fbf8f4; color: #2e1e17; }
+    .ok { color: #155634; background: #d3ecdf; padding: 1rem; border-radius: 6px; }
+    .banner { background: #8e6004; color: #fff4c6; padding: 0.75rem; font-weight: 700; margin-bottom: 1rem; }
+    code { background: #f3eee2; padding: 0.1rem 0.3rem; }
   </style>
 </head>
 <body>
 <?php if (IS_LOCAL && defined('USE_PROD_DB') && USE_PROD_DB): ?>
-<div class="banner" style="background:#721c24;color:#f8d7da;">LOCAL APP → LIVE PRODUCTION DB. <?php echo htmlspecialchars(DB_NAME); ?> @ <?php echo htmlspecialchars(DB_HOST); ?></div>
+<div class="banner" style="background:#6e221b;color:#f8d8d5;">LOCAL APP → LIVE PRODUCTION DB. <?php echo htmlspecialchars(DB_NAME); ?> @ <?php echo htmlspecialchars(DB_HOST); ?></div>
 <?php elseif (IS_LOCAL): ?>
 <div class="banner">LOCAL ENVIRONMENT. <?php echo htmlspecialchars(DB_NAME); ?> @ <?php echo htmlspecialchars(DB_HOST); ?></div>
 <?php endif; ?>

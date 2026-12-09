@@ -104,50 +104,50 @@ $renderBoard = static function (array $locked, array $movable, int $formDriverId
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?php echo $esc($pageTitle); ?></title>
 <style>
-  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #f6f3ee; color: #24303e; }
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #f9f2ee; color: #402a1f; }
   main { max-width: 520px; margin: 0 auto; padding: 10px 10px 56px; }
   h1 { font-size: 18px; margin: 6px 0 2px; }
   .sub, .meta, .who { font-size: 12px; opacity: .72; margin: 0 0 8px; }
-  .who { font-size: 15px; font-weight: 700; opacity: 1; color: #24303e; }
-  .flash { background: #e8f3ea; border: 1px solid #bcd9c2; color: #276b33; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 13px; }
-  .flash.err { background: #fdeaea; border-color: #eec3c3; color: #a33; }
+  .who { font-size: 15px; font-weight: 700; opacity: 1; color: #402a1f; }
+  .flash { background: #e4f4ec; border: 1px solid #afddc4; color: #276b46; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 13px; }
+  .flash.err { background: #fdebe9; border-color: #edc3c0; color: #a53930; }
   button, .btn { font: inherit; border: none; border-radius: 8px; padding: 8px 11px; cursor: pointer; font-weight: 600; }
-  .primary { background: #2c5aa0; color: #fff; }
-  .ghost { background: #efe9df; color: #24303e; }
+  .primary { background: #275f8c; color: #fff; }
+  .ghost { background: #f3e7e0; color: #402a1f; }
   .btn:disabled, button:disabled { opacity: .45; cursor: default; }
   .date-bar { display: flex; gap: 8px; align-items: end; margin: 0 0 10px; flex-wrap: wrap; }
   .date-bar label { font-size: 11px; font-weight: 700; opacity: .7; display: grid; gap: 3px; flex: 1; min-width: 130px; }
-  .date-bar input[type="date"] { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid #d8d0c2; background: #fff; }
+  .date-bar input[type="date"] { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid #e0d194; background: #fff; }
   .survey-day-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; width: 100%; }
   .survey-day-chip-form { margin: 0; }
-  .survey-day-chip { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 1px solid #d8d0c2; background: #fff; color: #24303e; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
-  .survey-day-chip--active { background: #2c5aa0; border-color: #2c5aa0; color: #fff; }
-  .links-card { background: #fff; border: 1px solid #e4ddd2; border-radius: 10px; padding: 8px 10px; margin: 0 0 10px; font-size: 13px; }
-  .links-card .row { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #efe9df; }
+  .survey-day-chip { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 1px solid #e0d194; background: #fff; color: #402a1f; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+  .survey-day-chip--active { background: #275f8c; border-color: #275f8c; color: #fff; }
+  .links-card { background: #fff; border: 1px solid #eddbce; border-radius: 10px; padding: 8px 10px; margin: 0 0 10px; font-size: 13px; }
+  .links-card .row { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #f3e7e0; }
   .links-card .row:last-child { border-bottom: none; }
-  .links-card button.linkish { font: inherit; color: #2c5aa0; background: none; border: none; padding: 0; cursor: pointer; font-weight: 600; }
-  .driver-block { background: #fff; border: 1px solid #e4ddd2; border-radius: 12px; margin: 0 0 10px; overflow: hidden; }
+  .links-card button.linkish { font: inherit; color: #275f8c; background: none; border: none; padding: 0; cursor: pointer; font-weight: 600; }
+  .driver-block { background: #fff; border: 1px solid #eddbce; border-radius: 12px; margin: 0 0 10px; overflow: hidden; }
   .driver-block > summary { list-style: none; cursor: pointer; padding: 12px; font-weight: 700; font-size: 15px; display: flex; justify-content: space-between; gap: 8px; }
   .driver-block > summary::-webkit-details-marker { display: none; }
   .driver-block .body { padding: 0 8px 8px; }
-  .ro-top { position: sticky; top: 0; z-index: 4; background: #f6f3ee; padding: 6px 0 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ro-top { position: sticky; top: 0; z-index: 4; background: #f9f2ee; padding: 6px 0 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
   .ro-progress { font-size: 13px; font-weight: 700; }
   .ro-actions { display: flex; gap: 6px; }
   .ro-actions .btn { font-size: 12px; padding: 7px 10px; }
   .ro-ordered-label, .ro-remaining-label { font-size: 11px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; opacity: .55; margin: 6px 0 4px; }
   .ro-ordered { display: flex; flex-wrap: wrap; gap: 4px; min-height: 28px; margin: 0 0 6px; }
-  .ro-chip { font-size: 11px; font-weight: 700; background: #e8f3ea; color: #276b33; border-radius: 999px; padding: 3px 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ro-chip { font-size: 11px; font-weight: 700; background: #e4f4ec; color: #276b46; border-radius: 999px; padding: 3px 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ro-remaining { display: grid; gap: 5px; }
-  .ro-store { width: 100%; text-align: left; background: #fff; border: 1.5px solid #d8d0c2; border-radius: 10px; padding: 9px 11px; min-height: 40px; cursor: pointer; font-weight: 600; font-size: 14px; -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
-  .ro-store:active { background: #eef3fa; border-color: #2c5aa0; }
-  .route-load-warning { background: #fff6e5; border: 1px solid #e6c98a; border-radius: 10px; padding: 8px 10px; margin: 0 0 10px; }
+  .ro-store { width: 100%; text-align: left; background: #fff; border: 1.5px solid #e0d194; border-radius: 10px; padding: 9px 11px; min-height: 40px; cursor: pointer; font-weight: 600; font-size: 14px; -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+  .ro-store:active { background: #ecf3f9; border-color: #275f8c; }
+  .route-load-warning { background: #fff8da; border: 1px solid #e7c98c; border-radius: 10px; padding: 8px 10px; margin: 0 0 10px; }
   .route-load-warning-line { margin: 0 0 2px; font-weight: 700; }
   .route-load-warning-samples { margin: 0 0 6px; font-size: 12px; opacity: .75; }
-  .pan-carry-label { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: 700; background: #fff6e5; color: #8a5a00; border-radius: 999px; padding: 2px 6px; }
+  .pan-carry-label { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: 700; background: #fff8da; color: #885b00; border-radius: 999px; padding: 2px 6px; }
   .ro-store.is-picked { display: none; }
-  .submit-bar { position: sticky; bottom: 0; background: #f6f3ee; padding: 8px 0 2px; z-index: 5; }
+  .submit-bar { position: sticky; bottom: 0; background: #f9f2ee; padding: 8px 0 2px; z-index: 5; }
   .submit-bar .btn { width: 100%; padding: 12px 14px; font-size: 15px; }
-  .bakery-lang-switch--inline .bakery-lang-switch__btn { border-radius: 999px; color: #6b6256; font-size: .82rem; padding: 6px 12px; text-decoration: none; }
+  .bakery-lang-switch--inline .bakery-lang-switch__btn { border-radius: 999px; color: #6d6156; font-size: .82rem; padding: 6px 12px; text-decoration: none; }
 </style>
 </head>
 <body>
@@ -158,7 +158,7 @@ $renderBoard = static function (array $locked, array $movable, int $formDriverId
 
   <h1><?php echo $esc(bakery_survey_text($isHq ? 'survey.route_order_hq_title' : 'survey.route_order_title', [], 'Delivery order')); ?></h1>
   <?php if ($siblingVerifyUrl !== ''): ?>
-  <p class="sub"><a href="<?php echo $esc($siblingVerifyUrl); ?>" style="color:#2c5aa0;font-weight:700;"><?php echo $esc(bakery_survey_text('survey.sibling_to_verify', [], '← Back: lock which stores')); ?></a></p>
+  <p class="sub"><a href="<?php echo $esc($siblingVerifyUrl); ?>" style="color:#275f8c;font-weight:700;"><?php echo $esc(bakery_survey_text('survey.sibling_to_verify', [], '← Back: lock which stores')); ?></a></p>
   <?php endif; ?>
   <?php if ($isHq): ?>
     <p class="sub"><?php echo $esc(bakery_survey_text('survey.route_order_sub', ['date' => $verifyDate], 'Tap stores in the order you will deliver on :date')); ?></p>

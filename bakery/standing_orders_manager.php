@@ -536,7 +536,7 @@ $somRenderDayTotals = static function ($customerId, array $activeDays) use ($exi
     
     <!-- DEBUG: Performance and Route Information -->
     <?php if (count($customers) > 50): ?>
-        <div class="som-debug-info" style="background: #fff3cd; border: 1px solid #ffeaa7; padding: 15px; border-radius: 8px; margin-bottom: 20px;">
+        <div class="som-debug-info" style="background: #fff4c6; border: 1px solid #ffea98; padding: 15px; border-radius: 8px; margin-bottom: 20px;">
             <h4>📊 Large Dataset Performance Mode</h4>
             <p><strong>Total Customers:</strong> <?php echo count($customers); ?> 
                | <strong>With Routes:</strong> <?php echo count($customersWithRoutes); ?> 

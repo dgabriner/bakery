@@ -268,12 +268,12 @@ require_once 'includes/nav.php';
 
 <style>
 .customer-routes-page { max-width: 1400px; margin: 0 auto; padding: 20px; }
-.customer-routes-page h1 { margin-bottom: 16px; color: #2c3e50; }
+.customer-routes-page h1 { margin-bottom: 16px; color: #513628; }
 
 .filter-info {
     margin-bottom: 12px;
     padding: 10px;
-    background: #e9ecef;
+    background: #f2ebde;
     border-radius: 6px;
     font-weight: 600;
     display: flex;
@@ -282,14 +282,14 @@ require_once 'includes/nav.php';
 }
 
 .instruction-text {
-    color: #6c757d;
+    color: #807165;
     font-style: italic;
     margin-bottom: 16px;
     font-size: 0.92rem;
 }
 
 .zone-legend {
-    background: #f8f9fa;
+    background: #fbf8f4;
     padding: 12px;
     border-radius: 8px;
     margin-bottom: 20px;
@@ -307,7 +307,7 @@ require_once 'includes/nav.php';
 
 .zone-group-block {
     margin-bottom: 28px;
-    border: 1px solid #dee2e6;
+    border: 1px solid #eae0cd;
     border-radius: 10px;
     overflow: hidden;
     background: #fff;
@@ -331,19 +331,19 @@ require_once 'includes/nav.php';
 .routes-table-row {
     display: grid;
     grid-template-columns: minmax(200px, 2fr) repeat(7, minmax(90px, 1fr));
-    border-bottom: 1px solid #eef1f4;
+    border-bottom: 1px solid #f5f1e7;
 }
 
 .routes-table-header {
-    background: #f1f3f5;
+    background: #f7f3ea;
     font-weight: 700;
     font-size: 0.85rem;
-    color: #495057;
+    color: #584e45;
 }
 
 .customer-col {
     padding: 12px 16px;
-    border-right: 1px solid #eef1f4;
+    border-right: 1px solid #f5f1e7;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -351,7 +351,7 @@ require_once 'includes/nav.php';
 
 .day-col {
     padding: 8px;
-    border-right: 1px solid #eef1f4;
+    border-right: 1px solid #f5f1e7;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -363,18 +363,18 @@ require_once 'includes/nav.php';
 }
 
 .day-col.clickable-day { cursor: pointer; user-select: none; }
-.day-col.clickable-day:hover { background: #dee2e6; }
-.day-col.clickable-day.active-filter { background: #4e73df; color: #fff; }
+.day-col.clickable-day:hover { background: #eae0cd; }
+.day-col.clickable-day.active-filter { background: #247dc7; color: #fff; }
 
-.routes-table-row:hover { background: #fafbfc; }
+.routes-table-row:hover { background: #fcfbf8; }
 
-.customer-name { font-weight: 600; color: #2c3e50; font-size: 0.95rem; }
-.customer-address { color: #6c757d; font-size: 0.78rem; margin-top: 2px; line-height: 1.3; }
+.customer-name { font-weight: 600; color: #513628; font-size: 0.95rem; }
+.customer-address { color: #807165; font-size: 0.78rem; margin-top: 2px; line-height: 1.3; }
 
 .day-assignment {
     width: 100%;
     min-height: 52px;
-    border: 2px solid #dee2e6;
+    border: 2px solid #eae0cd;
     border-radius: 8px;
     cursor: pointer;
     display: flex;
@@ -398,8 +398,8 @@ require_once 'includes/nav.php';
     text-shadow: 0 1px 2px rgba(0,0,0,0.5);
 }
 
-.day-assignment.unassigned { color: #adb5bd; }
-.day-assignment.unassigned:hover { border-color: #4e73df; color: #4e73df; }
+.day-assignment.unassigned { color: #bcb3aa; }
+.day-assignment.unassigned:hover { border-color: #247dc7; color: #247dc7; }
 
 .driver-initial { font-weight: 800; font-size: 1rem; line-height: 1; }
 .driver-name {
@@ -415,13 +415,13 @@ require_once 'includes/nav.php';
 .customer-routes-page.filtered-view .day-col:not(.show-day) { display: none; }
 .customer-routes-page.filtered-view .routes-table-header .day-col:not(.show-day):not(.customer-col) { display: none; }
 
-.zone-centro, .zone-color-item.zone-centro { background: #007bff !important; }
-.zone-mission, .zone-color-item.zone-mission { background: #dc3545 !important; }
-.zone-ruta-sour-flour, .zone-color-item.zone-ruta-sour-flour { background: #28a745 !important; }
-.zone-daly-city-san-mateo, .zone-color-item.zone-daly-city-san-mateo { background: #fd7e14 !important; }
-.zone-north-bay, .zone-color-item.zone-north-bay { background: #6f42c1 !important; }
-.zone-east-bay, .zone-color-item.zone-east-bay { background: #20c997 !important; }
-.zone-no-zone, .zone-color-item.zone-no-zone { background: #6c757d !important; }
+.zone-centro, .zone-color-item.zone-centro { background: #0081ea !important; }
+.zone-mission, .zone-color-item.zone-mission { background: #da3b2c !important; }
+.zone-ruta-sour-flour, .zone-color-item.zone-ruta-sour-flour { background: #28a562 !important; }
+.zone-daly-city-san-mateo, .zone-color-item.zone-daly-city-san-mateo { background: #fd7e28 !important; }
+.zone-north-bay, .zone-color-item.zone-north-bay { background: #8a4f28 !important; }
+.zone-east-bay, .zone-color-item.zone-east-bay { background: #20cb70 !important; }
+.zone-no-zone, .zone-color-item.zone-no-zone { background: #807165 !important; }
 
 .modal {
     display: none;
@@ -449,7 +449,7 @@ require_once 'includes/nav.php';
 }
 
 .modal-header h3 { margin: 0; }
-.close { font-size: 28px; cursor: pointer; color: #aaa; line-height: 1; }
+.close { font-size: 28px; cursor: pointer; color: #b3a99f; line-height: 1; }
 .close:hover { color: #000; }
 
 .driver-icons-grid {
@@ -465,15 +465,15 @@ require_once 'includes/nav.php';
     align-items: center;
     gap: 6px;
     padding: 12px;
-    border: 2px solid #dee2e6;
+    border: 2px solid #eae0cd;
     border-radius: 10px;
     cursor: pointer;
     transition: all 0.2s;
 }
 
-.driver-icon-option:hover { border-color: #007bff; background: #f8f9ff; }
-.driver-icon-option.selected { border-color: #28a745; background: #f8fff9; }
-.driver-icon-option.no-driver { border-color: #dc3545; color: #dc3545; }
+.driver-icon-option:hover { border-color: #0081ea; background: #f4faff; }
+.driver-icon-option.selected { border-color: #28a562; background: #f9fffb; }
+.driver-icon-option.no-driver { border-color: #da3b2c; color: #da3b2c; }
 
 .driver-icon-preview {
     width: 40px;
@@ -482,7 +482,7 @@ require_once 'includes/nav.php';
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #6c757d;
+    background: #807165;
     color: #fff;
     font-weight: 700;
 }
@@ -497,7 +497,7 @@ require_once 'includes/nav.php';
     font-weight: 600;
 }
 
-.btn-secondary { background: #6c757d; color: #fff; }
+.btn-secondary { background: #807165; color: #fff; }
 .btn-sm { font-size: 12px; }
 
 @media (max-width: 768px) {

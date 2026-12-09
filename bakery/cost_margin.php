@@ -125,7 +125,7 @@ function bakery_cost_margin_flag_text(array $flags): string
 <style>
     .cost-margin-page {
         padding: 24px 16px 48px;
-        color: var(--sf-text, #1c2a26);
+        color: var(--sf-text, #35231a);
     }
     .cost-margin-header {
         display: flex;
@@ -141,7 +141,7 @@ function bakery_cost_margin_flag_text(array $flags): string
     .cost-margin-header p {
         margin: 0 0 8px;
         max-width: 46rem;
-        color: var(--sf-text-secondary, #4a5c57);
+        color: var(--sf-text-secondary, #62574d);
     }
     .cost-margin-kicker {
         margin: 0 0 6px;
@@ -149,7 +149,7 @@ function bakery_cost_margin_flag_text(array $flags): string
     }
     .cost-margin-kicker a,
     .cost-margin-export {
-        color: var(--sf-primary, #24746a);
+        color: var(--sf-primary, #25764b);
         font-weight: 700;
     }
     .cost-margin-export {
@@ -157,17 +157,17 @@ function bakery_cost_margin_flag_text(array $flags): string
         align-items: center;
         min-height: var(--sf-touch-min, 44px);
         padding: 0 14px;
-        border: 1px solid var(--sf-border-strong, #c9bda9);
+        border: 1px solid var(--sf-border-strong, #dbb7a0);
         border-radius: var(--sf-radius-sm, 8px);
-        background: var(--sf-surface, #fffefb);
+        background: var(--sf-surface, #fffefa);
         text-decoration: none;
         white-space: nowrap;
     }
     .cost-margin-scroll {
         overflow-x: auto;
-        border: 1px solid var(--sf-border, #ddd4c6);
+        border: 1px solid var(--sf-border, #e8d0c1);
         border-radius: var(--sf-radius-md, 12px);
-        background: var(--sf-surface, #fffefb);
+        background: var(--sf-surface, #fffefa);
         container-type: inline-size;
     }
     .cost-margin-cell-label { display: none; }
@@ -179,30 +179,30 @@ function bakery_cost_margin_flag_text(array $flags): string
     .cost-margin-table th,
     .cost-margin-table td {
         padding: 10px 12px;
-        border-bottom: 1px solid var(--sf-border, #ddd4c6);
+        border-bottom: 1px solid var(--sf-border, #e8d0c1);
         text-align: left;
         vertical-align: top;
     }
     .cost-margin-table thead th {
-        background: var(--sf-surface-muted, #f3eee6);
+        background: var(--sf-surface-muted, #f6ede6);
         font-size: 0.82rem;
     }
     .cost-margin-table tbody th {
         background: transparent;
-        color: var(--sf-text, #1c2a26);
+        color: var(--sf-text, #35231a);
         font-size: 0.95rem;
         letter-spacing: 0;
         text-transform: none;
     }
     .cost-margin-table .num { text-align: right; white-space: nowrap; }
-    .cost-margin-table tr.is-flagged { background: #fbf3e8; }
+    .cost-margin-table tr.is-flagged { background: #fcf3ec; }
     .cost-margin-share {
         display: block;
-        color: var(--sf-text-muted, #6b7d78);
+        color: var(--sf-text-muted, #867769);
         font-size: 0.78rem;
         font-weight: 600;
     }
-    .cost-margin-empty { color: var(--sf-text-secondary, #4a5c57); }
+    .cost-margin-empty { color: var(--sf-text-secondary, #62574d); }
     .sr-only {
         position: absolute;
         width: 1px;
@@ -227,13 +227,13 @@ function bakery_cost_margin_flag_text(array $flags): string
         .cost-margin-table thead { display: none; }
         .cost-margin-table tr {
             margin: 0 0 12px;
-            border-bottom: 8px solid var(--sf-surface-muted, #f3eee6);
+            border-bottom: 8px solid var(--sf-surface-muted, #f6ede6);
         }
         .cost-margin-table tbody th {
             position: sticky;
             inset-block-start: 0;
             z-index: 1;
-            background: var(--sf-surface-muted, #f3eee6);
+            background: var(--sf-surface-muted, #f6ede6);
         }
         .cost-margin-table td {
             display: flex;
@@ -244,7 +244,7 @@ function bakery_cost_margin_flag_text(array $flags): string
         .cost-margin-table .num { text-align: right; white-space: normal; }
         .cost-margin-cell-label {
             display: block;
-            color: var(--sf-text-secondary, #4a5c57);
+            color: var(--sf-text-secondary, #62574d);
             font-size: 0.78rem;
             font-weight: 700;
             text-align: left;

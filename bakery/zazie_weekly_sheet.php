@@ -294,31 +294,31 @@ function bakery_zazie_weekly_date_heading(string $ymd): string
     <?php endif; ?>
 </div>
 <style>
-    .zazie-sheet-page { padding: 24px 16px 48px; color: var(--sf-text, #1c2a26); }
+    .zazie-sheet-page { padding: 24px 16px 48px; color: var(--sf-text, #35231a); }
     .zazie-sheet-header h1 { margin: 0 0 8px; font-size: 1.6rem; }
-    .zazie-sheet-header p, .zazie-sheet-preview p, .zazie-sheet-saved p { margin: 0 0 8px; color: var(--sf-text-secondary, #4a5c57); max-width: 42rem; }
+    .zazie-sheet-header p, .zazie-sheet-preview p, .zazie-sheet-saved p { margin: 0 0 8px; color: var(--sf-text-secondary, #62574d); max-width: 42rem; }
     .zazie-sheet-kicker { margin: 0 0 6px; }
     .zazie-sheet-customer { font-weight: 650; }
-    .zazie-sheet-customer span { color: var(--sf-text-muted, #6b7d78); font-weight: 500; }
+    .zazie-sheet-customer span { color: var(--sf-text-muted, #867769); font-weight: 500; }
     .zazie-sheet-upload, .zazie-sheet-confirm, .zazie-sheet-saved { margin-top: 20px; }
     .zazie-sheet-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; max-width: 28rem; font-weight: 650; }
-    .zazie-sheet-field small { font-weight: 500; color: var(--sf-text-muted, #6b7d78); }
+    .zazie-sheet-field small { font-weight: 500; color: var(--sf-text-muted, #867769); }
     .zazie-sheet-field input { font: inherit; min-height: 44px; }
     .zazie-sheet-flash, .zazie-sheet-error { padding: 10px 12px; border-radius: 8px; max-width: 42rem; }
-    .zazie-sheet-flash { background: var(--sf-success-bg, #e8f5ec); border: 1px solid var(--sf-success-border, #a8d4b8); }
-    .zazie-sheet-error { background: var(--sf-danger-bg, #fdeeee); border: 1px solid var(--sf-danger-border, #e7a1a1); }
+    .zazie-sheet-flash { background: var(--sf-success-bg, #e8f5ee); border: 1px solid var(--sf-success-border, #9fd6b8); }
+    .zazie-sheet-error { background: var(--sf-danger-bg, #fdefed); border: 1px solid var(--sf-danger-border, #e6a29c); }
     .zazie-sheet-scroll { overflow-x: auto; margin: 12px 0; }
     .zazie-sheet-table { border-collapse: collapse; min-width: 640px; background: var(--sf-surface, #fff); }
-    .zazie-sheet-table th, .zazie-sheet-table td { border: 1px solid var(--sf-border, #ddd4c6); padding: 8px 10px; vertical-align: top; text-align: left; }
+    .zazie-sheet-table th, .zazie-sheet-table td { border: 1px solid var(--sf-border, #e8d0c1); padding: 8px 10px; vertical-align: top; text-align: left; }
     .zazie-sheet-table td.num { text-align: right; white-space: nowrap; }
-    .zazie-sheet-table td.is-new { background: var(--sf-success-bg, #e8f5ec); }
-    .zazie-sheet-table td.is-changed { background: var(--sf-warning-bg, #fef6e4); }
-    .zazie-sheet-table td.is-unmapped { background: var(--sf-danger-bg, #fdeeee); }
-    .zazie-sheet-table td.is-unchanged { color: var(--sf-text-muted, #6b7d78); }
-    .zazie-sheet-badge { display: inline-block; margin-left: 6px; padding: 2px 6px; border-radius: 999px; background: var(--sf-danger-bg, #fdeeee); font-size: 0.75rem; }
+    .zazie-sheet-table td.is-new { background: var(--sf-success-bg, #e8f5ee); }
+    .zazie-sheet-table td.is-changed { background: var(--sf-warning-bg, #fef6da); }
+    .zazie-sheet-table td.is-unmapped { background: var(--sf-danger-bg, #fdefed); }
+    .zazie-sheet-table td.is-unchanged { color: var(--sf-text-muted, #867769); }
+    .zazie-sheet-badge { display: inline-block; margin-left: 6px; padding: 2px 6px; border-radius: 999px; background: var(--sf-danger-bg, #fdefed); font-size: 0.75rem; }
     .zazie-sheet-map { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
     .zazie-sheet-map select { min-height: 44px; max-width: 16rem; font: inherit; }
-    .zazie-sheet-mapped-name { display: block; color: var(--sf-text-muted, #6b7d78); font-weight: 500; }
+    .zazie-sheet-mapped-name { display: block; color: var(--sf-text-muted, #867769); font-weight: 500; }
     @media (max-width: 640px) {
         .zazie-sheet-page { padding: 16px 12px 40px; }
         .zazie-sheet-map { align-items: stretch; }

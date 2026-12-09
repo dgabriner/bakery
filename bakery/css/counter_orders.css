@@ -6,7 +6,7 @@
 }
 
 .counter-orders__eyebrow {
-  color: #7a6454;
+  color: #73665b;
   font-size: 0.8rem;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -21,7 +21,7 @@
 }
 
 .counter-orders__lead {
-  color: #5c4a3d;
+  color: #6d4429;
   margin: 0.4rem 0 0;
 }
 
@@ -49,15 +49,15 @@
 .counter-orders__tab {
   align-items: center;
   background: #fff;
-  border: 2px solid #d7c8ba;
-  color: #3f2a1d;
+  border: 2px solid #e2c5b2;
+  color: #3f291f;
   display: flex;
   justify-content: center;
 }
 
 .counter-orders__tab.is-active {
-  background: #3f2a1d;
-  border-color: #3f2a1d;
+  background: #3f291f;
+  border-color: #3f291f;
   color: #fff;
 }
 
@@ -68,20 +68,20 @@
 }
 
 .counter-orders__banner--ok {
-  background: #e7f6ea;
-  color: #14532d;
+  background: #e6f5ed;
+  color: #145231;
 }
 
 .counter-orders__banner--bad {
-  background: #fde8e4;
-  color: #9f1239;
+  background: #fde8e6;
+  color: #75452c;
 }
 
 .counter-orders__form,
 .counter-orders__card,
 .counter-orders__empty {
   background: #fff;
-  border: 1px solid #eadfd4;
+  border: 1px solid #eeded2;
   border-radius: 1rem;
   padding: 1rem;
 }
@@ -104,7 +104,7 @@
 .counter-orders__field legend em,
 .counter-orders__meta,
 .counter-orders__who-line {
-  color: #7a6454;
+  color: #73665b;
   font-style: normal;
   font-weight: 500;
 }
@@ -115,7 +115,7 @@
 .counter-orders input[type="email"],
 .counter-orders textarea,
 .counter-orders__note {
-  border: 2px solid #d7c8ba;
+  border: 2px solid #e2c5b2;
   border-radius: 0.75rem;
   box-sizing: border-box;
   font: inherit;
@@ -141,7 +141,7 @@
 .counter-orders__choice span {
   align-items: center;
   background: #fff;
-  border: 2px solid #d7c8ba;
+  border: 2px solid #e2c5b2;
   border-radius: 0.8rem;
   display: flex;
   justify-content: center;
@@ -151,8 +151,8 @@
 }
 
 .counter-orders__choice input:checked + span {
-  background: #3f2a1d;
-  border-color: #3f2a1d;
+  background: #3f291f;
+  border-color: #3f291f;
   color: #fff;
 }
 
@@ -160,7 +160,7 @@
 .counter-orders__tab:focus-visible,
 .counter-orders__save:focus-visible,
 .counter-orders__done:focus-visible {
-  outline: 3px solid #c47b3a;
+  outline: 3px solid #c87944;
   outline-offset: 2px;
 }
 
@@ -195,8 +195,8 @@
 
 .counter-orders__photo span {
   background: #fff;
-  border: 2px dashed #3f2a1d;
-  color: #3f2a1d;
+  border: 2px dashed #3f291f;
+  color: #3f291f;
 }
 
 .counter-orders__preview,
@@ -211,7 +211,7 @@
 
 .counter-orders__save,
 .counter-orders__done {
-  background: #9a3412;
+  background: #8b4110;
   border: 0;
   color: #fff;
   cursor: pointer;
@@ -228,16 +228,16 @@
 .counter-orders__chip {
   align-items: center;
   background: #fff;
-  border: 2px solid #d7c8ba;
-  color: #3f2a1d;
+  border: 2px solid #e2c5b2;
+  color: #3f291f;
   display: inline-flex;
   min-height: 2.5rem;
   padding: 0.2rem 0.7rem;
 }
 
 .counter-orders__chip.is-active {
-  background: #3f2a1d;
-  border-color: #3f2a1d;
+  background: #3f291f;
+  border-color: #3f291f;
   color: #fff;
 }
 
@@ -256,8 +256,8 @@
 .counter-orders__date-filter button,
 .counter-orders__date-filter a {
   background: #fff;
-  border: 2px solid #d7c8ba;
-  color: #3f2a1d;
+  border: 2px solid #e2c5b2;
+  color: #3f291f;
   padding: 0.4rem 0.7rem;
 }
 
@@ -277,7 +277,7 @@
 }
 
 .counter-orders__pill {
-  background: #f4ece4;
+  background: #f5ece5;
   border-radius: 999px;
   font-size: 0.85rem;
   font-weight: 700;
@@ -285,13 +285,13 @@
 }
 
 .counter-orders__pill--paid {
-  background: #dcfce7;
-  color: #14532d;
+  background: #dafcea;
+  color: #145231;
 }
 
 .counter-orders__pill--unpaid {
-  background: #ffedd5;
-  color: #9a3412;
+  background: #ffece0;
+  color: #8b4110;
 }
 
 .counter-orders__what {

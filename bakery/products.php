@@ -1309,7 +1309,7 @@ foreach ($products as $product) {
         .edit-input {
             width: 100%;
             padding: 4px 8px;
-            border: 1px solid #ddd;
+            border: 1px solid #e8dcc5;
             border-radius: 4px;
             font-size: inherit;
         }
@@ -1317,15 +1317,15 @@ foreach ($products as $product) {
         .edit-input {
             width: 100%;
             padding: 0.375rem 0.5rem;
-            border: 1px solid #ced4da;
+            border: 1px solid #d8d2ce;
             border-radius: 0.25rem;
             font-size: 0.9rem;
         }
         
         .edit-input:focus {
             outline: none;
-            border-color: #80bdff;
-            box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
+            border-color: #72c0ff;
+            box-shadow: 0 0 0 0.2rem rgba(0, 129, 234, 0.25);
         }
 
         textarea.edit-input {
@@ -1351,11 +1351,11 @@ foreach ($products as $product) {
         }
         
         .save-btn:hover {
-            color: #4CAF50;
+            color: #4aae79;
         }
         
         .cancel-btn:hover {
-            color: #f44336;
+            color: #f44433;
         }
         
         .error, .success-message {
@@ -1366,21 +1366,21 @@ foreach ($products as $product) {
         }
         
         .error {
-            background-color: #ffebee;
-            color: #c62828;
-            border: 1px solid #ffcdd2;
+            background-color: #ffebea;
+            color: #c03327;
+            border: 1px solid #ffcdc9;
         }
         
         .success-message {
-            background-color: #e8f5e9;
-            color: #2e7d32;
-            border: 1px solid #c8e6c9;
+            background-color: #e7f5ed;
+            color: #2d7b52;
+            border: 1px solid #c4e6d4;
         }
 
         .reprice-warning {
-            background: #fff8e1;
-            color: #6d4c00;
-            border: 1px solid #ffe082;
+            background: #fff8de;
+            color: #704b00;
+            border: 1px solid #ffdf9e;
             border-radius: 4px;
             padding: 12px 14px;
             margin-bottom: 20px;
@@ -1410,8 +1410,8 @@ foreach ($products as $product) {
         }
 
         .btn-secondary {
-            background-color: #f0f0f0;
-            border: 1px solid #ddd;
+            background-color: #f5efe5;
+            border: 1px solid #e8dcc5;
             padding: 8px 16px;
             border-radius: 4px;
             cursor: pointer;
@@ -1419,11 +1419,11 @@ foreach ($products as $product) {
         }
 
         .btn-secondary:hover {
-            background-color: #e0e0e0;
+            background-color: #eadfcb;
         }
 
         .save-all-btn {
-            background-color: #4CAF50;
+            background-color: #4aae79;
             color: white;
             border: none;
             padding: 8px 16px;
@@ -1433,27 +1433,27 @@ foreach ($products as $product) {
         }
 
         .save-all-btn:hover {
-            background-color: #45a049;
+            background-color: #449e6e;
         }
 
-        .help-text { color: #666; font-size: 0.9em; margin-bottom: 15px; }
+        .help-text { color: #716458; font-size: 0.9em; margin-bottom: 15px; }
 
         .debug-log {
-            background: #f8f9fa;
-            border: 1px solid #dee2e6;
+            background: #fbf8f4;
+            border: 1px solid #eae0cd;
             border-radius: 4px;
             padding: 15px;
             margin: 20px 0;
         }
         .debug-log h3 {
             margin-top: 0;
-            color: #495057;
+            color: #584e45;
         }
         .debug-log pre {
             margin: 0;
             white-space: pre-wrap;
             word-wrap: break-word;
-            color: #212529;
+            color: #312018;
             font-family: monospace;
         }
 
@@ -1475,7 +1475,7 @@ foreach ($products as $product) {
         .table-hover td {
             padding: 0.75rem 1rem;
             text-align: left;
-            border-bottom: 1px solid #e9ecef;
+            border-bottom: 1px solid #f2ebde;
             vertical-align: middle;
         }
         
@@ -1487,25 +1487,25 @@ foreach ($products as $product) {
         .edit-input {
             width: 100%;
             padding: 0.375rem 0.5rem;
-            border: 1px solid #ced4da;
+            border: 1px solid #d8d2ce;
             border-radius: 0.25rem;
             font-size: 0.9rem;
         }
         
         .edit-input:focus {
-            border-color: #80bdff;
+            border-color: #72c0ff;
             outline: 0;
-            box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
+            box-shadow: 0 0 0 0.2rem rgba(0, 129, 234, 0.25);
         }
 
         .table-hover th {
-            background-color: #f8f9fa;
+            background-color: #fbf8f4;
             font-weight: 600;
-            color: #2c3e50;
+            color: #513628;
         }
 
         .table-hover tr:hover {
-            background-color: #f8f9fa;
+            background-color: #fbf8f4;
         }
 
         .table-hover td:last-child {
@@ -1536,7 +1536,7 @@ foreach ($products as $product) {
 
         .modal-content h2 {
             margin: 0 0 1.5rem 0;
-            color: #2c3e50;
+            color: #513628;
         }
 
         .close {
@@ -1545,7 +1545,7 @@ foreach ($products as $product) {
             top: 1.5rem;
             font-size: 1.5rem;
             cursor: pointer;
-            color: #95a5a6;
+            color: #ac9f95;
         }
 
         .form-group {
@@ -1555,7 +1555,7 @@ foreach ($products as $product) {
         .form-group label {
             display: block;
             margin-bottom: 0.5rem;
-            color: #2c3e50;
+            color: #513628;
         }
 
         .form-group input,
@@ -1563,7 +1563,7 @@ foreach ($products as $product) {
         .form-group select {
             width: 100%;
             padding: 0.75rem;
-            border: 1px solid #ddd;
+            border: 1px solid #e8dcc5;
             border-radius: 8px;
             font-size: 1rem;
         }
@@ -1572,8 +1572,8 @@ foreach ($products as $product) {
         .form-group textarea:focus,
         .form-group select:focus {
             outline: none;
-            border-color: #3498db;
-            box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
+            border-color: #4096dd;
+            box-shadow: 0 0 0 2px rgba(64, 150, 221, 0.2);
         }
 
         .form-actions {
@@ -1585,15 +1585,15 @@ foreach ($products as $product) {
 
         /* Products workspace */
         .products-page {
-            --ink: #18312f;
-            --muted: #667674;
-            --line: #dce4e1;
+            --ink: #3d281e;
+            --muted: #7f7064;
+            --line: #ebe1ce;
             --surface: #ffffff;
-            --surface-soft: #f5f7f6;
-            --brand: #176b5d;
-            --brand-dark: #115348;
-            --warning-bg: #fff3d6;
-            --warning-text: #895c09;
+            --surface-soft: #f9f7f1;
+            --brand: #176d3f;
+            --brand-dark: #6e3d25;
+            --warning-bg: #fff4ca;
+            --warning-text: #865d09;
             max-width: 1320px;
             margin: 0 auto;
             padding: 32px 24px 56px;
@@ -1662,11 +1662,11 @@ foreach ($products as $product) {
         }
 
         .products-page .btn-primary:hover { background: var(--brand-dark); border-color: var(--brand-dark); }
-        .products-page .btn-secondary { border: 1px solid #cbd6d2; background: #fff; color: var(--ink); }
-        .products-page .btn-secondary:hover { border-color: #9fb1ab; background: var(--surface-soft); }
-        .products-page .btn-danger { border: 1px solid #b33b3b; background: #b33b3b; color: #fff; }
+        .products-page .btn-secondary { border: 1px solid #d8d2ce; background: #fff; color: var(--ink); }
+        .products-page .btn-secondary:hover { border-color: #b6aca2; background: var(--surface-soft); }
+        .products-page .btn-danger { border: 1px solid #b13e33; background: #b13e33; color: #fff; }
         .products-page button:focus-visible, .products-page input:focus-visible, .products-page select:focus-visible, .products-page textarea:focus-visible {
-            outline: 3px solid rgba(23, 107, 93, .2);
+            outline: 3px solid rgba(23, 109, 63, .2);
             outline-offset: 2px;
         }
 
@@ -1680,7 +1680,7 @@ foreach ($products as $product) {
             margin-left: 8px;
             padding: 0 7px;
             border-radius: 999px;
-            background: #9a3412;
+            background: #8b4110;
             color: #fff;
             font-size: 0.78rem;
             font-weight: 700;
@@ -1702,19 +1702,19 @@ foreach ($products as $product) {
             border: 1px solid var(--line);
             border-radius: 10px;
             background: var(--surface);
-            box-shadow: 0 1px 2px rgba(24, 49, 47, .04);
+            box-shadow: 0 1px 2px rgba(61, 40, 30, .04);
         }
 
         .summary-card strong { display: block; margin-top: 5px; color: var(--ink); font-size: 1.55rem; line-height: 1; }
         .summary-label { color: var(--muted); font-size: 0.79rem; font-weight: 650; }
-        .summary-card.needs-attention { border-left: 4px solid #d89a24; }
+        .summary-card.needs-attention { border-left: 4px solid #d69b24; }
 
         .catalog-panel {
             overflow: hidden;
             border: 1px solid var(--line);
             border-radius: 12px;
             background: var(--surface);
-            box-shadow: 0 5px 18px rgba(24, 49, 47, .06);
+            box-shadow: 0 5px 18px rgba(61, 40, 30, .06);
         }
 
         .catalog-toolbar {
@@ -1735,7 +1735,7 @@ foreach ($products as $product) {
             height: 18px;
             transform: translateY(-50%);
             fill: none;
-            stroke: #6d7e7a;
+            stroke: #87786a;
             stroke-linecap: round;
             stroke-width: 1.8;
         }
@@ -1743,7 +1743,7 @@ foreach ($products as $product) {
         .search-field input, .select-field select {
             width: 100%;
             height: 42px;
-            border: 1px solid #cbd6d2;
+            border: 1px solid #d8d2ce;
             border-radius: 8px;
             background: #fff;
             color: var(--ink);
@@ -1767,26 +1767,26 @@ foreach ($products as $product) {
 
         .action-bar .action-group { display: flex; gap: 8px; }
         .autosave-note { display: inline-flex; align-items: center; gap: 7px; margin: 0 0 0 auto; color: var(--muted); font-size: .78rem; font-weight: 650; }
-        .autosave-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 3px rgba(23, 107, 93, .12); }
+        .autosave-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 3px rgba(23, 109, 63, .12); }
         .products-page .table-responsive { margin: 0; border-top: 1px solid var(--line); overflow: auto; }
         .products-page .table-hover { min-width: 880px; border-radius: 0; box-shadow: none; }
-        .products-page .table-hover th, .products-page .table-hover td { padding: 14px 16px; border-bottom: 1px solid #e8eeeb; }
+        .products-page .table-hover th, .products-page .table-hover td { padding: 14px 16px; border-bottom: 1px solid #f3ece0; }
         .products-page .table-hover th {
             background: var(--surface-soft);
-            color: #52635f;
+            color: #6a5e53;
             font-size: .72rem;
             font-weight: 750;
             letter-spacing: .055em;
             text-transform: uppercase;
         }
 
-        .products-page .table-hover tbody tr:hover { background: #f8faf9; }
+        .products-page .table-hover tbody tr:hover { background: #fbf9f6; }
         .products-page .table-hover tbody tr:last-child td { border-bottom: 0; }
         .products-page .product-group-row th {
             padding: 0;
-            border-top: 1px solid #cbd8d3;
-            border-bottom: 1px solid #dce6e2;
-            background: #eaf2ef;
+            border-top: 1px solid #dad4d0;
+            border-bottom: 1px solid #ece3d0;
+            background: #e4f4ec;
             text-transform: none;
             letter-spacing: 0;
         }
@@ -1795,11 +1795,11 @@ foreach ($products as $product) {
         .formula-link { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 16px; align-self: stretch; color: var(--ink); text-decoration: none; font-size: 1rem; font-weight: 800; }
         .formula-link:hover .formula-link-action, .formula-link:focus-visible .formula-link-action { color: var(--brand-dark); text-decoration: underline; }
         .formula-link-action { color: var(--brand); font-size: .78rem; font-weight: 750; }
-        .group-count { flex: 0 0 auto; color: #60716c; font-size: .75rem; font-weight: 700; }
+        .group-count { flex: 0 0 auto; color: #786b5f; font-size: .75rem; font-weight: 700; }
         .unassigned-group-title { color: var(--warning-text); font-size: 1rem; font-weight: 800; }
         .product-name-cell { width: 21%; color: var(--ink); }
-        .description-cell { width: 31%; max-width: 360px; color: #53645f; }
-        .empty-value { color: #899692; font-style: italic; }
+        .description-cell { width: 31%; max-width: 360px; color: #6b5f54; }
+        .empty-value { color: #9f9184; font-style: italic; }
         .price-cell { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
         .inline-product-control {
@@ -1816,16 +1816,16 @@ foreach ($products as $product) {
             transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
         }
         .inline-product-name { font-weight: 750; }
-        .inline-product-control:hover { border-color: #d3ded9; background: #fff; }
-        .inline-product-control:focus { border-color: var(--brand); background: #fff; outline: 0; box-shadow: 0 0 0 3px rgba(23, 107, 93, .12); }
-        .inline-product-control:invalid { border-color: #c95959; background: #fff7f7; }
-        .inline-number-control { display: flex; align-items: center; gap: 2px; color: #687974; }
+        .inline-product-control:hover { border-color: #dfdbd6; background: #fff; }
+        .inline-product-control:focus { border-color: var(--brand); background: #fff; outline: 0; box-shadow: 0 0 0 3px rgba(23, 109, 63, .12); }
+        .inline-product-control:invalid { border-color: #cb584e; background: #fff7f6; }
+        .inline-number-control { display: flex; align-items: center; gap: 2px; color: #817366; }
         .inline-number-control .inline-product-control { width: 78px; text-align: right; font-variant-numeric: tabular-nums; }
         .inline-dough-select { min-width: 145px; }
-        .inline-save-status { min-width: 58px; color: #7a8985; font-size: .7rem; font-weight: 700; text-align: right; }
-        .inline-save-status.is-saving { color: #8a690f; }
+        .inline-save-status { min-width: 58px; color: #938376; font-size: .7rem; font-weight: 700; text-align: right; }
+        .inline-save-status.is-saving { color: #906610; }
         .inline-save-status.is-saved { color: var(--brand); }
-        .inline-save-status.is-error { color: #ad3838; }
+        .inline-save-status.is-error { color: #aa3b31; }
 
         .sort-button {
             display: inline-flex;
@@ -1842,7 +1842,7 @@ foreach ($products as $product) {
             cursor: pointer;
         }
 
-        .sort-button span { color: #9aa7a3; font-size: .85rem; }
+        .sort-button span { color: #aea398; font-size: .85rem; }
         .sort-button.is-active { color: var(--ink); }
         .sort-button.is-active span { color: var(--brand); }
 
@@ -1852,8 +1852,8 @@ foreach ($products as $product) {
             min-height: 24px;
             padding: 3px 8px;
             border-radius: 999px;
-            background: #e8f2ef;
-            color: #285f55;
+            background: #e4f4eb;
+            color: #296143;
             font-size: .75rem;
             font-weight: 700;
             white-space: nowrap;
@@ -1864,21 +1864,21 @@ foreach ($products as $product) {
         .products-page .btn-icon { position: relative; min-width: 50px; padding: 7px 8px; font-size: 0; border-radius: 6px; }
         .products-page .btn-icon::after { font-size: .8rem; font-weight: 700; }
         .products-page .edit-btn::after { content: "Edit"; color: var(--brand); }
-        .products-page .delete-btn::after { content: "Delete"; color: #aa3434; }
-        .products-page .btn-icon:hover { background: #edf3f1; transform: none; }
+        .products-page .delete-btn::after { content: "Delete"; color: #a63a30; }
+        .products-page .btn-icon:hover { background: #f6f2e9; transform: none; }
 
         .empty-state { padding: 50px 20px !important; text-align: center !important; color: var(--muted); }
         .empty-state strong, .empty-state span { display: block; }
         .empty-state strong { margin-bottom: 4px; color: var(--ink); font-size: 1rem; }
 
-        .products-page .modal { background: rgba(18, 34, 32, .62); backdrop-filter: blur(2px); }
-        .products-page .modal-content { max-height: calc(100vh - 40px); overflow: auto; border: 1px solid rgba(255,255,255,.3); border-radius: 12px; box-shadow: 0 24px 60px rgba(12, 29, 27, .25); }
+        .products-page .modal { background: rgba(43, 28, 21, .62); backdrop-filter: blur(2px); }
+        .products-page .modal-content { max-height: calc(100vh - 40px); overflow: auto; border: 1px solid rgba(255,255,255,.3); border-radius: 12px; box-shadow: 0 24px 60px rgba(39, 22, 13, .25); }
         .products-page .modal-content h2 { color: var(--ink); font-size: 1.35rem; }
         .products-page .close { width: 34px; height: 34px; padding: 0; border: 0; border-radius: 7px; background: transparent; line-height: 1; }
         .products-page .close:hover { background: var(--surface-soft); color: var(--ink); }
         .products-page .form-group label { color: var(--ink); font-size: .82rem; font-weight: 700; }
-        .products-page .form-group input, .products-page .form-group textarea, .products-page .form-group select { border-color: #cbd6d2; border-radius: 8px; font-family: inherit; }
-        .products-page .form-group input:focus, .products-page .form-group textarea:focus, .products-page .form-group select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(23, 107, 93, .14); }
+        .products-page .form-group input, .products-page .form-group textarea, .products-page .form-group select { border-color: #d8d2ce; border-radius: 8px; font-family: inherit; }
+        .products-page .form-group input:focus, .products-page .form-group textarea:focus, .products-page .form-group select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(23, 109, 63, .14); }
 
         @media (max-width: 768px) {
             .products-page { padding: 24px 14px 40px; }
