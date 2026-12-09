@@ -168,6 +168,17 @@ $replay = bakery_confirm_delivery($db, $orderId, 12, 3, [
 ]);
 $assert_eq(9, (int)$replay['billable_pieces'], 'identical re-confirm keeps billable math');
 $assert_eq(3, $creditReturnSum($db, $date, $orderId), 'identical re-confirm does not double-return credits');
+// Edit amounts re-confirms a delivered stop. The same numbers must store the
+// same money: the store-credit line written by the first confirm is not goods.
+$assert_float(round(9 * $price, 2), (float)$replay['total'], 'identical re-confirm keeps the total');
+$header->execute([$orderId]);
+$headerRow = $header->fetch(PDO::FETCH_ASSOC);
+$assert_float(round(9 * $price, 2), (float)$headerRow['total_amount'], 'identical re-confirm keeps the stored total');
+$line->execute([$orderId, $productId]);
+$assert_eq(12, (int)$line->fetchColumn(), 'identical re-confirm keeps 12 delivered on the product line');
+$creditLine = $db->prepare('SELECT line_total FROM daily_order_items WHERE daily_order_id = ? AND is_store_credit = 1');
+$creditLine->execute([$orderId]);
+$assert_float(round(-3 * $price, 2), (float)$creditLine->fetchColumn(), 'identical re-confirm keeps the credit at the order price');
 
 $delta = bakery_confirm_delivery($db, $orderId, 12, 5, [
     'amount_collected' => 0.00,
@@ -181,11 +192,11 @@ $assert_eq(5, $creditReturnSum($db, $date, $orderId),
 $header->execute([$orderId]);
 $headerRow = $header->fetch(PDO::FETCH_ASSOC);
 $assert_eq(5, (int)$headerRow['credits_taken_back'], 'header snapshot updated on re-confirm delta');
-// Re-confirm multiplies new billable by the post-confirm invoice average
-// (frozen delivery_order_total / ordered), not the original catalog unit price.
+// Re-confirm prices billable pieces at the order's own line price, never the
+// catalog and never the confirmed total, which is already net of credits.
 $assert_float((float)$delta['total'], (float)$headerRow['total_amount'],
     'header snapshot total equals what the re-confirm transaction wrote');
-$assert((float)$headerRow['total_amount'] > 0, 're-confirm delta still writes a positive frozen total');
+$assert_float(round(7 * $price, 2), (float)$headerRow['total_amount'], 're-confirm delta bills 7 pieces at the order price');
 
 $wipe($db, $date);
 
