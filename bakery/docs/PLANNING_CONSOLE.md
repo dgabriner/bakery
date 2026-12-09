@@ -10,7 +10,8 @@
 | Styles (`pc-` prefix, tokens, dark mode) | `css/planning_console.css` |
 | Tests | `tests/run_planning_console_tests.php` |
 | Strings | `planning_console.*`, `page.planning_console`, `nav.item(_desc).planning_console` in `lang/en.php` and `lang/es.php` |
-| Return target | `return=planning` in `includes/operational_exceptions.php` |
+| Return target | `return=planning.<lens>.<D>` in `includes/operational_exceptions.php` (lens and date optional, both validated) |
+| Admin home | On a computer, Full Admin's home is the console (`bakery_admin_workspace_mode_home('full')` in `includes/admin_workspace_mode.php`, same user-agent check as the request log). On a phone it stays the Operations Dashboard. Driver Manager and Production Manager keep the console and list it first in More. Bakery Manager and the Operations Dashboard link to it. |
 | Agent mission | `planning-console` in `includes/agent_work_map.php` |
 
 ## 0. Version 2: one URL, five lenses (Dec 2026)
@@ -300,7 +301,7 @@ Not shown, because review dropped them: rebalancing Thursday and Saturday as a d
 
 ## 9. Links out
 
-All links go through `bakery_planning_link`, an allowlisted builder. Labels reuse the `nav.item.<page>` keys. `return=planning` is added only on the eight targets that honor it (Customer Hub, Daily Orders, Driver Assignment, Route Closeout, Billing Center, Daily Production, Pack List, Production Center); `bakery_ops_return_resolve('planning', D)` sends the back link to `planning_console.php?date=D`.
+All links go through `bakery_planning_link`, an allowlisted builder. Labels reuse the `nav.item.<page>` keys. `return=planning.<lens>.<D>` is added only on the eight targets that honor it (Customer Hub, Daily Orders, Driver Assignment, Route Closeout, Billing Center, Daily Production, Pack List, Production Center). The lens and D are the ones the console was showing; the page sets them once with `bakery_planning_link_context()`, and the drawer fetch sends them too. `bakery_ops_return_resolve()` checks the lens against `bakery_planning_lenses()` (which lives in `operational_exceptions.php` for that reason) and the date against the calendar. It sends the back link to `planning_console.php?date=D&lens=<lens>`. Anything that does not validate is dropped, which leaves the plain `planning` key and the target page's date. Target pages echo the cleaned value into their own date-switch and save forms, so the lens survives those. In the tables below `return=planning` stands for that full value.
 
 | Target | URL |
 |---|---|
@@ -337,8 +338,6 @@ No retired page is linked; `run_retired_pages_tests` scans both console PHP file
 - **Standing has no history.** Comparisons of past dates use today's standing orders and routes, so a plan edit can look like a driver swap (R12 carries a note).
 - **The holiday list is hard-coded** (Dec 24, 25, 31, Jan 1, Jul 4, Thanksgiving). A closed-day calendar needs a schema id.
 - **Photo time is upload time.** Lateness (R9) and visit timing are approximate for drivers who upload in batches.
-- **Admin focused workspace modes do not include the page.** It is reachable in `full` mode and from Manager Mode only. Making the console the admin home and adding it to `bakery_admin_workspace_mode_pages` is the next loop (PR B).
-- **Back links forget the lens.** `bakery_ops_return_resolve('planning', $date)` in `includes/operational_exceptions.php` builds `planning_console.php?date=<target date>` with no `lens`, so "Back to Planning Console" from Daily Production, Pack List and the other six targets opens the Today lens on the target page's date. Carrying `lens` (and the console's own D) through `return=` changes a shared resolver outside this loop's claim, so it is the first item for PR B.
 - **The kitchen lens has no people's counts.** Made, counted and loaded have not been recorded by people since 25 Aug 2026, and automated rows on 1 Dec are not counts. The lens says "Not recorded" rather than 0.
 
 ## Analysis, 1 Dec 2026

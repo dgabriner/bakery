@@ -9,6 +9,33 @@ require_once 'includes/customer_portal.php';
 require_once 'includes/pan_dulce_standards.php';
 require_once 'includes/sfb_origin.php';
 require_once 'includes/standing_orders_manager_actions.php';
+
+// A closed customer's week grid, fetched when it is opened. SELECT only, and
+// answered before the portal-schema self-heal below (which can run DDL), so
+// this GET never changes the database.
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && (string)($_GET['view'] ?? '') === 'grid') {
+    header('Content-Type: text/html; charset=UTF-8');
+    header('Cache-Control: no-store');
+    header('X-Robots-Tag: noindex');
+    try {
+        $somGridHtml = bakery_standing_orders_manager_grid_fragments(
+            $db,
+            explode(',', (string)($_GET['customer_ids'] ?? '')),
+            (string)($_GET['full_week'] ?? '') === '1'
+        );
+        if ($somGridHtml === '') {
+            http_response_code(404);
+            echo 'No such customer';
+        } else {
+            echo $somGridHtml;
+        }
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo htmlspecialchars(bakery_error_message_for_user($e), ENT_QUOTES, 'UTF-8');
+    }
+    exit;
+}
+
 bakery_ensure_portal_schema($db);
 
 // Handle AJAX requests
@@ -67,43 +94,7 @@ try {
             c.name
     ")->fetchAll();
     
-    // Pan Dulce standard quantities are optional so this page remains compatible
-    // with production databases that have not yet run migration 012.
-    $panDulceStandardsAvailable = table_exists($db, 'pan_dulce_product_quantity_standards');
-    $standardQuantityJoin = $panDulceStandardsAvailable
-        ? 'LEFT JOIN pan_dulce_product_quantity_standards pdqs ON pdqs.product_id = p.id'
-        : '';
-    $standardQuantitySelect = $panDulceStandardsAvailable
-        ? "COALESCE(pdqs.standard_quantity, CASE WHEN pl.name = 'Pan Dulce' THEN 12 ELSE 0 END) AS standard_quantity"
-        : "CASE WHEN pl.name = 'Pan Dulce' THEN 12 ELSE 0 END AS standard_quantity";
-
-    // PERFORMANCE OPTIMIZATION: Single query for all products with full hierarchy
-    $products = $db->query("
-        SELECT 
-            p.id, 
-            p.name,
-            p.price,
-            p.weight_grams,
-            p.description,
-            p.dough_type_id,
-            dt.name as dough_type_name,
-            dt.description as dough_type_description,
-            pl.id as product_line_id,
-            pl.name as product_line_name,
-            pl.description as product_line_description,
-            pl.color_code as product_line_color,
-            pl.sort_order as product_line_sort,
-            {$standardQuantitySelect}
-        FROM products p
-        LEFT JOIN dough_types dt ON p.dough_type_id = dt.id
-        LEFT JOIN product_lines pl ON dt.product_line_id = pl.id
-        {$standardQuantityJoin}
-        ORDER BY 
-            CASE WHEN pl.sort_order IS NULL THEN 999 ELSE pl.sort_order END,
-            CASE WHEN pl.name IS NULL THEN 'ZZZ_Unclassified' ELSE pl.name END,
-            dt.name,
-            p.name
-    ")->fetchAll();
+    $productsByProductLine = bakery_standing_orders_manager_products_by_line($db);
     
     // PERFORMANCE OPTIMIZATION: Process customer routes from the main query
     $customerRoutes = [];
@@ -123,11 +114,6 @@ try {
             : [];
     }
     
-    // DEBUG: Log route processing results
-    error_log("Total customers: " . count($customers));
-    error_log("Customers with route_days: " . count(array_filter($customers, function($c) { return !empty($c['route_days']); })));
-    error_log("Processed customerRoutes: " . count(array_filter($customerRoutes, function($routes) { return !empty($routes); })));
-    
     // Separate customers based on routes (fix: use global $customerRoutes)
     $customersWithRoutes = array_filter($customers, function($customer) use ($customerRoutes) {
         return !empty($customerRoutes[$customer['id']]);
@@ -140,68 +126,23 @@ try {
     // For backward compatibility
     $customersWithOrders = $customersWithRoutes;
     $customersWithoutOrders = $customersWithoutRoutes;
-    
-    // Group products by product line
-    $productsByProductLine = [];
-    foreach ($products as $product) {
-        $productLine = $product['product_line_name'] ?: 'Unclassified';
-        if (!isset($productsByProductLine[$productLine])) {
-            $productsByProductLine[$productLine] = [
-                'id' => $product['product_line_id'],
-                'description' => $product['product_line_description'] ?: '',
-                'color_code' => $product['product_line_color'] ?: '#6c757d',
-                'sort_order' => $product['product_line_sort'] ?: 999,
-                'dough_types' => [],
-                'products' => []
-            ];
-        }
-        
-        // Group by dough type within product line for better organization
-        $doughType = $product['dough_type_name'] ?: 'Unassigned Dough Type';
-        if (!isset($productsByProductLine[$productLine]['dough_types'][$doughType])) {
-            $productsByProductLine[$productLine]['dough_types'][$doughType] = [
-                'description' => $product['dough_type_description'] ?: '',
-                'products' => []
-            ];
-        }
-        
-        $productsByProductLine[$productLine]['dough_types'][$doughType]['products'][] = $product;
-        $productsByProductLine[$productLine]['products'][] = $product;
-    }
-    
-    // PERFORMANCE OPTIMIZATION: Load existing orders only when needed (lazy loading via AJAX would be better)
-    $existingOrders = [];
-    if (count($customers) <= 100) { // Only load for reasonable dataset sizes
-        $orders = $db->query("
-            SELECT 
-                so.customer_id, 
-                so.product_id, 
-                        CASE WHEN so.day_of_week = 0 THEN 7 ELSE so.day_of_week END AS day_of_week,
-                so.quantity,
-                p.name as product_name,
-                p.price
-            FROM standing_orders so
-            JOIN products p ON so.product_id = p.id
-            ORDER BY so.customer_id, so.day_of_week, p.name
-        ")->fetchAll();
-        
-        foreach ($orders as $order) {
-            $customerId = $order['customer_id'];
-            
-            // Store order details
-            if (!isset($existingOrders[$customerId])) {
-                $existingOrders[$customerId] = [];
-            }
-            if (!isset($existingOrders[$customerId][$order['product_id']])) {
-                $existingOrders[$customerId][$order['product_id']] = [];
-            }
-            $existingOrders[$customerId][$order['product_id']][$order['day_of_week']] = [
-                'quantity' => $order['quantity'],
-                'product_name' => $order['product_name'],
-                'price' => $order['price']
-            ];
-        }
-    }
+
+    // Over 50 customers every section starts closed, and a customer's week grid
+    // is fetched (view=grid) only when that customer is opened. A customer named
+    // in ?customer_id= opens at once, so its grid is printed here.
+    $somLazyGrids = count($customers) > 50;
+    $somOpenCustomerId = (int)($_GET['customer_id'] ?? 0);
+    $existingOrders = bakery_standing_orders_manager_existing_orders(
+        $db,
+        $somLazyGrids ? [$somOpenCustomerId] : array_column($customers, 'id')
+    );
+
+    // Customers with at least one standing order, for the Copy Orders source list.
+    $customersWithStandingOrders = array_fill_keys(array_map('intval', $db->query("
+        SELECT DISTINCT so.customer_id
+        FROM standing_orders so
+        JOIN products p ON so.product_id = p.id
+    ")->fetchAll(PDO::FETCH_COLUMN)), true);
     
     // Load a compact day-level order summary for the route/order coverage view.
     // This stays lightweight and works even when the detailed order grid is lazy-loaded.
@@ -234,7 +175,7 @@ try {
     $loadTime = number_format((microtime(true) - $startTime) * 1000, 2);
     
     // PERFORMANCE LOG: Add performance monitoring
-    error_log("Standing Orders Manager Load Time: {$loadTime}ms for " . count($customers) . " customers and " . count($products) . " products");
+    error_log("Standing Orders Manager Load Time: {$loadTime}ms for " . count($customers) . " customers and " . array_sum(array_map('count', array_column($productsByProductLine, 'products'))) . " products");
     
 } catch (Exception $e) {
     echo '<div class="error">Error loading data: ' . htmlspecialchars($e->getMessage()) . '</div>';
@@ -246,57 +187,9 @@ $days = [
     1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 
     5 => 'Fri', 6 => 'Sat', 7 => 'Sun'
 ];
-$allWeekDays = array_keys($days);
 // Full-week mode restores legacy standing_orders.php behavior: edit any weekday,
 // not only standing_routes days. Default remains route-focused for routed customers.
 $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
-
-/**
- * Weekdays available for editing for one customer.
- * No-route customers always get Mon–Sun (legacy parity).
- *
- * @param int[] $routeDays
- * @param int[] $orderDays
- * @param int[] $allWeekDays
- * @return int[]
- */
-$somEditDays = static function (array $routeDays, array $orderDays, array $allWeekDays, $showFullWeek) {
-    if ($showFullWeek || $routeDays === []) {
-        return $allWeekDays;
-    }
-    $days = array_values(array_unique(array_merge($routeDays, $orderDays)));
-    sort($days);
-    return $days !== [] ? $days : $allWeekDays;
-};
-
-$somDayTotalLabel = bakery_t('standing_orders.day_total');
-
-/**
- * Day column sums for one customer grid. Row totals stay on each product row.
- *
- * @param int $customerId
- * @param int[] $activeDays
- */
-$somRenderDayTotals = static function ($customerId, array $activeDays) use ($existingOrders, $somDayTotalLabel): void {
-    $byDay = [];
-    foreach ($activeDays as $dayNum) {
-        $byDay[(int)$dayNum] = 0;
-    }
-    foreach ($existingOrders[$customerId] ?? [] as $productDays) {
-        foreach ($activeDays as $dayNum) {
-            $dayNum = (int)$dayNum;
-            $byDay[$dayNum] += (int)($productDays[$dayNum]['quantity'] ?? 0);
-        }
-    }
-    echo '<div class="som-day-totals" role="row">';
-    echo '<div class="som-day-totals-label">' . htmlspecialchars($somDayTotalLabel, ENT_QUOTES, 'UTF-8') . '</div>';
-    foreach ($activeDays as $dayNum) {
-        $dayNum = (int)$dayNum;
-        echo '<div class="som-day-total" data-day="' . $dayNum . '">' . (int)$byDay[$dayNum] . '</div>';
-    }
-    echo '<div class="som-week-total">' . (int)array_sum($byDay) . '</div>';
-    echo '</div>';
-};
 ?>
 
 <div class="som-container" data-full-week="<?php echo $showFullWeek ? '1' : '0'; ?>">
@@ -534,16 +427,13 @@ $somRenderDayTotals = static function ($customerId, array $activeDays) use ($exi
         </div>
     </div>
     
-    <!-- DEBUG: Performance and Route Information -->
-    <?php if (count($customers) > 50): ?>
-        <div class="som-debug-info" style="background: #fff4c6; border: 1px solid #ffea98; padding: 15px; border-radius: 8px; margin-bottom: 20px;">
-            <h4>📊 Large Dataset Performance Mode</h4>
-            <p><strong>Total Customers:</strong> <?php echo count($customers); ?> 
-               | <strong>With Routes:</strong> <?php echo count($customersWithRoutes); ?> 
-               | <strong>Without Routes:</strong> <?php echo count($customersWithoutRoutes); ?></p>
-            <p><strong>Auto-collapsed for performance:</strong> Customer sections are collapsed by default. Click headers to expand individual customers.</p>
-            <button id="expand-all-customers" class="btn btn-sm btn-primary">🔄 Expand All Customers</button>
-            <button id="collapse-all-customers" class="btn btn-sm btn-secondary">📁 Collapse All Customers</button>
+    <?php if ($somLazyGrids): ?>
+        <div class="som-list-notice" role="note">
+            <p>Customers start closed. Open a customer to load and edit their week.</p>
+            <div class="som-list-notice-actions">
+                <button type="button" id="expand-all-customers" class="btn btn-sm btn-primary">🔄 Expand All Customers</button>
+                <button type="button" id="collapse-all-customers" class="btn btn-sm btn-secondary">📁 Collapse All Customers</button>
+            </div>
         </div>
     <?php endif; ?>
     
@@ -559,23 +449,9 @@ $somRenderDayTotals = static function ($customerId, array $activeDays) use ($exi
  <p class="no-orders-help">These customers have no standing routes yet, but you can still set standing orders for any day of the week. Same as the classic Standing Orders page. Add routes later when delivery days are known.</p>
                 
                 <?php 
-                // Group customers without orders by zone
-                $customersWithoutOrdersByZone = [];
-                foreach ($customersWithoutOrders as $customer) {
-                    $zone = $customer['zone'] ?: 'No Zone';
-                    if (!isset($customersWithoutOrdersByZone[$zone])) {
-                        $customersWithoutOrdersByZone[$zone] = [];
-                    }
-                    $customersWithoutOrdersByZone[$zone][] = $customer;
-                }
-                
-                // Sort customers within each zone by order count (descending)
-                foreach ($customersWithoutOrdersByZone as $zone => &$zoneCustomers) {
-                    usort($zoneCustomers, function($a, $b) {
-                        return $b['order_count'] - $a['order_count'];
-                    });
-                }
-                
+                // Group by zone, most standing orders first within a zone
+                $customersWithoutOrdersByZone = bakery_standing_orders_manager_customers_by_zone($customersWithoutOrders);
+
                 foreach ($customersWithoutOrdersByZone as $zone => $zoneCustomers): 
                 ?>
                     <div class="zone-section no-orders-zone">
@@ -595,9 +471,9 @@ $somRenderDayTotals = static function ($customerId, array $activeDays) use ($exi
                                 $customerRouteDays = $customerRoutes[$customer['id']] ?? [];
                                 $customerOrderDays = array_map('intval', array_keys($customerDaySummary[$customer['id']]['order_days'] ?? []));
                                 // No-route customers always get the full week (legacy Standing Orders parity).
-                                $customerActiveDays = $somEditDays($customerRouteDays, $customerOrderDays, $allWeekDays, true);
+                                $customerActiveDays = bakery_standing_orders_manager_edit_days($customerRouteDays, $customerOrderDays, true);
                         ?>
-                            <div class="customer-summary-card no-route-customer" data-customer-id="<?php echo $customer['id']; ?>"
+                            <div class="customer-summary-card no-route-customer<?php echo $somLazyGrids ? ' collapsed' : ''; ?>" data-customer-id="<?php echo $customer['id']; ?>"
                                  data-customer-name="<?php echo htmlspecialchars($customer['name'], ENT_QUOTES, 'UTF-8'); ?>"
                                  data-route-days="<?php echo htmlspecialchars(implode(',', $customerRouteDays), ENT_QUOTES, 'UTF-8'); ?>"
                                  data-driver-ids="<?php echo htmlspecialchars(implode(',', $customerDrivers[$customer['id']] ?? []), ENT_QUOTES, 'UTF-8'); ?>"
@@ -633,127 +509,9 @@ $somRenderDayTotals = static function ($customerId, array $activeDays) use ($exi
                                     </div>
                                 </div>
                                 
-                                <div class="customer-full-details" style="display: none; --som-days: <?php echo count($customerActiveDays); ?>;">
-                                    <div class="days-header">
-                                        <div class="product-column">Product</div>
-                                        <?php foreach ($customerActiveDays as $dayNum): ?>
-                                            <div class="day-column is-non-route-day" data-day="<?php echo $dayNum; ?>" data-is-route-day="0">
-                                                <?php echo $days[$dayNum]; ?>
-                                                <button class="day-copy-btn" 
-                                                        data-target-customer="<?php echo $customer['id']; ?>"
-                                                        data-target-day="<?php echo $dayNum; ?>"
-                                                        data-customer-name="<?php echo htmlspecialchars($customer['name']); ?>"
-                                                        data-day-name="<?php echo $days[$dayNum]; ?>"
-                                                        title="Copy orders from another customer for <?php echo $days[$dayNum]; ?>">
-                                                    📋
-                                                </button>
-                                            </div>
-                                        <?php endforeach; ?>
-                                        <div class="total-column">
-                                            Total
-                                            <button class="btn btn-sm btn-primary copy-all-btn" 
-                                                    data-target-customer="<?php echo $customer['id']; ?>"
-                                                    data-customer-name="<?php echo htmlspecialchars($customer['name']); ?>"
-                                                    title="Copy all orders from another customer">
-                                                📋 Copy All
-                                            </button>
-                                        </div>
-                                    </div>
-                                    <?php $somRenderDayTotals((int)$customer['id'], $customerActiveDays); ?>
-                            
-                                    <?php foreach ($productsByProductLine as $productLine => $lineData): ?>
-                                        <div class="product-line-section" data-product-line="<?php echo htmlspecialchars($productLine); ?>">
-                                            <div class="product-line-header" onclick="toggleProductLine(this)">
-                                                <div class="product-line-info">
-                                                    <div class="product-line-title">
-                                                        <div class="product-line-color-indicator" style="background-color: <?php echo $lineData['color_code']; ?>"></div>
-                                                        <h4><?php echo htmlspecialchars($productLine); ?></h4>
-                                                    </div>
-                                                    <?php if ($lineData['description']): ?>
-                                                        <span class="product-line-description"><?php echo htmlspecialchars($lineData['description']); ?></span>
-                                                    <?php endif; ?>
-                                                </div>
-                                                <div class="product-line-stats">
-                                                    <span class="product-count"><?php echo count($lineData['products']); ?> products</span>
-                                                    <span class="dough-type-count"><?php echo count($lineData['dough_types']); ?> dough types</span>
-                                                    <span class="toggle-arrow">▼</span>
-                                                </div>
-                                            </div>
-                                            
-                                            <div class="product-line-container">
-                                                <?php foreach ($lineData['dough_types'] as $doughType => $typeData): ?>
-                                                    <div class="dough-type-subsection">
-                                                        <div class="dough-type-subheader" onclick="toggleDoughTypeSubsection(this)">
-                                                            <span class="dough-type-name"><?php echo htmlspecialchars($doughType); ?></span>
-                                                            <div class="dough-type-meta">
-                                                                <span class="product-count"><?php echo count($typeData['products']); ?> products</span>
-                                                                <span class="toggle-arrow-small">▼</span>
-                                                            </div>
-                                                        </div>
-                                                        <div class="dough-products-container">
-                                                            <?php foreach ($typeData['products'] as $product): 
-                                                    $hasOrders = isset($existingOrders[$customer['id']][$product['id']]);
-                                                ?>
-                                                    <div class="product-row <?php echo $hasOrders ? 'has-orders' : 'no-orders'; ?>" data-product-id="<?php echo $product['id']; ?>" data-standard-quantity="<?php echo (int)$product['standard_quantity']; ?>" data-standard-enabled="<?php echo (int)$product['standard_quantity'] > 0 ? '1' : '0'; ?>">
-                                                        <div class="product-info">
-                                                            <div class="product-main">
-                                                                <span class="product-name"><?php echo htmlspecialchars($product['name']); ?></span>
-                                                                <span class="new-badge">NEW</span>
-                                                            </div>
-                                                            <div class="product-meta">
-                                                                <?php if ($product['price']): ?>
-                                                                    <span class="price">$<?php echo number_format($product['price'], 2); ?></span>
-                                                                <?php endif; ?>
-                                                                <?php if ($product['weight_grams']): ?>
-                                                                    <span class="weight"><?php echo $product['weight_grams']; ?>g</span>
-                                                                <?php endif; ?>
-                                                            </div>
-                                                        </div>
-                                                        
-                                                        <?php 
-                                                        $customerTotal = 0;
-                                                        foreach ($customerActiveDays as $dayNum): 
-                                                            $quantity = 0;
-                                                            if (isset($existingOrders[$customer['id']][$product['id']][$dayNum])) {
-                                                                $quantity = $existingOrders[$customer['id']][$product['id']][$dayNum]['quantity'];
-                                                                $customerTotal += $quantity;
-                                                            }
-                                                        ?>
-                                                            <div class="quantity-cell is-non-route-day" data-day="<?php echo $dayNum; ?>" data-is-route-day="0">
-                                                                <input type="number" 
-                                                                       class="quantity-input" 
-                                                                       inputmode="numeric"
-                                                                       value="<?php echo $quantity; ?>"
-                                                                       min="0"
-                                                                       data-customer-id="<?php echo $customer['id']; ?>"
-                                                                       data-product-id="<?php echo $product['id']; ?>"
-                                                                       data-day="<?php echo $dayNum; ?>"
-                                                                       data-original="<?php echo $quantity; ?>"
-                                                                       placeholder="0">
-                                                            </div>
-                                                        <?php endforeach; ?>
-                                                        
-                                                        <div class="total-cell">
-                                                            <div class="total-info">
-                                                                <span class="total-qty"><?php echo $customerTotal; ?></span>
-                                                                <?php if ($product['price'] && $customerTotal > 0): ?>
-                                                                    <span class="total-value">$<?php echo number_format($customerTotal * $product['price'], 2); ?></span>
-                                                                <?php endif; ?>
-                                                            </div>
-                                                            <?php if ($customerTotal > 0): ?>
-                                                                <button class="quick-clear" onclick="clearProduct(this)" title="Clear all quantities">
-                                                                    <span>×</span>
-                                                                </button>
-                                                            <?php endif; ?>
-                                                        </div>
-                                                    </div>
-                                                                            <?php endforeach; ?>
-                                                                        </div>
-                                                                    </div>
-                                                                <?php endforeach; ?>
-                                                            </div>
-                                                        </div>
-                                                    <?php endforeach; ?>
+                                <?php $somInlineGrid = !$somLazyGrids || (int)$customer['id'] === $somOpenCustomerId; ?>
+                                <div class="customer-full-details" style="display: none; --som-days: <?php echo count($customerActiveDays); ?>;"<?php echo $somInlineGrid ? '' : ' data-grid="pending"'; ?>>
+                                    <?php if ($somInlineGrid) { echo bakery_standing_orders_manager_grid_html($customer, $customerActiveDays, $customerRouteDays, $productsByProductLine, $existingOrders); } ?>
                                 </div>
                             </div>
                         <?php endforeach; ?>
@@ -773,23 +531,9 @@ $somRenderDayTotals = static function ($customerId, array $activeDays) use ($exi
             </div>
             
             <?php 
-            // Group customers with orders by zone
-            $customersWithOrdersByZone = [];
-            foreach ($customersWithOrders as $customer) {
-                $zone = $customer['zone'] ?: 'No Zone';
-                if (!isset($customersWithOrdersByZone[$zone])) {
-                    $customersWithOrdersByZone[$zone] = [];
-                }
-                $customersWithOrdersByZone[$zone][] = $customer;
-            }
-            
-            // Sort customers within each zone by order count (descending)
-            foreach ($customersWithOrdersByZone as $zone => &$zoneCustomers) {
-                usort($zoneCustomers, function($a, $b) {
-                    return $b['order_count'] - $a['order_count'];
-                });
-            }
-            
+            // Group by zone, most standing orders first within a zone
+            $customersWithOrdersByZone = bakery_standing_orders_manager_customers_by_zone($customersWithOrders);
+
             foreach ($customersWithOrdersByZone as $zone => $zoneCustomers): 
         ?>
             <div class="zone-section">
@@ -809,9 +553,9 @@ $somRenderDayTotals = static function ($customerId, array $activeDays) use ($exi
                     $customerRouteDays = $customerRoutes[$customer['id']] ?? [];
                     if (empty($customerRouteDays)) continue; // Skip customers with no route days
                     $customerOrderDays = array_map('intval', array_keys($customerDaySummary[$customer['id']]['order_days'] ?? []));
-                    $customerActiveDays = $somEditDays($customerRouteDays, $customerOrderDays, $allWeekDays, $showFullWeek);
+                    $customerActiveDays = bakery_standing_orders_manager_edit_days($customerRouteDays, $customerOrderDays, $showFullWeek);
                 ?>
-                    <div class="customer-section has-route-customer" 
+                    <div class="customer-section has-route-customer<?php echo $somLazyGrids ? ' collapsed' : ''; ?>" 
                          data-customer-id="<?php echo $customer['id']; ?>"
                          data-customer-name="<?php echo htmlspecialchars($customer['name']); ?>"
                          data-zone="<?php echo htmlspecialchars($zone); ?>"
@@ -847,132 +591,9 @@ $somRenderDayTotals = static function ($customerId, array $activeDays) use ($exi
                             </button>
                         </div>
                         
-                        <div class="customer-orders" data-customer-id="<?php echo $customer['id']; ?>" style="--som-days: <?php echo count($customerActiveDays); ?>;">
-                            <div class="days-header">
-                                <div class="product-column">Product</div>
-                                <?php foreach ($customerActiveDays as $dayNum): 
-                                    $isRouteDay = in_array($dayNum, $customerRouteDays, true);
-                                ?>
-                                    <div class="day-column <?php echo $isRouteDay ? 'is-route-day' : 'is-non-route-day'; ?>" data-day="<?php echo $dayNum; ?>" data-is-route-day="<?php echo $isRouteDay ? '1' : '0'; ?>" title="<?php echo $isRouteDay ? 'Route day' : 'No standing route on this day'; ?>">
-                                        <?php echo $days[$dayNum]; ?><?php echo $isRouteDay ? '' : ' *'; ?>
-                                        <button class="day-copy-btn" 
-                                                data-target-customer="<?php echo $customer['id']; ?>"
-                                                data-target-day="<?php echo $dayNum; ?>"
-                                                data-customer-name="<?php echo htmlspecialchars($customer['name']); ?>"
-                                                data-day-name="<?php echo $days[$dayNum]; ?>"
-                                                title="Copy orders from another customer for <?php echo $days[$dayNum]; ?>">
-                                            📋
-                                        </button>
-                                    </div>
-                                <?php endforeach; ?>
-                                <div class="total-column">
-                                    Total
-                                    <button class="btn btn-sm btn-primary copy-all-btn" 
-                                            data-target-customer="<?php echo $customer['id']; ?>"
-                                            data-customer-name="<?php echo htmlspecialchars($customer['name']); ?>"
-                                            title="Copy all orders from another customer">
-                                        📋 Copy All
-                                    </button>
-                                </div>
-                            </div>
-                            <?php $somRenderDayTotals((int)$customer['id'], $customerActiveDays); ?>
-                    
-                            <?php foreach ($productsByProductLine as $productLine => $lineData): ?>
-                                <div class="product-line-section" data-product-line="<?php echo htmlspecialchars($productLine); ?>">
-                                    <div class="product-line-header" onclick="toggleProductLine(this)">
-                                        <div class="product-line-info">
-                                            <div class="product-line-title">
-                                                <div class="product-line-color-indicator" style="background-color: <?php echo $lineData['color_code']; ?>"></div>
-                                                <h4><?php echo htmlspecialchars($productLine); ?></h4>
-                                            </div>
-                                            <?php if ($lineData['description']): ?>
-                                                <span class="product-line-description"><?php echo htmlspecialchars($lineData['description']); ?></span>
-                                            <?php endif; ?>
-                                        </div>
-                                        <div class="product-line-stats">
-                                            <span class="product-count"><?php echo count($lineData['products']); ?> products</span>
-                                            <span class="dough-type-count"><?php echo count($lineData['dough_types']); ?> dough types</span>
-                                            <span class="toggle-arrow">▼</span>
-                                        </div>
-                                    </div>
-                                    
-                                    <div class="product-line-container">
-                                        <?php foreach ($lineData['dough_types'] as $doughType => $typeData): ?>
-                                            <div class="dough-type-subsection">
-                                                <div class="dough-type-subheader" onclick="toggleDoughTypeSubsection(this)">
-                                                    <span class="dough-type-name"><?php echo htmlspecialchars($doughType); ?></span>
-                                                    <div class="dough-type-meta">
-                                                        <span class="product-count"><?php echo count($typeData['products']); ?> products</span>
-                                                        <span class="toggle-arrow-small">▼</span>
-                                                    </div>
-                                                </div>
-                                                <div class="dough-products-container">
-                                                    <?php foreach ($typeData['products'] as $product): 
-                                                        $hasOrders = isset($existingOrders[$customer['id']][$product['id']]);
-                                                    ?>
-                                                        <div class="product-row <?php echo $hasOrders ? 'has-orders' : 'no-orders'; ?>" data-product-id="<?php echo $product['id']; ?>" data-standard-quantity="<?php echo (int)$product['standard_quantity']; ?>" data-standard-enabled="<?php echo (int)$product['standard_quantity'] > 0 ? '1' : '0'; ?>">
-                                                            <div class="product-info">
-                                                                <div class="product-main">
-                                                                    <span class="product-name"><?php echo htmlspecialchars($product['name']); ?></span>
-                                                                    <?php if (!$hasOrders): ?>
-                                                                        <span class="new-badge">NEW</span>
-                                                                    <?php endif; ?>
-                                                                </div>
-                                                                <div class="product-meta">
-                                                                    <?php if ($product['price']): ?>
-                                                                        <span class="price">$<?php echo number_format($product['price'], 2); ?></span>
-                                                                    <?php endif; ?>
-                                                                    <?php if ($product['weight_grams']): ?>
-                                                                        <span class="weight"><?php echo $product['weight_grams']; ?>g</span>
-                                                                    <?php endif; ?>
-                                                                </div>
-                                                            </div>
-                                                            
-                                                            <?php 
-                                                            $customerTotal = 0;
-                                                            foreach ($customerActiveDays as $dayNum): 
-                                                                $quantity = 0;
-                                                                $isRouteDay = in_array($dayNum, $customerRouteDays, true);
-                                                                if (isset($existingOrders[$customer['id']][$product['id']][$dayNum])) {
-                                                                    $quantity = $existingOrders[$customer['id']][$product['id']][$dayNum]['quantity'];
-                                                                    $customerTotal += $quantity;
-                                                                }
-                                                            ?>
-                                                                <div class="quantity-cell <?php echo $isRouteDay ? 'is-route-day' : 'is-non-route-day'; ?>" data-day="<?php echo $dayNum; ?>" data-is-route-day="<?php echo $isRouteDay ? '1' : '0'; ?>">
-                                                                    <input type="number" 
-                                                                           class="quantity-input" 
-                                                                           inputmode="numeric"
-                                                                           value="<?php echo $quantity; ?>"
-                                                                           min="0"
-                                                                           data-customer-id="<?php echo $customer['id']; ?>"
-                                                                           data-product-id="<?php echo $product['id']; ?>"
-                                                                           data-day="<?php echo $dayNum; ?>"
-                                                                           data-original="<?php echo $quantity; ?>"
-                                                                           placeholder="0">
-                                                                </div>
-                                                            <?php endforeach; ?>
-                                                            
-                                                            <div class="total-cell">
-                                                                <div class="total-info">
-                                                                    <span class="total-qty"><?php echo $customerTotal; ?></span>
-                                                                    <?php if ($product['price'] && $customerTotal > 0): ?>
-                                                                        <span class="total-value">$<?php echo number_format($customerTotal * $product['price'], 2); ?></span>
-                                                                    <?php endif; ?>
-                                                                </div>
-                                                                <?php if ($customerTotal > 0): ?>
-                                                                    <button class="quick-clear" onclick="clearProduct(this)" title="Clear all quantities">
-                                                                        <span>×</span>
-                                                                    </button>
-                                                                <?php endif; ?>
-                                                            </div>
-                                                        </div>
-                                                    <?php endforeach; ?>
-                                                </div>
-                                            </div>
-                                        <?php endforeach; ?>
-                                    </div>
-                                </div>
-                            <?php endforeach; ?>
+                        <?php $somInlineGrid = !$somLazyGrids || (int)$customer['id'] === $somOpenCustomerId; ?>
+                        <div class="customer-orders" data-customer-id="<?php echo $customer['id']; ?>" style="--som-days: <?php echo count($customerActiveDays); ?>;"<?php echo $somInlineGrid ? '' : ' data-grid="pending"'; ?>>
+                            <?php if ($somInlineGrid) { echo bakery_standing_orders_manager_grid_html($customer, $customerActiveDays, $customerRouteDays, $productsByProductLine, $existingOrders); } ?>
                         </div>
                     </div>
                 <?php endforeach; ?>
@@ -1035,16 +656,16 @@ $somRenderDayTotals = static function ($customerId, array $activeDays) use ($exi
 <script>
 window.__STANDING_ORDERS_MANAGER__ = {
     customerCount: <?php echo (int)count($customers); ?>,
-    largeCustomerSet: <?php echo count($customers) > 100 ? 'true' : 'false'; ?>,
+    lazyGrids: <?php echo $somLazyGrids ? 'true' : 'false'; ?>,
     customersData: <?php
         $allCustomersData = array_merge($customersWithOrders, $customersWithoutOrders);
-        echo bakery_json_for_html(array_map(static function ($customer) use ($customerRoutes, $existingOrders) {
+        echo bakery_json_for_html(array_map(static function ($customer) use ($customerRoutes, $customersWithStandingOrders) {
             return [
                 'id' => $customer['id'],
                 'name' => $customer['name'],
                 'zone' => $customer['zone'] ?: 'No Zone',
                 'route_days' => $customerRoutes[$customer['id']] ?? [],
-                'has_orders' => isset($existingOrders[$customer['id']]) && !empty($existingOrders[$customer['id']]),
+                'has_orders' => isset($customersWithStandingOrders[(int)$customer['id']]),
                 'order_count' => $customer['order_count']
             ];
         }, $allCustomersData), '[]');

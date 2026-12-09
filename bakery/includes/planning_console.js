@@ -227,7 +227,8 @@
   }
 
   function fetchDrawer(customerId, on) {
-    return fetch(selfUrl({ part: 'drawer', customer_id: customerId, on: on }), {
+    // lens and date ride along so the drawer's links come back to this view.
+    return fetch(selfUrl({ part: 'drawer', customer_id: customerId, on: on, lens: boot.lens || 'today', date: boot.date || '' }), {
       headers: { Accept: 'application/json' },
       credentials: 'same-origin'
     }).then(function (res) {

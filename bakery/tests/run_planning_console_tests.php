@@ -598,6 +598,76 @@ if (!isset(bakery_ops_return_targets()['planning'])) {
     assert_true($res !== null && substr($res['href'], -strlen('planning_console.php?date=2099-03-03')) === 'planning_console.php?date=2099-03-03', 'return resolve points back at the console');
 }
 
+echo "\n=== A14b back links keep the lens and date (PR B) ===\n";
+assert_eq(['today', 'week', 'plan', 'kitchen', 'results'], bakery_planning_lenses(), 'the lens list is unchanged after moving it next to the return resolver');
+$res = bakery_ops_return_resolve('planning.week.2026-11-30', '2026-12-02');
+assert_true($res !== null && substr($res['href'], -strlen('planning_console.php?date=2026-11-30&lens=week')) === 'planning_console.php?date=2026-11-30&lens=week', 'back opens the console on its own lens and date, not the target page date');
+assert_eq('planning.week.2026-11-30', $res['key'] ?? null, 'the cleaned value is what pages echo into their forms');
+assert_eq('2026-11-30', $res['date'] ?? null, 'the back label uses the console date');
+assert_eq('week', $res['lens'] ?? null, 'the lens is returned');
+$res = bakery_ops_return_resolve('planning.kitchen', '2026-12-02');
+assert_true($res !== null && substr($res['href'], -strlen('planning_console.php?date=2026-12-02&lens=kitchen')) === 'planning_console.php?date=2026-12-02&lens=kitchen', 'a lens without a date falls back to the target page date');
+$res = bakery_ops_return_resolve('planning.evil.2026-02-31', '2026-12-02');
+assert_true($res !== null && $res['key'] === 'planning' && substr($res['href'], -strlen('planning_console.php?date=2026-12-02')) === 'planning_console.php?date=2026-12-02', 'an unknown lens and an impossible date are dropped');
+assert_eq(null, bakery_ops_return_resolve('planning_x.week', '2026-12-02'), 'an unknown key still resolves to nothing');
+$res = bakery_ops_return_resolve('manager.week.2026-11-30', '2026-12-02');
+assert_true($res !== null && $res['key'] === 'manager' && substr($res['href'], -strlen('manager.php?date=2026-12-02')) === 'manager.php?date=2026-12-02', 'only the console takes a lens and date');
+$res = bakery_ops_return_resolve('planning.week.2026-11-30"><script>', '2026-12-02');
+assert_true($res !== null && $res['key'] === 'planning.week' && strpos($res['href'], '<') === false, 'markup in the value never reaches the key or the link');
+assert_eq('/x.php?date=1&return=planning.plan.2026-12-07', bakery_ops_link_append_return('/x.php?date=1', 'planning.plan.2026-12-07'), 'append keeps the lens and date');
+assert_eq('/x.php?return=daily_run', bakery_ops_link_append_return('/x.php', 'daily_run'), 'append for other keys is unchanged');
+assert_eq('/x.php', bakery_ops_link_append_return('/x.php', 'nope.week'), 'append drops an unknown key');
+
+bakery_planning_link_context(['lens' => 'week', 'date' => '2026-11-30']);
+assert_eq($B . 'production.php?date=2026-12-02&return=planning.week.2026-11-30', bakery_planning_link('production', ['date' => $tomorrow]), 'console links carry its lens and date');
+assert_eq($B . 'daily_orders.php?date=2026-12-02&return=planning.week.2026-11-30#order-77', bakery_planning_link('daily_orders', ['date' => $tomorrow, 'order_id' => 77]), 'the order anchor stays last');
+assert_eq($B . 'route_summary.php?date=2026-11-30&driver_id=1', bakery_planning_link('route_summary', ['date' => '2026-11-30', 'driver_id' => 1]), 'targets without return= are unchanged');
+bakery_planning_link_context(['lens' => 'bogus', 'date' => 'not-a-date']);
+assert_eq($B . 'production.php?date=2026-12-02&return=planning', bakery_planning_link('production', ['date' => $tomorrow]), 'a bad context falls back to the plain key');
+bakery_planning_link_context(['lens' => '', 'date' => '']);
+$pageSrc = (string)@file_get_contents($root . '/planning_console.php');
+assert_true(strpos($pageSrc, "bakery_planning_link_context(['lens' => \$req['lens'], 'date' => \$req['date']]);") !== false, 'the page sets the link context from its request');
+$jsSrc = (string)@file_get_contents($root . '/includes/planning_console.js');
+assert_true(preg_match("/part: 'drawer'[^)]*lens: boot\\.lens[^)]*date: boot\\.date/", $jsSrc) === 1, 'the drawer fetch carries lens and date so its links come back to this view');
+foreach (['production.php', 'pack_list.php', 'production_center.php', 'driver_load.php'] as $echoPage) {
+    $echoSrc = (string)@file_get_contents($root . '/' . $echoPage);
+    assert_true(strpos($echoSrc, "\$pageReturnKey = \$returnTarget['key']") !== false, $echoPage . ' echoes the cleaned return value, so the lens survives its date switch and saves');
+}
+
+echo "\n=== A14c admin home on a computer (PR B) ===\n";
+require_once $root . '/includes/admin_workspace_mode.php';
+$desktopUa = ['HTTP_USER_AGENT' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'];
+$macUa = ['HTTP_USER_AGENT' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15'];
+$phoneUa = ['HTTP_USER_AGENT' => 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'];
+$iphoneUa = ['HTTP_USER_AGENT' => 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1'];
+assert_true(bakery_admin_request_is_computer($desktopUa), 'Windows Chrome is a computer');
+assert_true(bakery_admin_request_is_computer($macUa), 'Mac Safari is a computer');
+assert_true(!bakery_admin_request_is_computer($phoneUa), 'Android Chrome is a phone');
+assert_true(!bakery_admin_request_is_computer($iphoneUa), 'iPhone Safari is a phone');
+assert_true(!bakery_admin_request_is_computer($desktopUa + ['HTTP_SEC_CH_UA_MOBILE' => '?1']), 'Sec-CH-UA-Mobile ?1 wins over a desktop user agent');
+assert_true(!bakery_admin_request_is_computer([]), 'no user agent (command line) keeps the old home');
+assert_eq('planning_console.php', bakery_admin_workspace_mode_home('full', $desktopUa), 'Full Admin home on a computer is the Planning Console');
+assert_eq('index.php', bakery_admin_workspace_mode_home('full', $phoneUa), 'Full Admin home on a phone stays the Operations Dashboard');
+assert_eq('index.php', bakery_admin_workspace_mode_home('full', []), 'Full Admin home with no user agent stays the Operations Dashboard');
+assert_eq('route_manager.php', bakery_admin_workspace_mode_home('driver', $desktopUa), 'Driver Manager home is unchanged');
+assert_eq('standing_orders_manager.php', bakery_admin_workspace_mode_home('production', $desktopUa), 'Production Manager home is unchanged');
+foreach (['driver', 'production'] as $focusMode) {
+    $focusPages = bakery_admin_workspace_mode_pages($focusMode);
+    foreach (['planning_console.php', 'daily_orders_api.php', 'standing_orders_manager_api.php'] as $needPage) {
+        assert_true(in_array($needPage, $focusPages, true), $focusMode . ' mode keeps ' . $needPage);
+    }
+    assert_eq('planning_console.php', bakery_admin_workspace_mode_more_lead($focusMode)[0] ?? null, $focusMode . ' mode lists the console first in More');
+}
+$loginSrc = (string)@file_get_contents($root . '/login.php');
+assert_true(substr_count($loginSrc, 'bakery_admin_workspace_mode_home(bakery_admin_workspace_mode())') === 2, 'login sends an administrator to the workspace home, after sign-in and when already signed in');
+assert_true(strpos($loginSrc, '$wantsDefaultHome = $dest === BASE_URL . \'index.php\';') !== false, 'a page asked for with next= still wins');
+$authSrc = (string)@file_get_contents($root . '/includes/auth.php');
+assert_true(preg_match("/function bakery_role_home\\(string \\\$role\\): string \\{.*?default:\\s*return 'index.php';/s", $authSrc) === 1, 'bakery_role_home is unchanged');
+$indexSrc = (string)@file_get_contents($root . '/index.php');
+assert_true(strpos($indexSrc, 'planning_console.php?date=<?php echo urlencode($selectedDate); ?>') !== false, 'the Operations Dashboard links the console on its date');
+$mgrSrc = (string)@file_get_contents($root . '/includes/manager_phone.php');
+assert_true(strpos($mgrSrc, "'planning_console.php?date=' . rawurlencode(\$date)") !== false, 'Bakery Manager links the console on its date');
+
 echo "\n=== A15 page shell ===\n";
 $page = @file_get_contents($root . '/planning_console.php');
 if ($page === false) {

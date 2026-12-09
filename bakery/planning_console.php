@@ -38,6 +38,7 @@ if (function_exists('bakery_daily_run_memo_enable')) {
 
 $today = date('Y-m-d');
 $req = bakery_planning_parse_request($_GET, $today);
+bakery_planning_link_context(['lens' => $req['lens'], 'date' => $req['date']]);
 
 // JSON fragments: part=drawer (customer_id + on) and part=carry (date = today).
 if ($req['part'] !== '') {
