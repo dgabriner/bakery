@@ -13,18 +13,24 @@ require_once 'includes/operational_exceptions.php';
 require_once 'includes/exception_desk.php';
 require_once 'includes/pan_carry.php';
 require_once 'includes/driver_route_snapshot.php';
+require_once 'includes/driver_closeout.php';
+require_once 'includes/driver_route_control.php';
+require_once 'includes/stop_proof.php';
+require_once 'includes/route_summary.php';
 
 bakery_customer_account_ensure_schema($db);
 
 $changeDriver = isset($_GET['change_driver']) && (string)$_GET['change_driver'] === '1';
 $routeUser = function_exists('bakery_current_user') ? bakery_current_user() : null;
 $isAuthenticatedDriver = $routeUser && bakery_is_driver_route_role($routeUser['role_slug'] ?? '');
-$selectedDate = $_GET['date'] ?? date('Y-m-d');
-$selectedDateObject = DateTimeImmutable::createFromFormat('!Y-m-d', (string)$selectedDate);
-if (!$selectedDateObject || $selectedDateObject->format('Y-m-d') !== (string)$selectedDate) {
-    $selectedDate = date('Y-m-d');
-    $selectedDateObject = new DateTimeImmutable($selectedDate);
-}
+$routeParamNotices = [];
+$driverDateInvalid = false;
+$driverStopMissing = false;
+$rawRouteDate = isset($_GET['date']) ? (string)$_GET['date'] : '';
+$resolvedRouteDate = bakery_driver_route_date_or_today($rawRouteDate);
+$selectedDate = $resolvedRouteDate['date'];
+$driverDateInvalid = $resolvedRouteDate['invalid'];
+$selectedDateObject = new DateTimeImmutable($selectedDate);
 $returnTarget = bakery_ops_return_resolve($_GET['return'] ?? null, $selectedDate);
 $attentionFailed = (string)($_GET['attention'] ?? '') === 'failed';
 $attentionLabel = $attentionFailed
@@ -69,6 +75,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? '') ==
 if (!empty($_GET['notice'])) {
     $driverDeskNotice = substr(trim((string)$_GET['notice']), 0, 160);
 }
+if (!empty($_GET['closeout_error'])) {
+    $driverDeskError = substr(trim((string)$_GET['closeout_error']), 0, 300);
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $driverControlAction = (string)($_POST['action'] ?? '');
+    if (in_array($driverControlAction, ['driver_turnin', 'driver_save_load', 'driver_move_stop', 'driver_save_qty'], true)) {
+        try {
+            if (function_exists('bakery_require_csrf')) {
+                bakery_require_csrf();
+            }
+            $driverControlDate = (string)($_POST['route_date'] ?? '');
+            if ($driverControlAction === 'driver_turnin') {
+                $turnin = bakery_driver_route_control_turnin($db, $driverControlDate, (string)($_POST['amount'] ?? ''));
+                $driverControlNotice = $turnin['office_attention']
+                    ? bakery_t('driver.turnin_difference', ['difference' => number_format(abs($turnin['difference']), 2)])
+                    : bakery_t('driver.turnin_done');
+            } elseif ($driverControlAction === 'driver_save_load') {
+                $loaded = $_POST['loaded'] ?? [];
+                if (!is_array($loaded)) {
+                    $loaded = [];
+                }
+                bakery_driver_route_control_save_load($db, $driverControlDate, $loaded);
+                $driverControlNotice = bakery_t('driver.load_done');
+            } elseif ($driverControlAction === 'driver_move_stop') {
+                bakery_driver_route_control_move($db, (int)($_POST['daily_order_id'] ?? 0), (int)($_POST['to_driver_id'] ?? 0));
+                $driverControlNotice = bakery_t('driver.move_done');
+            } else {
+                $qty = $_POST['qty'] ?? [];
+                if (!is_array($qty)) {
+                    $qty = [];
+                }
+                bakery_driver_route_control_save_quantities($db, (int)($_POST['daily_order_id'] ?? 0), $qty);
+                $driverControlNotice = bakery_t('driver.qty_done');
+            }
+            header('Location: driver.php?' . http_build_query([
+                'date' => $driverControlDate !== '' ? $driverControlDate : $selectedDate,
+                'notice' => $driverControlNotice,
+            ]));
+            exit;
+        } catch (Throwable $e) {
+            $driverDeskError = $e->getMessage();
+        }
+    }
+}
 
 $todayDate = date('Y-m-d');
 $previousDate = $selectedDateObject->modify('-1 day')->format('Y-m-d');
@@ -93,6 +143,34 @@ if ($routeDayDiff < -1) {
     $routeDateKind = 'future';
     $routeDateRelative = bakery_t('driver.route_upcoming');
 }
+if (!function_exists('bakery_driver_chrome_date')) {
+    /**
+     * Used when includes/i18n.php on the server is older than this page.
+     * Spanish stays day-first. English stays month-day.
+     */
+    function bakery_driver_chrome_date(DateTimeInterface $date, string $style = 'weekday'): string {
+        $es = function_exists('bakery_locale') && bakery_locale() === 'es';
+        $day = $date->format('j');
+        $monthIndex = (int)$date->format('n');
+        if (!$es) {
+            if ($style === 'compact') {
+                return $date->format('M j');
+            }
+            return function_exists('bakery_localized_date_label')
+                ? bakery_localized_date_label($date)
+                : $date->format('F j');
+        }
+        $months = ['', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+        $short = ['', 'ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+        if ($style === 'compact') {
+            return $day . ' ' . $short[$monthIndex];
+        }
+        $weekdays = [1 => 'lunes', 2 => 'martes', 3 => 'miércoles', 4 => 'jueves', 5 => 'viernes', 6 => 'sábado', 7 => 'domingo'];
+        return $weekdays[(int)$date->format('N')] . ' ' . $day . ' de ' . $months[$monthIndex];
+    }
+}
+$routeDateLabel = bakery_driver_chrome_date($selectedDateObject, 'weekday');
+$routeDateCompact = bakery_driver_chrome_date($selectedDateObject, 'compact');
 $routeView = strtolower(trim((string)($_GET['view'] ?? '')));
 // Tomorrow and every past day open the same drive route. Prep stays a choice.
 $routePrepMode = $routeView === 'prep' && $routeDateKind !== 'past';
@@ -139,6 +217,13 @@ if ($isAuthenticatedDriver) {
     $selectedDriverId = 0;
 }
 $staffDrivingAsSelf = $staffOwnDriverId > 0 && $selectedDriverId === $staffOwnDriverId;
+$driverRouteControls = $isAuthenticatedDriver && $selectedDate === date('Y-m-d') && $selectedDriverId > 0;
+$driverRouteClosedToday = $driverRouteControls && bakery_driver_route_control_is_closed($db, (int)$selectedDriverId, $selectedDate);
+$GLOBALS['driverRouteControls'] = $driverRouteControls;
+$GLOBALS['driverRouteClosedToday'] = $driverRouteClosedToday;
+$driverOtherDrivers = $driverRouteControls
+    ? bakery_driver_route_control_other_drivers($db, (int)$selectedDriverId)
+    : [];
 
 // Get driver information
 $driver = null;
@@ -278,7 +363,7 @@ function bakery_driver_route_stop_lines(PDO $db, int $driverId, string $date): a
         return $byOrder;
     }
     $stmt = $db->prepare(
-        'SELECT doi.daily_order_id, p.name AS product_name, SUM(doi.quantity) AS quantity
+        'SELECT doi.daily_order_id, p.id AS product_id, p.name AS product_name, SUM(doi.quantity) AS quantity
          FROM daily_order_items doi
          INNER JOIN products p ON p.id = doi.product_id
          INNER JOIN daily_orders do ON do.id = doi.daily_order_id
@@ -290,7 +375,7 @@ function bakery_driver_route_stop_lines(PDO $db, int $driverId, string $date): a
     );
     $stmt->execute([$driverId, $date]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        $byOrder[(int)$row['daily_order_id']][] = [(string)$row['product_name'], (int)$row['quantity']];
+        $byOrder[(int)$row['daily_order_id']][] = [(string)$row['product_name'], (int)$row['quantity'], (int)$row['product_id']];
     }
     return $byOrder;
 }
@@ -312,6 +397,88 @@ function bakery_driver_stop_lines_json(array $stop, string $date): string
 }
 
 /**
+ * Inline icon for a route action. SVG stays in the page so CSP does not have to allow an icon font.
+ */
+function bakery_driver_action_icon(string $name): string
+{
+    $common = ' class="route-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"';
+    if ($name === 'photo') {
+        return '<svg' . $common . '><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path><circle cx="12" cy="13" r="4" fill="none" stroke="currentColor" stroke-width="2"></circle></svg>';
+    }
+    if ($name === 'navigate') {
+        return '<svg' . $common . '><path d="M12 2l7 19-7-4-7 4 7-19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path></svg>';
+    }
+    if ($name === 'amounts') {
+        return '<svg' . $common . '><path d="M4 6h16M4 12h16M4 18h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path></svg>';
+    }
+    return '<svg' . $common . '><path d="M12 3l10 18H2L12 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path><path d="M12 9v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path><circle cx="12" cy="17" r="1" fill="currentColor"></circle></svg>';
+}
+
+function bakery_driver_action_label(string $icon, string $text): string
+{
+    $safe = htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+    return bakery_driver_action_icon($icon) . '<span class="route-action-label">' . $safe . '</span>';
+}
+
+/**
+ * @return array{date:string,invalid:bool}
+ */
+function bakery_driver_route_date_or_today(string $raw): array
+{
+    $raw = trim($raw);
+    $today = date('Y-m-d');
+    if ($raw === '') {
+        return ['date' => $today, 'invalid' => false];
+    }
+    $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $raw);
+    if (!$parsed || $parsed->format('Y-m-d') !== $raw) {
+        return ['date' => $today, 'invalid' => true];
+    }
+    return ['date' => $parsed->format('Y-m-d'), 'invalid' => false];
+}
+
+/** open_stop=1 uses daily_order_id. open_stop=999999 is the order id itself. */
+function bakery_driver_open_stop_id(string $openStop, int $dailyOrderId): int
+{
+    $openStop = trim($openStop);
+    if ($openStop === '1') {
+        return $dailyOrderId > 0 ? $dailyOrderId : 0;
+    }
+    if ($openStop !== '' && preg_match('/^\d+$/', $openStop)) {
+        return (int)$openStop;
+    }
+    return 0;
+}
+
+/**
+ * Visible queue numbers are 1..N. Internal route_order stays on the row.
+ *
+ * @param list<array<string,mixed>> $stops
+ * @return array<int,int>
+ */
+function bakery_driver_visible_stop_numbers(array $stops): array
+{
+    $done = ['delivered', 'cancelled', 'failed', 'office_flag'];
+    $numbers = [];
+    $n = 0;
+    foreach ($stops as $stop) {
+        $id = (int)($stop['daily_order_id'] ?? 0);
+        $status = (string)($stop['delivery_status'] ?? 'pending');
+        if ($id <= 0 || in_array($status, $done, true)) {
+            continue;
+        }
+        $n++;
+        $numbers[$id] = $n;
+    }
+    return $numbers;
+}
+
+function bakery_driver_stop_checked_in(string $status, bool $hasArrivalPhoto): bool
+{
+    return $status === 'in_transit' || $hasArrivalPhoto;
+}
+
+/**
  * Render one driver route stop card for the active queue or history panel.
  */
 function bakery_render_driver_stop_item(
@@ -320,7 +487,8 @@ function bakery_render_driver_stop_item(
     int $selectedDriverId,
     string $selectedDate,
     string $driverName,
-    string $listKind = 'active'
+    string $listKind = 'active',
+    int $displayNumber = 0
 ): void {
     $status = $stop['delivery_status'] ?? 'pending';
     $statusClass = in_array($status, ['pending', 'in_transit', 'delivered', 'failed', 'cancelled', 'office_flag'], true) ? $status : 'pending';
@@ -368,9 +536,10 @@ function bakery_render_driver_stop_item(
         data-maps-url="<?php echo htmlspecialchars($mapsHref, ENT_QUOTES, 'UTF-8'); ?>"
         data-assignment-id="<?php echo (int)($stop['assignment_id'] ?? 0); ?>"
         data-lines="<?php echo htmlspecialchars(bakery_driver_stop_lines_json($stop, $selectedDate), ENT_QUOTES, 'UTF-8'); ?>"
-        data-status="<?php echo htmlspecialchars($statusClass, ENT_QUOTES, 'UTF-8'); ?>">
+        data-status="<?php echo htmlspecialchars($statusClass, ENT_QUOTES, 'UTF-8'); ?>"
+        data-has-after="<?php echo !empty($stop['has_after_photo']) ? '1' : '0'; ?>">
         <div class="stop-item-main">
-            <span class="stop-item-order">#<?php echo $stop['route_order'] ?: '&mdash;'; ?></span>
+            <span class="stop-item-order" data-visible-number="<?php echo (int)$displayNumber; ?>">#<?php echo $displayNumber > 0 ? (int)$displayNumber : ($stop['route_order'] ?: '&mdash;'); ?></span>
             <span class="stop-item-pick" aria-hidden="true"></span>
             <div class="stop-item-body">
                 <div class="stop-item-heading">
@@ -407,7 +576,8 @@ function bakery_render_driver_stop_item(
                 data-assignment-id="<?php echo (int)($stop['assignment_id'] ?? 0); ?>"
                 data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
                 data-address="<?php echo htmlspecialchars($stop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
-                data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>">&#128247; <?php bakery_te('driver.photo_btn'); ?></button>
+                data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"
+                aria-label="<?php echo htmlspecialchars(bakery_t('driver.photo_btn'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('photo', bakery_t('driver.photo_btn')); ?></button>
             <button type="button"
                 class="stop-open-delivery photo-complete-btn"
                 data-start-step="delivery"
@@ -418,7 +588,8 @@ function bakery_render_driver_stop_item(
                 data-assignment-id="<?php echo (int)($stop['assignment_id'] ?? 0); ?>"
                 data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
                 data-address="<?php echo htmlspecialchars($stop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
-                data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.step_amounts'); ?></button>
+                data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"
+                aria-label="<?php echo htmlspecialchars(bakery_t('driver.amounts'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('amounts', bakery_t('driver.amounts')); ?></button>
             <button type="button"
                 class="stop-go-next"
                 data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>"
@@ -427,6 +598,20 @@ function bakery_render_driver_stop_item(
                 <button type="button" class="stop-move-up" data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>" aria-label="<?php echo htmlspecialchars(bakery_t('driver.move_up'), ENT_QUOTES, 'UTF-8'); ?>">&#9650;</button>
                 <button type="button" class="stop-move-down" data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>" aria-label="<?php echo htmlspecialchars(bakery_t('driver.move_down'), ENT_QUOTES, 'UTF-8'); ?>">&#9660;</button>
             </div>
+            <?php if (!empty($GLOBALS['driverRouteControls']) && empty($GLOBALS['driverRouteClosedToday']) && !in_array($status, ['delivered', 'cancelled', 'failed'], true)): ?>
+            <button type="button" class="stop-control-btn" data-control="move"
+                data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>"
+                data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.move_stop'); ?></button>
+            <button type="button" class="stop-control-btn" data-control="qty"
+                data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>"
+                data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
+                data-lines="<?php echo htmlspecialchars((string)json_encode(array_values(array_filter(array_map(static function ($line) {
+                    if (!is_array($line) || !isset($line[2])) {
+                        return null;
+                    }
+                    return ['product_id' => (int)$line[2], 'name' => (string)$line[0], 'quantity' => (int)$line[1]];
+                }, $stop['lines'] ?? [])))), ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.qty_edit'); ?></button>
+            <?php endif; ?>
             <button type="button"
                 class="stop-problem-btn"
                 data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>"
@@ -447,6 +632,19 @@ function bakery_render_driver_stop_item(
                 data-address="<?php echo htmlspecialchars($stop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
                 data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>">&#128247; <?php bakery_te('driver.add_store_photo'); ?></button>
             <?php endif; ?>
+            <?php if ($isDone && $status === 'delivered' && !empty($stop['needs_photo_2'])): ?>
+            <button type="button"
+                class="contact-link photo2-pending-chip photo-complete-btn"
+                data-photo-mode="review"
+                data-photo2-pending="1"
+                data-driver-id="<?php echo (int)$selectedDriverId; ?>"
+                data-driver-name="<?php echo htmlspecialchars($stop['driver_name'] ?? $driverName, ENT_QUOTES, 'UTF-8'); ?>"
+                data-customer-id="<?php echo (int)$stop['customer_id']; ?>"
+                data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>"
+                data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
+                data-address="<?php echo htmlspecialchars($stop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
+                data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.photo2_pending'); ?></button>
+            <?php endif; ?>
             <?php if ($isDone && $status === 'delivered'): ?>
             <button type="button"
                 class="contact-link photo-complete-btn"
@@ -458,8 +656,22 @@ function bakery_render_driver_stop_item(
                 data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
                 data-address="<?php echo htmlspecialchars($stop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
                 data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.view_invoice_photos'); ?></button>
+            <?php if ($selectedDate === date('Y-m-d')): ?>
+            <button type="button"
+                class="contact-link photo-complete-btn"
+                data-start-step="delivery"
+                data-edit-amounts="1"
+                data-driver-id="<?php echo (int)$selectedDriverId; ?>"
+                data-driver-name="<?php echo htmlspecialchars($stop['driver_name'] ?? $driverName, ENT_QUOTES, 'UTF-8'); ?>"
+                data-customer-id="<?php echo (int)$stop['customer_id']; ?>"
+                data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>"
+                data-assignment-id="<?php echo (int)($stop['assignment_id'] ?? 0); ?>"
+                data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
+                data-address="<?php echo htmlspecialchars($stop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
+                data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.edit_amounts'); ?></button>
             <?php endif; ?>
-            <?php if ($isDone && $status === 'cancelled'): ?>
+            <?php endif; ?>
+            <?php if ($isDone && $status === 'cancelled' && !empty($GLOBALS['driverRouteControls']) && empty($GLOBALS['driverRouteClosedToday'])): ?>
             <button type="button"
                 class="contact-link contact-link--unskip unskip-stop-btn"
                 data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>"
@@ -481,6 +693,7 @@ function bakery_render_driver_prep_stop(array $stop, int $index, int $total, int
     $phoneHref = preg_replace('/\D+/', '', bakery_driver_stop_phone($stop));
     $phoneHref = $phoneHref !== '' ? 'tel:' . $phoneHref : '';
     $displayPhone = bakery_driver_stop_phone($stop);
+    $stopCoords = bakery_driver_valid_latlng($stop['latitude'] ?? null, $stop['longitude'] ?? null);
     $itemClass = 'route-prep-stop';
     if ($locked) {
         $itemClass .= ' route-prep-stop--locked';
@@ -492,8 +705,15 @@ function bakery_render_driver_prep_stop(array $stop, int $index, int $total, int
         data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>"
         data-customer-id="<?php echo (int)$stop['customer_id']; ?>"
         data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
+        data-address="<?php echo htmlspecialchars($stop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
         data-status="<?php echo htmlspecialchars($statusClass, ENT_QUOTES, 'UTF-8'); ?>"
-        data-route-order="<?php echo htmlspecialchars((string)($stop['route_order'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
+        data-route-order="<?php echo htmlspecialchars((string)($stop['route_order'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>"
+        data-ordered-pieces="<?php echo (int)($stop['ordered_pieces'] ?? 0); ?>"
+        data-scheduled-time="<?php echo !empty($stop['scheduled_delivery_time']) ? htmlspecialchars(bakery_locale_time(strtotime($stop['scheduled_delivery_time'])), ENT_QUOTES, 'UTF-8') : ''; ?>"
+        data-deliver-after="<?php echo htmlspecialchars((string)($stop['deliver_after'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>"
+        data-deliver-by="<?php echo htmlspecialchars((string)($stop['deliver_by'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>"
+        data-lat="<?php echo $stopCoords ? htmlspecialchars((string)$stopCoords['lat'], ENT_QUOTES, 'UTF-8') : ''; ?>"
+        data-lng="<?php echo $stopCoords ? htmlspecialchars((string)$stopCoords['lng'], ENT_QUOTES, 'UTF-8') : ''; ?>">
         <div class="route-prep-stop-top">
             <span class="route-prep-stop-num" aria-hidden="true"><?php echo (int)$stop['route_order'] ?: ($index + 1); ?></span>
             <div class="route-prep-stop-body">
@@ -534,6 +754,8 @@ function bakery_render_driver_prep_stop(array $stop, int $index, int $total, int
     <?php
 }
 
+$driverDayState = bakery_driver_route_day_state([]);
+$driverNextWorkDate = '';
 if ($selectedDriverId > 0 && $driver) {
     try {
         $assignmentHasNotes = column_exists($db, 'daily_order_assignments', 'notes');
@@ -631,6 +853,14 @@ if ($selectedDriverId > 0 && $driver) {
                 'carry_id' => 0,
             ];
         }
+        $routePhotos = route_manager_fetch_photos_for_date($db, $selectedDate, [(int)$selectedDriverId]);
+        foreach ($orderedStops as $stopIndex => $stop) {
+            $photoKey = (int)$stop['driver_id'] . ':' . (int)$stop['customer_id'];
+            $stopPhotos = $routePhotos[$photoKey] ?? [];
+            $orderedStops[$stopIndex]['photos'] = $stopPhotos;
+            $orderedStops[$stopIndex]['needs_photo_2'] = bakery_stop_needs_photo_2($stopPhotos, (string)$stop['delivery_status']);
+            $orderedStops[$stopIndex]['has_after_photo'] = bakery_stop_proof_class($stopPhotos, (string)$stop['delivery_status']) === 'after';
+        }
         $carryByCustomer = bakery_pan_carry_labels_for_date($db, $selectedDate);
         foreach ($orderedStops as $stopIndex => $stop) {
             $carry = $carryByCustomer[(int)$stop['customer_id']] ?? null;
@@ -641,10 +871,18 @@ if ($selectedDriverId > 0 && $driver) {
             $orderedStops[$stopIndex]['carry_id'] = (int)($carry['id'] ?? 0);
         }
 
-        $totalStops = count($results);
         $totalAmount = array_sum(array_column($results, 'total_amount'));
     } catch (Exception $e) {
         $error = 'Error loading driver data: ' . htmlspecialchars($e->getMessage());
+    }
+
+    // Carryover stops are in $orderedStops, so they count as today's work
+    // on the phone progress and the desktop empty card.
+    $driverDayState = bakery_driver_route_day_state($orderedStops);
+    $totalStops = (int)$driverDayState['stop_count'];
+    $driverNextWorkDate = '';
+    if ($driverDayState['empty'] && $selectedDriverId > 0) {
+        $driverNextWorkDate = bakery_driver_next_assigned_date($db, (int)$selectedDriverId, $selectedDate);
     }
 
     if (bakery_inventory_ready($db) && $selectedDriverId > 0) {
@@ -669,6 +907,36 @@ foreach ($orderedStops as $stop) {
 }
 
 $showSelector = !$isAuthenticatedDriver && ($changeDriver || $selectedDriverId <= 0 || !$driver);
+$heroStop = $nextStop;
+$openStopOrderId = bakery_driver_open_stop_id(
+    (string)($_GET['open_stop'] ?? ''),
+    (int)($_GET['daily_order_id'] ?? 0)
+);
+$openStopOrders = $openStopOrderId > 0 && (string)($_GET['view_orders'] ?? '') === '1';
+$openStopFound = false;
+if ($openStopOrderId > 0) {
+    foreach ($orderedStops as $candidateStop) {
+        if ((int)($candidateStop['daily_order_id'] ?? 0) !== $openStopOrderId) {
+            continue;
+        }
+        $openStopFound = true;
+        $candidateStatus = (string)($candidateStop['delivery_status'] ?? 'pending');
+        if (!in_array($candidateStatus, ['delivered', 'cancelled', 'failed', 'office_flag'], true)) {
+            $heroStop = $candidateStop;
+        }
+        break;
+    }
+    if (!$openStopFound) {
+        $driverStopMissing = true;
+    }
+}
+$visibleStopNumbers = bakery_driver_visible_stop_numbers($orderedStops);
+if ($driverDateInvalid && function_exists('bakery_t')) {
+    $routeParamNotices[] = bakery_t('driver.date_invalid');
+}
+if ($driverStopMissing && function_exists('bakery_t')) {
+    $routeParamNotices[] = bakery_t('driver.stop_not_found');
+}
 $remainingStops = count($upcomingStops) + ($nextStop ? 1 : 0);
 $pastStopCount = count($pastStops);
 $prepPieceTotal = 0;
@@ -735,8 +1003,17 @@ window.DriverDataSaver = (function () {
     };
 })();
 document.body.classList.add('driver-workflow-page');
+<?php if ($heroStop && empty($routePrepMode)): ?>
+document.body.classList.add('route-has-sticky-dock');
+<?php endif; ?>
 <?php if ($selectedDriverId > 0 && $driver && !$showSelector): ?>
 document.body.classList.add('driver-field-mode');
+<?php endif; ?>
+<?php if ($selectedDriverId > 0 && $driver && empty($showSelector) && empty($routePrepMode) && $remainingStops === 0 && $totalStops > 0): ?>
+document.body.classList.add('driver-closeout-ready');
+<?php endif; ?>
+<?php if ((string)($_GET['closeout'] ?? '') === '1' && $selectedDriverId > 0 && $driver && empty($showSelector)): ?>
+document.body.classList.add('driver-closeout-open');
 <?php endif; ?>
 <?php if (!empty($routePrepMode) && $selectedDriverId > 0 && $driver && !$showSelector): ?>
 document.body.classList.add('driver-route-prep');
@@ -746,12 +1023,18 @@ document.body.classList.add('driver-route-prep');
 .driver-pickup-manifest{margin:0;padding:0;border:0;background:transparent}.driver-pickup-manifest summary{list-style:none;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:14px 16px;border:1px solid #abdbc1;border-radius:14px;background:#f2fbf6;cursor:pointer;-webkit-tap-highlight-color:transparent}.driver-pickup-manifest summary::-webkit-details-marker{display:none}.driver-pickup-manifest summary strong{font-size:1.05rem;color:#1f6540}.driver-pickup-manifest-body{padding:0 16px 14px;border:1px solid #abdbc1;border-top:0;border-radius:0 0 14px 14px;margin-top:-8px;background:#f2fbf6}.driver-pickup-manifest-body p{margin:0;color:#685c52}.driver-pickup-manifest-body ul{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0;padding:0;list-style:none}.driver-pickup-manifest-body li{padding:7px 10px;background:#fff;border-radius:8px;color:#5b3d2d}.driver-pickup-manifest-body li strong{color:#1f6540}
 </style>
 
-<div class="driver-route" id="driverRouteRoot"<?php echo ($selectedDriverId > 0 && !empty($driver) && empty($showSelector) && empty($routePrepMode)) ? ' data-route-view="now"' : ''; ?>
+<div class="driver-route" id="driverRouteRoot" data-day-empty="<?php echo !empty($driverDayState['empty']) ? '1' : '0'; ?>"<?php echo ($selectedDriverId > 0 && !empty($driver) && empty($showSelector) && empty($routePrepMode)) ? ' data-route-view="now"' : ''; ?>
     data-driver-id="<?php echo (int)$selectedDriverId; ?>"
     data-driver-name="<?php echo htmlspecialchars($driver['name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
     data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"
+    data-today="<?php echo htmlspecialchars($todayDate, ENT_QUOTES, 'UTF-8'); ?>"
     data-total="<?php echo (int)$totalStops; ?>"
+    data-remaining="<?php echo (int)$remainingStops; ?>"
     data-completed="<?php echo (int)$driverCompletedStops; ?>">
+    <?php if ($routeParamNotices): ?>
+    <p class="driver-param-notice" role="status"><?php echo htmlspecialchars(implode(' ', $routeParamNotices), ENT_QUOTES, 'UTF-8'); ?></p>
+    <?php endif; ?>
+    <p class="driver-offline-banner" id="driverOfflineBanner" hidden role="status"></p>
     <?php echo bakery_ops_render_return_banner($returnTarget, $attentionLabel); ?>
 
     <?php if ($showSelector): ?>
@@ -799,7 +1082,7 @@ document.body.classList.add('driver-route-prep');
     <div class="now-strip" id="nowStrip">
         <button type="button" class="now-strip-date" id="nowStripDate" aria-controls="routeDateDisclosure" aria-expanded="false" aria-label="<?php echo htmlspecialchars(bakery_t('nav.choose_route_date'), ENT_QUOTES, 'UTF-8'); ?>">
             <span class="now-strip-date-kind"><?php echo htmlspecialchars($routeDateRelative, ENT_QUOTES, 'UTF-8'); ?></span>
-            <strong><?php echo htmlspecialchars($selectedDateObject->format('M j'), ENT_QUOTES, 'UTF-8'); ?></strong>
+            <strong data-driver-date="compact" data-driver-date-iso="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($routeDateCompact, ENT_QUOTES, 'UTF-8'); ?></strong>
         </button>
         <span class="now-strip-progress" id="nowStripProgress" aria-live="polite"<?php echo $totalStops > 0 ? '' : ' hidden'; ?>><?php echo (int)$driverCompletedStops; ?>/<?php echo (int)$totalStops; ?></span>
         <button type="button" class="driver-outbox-chip" id="driverOutboxChip" hidden></button>
@@ -823,7 +1106,7 @@ document.body.classList.add('driver-route-prep');
                 aria-expanded="false"
                 aria-controls="routeDateDisclosure">
             <span class="route-day-nav-kicker"><?php echo htmlspecialchars($routeDateRelative, ENT_QUOTES, 'UTF-8'); ?></span>
-            <strong class="route-day-nav-date"><?php echo htmlspecialchars(bakery_localized_date_label($selectedDateObject)); ?></strong>
+            <strong class="route-day-nav-date" data-driver-date="weekday" data-driver-date-iso="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($routeDateLabel, ENT_QUOTES, 'UTF-8'); ?></strong>
             <span class="route-day-nav-picker-hint"><?php bakery_te('driver.change_date'); ?></span>
         </button>
         <?php if ($routeForwardDate !== ''): ?>
@@ -852,7 +1135,7 @@ document.body.classList.add('driver-route-prep');
     <details class="route-date-disclosure route-date-dock" id="routeDateDisclosure">
         <summary class="route-date-summary">
             <span class="route-date-label">
-                <?php echo $selectedDate === $todayDate ? htmlspecialchars(bakery_t('common.today') . ' · ') : ''; ?><?php echo htmlspecialchars(bakery_localized_date_label($selectedDateObject)); ?>
+                <?php echo $selectedDate === $todayDate ? htmlspecialchars(bakery_t('common.today') . ' · ') : ''; ?><span data-driver-date="weekday" data-driver-date-iso="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($routeDateLabel, ENT_QUOTES, 'UTF-8'); ?></span>
             </span>
             <span class="route-date-summary-action">
                 <span class="route-date-summary-action-open"><?php bakery_te('driver.change_date'); ?></span>
@@ -901,9 +1184,18 @@ document.body.classList.add('driver-route-prep');
     <?php if (!empty($driverDeskNotice)): ?>
     <p class="exception-desk__reported" role="status"><?php echo htmlspecialchars($driverDeskNotice, ENT_QUOTES, 'UTF-8'); ?></p>
     <?php endif; ?>
+    <?php
+    if ($selectedDriverId > 0 && $driver && empty($showSelector)) {
+        bakery_driver_closeout_render($db, $selectedDate, (int)$selectedDriverId, [
+            'open' => (string)($_GET['closeout'] ?? '') === '1',
+            'driver_only' => (bool)$isAuthenticatedDriver,
+            'own_today' => !empty($driverRouteControls) && (int)$selectedDriverId === (int)bakery_route_worker_driver_id($db, $routeUser, $selectedDate),
+        ]);
+    }
+    ?>
     <?php if ($error): ?>
     <div class="empty-state"><p><?php echo $error; ?></p></div>
-    <?php elseif ($routePrepMode || $totalStops > 0): ?>
+    <?php elseif ($routePrepMode || !$driverDayState['empty']): ?>
 
     <div class="route-dashboard<?php echo $routePrepMode ? ' route-dashboard--prep' : ''; ?>">
         <?php if ($routePrepMode): ?>
@@ -995,41 +1287,41 @@ document.body.classList.add('driver-route-prep');
         <?php if (!$routePrepMode): ?>
         <div class="route-primary-column">
             <!-- Next stop (primary on-route view — first on mobile) -->
-            <section class="next-stop route-section-next" id="nextStopCard" <?php echo $nextStop ? '' : 'hidden'; ?> aria-live="polite">
-        <?php if ($nextStop):
-            $nextDisplayPhone = bakery_driver_stop_phone($nextStop);
+            <section class="next-stop route-section-next" id="nextStopCard" <?php echo $heroStop ? '' : 'hidden'; ?> aria-live="polite"<?php if ($heroStop): ?> data-daily-order-id="<?php echo (int)$heroStop['daily_order_id']; ?>" data-assignment-id="<?php echo (int)($heroStop['assignment_id'] ?? 0); ?>" data-customer-name="<?php echo htmlspecialchars($heroStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"<?php endif; ?>>
+        <?php if ($heroStop):
+            $nextDisplayPhone = bakery_driver_stop_phone($heroStop);
             $phoneHref = preg_replace('/\D+/', '', $nextDisplayPhone);
             $phoneHref = $phoneHref !== '' ? 'tel:' . $phoneHref : '';
-            $nextReceivingHours = bakery_driver_receiving_hours_label($nextStop);
-            $nextCoords = bakery_driver_valid_latlng($nextStop['latitude'] ?? null, $nextStop['longitude'] ?? null);
+            $nextReceivingHours = bakery_driver_receiving_hours_label($heroStop);
+            $nextCoords = bakery_driver_valid_latlng($heroStop['latitude'] ?? null, $heroStop['longitude'] ?? null);
             $mapsHref = bakery_driver_maps_url(
-                $nextStop['customer_address'] ?? '',
+                $heroStop['customer_address'] ?? '',
                 $nextCoords['lat'] ?? null,
                 $nextCoords['lng'] ?? null
             );
-            $stopNotes = bakery_driver_stop_notes($nextStop);
-            $nextStatus = $nextStop['delivery_status'] ?? 'pending';
+            $stopNotes = bakery_driver_stop_notes($heroStop);
+            $nextStatus = $heroStop['delivery_status'] ?? 'pending';
             $nextStatusClass = in_array($nextStatus, ['pending', 'in_transit', 'delivered', 'failed', 'cancelled'], true) ? $nextStatus : 'pending';
         ?>
         <p class="next-stop-eyebrow">
-            <span><?php bakery_te('driver.next_stop'); ?><?php if ($nextStop['route_order']): ?> &middot; #<?php echo (int)$nextStop['route_order']; ?><?php endif; ?></span>
+            <span><?php bakery_te('driver.next_stop'); ?><?php $heroVisibleNumber = (int)($visibleStopNumbers[(int)$heroStop['daily_order_id']] ?? 0); if ($heroVisibleNumber > 0): ?> &middot; #<?php echo $heroVisibleNumber; ?><?php endif; ?></span>
             <?php if ($remainingStops > 1): ?>
             <button type="button" class="change-next-btn" id="changeNextStopBtn"><?php bakery_te('driver.change_next'); ?></button>
             <?php endif; ?>
         </p>
         <div class="next-stop-heading-row">
-            <h2 class="next-stop-store" id="nextStopStore"><?php echo htmlspecialchars($nextStop['customer_name']); ?></h2>
+            <h2 class="next-stop-store" id="nextStopStore"><?php echo htmlspecialchars($heroStop['customer_name']); ?><?php echo bakery_pan_carry_stop_badge_html($heroStop, $selectedDate, function_exists('bakery_current_user') ? bakery_current_user() : null); ?></h2>
             <span class="status-badge status-badge--<?php echo htmlspecialchars($nextStatusClass); ?>" id="nextStopStatus"><?php echo htmlspecialchars(bakery_t('driver.status_' . $nextStatusClass)); ?></span>
         </div>
-        <p class="next-stop-address" id="nextStopAddress"><?php echo htmlspecialchars($nextStop['customer_address'] ?: bakery_t('driver.no_address')); ?></p>
+        <p class="next-stop-address" id="nextStopAddress"><?php echo htmlspecialchars($heroStop['customer_address'] ?: bakery_t('driver.no_address')); ?></p>
         <?php if ($phoneHref): ?>
         <a class="next-stop-phone" id="nextStopPhone" href="<?php echo htmlspecialchars($phoneHref); ?>"><?php echo htmlspecialchars($nextDisplayPhone); ?></a>
         <?php endif; ?>
         <div class="next-stop-meta" id="nextStopMeta">
-            <?php if (!empty($nextStop['zone'])): ?><span><?php echo htmlspecialchars($nextStop['zone']); ?></span><?php endif; ?>
+            <?php if (!empty($heroStop['zone'])): ?><span><?php echo htmlspecialchars($heroStop['zone']); ?></span><?php endif; ?>
             <?php if ($nextReceivingHours !== ''): ?><span><?php echo htmlspecialchars($nextReceivingHours); ?></span><?php endif; ?>
-            <?php if (!empty($nextStop['scheduled_delivery_time'])): ?><span><?php echo htmlspecialchars(bakery_locale_time(strtotime($nextStop['scheduled_delivery_time']))); ?></span><?php endif; ?>
-            <?php if ((int)($nextStop['ordered_pieces'] ?? 0) > 0): ?><span><?php echo htmlspecialchars(bakery_t('driver.pieces_ordered', ['count' => number_format((int)$nextStop['ordered_pieces'])])); ?></span><?php endif; ?>
+            <?php if (!empty($heroStop['scheduled_delivery_time'])): ?><span><?php echo htmlspecialchars(bakery_locale_time(strtotime($heroStop['scheduled_delivery_time']))); ?></span><?php endif; ?>
+            <?php if ((int)($heroStop['ordered_pieces'] ?? 0) > 0): ?><span><?php echo htmlspecialchars(bakery_t('driver.pieces_ordered', ['count' => number_format((int)$heroStop['ordered_pieces'])])); ?></span><?php endif; ?>
         </div>
         <?php if ($stopNotes !== ''): ?>
         <div class="next-stop-notes" id="nextStopNotes">
@@ -1039,27 +1331,35 @@ document.body.classList.add('driver-route-prep');
         <?php endif; ?>
 
         <div class="next-stop-actions">
-            <div class="next-stop-actions-primary">
             <button type="button"
                 class="route-btn route-btn--photo photo-complete-btn"
+                data-start-step="photo"
                 data-driver-id="<?php echo (int)$selectedDriverId; ?>"
-                data-driver-name="<?php echo htmlspecialchars($nextStop['driver_name'] ?? $driver['name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
-                data-customer-id="<?php echo (int)$nextStop['customer_id']; ?>"
-                data-daily-order-id="<?php echo (int)$nextStop['daily_order_id']; ?>"
-                data-assignment-id="<?php echo (int)($nextStop['assignment_id'] ?? 0); ?>"
-                data-customer-name="<?php echo htmlspecialchars($nextStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
-                data-address="<?php echo htmlspecialchars($nextStop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
-                data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.im_here'); ?></button>
+                data-driver-name="<?php echo htmlspecialchars($heroStop['driver_name'] ?? $driver['name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
+                data-customer-id="<?php echo (int)$heroStop['customer_id']; ?>"
+                data-daily-order-id="<?php echo (int)$heroStop['daily_order_id']; ?>"
+                data-assignment-id="<?php echo (int)($heroStop['assignment_id'] ?? 0); ?>"
+                data-customer-name="<?php echo htmlspecialchars($heroStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
+                data-address="<?php echo htmlspecialchars($heroStop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
+                data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"
+                aria-label="<?php echo htmlspecialchars(bakery_t('driver.im_here'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('photo', bakery_t('driver.im_here')); ?></button>
             <?php if ($mapsHref): ?>
                 <a class="route-btn route-btn--navigate js-navigate-link"
                 href="<?php echo htmlspecialchars($mapsHref); ?>"
-                data-address="<?php echo htmlspecialchars($nextStop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
+                data-address="<?php echo htmlspecialchars($heroStop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
                 data-lat="<?php echo $nextCoords ? htmlspecialchars((string)$nextCoords['lat'], ENT_QUOTES, 'UTF-8') : ''; ?>"
                 data-lng="<?php echo $nextCoords ? htmlspecialchars((string)$nextCoords['lng'], ENT_QUOTES, 'UTF-8') : ''; ?>"
-                target="_blank" rel="noopener"><?php bakery_te('driver.directions'); ?></a>
+                target="_blank" rel="noopener"
+                aria-label="<?php echo htmlspecialchars(bakery_t('driver.navigate'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('navigate', bakery_t('driver.navigate')); ?></a>
             <?php endif; ?>
-            </div>
-            <details class="next-stop-more">
+            <button type="button"
+                class="route-btn route-btn--problem stop-problem-btn"
+                data-daily-order-id="<?php echo (int)$heroStop['daily_order_id']; ?>"
+                data-assignment-id="<?php echo (int)($heroStop['assignment_id'] ?? 0); ?>"
+                data-customer-name="<?php echo htmlspecialchars($heroStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
+                aria-label="<?php echo htmlspecialchars(bakery_t('driver.problem'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('problem', bakery_t('driver.problem')); ?></button>
+        </div>
+        <details class="next-stop-more">
                 <summary class="next-stop-more-toggle"><?php bakery_te('driver.more_actions'); ?></summary>
                 <div class="next-stop-more-body">
             <?php if ($phoneHref): ?>
@@ -1067,25 +1367,26 @@ document.body.classList.add('driver-route-prep');
             <?php endif; ?>
             <button type="button"
                 class="route-btn route-btn--skip skip-stop-btn"
-                data-daily-order-id="<?php echo (int)$nextStop['daily_order_id']; ?>"
-                data-customer-name="<?php echo htmlspecialchars($nextStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.skip_stop'); ?></button>
+                data-daily-order-id="<?php echo (int)$heroStop['daily_order_id']; ?>"
+                data-customer-name="<?php echo htmlspecialchars($heroStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.skip_stop'); ?></button>
             <button type="button"
                 class="route-btn fail-stop-btn"
-                data-daily-order-id="<?php echo (int)$nextStop['daily_order_id']; ?>"
-                data-assignment-id="<?php echo (int)($nextStop['assignment_id'] ?? 0); ?>"
-                data-customer-name="<?php echo htmlspecialchars($nextStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('exception_desk.cant_deliver'); ?></button>
+                data-daily-order-id="<?php echo (int)$heroStop['daily_order_id']; ?>"
+                data-assignment-id="<?php echo (int)($heroStop['assignment_id'] ?? 0); ?>"
+                data-customer-name="<?php echo htmlspecialchars($heroStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('exception_desk.cant_deliver'); ?></button>
             <?php if ($remainingStops > 1): ?>
             <button type="button" class="route-btn route-btn--adjust change-next-btn"><?php bakery_te('driver.adjust_route'); ?></button>
             <?php endif; ?>
                 </div>
             </details>
-        </div>
-        <?php echo bakery_exception_desk_driver_fail_form($nextStop, 'driver.php?date=' . rawurlencode($selectedDate)); ?>
+        <?php echo bakery_exception_desk_driver_fail_form($heroStop, 'driver.php?date=' . rawurlencode($selectedDate)); ?>
 
         <button type="button" class="next-stop-details-toggle" id="nextStopDetailsToggle"
-            data-daily-order-id="<?php echo (int)$nextStop['daily_order_id']; ?>"
-            data-customer-id="<?php echo (int)$nextStop['customer_id']; ?>"><?php bakery_te('driver.what_delivering'); ?></button>
-        <div class="order-details-container next-stop-order-details" id="nextStopOrderDetails" style="display:none;">
+            data-daily-order-id="<?php echo (int)$heroStop['daily_order_id']; ?>"
+            data-customer-id="<?php echo (int)$heroStop['customer_id']; ?>"
+            aria-expanded="<?php echo ($openStopOrders && (int)$heroStop['daily_order_id'] === $openStopOrderId) ? 'true' : 'false'; ?>"
+            aria-controls="nextStopOrderDetails"><?php bakery_te('driver.what_delivering'); ?></button>
+        <div class="order-details-container next-stop-order-details" id="nextStopOrderDetails" style="display:<?php echo ($openStopOrders && (int)$heroStop['daily_order_id'] === $openStopOrderId) ? 'block' : 'none'; ?>;">
             <div class="order-details-loading"><?php bakery_te('driver.loading_order'); ?></div>
             <div class="order-details-content" style="display:none;"></div>
         </div>
@@ -1097,8 +1398,26 @@ document.body.classList.add('driver-route-prep');
         <h2><?php bakery_te('driver.route_complete'); ?></h2>
         <p><?php echo htmlspecialchars(bakery_t('driver.all_stops_done_for', [
             'driver' => $driver['name'],
-            'date' => $selectedDate === $todayDate ? bakery_t('common.today') : bakery_localized_date_label($selectedDateObject),
+            'date' => $selectedDate === $todayDate ? bakery_t('common.today') : $routeDateLabel,
         ])); ?></p>
+        <ul class="photo2-pending-list" id="photo2PendingList">
+            <?php foreach ($orderedStops as $pendingStop): ?>
+                <?php if (empty($pendingStop['needs_photo_2'])) { continue; } ?>
+                <li>
+                    <button type="button"
+                        class="photo2-pending-chip photo-complete-btn"
+                        data-photo-mode="review"
+                        data-photo2-pending="1"
+                        data-driver-id="<?php echo (int)$selectedDriverId; ?>"
+                        data-driver-name="<?php echo htmlspecialchars($pendingStop['driver_name'] ?? $driver['name'], ENT_QUOTES, 'UTF-8'); ?>"
+                        data-customer-id="<?php echo (int)$pendingStop['customer_id']; ?>"
+                        data-daily-order-id="<?php echo (int)$pendingStop['daily_order_id']; ?>"
+                        data-customer-name="<?php echo htmlspecialchars($pendingStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
+                        data-address="<?php echo htmlspecialchars($pendingStop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
+                        data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($pendingStop['customer_name']); ?>: <?php bakery_te('driver.photo2_pending'); ?></button>
+                </li>
+            <?php endforeach; ?>
+        </ul>
     </section>
 
             <section class="route-overview route-section-overview" aria-label="<?php echo htmlspecialchars(bakery_t('driver.route_summary')); ?>">
@@ -1142,7 +1461,7 @@ document.body.classList.add('driver-route-prep');
 
             <?php if ($remainingStops === 0 && $totalStops > 0): ?>
                 <p class="route-closeout-cta">
-                    <a class="route-btn route-btn--primary" href="route_closeout.php?date=<?php echo urlencode($selectedDate); ?>&amp;driver_id=<?php echo (int)$selectedDriverId; ?>">
+                    <a class="route-btn route-btn--primary driver-closeout-end" href="<?php echo htmlspecialchars(bakery_driver_closeout_href($selectedDate, (int)$selectedDriverId), ENT_QUOTES, 'UTF-8'); ?>">
                         <?php bakery_te('driver.close_route'); ?>
                     </a>
                 </p>
@@ -1181,11 +1500,19 @@ document.body.classList.add('driver-route-prep');
             <?php
             foreach ($orderedStops as $stop):
                 $status = $stop['delivery_status'] ?? 'pending';
-                if (in_array($status, ['delivered', 'cancelled', 'failed'], true)) {
+                if (in_array($status, ['delivered', 'cancelled', 'failed', 'office_flag'], true)) {
                     continue;
                 }
                 $isNext = $nextStop && (int)$nextStop['daily_order_id'] === (int)$stop['daily_order_id'];
-                bakery_render_driver_stop_item($stop, $isNext, (int)$selectedDriverId, $selectedDate, $driver['name'] ?? '', 'active');
+                bakery_render_driver_stop_item(
+                    $stop,
+                    $isNext,
+                    (int)$selectedDriverId,
+                    $selectedDate,
+                    $driver['name'] ?? '',
+                    'active',
+                    (int)($visibleStopNumbers[(int)$stop['daily_order_id']] ?? 0)
+                );
             endforeach;
             ?>
         </div>
@@ -1255,8 +1582,15 @@ document.body.classList.add('driver-route-prep');
         <h3><?php bakery_te($selectedDate === $todayDate ? 'driver.no_stops' : 'driver.no_stops_for_date'); ?></h3>
         <p><?php echo htmlspecialchars(bakery_t('driver.nothing_assigned', [
             'driver' => $driver['name'],
-            'date' => bakery_localized_date_label($selectedDateObject),
+            'date' => $routeDateLabel,
         ])); ?></p>
+        <?php if ($driverNextWorkDate !== ''): ?>
+        <p><a class="driver-next-work" href="<?php echo htmlspecialchars(bakery_driver_route_day_url((int)$selectedDriverId, $driverNextWorkDate), ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars(bakery_t('driver.next_work_day', [
+            'date' => bakery_driver_chrome_date(new DateTimeImmutable($driverNextWorkDate), 'weekday'),
+        ]), ENT_QUOTES, 'UTF-8'); ?></a></p>
+        <?php else: ?>
+        <p><?php bakery_te('driver.next_work_day_none'); ?></p>
+        <?php endif; ?>
         <?php if ($routeDateKind !== 'past'): ?>
         <p><a class="route-prep-empty-edit" href="<?php echo htmlspecialchars($prepEditUrl, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.prep_edit_route'); ?></a></p>
         <?php endif; ?>
@@ -1272,8 +1606,55 @@ document.body.classList.add('driver-route-prep');
     <?php endif; ?>
 </div>
 
-<div class="route-sticky-dock" id="routeStickyDock" <?php echo ($nextStop && empty($routePrepMode)) ? '' : 'hidden'; ?> aria-hidden="<?php echo ($nextStop && empty($routePrepMode)) ? 'false' : 'true'; ?>">
-    <div class="route-sticky-dock-inner" id="routeStickyDockInner"><?php if ($nextStop && empty($routePrepMode)): ?><?php $dockCoords = bakery_driver_valid_latlng($nextStop['latitude'] ?? null, $nextStop['longitude'] ?? null); $dockMapsHref = bakery_driver_maps_url($nextStop['customer_address'] ?? '', $dockCoords['lat'] ?? null, $dockCoords['lng'] ?? null); ?><?php if ($dockMapsHref !== ''): ?><a class="route-sticky-btn route-sticky-btn--nav js-navigate-stop" href="<?php echo htmlspecialchars($dockMapsHref, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener"><?php bakery_te('driver.directions'); ?></a><?php endif; ?><button type="button" class="route-sticky-btn route-sticky-btn--finish photo-complete-btn" data-start-step="arrive" data-driver-id="<?php echo (int)$selectedDriverId; ?>" data-driver-name="<?php echo htmlspecialchars($nextStop['driver_name'] ?? ($driver['name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" data-customer-id="<?php echo (int)$nextStop['customer_id']; ?>" data-daily-order-id="<?php echo (int)$nextStop['daily_order_id']; ?>" data-assignment-id="<?php echo (int)($nextStop['assignment_id'] ?? 0); ?>" data-customer-name="<?php echo htmlspecialchars($nextStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>" data-address="<?php echo htmlspecialchars($nextStop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.im_here'); ?></button><?php endif; ?></div>
+<?php if ($selectedDriverId > 0 && $driver && empty($showSelector) && empty($routePrepMode) && $totalStops > 0): ?>
+<?php if (!empty($driverRouteControls)):
+    $driverLoadEditor = [];
+    if (function_exists('bakery_inventory_pickup_manifests') && bakery_inventory_ready($db)) {
+        $controlManifests = bakery_inventory_pickup_manifests($db, $selectedDate, [(int)$selectedDriverId]);
+        foreach ($controlManifests[(int)$selectedDriverId] ?? [] as $loadItem) {
+            $driverLoadEditor[] = [
+                'product_id' => (int)($loadItem['product_id'] ?? 0),
+                'name' => (string)($loadItem['name'] ?? ''),
+                'quantity' => (int)($loadItem['loaded_quantity'] ?? 0),
+            ];
+        }
+    }
+?>
+<div id="driverControlSheet" class="driver-control-sheet" hidden>
+    <div class="driver-control-sheet-bar">
+        <button type="button" class="driver-control-back" id="driverControlBack" aria-label="<?php echo htmlspecialchars(bakery_t('driver.control_back'), ENT_QUOTES, 'UTF-8'); ?>">‹</button>
+        <h2 id="driverControlTitle"></h2>
+    </div>
+    <form id="driverControlForm" method="post" action="<?php echo htmlspecialchars('driver.php?date=' . rawurlencode($selectedDate), ENT_QUOTES, 'UTF-8'); ?>">
+        <?php echo function_exists('bakery_csrf_field') ? bakery_csrf_field() : ''; ?>
+        <input type="hidden" name="action" id="driverControlAction" value="">
+        <input type="hidden" name="route_date" value="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>">
+        <input type="hidden" name="daily_order_id" id="driverControlOrder" value="">
+        <div id="driverControlBody"></div>
+        <button class="driver-control-submit" type="submit" id="driverControlSubmit"></button>
+    </form>
+</div>
+<script>
+window.__DRIVER_CONTROL__ = <?php echo json_encode([
+    'drivers' => $driverOtherDrivers,
+    'load' => $driverLoadEditor,
+    'labels' => [
+        'move' => bakery_t('driver.move_stop'),
+        'qty' => bakery_t('driver.qty_edit'),
+        'load' => bakery_t('driver.load_edit'),
+        'moveSubmit' => bakery_t('driver.move_confirm'),
+        'qtySubmit' => bakery_t('driver.qty_save'),
+        'loadSubmit' => bakery_t('driver.load_save'),
+        'pick' => bakery_t('driver.move_pick'),
+    ],
+], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+</script>
+<?php endif; ?>
+<a class="driver-closeout-bar" id="driverCloseoutBar" href="<?php echo htmlspecialchars(bakery_driver_closeout_href($selectedDate, (int)$selectedDriverId), ENT_QUOTES, 'UTF-8'); ?>"<?php echo $remainingStops === 0 ? '' : ' hidden'; ?>><?php bakery_te('driver.close_route'); ?></a>
+<?php endif; ?>
+
+<div class="route-sticky-dock" id="routeStickyDock" <?php echo ($heroStop && empty($routePrepMode)) ? '' : 'hidden'; ?> aria-hidden="<?php echo ($heroStop && empty($routePrepMode)) ? 'false' : 'true'; ?>">
+    <div class="route-sticky-dock-inner" id="routeStickyDockInner"><?php if ($heroStop && empty($routePrepMode)): ?><?php $dockCoords = bakery_driver_valid_latlng($heroStop['latitude'] ?? null, $heroStop['longitude'] ?? null); $dockMapsHref = bakery_driver_maps_url($heroStop['customer_address'] ?? '', $dockCoords['lat'] ?? null, $dockCoords['lng'] ?? null); ?><?php if ($dockMapsHref !== ''): ?><a class="route-sticky-btn route-sticky-btn--nav js-navigate-stop" href="<?php echo htmlspecialchars($dockMapsHref, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener" aria-label="<?php echo htmlspecialchars(bakery_t('driver.navigate'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('navigate', bakery_t('driver.navigate')); ?></a><?php endif; ?><button type="button" class="route-sticky-btn route-sticky-btn--finish photo-complete-btn" data-start-step="arrive" data-driver-id="<?php echo (int)$selectedDriverId; ?>" data-driver-name="<?php echo htmlspecialchars($heroStop['driver_name'] ?? ($driver['name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" data-customer-id="<?php echo (int)$heroStop['customer_id']; ?>" data-daily-order-id="<?php echo (int)$heroStop['daily_order_id']; ?>" data-assignment-id="<?php echo (int)($heroStop['assignment_id'] ?? 0); ?>" data-customer-name="<?php echo htmlspecialchars($heroStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>" data-address="<?php echo htmlspecialchars($heroStop['customer_address'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php echo htmlspecialchars(bakery_t('driver.im_here'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo bakery_driver_action_label('photo', bakery_t('driver.im_here')); ?></button><?php endif; ?></div>
 </div>
 
 <div class="route-adjust-dock" id="routeAdjustDock" hidden>
@@ -1457,6 +1838,7 @@ document.body.classList.add('driver-route-prep');
                             </div>
                         </label>
                     </div>
+                    <p id="deliveryQtyError" class="delivery-qty-error" hidden role="alert"></p>
                     <p class="delivery-credit-stock-note" id="deliveryCreditStockNote"><?php bakery_te('driver.credits_return_stock'); ?></p>
                     <p class="delivery-credit-alloc-note" id="deliveryCreditAllocNote" hidden></p>
                     <details class="delivery-adjust" id="deliveryAdjustDetails">
@@ -1581,20 +1963,21 @@ document.body.classList.add('driver-route-prep');
             <button type="button" class="problem-chip" data-problem-action="empty_order"><?php bakery_te('driver.problem_empty_order'); ?></button>
         </div>
         <p class="problem-sheet-error" id="problemSheetError" hidden role="alert"></p>
-        <p class="exception-desk__detail"><?php bakery_te('driver.problem_cant_deliver_prompt'); ?></p>
         <form id="failStopForm">
             <?php echo bakery_exception_desk_csrf(); ?>
             <input type="hidden" name="action" value="report_failed_stop">
             <input type="hidden" name="assignment_id" id="failStopAssignmentId" value="">
             <input type="hidden" name="daily_order_id" id="failStopOrderId" value="">
-            <?php echo bakery_exception_desk_reason_chips_html('reason_code'); ?>
+            <p class="problem-sheet-question" id="problemCantDeliver"><?php bakery_te('driver.problem_question'); ?></p>
+            <?php echo bakery_exception_desk_reason_chips_html('reason_code', false); ?>
             <label class="exception-desk__note-label" for="failStopNote"><?php bakery_te('exception_desk.driver_note'); ?></label>
             <textarea id="failStopNote" name="manager_note" rows="2" maxlength="2000"
                 placeholder="<?php echo htmlspecialchars(bakery_t('exception_desk.driver_note_ph'), ENT_QUOTES, 'UTF-8'); ?>"></textarea>
+            <p class="exception-desk__detail"><?php bakery_te('driver.problem_cant_deliver_prompt'); ?></p>
             <p class="skip-stop-error" id="failStopError" hidden role="alert"></p>
             <div class="exception-desk__btn-row">
                 <button type="button" class="exception-desk__btn" id="failStopCancelBtn"><?php bakery_te('driver.skip_cancel'); ?></button>
-                <button type="submit" class="exception-desk__btn exception-desk__btn--primary" id="failStopConfirmBtn"><?php bakery_te('exception_desk.report'); ?></button>
+                <button type="submit" class="exception-desk__btn exception-desk__btn--primary" id="failStopConfirmBtn" disabled><?php bakery_te('exception_desk.report'); ?></button>
             </div>
             <div class="exception-desk__hq-links" id="failStopHqLinks" data-hq-phone="+14155091210" data-store="" data-order-id="">
                 <a class="exception-desk__hq-link" id="failStopCallLink" href="tel:+14155091210"><?php bakery_te('exception_desk.call_hq'); ?></a>
@@ -1626,6 +2009,7 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'stop_workflow' => bakery_t('driver.stop_workflow'),
     'leave' => bakery_t('driver.leave'),
     'confirm' => bakery_t('driver.confirm'),
+    'amounts' => bakery_t('driver.amounts'),
     'confirm_delivery' => bakery_t('driver.confirm_delivery'),
     'delivery_invoice' => bakery_t('driver.delivery_invoice'),
     'continue_to_delivery' => bakery_t('driver.continue_to_delivery'),
@@ -1638,6 +2022,12 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'outbox_queued' => bakery_t('driver.outbox_queued'),
     'outbox_synced' => bakery_t('driver.outbox_synced'),
     'outbox_failed' => bakery_t('driver.outbox_failed'),
+    'offline_banner' => bakery_t('driver.offline_banner'),
+    'offline_banner_one' => bakery_t('driver.offline_banner_one'),
+    'offline_banner_count' => bakery_t('driver.offline_banner_count'),
+    'offline_save_failed' => bakery_t('driver.offline_save_failed'),
+    'offline_finish_blocked' => bakery_t('driver.offline_finish_blocked'),
+    'problem_reason_required' => bakery_t('driver.problem_reason_required'),
     'phone_camera' => bakery_t('driver.phone_camera'),
     'skip_photo' => bakery_t('driver.skip_photo'),
     'skip_departure_photo' => bakery_t('driver.skip_departure_photo'),
@@ -1739,6 +2129,7 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'fail_success' => bakery_t('exception_desk.reported'),
     'fail_error' => bakery_t('exception_desk.report_error'),
     'view_invoice_photos' => bakery_t('driver.view_invoice_photos'),
+    'photo2_pending' => bakery_t('driver.photo2_pending'),
     'photo' => bakery_t('driver.photo'),
     'photo_btn' => bakery_t('driver.photo_btn'),
     'add_store_photo' => bakery_t('driver.add_store_photo'),
@@ -1796,6 +2187,14 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'photo_saved_loading' => bakery_t('driver.photo_saved_loading'),
     'ordered_recording' => bakery_t('driver.ordered_recording'),
     'credits_suffix' => bakery_t('driver.credits_suffix'),
+    'credits_suffix_one' => bakery_t('driver.credits_suffix_one'),
+    'qty_invalid' => bakery_t('driver.qty_invalid'),
+    'pieces_empty_confirm' => bakery_t('driver.pieces_empty_confirm'),
+    'photo_skipped' => bakery_t('driver.photo_skipped'),
+    'take_photo_action' => bakery_t('driver.take_photo_action'),
+    'edit_amounts' => bakery_t('driver.edit_amounts'),
+    'save_amounts' => bakery_t('driver.save_amounts'),
+    'amounts_updated' => bakery_t('driver.amounts_updated'),
     'delivering_more' => bakery_t('driver.delivering_more'),
     'delivering_fewer' => bakery_t('driver.delivering_fewer'),
     'product_counts_prompt' => bakery_t('driver.product_counts_prompt'),
@@ -1887,6 +2286,7 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'lines_more' => bakery_t('driver.lines_more', ['count' => ':count']),
     'done_row' => bakery_t('driver.done_row', ['count' => ':count']),
     'reorder' => bakery_t('driver.reorder'),
+    'discard_changes' => bakery_t('driver.discard_changes'),
     'suggest_order' => bakery_t('driver.suggest_order'),
     'suggest_preview' => bakery_t('driver.suggest_preview', ['moves' => ':moves', 'minutes' => ':minutes']),
     'suggest_no_gain' => bakery_t('driver.suggest_no_gain'),
@@ -1918,7 +2318,11 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
 window.__DRIVER_ROUTE_BOOT__ = <?php echo json_encode([
     'nextDayUrl' => $routeForwardDate !== '' ? bakery_driver_route_day_url((int)$selectedDriverId, (string)$routeForwardDate) : '',
     'previousDayUrl' => bakery_driver_route_day_url((int)$selectedDriverId, (string)$previousDate),
+    'invalidDate' => $driverDateInvalid,
+    'missingStop' => $driverStopMissing,
     'isToday' => $selectedDate === $todayDate,
+    'routeDate' => $selectedDate,
+    'locale' => function_exists('bakery_locale') ? bakery_locale() : 'en',
     'prepMode' => !empty($routePrepMode),
     'snapshotHash' => ($selectedDriverId > 0 && !empty($driver) && $totalStops > 0)
         ? bakery_driver_route_snapshot($db, (int)$selectedDriverId, $selectedDate)['hash']
@@ -1954,14 +2358,27 @@ window.bakeryInitDriverRouteMap = window.bakeryInitDriverRouteMap || function ()
         var tag = document.createElement('script');
         tag.async = true;
         tag.src = src;
+        window.__driverMapScriptPending = true;
         // Offline or a dropped connection: forget this try so the next one
         // (back online, the Show map button, or a Suggest tap) loads again.
         tag.onerror = function () {
+            window.__driverMapScriptPending = false;
             stopLoading();
             if (tag.parentNode) tag.parentNode.removeChild(tag);
             injected = false;
             loadFailed = true;
             if (loadButton) loadButton.hidden = false;
+            if (window.DriverRouteMap && typeof window.DriverRouteMap.fail === 'function') {
+                window.DriverRouteMap.fail();
+            }
+        };
+        // A bad or restricted key: Maps calls this instead of the callback.
+        window.gm_authFailure = function () {
+            window.__driverMapScriptPending = false;
+            stopLoading();
+            if (window.DriverRouteMap && typeof window.DriverRouteMap.fail === 'function') {
+                window.DriverRouteMap.fail();
+            }
         };
         document.head.appendChild(tag);
     }

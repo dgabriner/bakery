@@ -123,4 +123,5 @@ return [
     '116_production_day_crew',
     '117_login_audit_actions',
     '120_request_log',
+    '121_driver_photo_integrity',
 ];

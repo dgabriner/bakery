@@ -1372,6 +1372,12 @@ body.driver-workflow-page .route-sticky-btn {
     text-align: center;
 }
 
+body.driver-workflow-page .stop-row-actions .photo-complete-btn,
+body.driver-workflow-page .route-btn.photo-complete-btn,
+body.driver-workflow-page .route-sticky-btn.photo-complete-btn {
+    color: #fff;
+}
+
 body.driver-workflow-page .stop-item--past .contact-actions {
     display: flex;
 }
@@ -1519,7 +1525,7 @@ body.driver-workflow-page .photo-modal select:focus {
     }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 720px), ((pointer: coarse) and (max-height: 499px)) {
     body.driver-workflow-page .driver-route {
         min-height: 100vh;
     }
@@ -2602,7 +2608,7 @@ html {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 14px;
     border-radius: 999px;
     background: #eff8f4;
@@ -2628,13 +2634,13 @@ html {
     display: none;
 }
 
-@media (min-width: 721px) {
+@media (min-width: 721px) and (not ((pointer: coarse) and (max-height: 499px))) {
     .bakery-nav__date-toggle {
         display: none !important;
     }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 720px), ((pointer: coarse) and (max-height: 499px)) {
     body.workspace-driver .route-date-dock,
     body.driver-field-mode .route-date-dock {
         position: fixed;
@@ -3159,6 +3165,21 @@ html {
     padding: 36px 18px;
     box-shadow: none;
     border: 1px solid var(--route-border);
+}
+
+.driver-next-work {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    margin-top: 8px;
+    padding: 10px 16px;
+    border-radius: 12px;
+    background: #0d7771;
+    color: #fff;
+    font-weight: 800;
+    text-decoration: none;
 }
 
 .auth-bar-driver {
@@ -5037,7 +5058,7 @@ body.driver-field-mode.route-has-sticky-dock.driver-workflow-page .driver-route 
     padding-bottom: calc(118px + env(safe-area-inset-bottom, 0px));
 }
 
-@media (max-width: 720px) {
+@media (max-width: 720px), ((pointer: coarse) and (max-height: 499px)) {
     .route-day-nav {
         grid-template-columns: minmax(68px, 78px) minmax(0, 1fr) minmax(68px, 78px);
         gap: 6px;
@@ -5046,8 +5067,8 @@ body.driver-field-mode.route-has-sticky-dock.driver-workflow-page .driver-route 
 
     .route-day-nav-arrow,
     .route-day-nav-current {
-        min-height: 62px;
-        border-radius: 18px;
+        min-height: 44px;
+        border-radius: 14px;
     }
 
     .route-day-nav-date {
@@ -5392,6 +5413,16 @@ body.route-has-sticky-dock .route-success-toast {
     width: 100%;
 }
 
+#deliveryPhotoModal .delivery-qty-error {
+    margin: 8px 0 0;
+    color: #b91c1c;
+    font-weight: 700;
+}
+
+#deliveryPhotoModal .delivery-qty-error[hidden] {
+    display: none;
+}
+
 #deliveryPhotoModal .delivery-variance-alert {
     margin: 10px 0 0;
     padding: 10px 12px;
@@ -5615,7 +5646,7 @@ body.skip-stop-modal-open {
 }
 
 .route-adjust-toggle {
-    min-height: 40px;
+    min-height: 44px;
     padding: 6px 12px;
     border-radius: 999px;
     font-size: 0.78rem;
@@ -6427,7 +6458,7 @@ body.route-prep-sheet-open .route-prep-add-dock {
     display: none;
 }
 
-@media (min-width: 721px) {
+@media (min-width: 721px) and (not ((pointer: coarse) and (max-height: 499px))) {
     .route-prep-add-dock {
         display: none;
     }
@@ -6562,7 +6593,7 @@ body.route-prep-saving .route-prep-move-btn {
 }
 
 .route-prep-edit-link {
-    min-height: 32px;
+    min-height: 44px;
     font-size: 0.72rem;
 }
 
@@ -6634,7 +6665,7 @@ body.route-prep-saving .route-prep-move-btn {
     display: inline-flex;
     align-items: baseline;
     gap: 6px;
-    min-height: 36px;
+    min-height: 44px;
     padding: 4px 10px;
     border: 1px solid #d9d4cf;
     border-radius: 999px;
@@ -6799,13 +6830,54 @@ body.driver-workflow-page .next-stop-notes.is-clamped p {
 
 body.driver-workflow-page .next-stop-actions {
     display: grid;
-    grid-template-columns: 1.4fr 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
 }
 
-body.driver-workflow-page .route-btn--problem {
-    background: rgba(255, 255, 255, 0.12);
+body.driver-workflow-page .next-stop-actions .route-btn,
+body.driver-workflow-page .next-stop-actions .route-btn--navigate,
+body.driver-workflow-page .route-sticky-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    grid-column: auto;
+    min-width: 0;
     color: #fff;
+    line-height: 1.15;
+}
+
+body.driver-workflow-page .next-stop-actions .route-btn--navigate {
+    min-height: 64px;
+    padding-inline: 8px;
+    border: 0;
+    background: #0e7490;
+    box-shadow: none;
+    color: #fff;
+    font-size: 0.95rem;
+    font-weight: 800;
+}
+
+body.driver-workflow-page .route-btn--problem {
+    background: #8a3d32;
+    color: #fff;
+}
+
+.route-action-icon {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+}
+
+.route-action-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.stop-row-actions .route-action-icon {
+    width: 16px;
+    height: 16px;
+    flex-basis: 16px;
 }
 
 /* Stop rows */
@@ -6817,6 +6889,10 @@ body.driver-workflow-page .route-btn--problem {
 }
 
 .stop-row-actions button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
     min-width: 44px;
     min-height: 44px;
     padding: 4px 10px;
@@ -7159,7 +7235,7 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
 }
 
 .delivery-totals-line button {
-    min-height: 40px;
+    min-height: 44px;
     padding: 4px 12px;
     border: 1px solid #d9d4cf;
     border-radius: 10px;
@@ -7256,7 +7332,7 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
     cursor: pointer;
 }
 
-@media (min-width: 721px) {
+@media (min-width: 721px) and (not ((pointer: coarse) and (max-height: 499px))) {
     .bakery-nav__more-route > form,
     .bakery-nav__more-route > a {
         display: none;
@@ -7264,11 +7340,12 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
 }
 
 /* ----- Phones (bottom nav breakpoint) ----- */
-@media (max-width: 720px) {
+@media (max-width: 720px), ((pointer: coarse) and (max-height: 499px)) {
     body.driver-workflow-page {
         color-scheme: light;
-        --driver-nav-h: calc(62px + env(safe-area-inset-bottom, 0px));
-        --driver-dock-h: 72px;
+        --driver-nav-h: calc(64px + env(safe-area-inset-bottom, 0px));
+        --driver-dock-h: 64px;
+        --driver-action-bar: 112px;
     }
 
     body.driver-workflow-page button,
@@ -7284,20 +7361,22 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
     }
 
     body.driver-workflow-page .route-day-nav {
-        top: 44px;
-        z-index: 25;
+        position: static;
+        top: auto;
+        z-index: 1;
     }
 
     .now-strip {
-        position: sticky;
-        top: 0;
-        z-index: 30;
+        position: static;
+        top: auto;
+        z-index: 1;
         display: flex;
         align-items: center;
         gap: 8px;
         min-height: 44px;
-        margin: 0 -12px 8px;
-        padding: 4px 12px;
+        margin: 0 0 8px;
+        max-width: 100%;
+        padding: 4px 0;
         border-bottom: 1px solid #cfebdc;
         background: rgba(245, 251, 247, 0.97);
         backdrop-filter: blur(10px);
@@ -7345,7 +7424,7 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
     }
 
     body.driver-workflow-page .route-sticky-btn {
-        min-height: 56px;
+        min-height: 44px;
     }
 
     body.driver-workflow-page .route-adjust-dock {
@@ -7421,6 +7500,10 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
         flex-direction: column;
     }
 
+    body.driver-field-mode.route-has-sticky-dock.driver-workflow-page .driver-route {
+        padding-bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 16px);
+    }
+
     /* Route view: the day map and the numbered list */
     .driver-route[data-route-view="route"] .route-section-next,
     .driver-route[data-route-view="route"] .now-capture-host,
@@ -7483,16 +7566,35 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
     }
 
     .photo-modal.is-inline .delivery-photo-modal-content {
-        position: static !important;
+        position: relative !important;
+        display: flex !important;
+        flex-direction: column;
         width: 100% !important;
         max-width: none !important;
         height: auto !important;
-        max-height: none !important;
+        max-height: calc(100svh - var(--driver-nav-h) - 8px) !important;
         margin: 0 !important;
         border-radius: 16px !important;
         box-shadow: 0 6px 18px rgba(59, 33, 20, 0.12) !important;
         transform: none !important;
-        overflow: visible !important;
+        overflow: hidden !important;
+    }
+
+    .photo-modal.is-inline .photo-modal-body {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-x: hidden;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+        padding-bottom: calc(var(--driver-action-bar) + env(safe-area-inset-bottom, 0px)) !important;
+        scroll-padding-bottom: calc(var(--driver-action-bar) + env(safe-area-inset-bottom, 0px));
+    }
+
+    .photo-modal.is-inline .photo-modal-body input,
+    .photo-modal.is-inline .photo-modal-body textarea {
+        scroll-margin-bottom: calc(var(--driver-action-bar) + env(safe-area-inset-bottom, 0px) + 12px);
+        scroll-margin-top: 12px;
     }
 
     .photo-modal.is-inline #deliveryWizardSteps {
@@ -7546,10 +7648,19 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
 
     .photo-modal.is-inline .photo-modal-footer {
         position: sticky;
-        bottom: var(--driver-nav-h);
-        z-index: 5;
+        bottom: 0;
+        z-index: 6;
+        flex: 0 0 auto;
+        margin-top: calc(-1 * (var(--driver-action-bar) + env(safe-area-inset-bottom, 0px)));
         padding: 8px 0;
         background: #fff;
+    }
+
+    .photo-modal.is-inline.delivery-step-photo #deliveryCameraFrame.is-camera-idle {
+        aspect-ratio: auto;
+        min-height: 0 !important;
+        height: 72px !important;
+        max-height: 72px !important;
     }
 
     .photo-modal.is-inline #deliveryWizardPrimaryBtn {
@@ -7657,10 +7768,109 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
         display: grid;
         grid-template-columns: 1fr 1.4fr;
         gap: 8px;
-        margin: 8px -16px 0;
+        margin: 8px 0 0;
         padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
         background: #fff;
         border-top: 1px solid rgba(81, 45, 27, 0.1);
+    }
+
+    /* Staging stays visible, one thin line, and does not cover the date row. */
+    body.driver-workflow-page .local-env-banner {
+        padding: 3px 8px;
+        font-size: 0.72rem;
+        line-height: 1.25;
+        border-bottom-width: 1px;
+    }
+
+
+    body.driver-workflow-page .bakery-nav--focused .bakery-nav__inner {
+        min-height: 48px;
+        padding-top: 2px;
+        padding-bottom: 2px;
+    }
+
+    body.driver-workflow-page .bakery-nav--focused .bakery-nav__direct,
+    body.driver-workflow-page .bakery-nav--focused .bakery-nav__more-toggle {
+        min-height: 44px;
+    }
+
+    /* More opens above the dock and the bottom nav, and scrolls inside the screen. */
+    body.driver-workflow-page .bakery-nav--driver .bakery-nav__more[open] .bakery-nav__more-sheet {
+        position: fixed;
+        left: 8px;
+        right: 8px;
+        top: auto;
+        bottom: calc(var(--driver-nav-h) + 8px);
+        width: auto;
+        min-width: 0;
+        max-height: calc(100svh - var(--driver-nav-h) - 16px - env(safe-area-inset-top, 0px));
+        overflow-x: hidden;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        z-index: 2;
+        padding-bottom: 16px;
+    }
+
+    body.driver-workflow-page.route-has-sticky-dock:not(.now-capture-open) .bakery-nav--driver .bakery-nav__more[open] .bakery-nav__more-sheet {
+        bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 8px);
+        max-height: calc(100svh - var(--driver-nav-h) - var(--driver-dock-h) - 16px - env(safe-area-inset-top, 0px));
+    }
+
+    body.driver-workflow-page .bakery-nav__more-sheet .bakery-nav__logout {
+        flex: 1 0 100%;
+        width: 100%;
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px solid rgba(255, 255, 255, 0.22);
+    }
+
+    body.driver-workflow-page .bakery-nav__more-sheet .bakery-nav__logout-btn {
+        background: #8a3d32;
+        color: #fff;
+    }
+
+    body.driver-field-mode.driver-workflow-page.route-has-sticky-dock .route-date-dock {
+        bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 8px);
+    }
+
+    body.driver-field-mode.driver-workflow-page.route-has-sticky-dock .route-date-dock[open] {
+        max-height: calc(100svh - var(--driver-nav-h) - var(--driver-dock-h) - 24px);
+        padding-bottom: 16px;
+        overflow: auto;
+        transition: none;
+    }
+
+    body.driver-workflow-page .past-stops-list {
+        max-height: none;
+        overflow: visible;
+        padding-bottom: 8px;
+    }
+
+    body.driver-field-mode.route-has-sticky-dock.driver-workflow-page .driver-route {
+        padding-bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 28px);
+    }
+
+    body.driver-route-prep .route-prep-add-dock {
+        display: none !important;
+    }
+
+    body.driver-route-prep.driver-field-mode.driver-workflow-page .driver-route {
+        padding-bottom: calc(var(--driver-nav-h) + 24px);
+    }
+
+    .driver-route .stop-item,
+    .driver-route .stop-item-name,
+    .route-prep-stop,
+    .route-prep-stop-name {
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+    }
+
+    html:has(body.driver-workflow-page),
+    body.driver-workflow-page {
+        scroll-padding-bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 16px);
     }
 }
 
@@ -7668,6 +7878,487 @@ body.driver-workflow-page .route-sticky-btn--finish {
     border-color: transparent;
     background: #ba5411;
     color: #fff;
+}
+
+/* Driver route closeout. The bar stays above the bottom dock at phone widths, including 375 and 393. */
+.driver-closeout {
+    margin: 0 0 14px;
+    padding: 14px;
+    border: 1px solid #d7e4df;
+    border-radius: 16px;
+    background: #fff;
+    min-width: 0;
+    scroll-margin-top: 64px;
+}
+
+.driver-closeout[hidden] {
+    display: none !important;
+}
+
+.driver-closeout h2 {
+    margin: 0 0 10px;
+    font-size: 1.25rem;
+}
+
+.driver-closeout h3 {
+    margin: 14px 0 6px;
+    font-size: 1rem;
+}
+
+.driver-closeout-stats,
+.driver-closeout-problems,
+.driver-closeout-open,
+.driver-closeout-lines {
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.driver-closeout-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.driver-closeout-stats li,
+.driver-closeout-problems li,
+.driver-closeout-lines li,
+.driver-closeout-open li {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid #d7e4df;
+    border-radius: 12px;
+    background: #f4faf8;
+}
+
+.driver-closeout-stats strong {
+    font-size: 1.15rem;
+}
+
+.driver-closeout-quiet {
+    margin: 8px 0 0;
+    color: #536258;
+}
+
+.driver-closeout-warn {
+    margin: 10px 0 0;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: #fff6e5;
+    color: #6a4b12;
+    font-weight: 700;
+}
+
+.driver-closeout-problems,
+.driver-closeout-open,
+.driver-closeout-lines {
+    display: grid;
+    gap: 8px;
+}
+
+.driver-closeout-lines label,
+.driver-closeout-note-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-weight: 700;
+}
+
+.driver-closeout-lines input,
+.driver-closeout-note-field input {
+    width: 100%;
+    max-width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    border: 1px solid #cbd4cf;
+    border-radius: 10px;
+    font: inherit;
+}
+
+.driver-closeout-confirm {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 12px 0;
+    font-weight: 700;
+}
+
+.driver-closeout-confirm input {
+    width: 22px;
+    height: 22px;
+    margin-top: 2px;
+    flex: 0 0 auto;
+}
+
+.driver-closeout-submit,
+.route-closeout-cta .driver-closeout-end,
+.driver-closeout-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 52px;
+    padding: 12px 16px;
+    border: 0;
+    border-radius: 14px;
+    background: #1f8a78;
+    color: #fff;
+    font: inherit;
+    font-size: 1.05rem;
+    font-weight: 800;
+    text-align: center;
+    text-decoration: none;
+}
+
+.driver-closeout-bar {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: 12px;
+    z-index: 1038;
+    width: auto;
+    max-width: 720px;
+    margin: 0 auto;
+    box-shadow: 0 8px 24px rgba(16, 42, 49, 0.18);
+}
+
+.driver-closeout-bar[hidden] {
+    display: none !important;
+}
+
+body.driver-closeout-open .driver-closeout-bar,
+body.route-adjust-open .driver-closeout-bar,
+body.route-map-expanded .driver-closeout-bar,
+body.now-capture-open .driver-closeout-bar,
+body.fail-stop-modal-open .driver-closeout-bar,
+body.skip-stop-modal-open .driver-closeout-bar,
+body.route-date-sheet-open .driver-closeout-bar {
+    display: none !important;
+}
+
+@media (max-width: 720px), ((pointer: coarse) and (max-height: 499px)) {
+    .driver-closeout-bar {
+        bottom: calc(var(--driver-nav-h) + 8px);
+        left: 10px;
+        right: 10px;
+        width: auto;
+    }
+
+    body.driver-closeout-ready {
+        padding-bottom: calc(var(--driver-nav-h, 72px) + 76px);
+    }
+
+    body.workspace-manager.driver-workflow-page .driver-closeout-bar {
+        bottom: calc(var(--sf-manager-bar-h, 64px) + var(--sf-manager-bell-reserve, 56px) + 8px);
+    }
+
+    body.workspace-manager.driver-closeout-ready {
+        padding-bottom: calc(var(--sf-manager-bar-h, 64px) + var(--sf-manager-bell-reserve, 56px) + 76px);
+    }
+
+    .driver-closeout-stats {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* 375 and 393 stay inside this rule. The action remains above the bottom dock. */
+@media (max-width: 393px) {
+    .driver-closeout {
+        padding: 12px;
+    }
+
+    .driver-closeout-bar {
+        bottom: calc(var(--driver-nav-h) + 8px);
+        left: 8px;
+        right: 8px;
+    }
+
+    .driver-control-sheet {
+        left: 0;
+        right: 0;
+        bottom: calc(var(--driver-nav-h) + 8px);
+    }
+
+    body.route-has-sticky-dock .driver-control-sheet {
+        bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 8px);
+    }
+}
+
+.driver-control-sheet[hidden] {
+    display: none !important;
+}
+
+.driver-control-sheet {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(var(--driver-nav-h, 0px) + 8px);
+    z-index: 1200;
+    max-height: calc(100svh - var(--driver-nav-h, 72px) - 24px);
+    overflow: auto;
+    padding: 12px 12px 16px;
+    border-radius: 16px 16px 0 0;
+    background: #fff;
+    box-shadow: 0 -8px 24px rgba(16, 42, 49, 0.2);
+}
+
+body.route-has-sticky-dock .driver-control-sheet {
+    bottom: calc(var(--driver-nav-h, 72px) + var(--driver-dock-h, 72px) + 8px);
+    max-height: calc(100svh - var(--driver-nav-h, 72px) - var(--driver-dock-h, 72px) - 24px);
+}
+
+.driver-control-sheet-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.driver-control-sheet-bar h2 {
+    margin: 0;
+    font-size: 1.1rem;
+}
+
+.driver-control-back {
+    min-width: 44px;
+    min-height: 44px;
+    border: 0;
+    border-radius: 12px;
+    background: #eef4f4;
+    font-size: 1.4rem;
+    cursor: pointer;
+}
+
+.driver-control-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 12px 0;
+    font-weight: 700;
+}
+
+.driver-control-field input,
+.driver-control-field select {
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    border: 1px solid #cbd4cf;
+    border-radius: 10px;
+    font: inherit;
+    font-size: 16px;
+}
+
+.driver-control-submit {
+    width: 100%;
+    min-height: 52px;
+    border: 0;
+    border-radius: 14px;
+    background: #1f8a78;
+    color: #fff;
+    font: inherit;
+    font-weight: 800;
+}
+
+button.bakery-nav__more-link {
+    width: 100%;
+    border: 0;
+    font: inherit;
+    cursor: pointer;
+}
+
+/* Landscape phones are wider than 720px and shorter than 500px. Phone chrome
+   comes from the coarse+short media queries above. These rules keep sheets
+   usable when the keyboard and the dock share that short viewport. */
+.driver-offline-banner {
+    margin: 0 0 8px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: #7a4b00;
+    color: #fff;
+    font-size: 0.92rem;
+    font-weight: 750;
+    line-height: 1.35;
+}
+
+.driver-offline-banner[hidden] {
+    display: none !important;
+}
+
+.driver-param-notice {
+    margin: 0 0 8px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: #fff6e5;
+    color: #6a4b12;
+    font-weight: 750;
+}
+
+.pan-carry-label {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: visible;
+}
+
+.stop-item-name {
+    overflow: visible;
+}
+
+.pan-carry-menu {
+    display: inline-flex;
+    position: relative;
+    margin-left: 0.2rem;
+    vertical-align: middle;
+}
+
+.pan-carry-menu-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+    border-radius: 12px;
+    list-style: none;
+    cursor: pointer;
+    font-weight: 800;
+}
+
+.pan-carry-menu-toggle::-webkit-details-marker {
+    display: none;
+}
+
+.pan-carry-remove {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 8px 12px;
+    font-size: 0.9rem;
+}
+
+.pan-carry-menu .pan-carry-remove-form {
+    position: absolute;
+    z-index: 3;
+    right: 0;
+    top: 100%;
+    margin: 0;
+}
+
+@media (max-height: 500px) {
+    #deliveryPhotoModal .delivery-photo-modal-content {
+        display: grid;
+        grid-template-rows: auto auto minmax(0, 1fr) auto;
+        height: 100svh;
+        max-height: 100svh;
+    }
+
+    #deliveryPhotoModal .photo-modal-header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 4px 8px;
+        overflow: visible;
+        position: relative;
+        z-index: 5;
+        background: #fff;
+    }
+
+    #deliveryPhotoModal .photo-modal-close {
+        position: static;
+        flex: 0 0 44px;
+        width: 44px;
+        min-width: 44px;
+        height: 44px;
+    }
+
+    #deliveryPhotoModal .photo-modal-header-text {
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+
+    #deliveryPhotoModal .photo-modal-header h3 {
+        font-size: 1rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    #deliveryPhotoModal .photo-modal-body {
+        min-height: 0;
+        overflow-x: hidden;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+    }
+
+    #deliveryPhotoModal .photo-modal-footer {
+        position: sticky;
+        bottom: 0;
+        z-index: 4;
+        background: #fff;
+        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+        box-shadow: 0 -6px 16px rgba(16, 42, 49, 0.08);
+    }
+
+    #deliveryPhotoModal .delivery-wizard-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    #deliveryPhotoModal .delivery-wizard-actions .btn,
+    #deliveryPhotoModal .delivery-wizard-actions .fail-stop-btn,
+    #deliveryPhotoModal .delivery-wizard-actions .complete-delivery-btn {
+        min-height: 40px;
+        padding: 6px 8px;
+        font-size: 0.78rem;
+        line-height: 1.15;
+        white-space: normal;
+    }
+
+    #deliveryPhotoModal .delivery-submit-note,
+    #deliveryPhotoModal .photo-finish-hint {
+        display: none;
+    }
+
+    #deliveryPhotoModal .delivery-wizard-steps {
+        padding: 4px 8px;
+    }
+
+    #deliveryPhotoModal .delivery-wizard-step {
+        min-height: 36px;
+        flex-direction: row;
+        gap: 4px;
+    }
+
+    body.driver-workflow-page #failStopModal .exception-desk__note-label,
+    body.driver-workflow-page #failStopNote {
+        scroll-margin-top: 12px;
+        scroll-margin-bottom: 72px;
+    }
+}
+
+@media (pointer: coarse) and (max-height: 499px) {
+    body.driver-workflow-page {
+        overflow-y: auto;
+    }
+
+    body.driver-field-mode.route-has-sticky-dock.driver-workflow-page .driver-route {
+        padding-bottom: calc(var(--driver-nav-h, 72px) + var(--driver-dock-h, 64px) + 28px);
+    }
+
+    .route-sticky-dock {
+        bottom: var(--driver-nav-h, 72px);
+        z-index: 1040;
+    }
+
+    .next-stop,
+    .stop-row-actions,
+    .route-day-nav {
+        scroll-margin-bottom: calc(var(--driver-nav-h, 72px) + var(--driver-dock-h, 64px) + 12px);
+    }
 }
 
 /* The stop has one action bar. Older photo rules hid it or squeezed the words. */
@@ -7831,4 +8522,22 @@ body.driver-workflow-page .route-sticky-btn--finish {
         font: inherit;
         font-weight: 800;
     }
+}
+
+.photo2-pending-chip {
+    display: inline-flex;
+    align-items: center;
+    margin: 6px 8px 0 0;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 999px;
+    background: #fff1d6;
+    color: #99540d;
+    font-weight: 700;
+}
+
+.photo2-pending-list {
+    list-style: none;
+    margin: 12px 0 0;
+    padding: 0;
 }
