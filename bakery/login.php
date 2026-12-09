@@ -35,7 +35,9 @@ if ($existingUser = bakery_current_user()) {
  */
 function bakery_login_safe_next(string $candidate, string $fallback): string
 {
-    if ($candidate === '' || strpbrk($candidate, "\r\n\0") !== false) {
+    // Any control character (TAB included) or DEL is refused: browsers drop
+    // some of them, which can turn "/<TAB>/host" into "//host".
+    if ($candidate === '' || preg_match('/[\x00-\x1F\x7F]/', $candidate)) {
         return $fallback;
     }
     if ($candidate[0] !== '/' || (isset($candidate[1]) && ($candidate[1] === '/' || $candidate[1] === '\\'))) {

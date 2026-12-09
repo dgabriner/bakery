@@ -84,6 +84,8 @@ try {
     phone_pin_test(bakery_portal_safe_next('/\\evil.example', '/fallback') === '/fallback', 'backslash next is refused');
     phone_pin_test(bakery_portal_safe_next("/ok\r\nSet-Cookie: x", '/fallback') === '/fallback', 'header-injection next is refused');
     phone_pin_test(bakery_portal_safe_next('https://evil.example/', '/fallback') === '/fallback', 'absolute next is refused');
+    phone_pin_test(bakery_portal_safe_next("/\t/evil.example/", '/fallback') === '/fallback', 'a next with a TAB is refused');
+    phone_pin_test(bakery_portal_safe_next("/ok\x7F", '/fallback') === '/fallback', 'a next with DEL is refused');
     phone_pin_test(bakery_portal_safe_next('/bakery/sfb_offerings.php?x=1', '/fallback') === '/bakery/sfb_offerings.php?x=1', 'same-site path next is kept');
 
     // Signup failures must be auditable like staff login failures.
