@@ -289,6 +289,55 @@ $assert(strpos($pageSource, 'Large Dataset Performance Mode') === false && strpo
 $managerScript = (string)file_get_contents($root . '/includes/standing_orders_manager.js');
 $assert(strpos($managerScript, "view: 'grid'") !== false && strpos($managerScript, 'function ensureGrid(') !== false, 'the script fetches a closed customer\'s grid when it opens');
 
+echo "\n=== Zone sections: every customer exactly once ===\n";
+$zoneFixture = [
+    ['id' => 1, 'zone' => 'North', 'order_count' => 2],
+    ['id' => 2, 'zone' => 'North', 'order_count' => 9],
+    ['id' => 3, 'zone' => 'South', 'order_count' => 1],
+    ['id' => 4, 'zone' => '', 'order_count' => 5],
+    ['id' => 5, 'zone' => null, 'order_count' => '7'],
+    ['id' => 6, 'zone' => 'West', 'order_count' => 0],
+];
+$zoneGroups = bakery_standing_orders_manager_customers_by_zone($zoneFixture);
+$zoneIds = static function (array $groups): array {
+    $ids = [];
+    foreach ($groups as $members) {
+        foreach ($members as $member) {
+            $ids[] = (int)$member['id'];
+        }
+    }
+    return $ids;
+};
+$assert(array_keys($zoneGroups) === ['North', 'South', 'No Zone', 'West'], 'zones keep arrival order; a blank or null zone is No Zone');
+$assert(array_column($zoneGroups['West'], 'id') === [6], 'the last zone keeps its own customers (the by-reference loop copied the zone before it over it)');
+$assert(array_column($zoneGroups['North'], 'id') === [2, 1] && array_column($zoneGroups['No Zone'], 'id') === [5, 4], 'most standing orders first within a zone');
+$fixtureIds = $zoneIds($zoneGroups);
+sort($fixtureIds);
+$assert($fixtureIds === [1, 2, 3, 4, 5, 6], 'every fixture customer in exactly one zone');
+
+// The page's customer list: non-synthetic customers split by whether they have
+// a standing route, each half grouped by zone. Each customer gets one section.
+$pageCustomers = $db->query('
+    SELECT c.id, c.zone, COUNT(DISTINCT so.id) AS order_count, COUNT(DISTINCT sr.id) AS route_count
+    FROM customers c
+    LEFT JOIN standing_orders so ON c.id = so.customer_id
+    LEFT JOIN standing_routes sr ON c.id = sr.customer_id
+    WHERE 1=1 ' . bakery_sfb_ops_origin_clause('c', $db) . '
+    GROUP BY c.id, c.zone
+    ORDER BY CASE WHEN c.zone IS NULL OR c.zone = \'\' THEN \'ZZZ\' ELSE c.zone END, c.name
+')->fetchAll(PDO::FETCH_ASSOC);
+$withRoutes = array_filter($pageCustomers, static fn (array $c): bool => (int)$c['route_count'] > 0);
+$withoutRoutes = array_filter($pageCustomers, static fn (array $c): bool => (int)$c['route_count'] === 0);
+$sectionIds = array_merge(
+    $zoneIds(bakery_standing_orders_manager_customers_by_zone($withoutRoutes)),
+    $zoneIds(bakery_standing_orders_manager_customers_by_zone($withRoutes))
+);
+$expectedIds = array_map('intval', array_column($pageCustomers, 'id'));
+sort($sectionIds);
+sort($expectedIds);
+$assert($sectionIds === $expectedIds, 'every non-synthetic customer (' . count($expectedIds) . ') gets exactly one zone section');
+$assert(substr_count($pageSource, 'bakery_standing_orders_manager_customers_by_zone(') === 2 && preg_match('/foreach\s*\([^)]*\bas\b[^)]*&\s*\$/', $pageSource) === 0, 'the page groups both halves through the helper and loops nothing by reference');
+
 echo "\n=== Pause suppresses generation ===\n";
 $weekStart = bakery_week_start_monday($futureDate);
 if (table_exists($db, 'standing_order_pauses')) {
