@@ -1,60 +1,78 @@
 /**
  * Sour Flour OS — shared design tokens
- * Hearth paper: warm mill surfaces, deep bakery green, a crust-gold edge.
+ * Sour Flour logo first: chocolate ink, flour cream, warm parchment surfaces.
+ * La Victoria SF as the colorful play: its green drives actions, its yellow
+ * marks what is active, and its red sits in the brand band and alerts.
  * Every page that loads this file picks up the look.
+ *
+ * Contrast (WCAG AA, 4.5:1 for text) is checked for each text/background pair
+ * below; keep it when tuning a value.
  */
 :root {
+  /* Brand source colors (from the two logos) */
+  --sf-flour-chocolate: #3c1e12;
+  --sf-flour-cream: #fcf0cc;
+  --sf-victoria-green: #00a24e;
+  --sf-victoria-yellow: #fcf000;
+  --sf-victoria-red: #ea3c30;
+  /* La Victoria band: thin green / yellow / red stripe under the nav */
+  --sf-brand-band: linear-gradient(90deg,
+    var(--sf-victoria-green) 0 33.34%,
+    var(--sf-victoria-yellow) 33.34% 66.67%,
+    var(--sf-victoria-red) 66.67% 100%);
+
   /* Typography */
   --sf-font-sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   --sf-font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
   --sf-font-mono: ui-monospace, "Cascadia Code", "Segoe UI Mono", monospace;
 
-  /* Text */
-  --sf-text: #1a2824;
-  --sf-text-secondary: #3f534d;
-  --sf-text-muted: #5b6b66; /* 4.9:1 on --sf-bg (was #657772, 4.2:1) */
-  --sf-text-inverse: #fbf8f2;
+  /* Text (on --sf-bg: 15.1, 8.5 and 5.7 to 1) */
+  --sf-text: #2b1a12;
+  --sf-text-secondary: #574234;
+  --sf-text-muted: #715c4d;
+  --sf-text-inverse: #fffaf0;
 
-  /* Surfaces */
-  --sf-bg: #f6f0e4;
+  /* Surfaces: flour cream, softened for long reading */
+  --sf-bg: #f9f3e6;
   --sf-bg-elevated: #fffdf8;
   --sf-surface: #fffefb;
-  --sf-surface-muted: #f3ece1;
-  --sf-surface-inset: #efe4d4;
+  --sf-surface-muted: #f5ecd8;
+  --sf-surface-inset: #efe2c4;
 
-  /* Borders & shadows */
-  --sf-border: #e4d8c6;
-  --sf-border-strong: #cfc1ab;
+  /* Borders & shadows (chocolate-tinted, softer) */
+  --sf-border: #e8dcc0;
+  --sf-border-strong: #d6c49d;
   --sf-radius-sm: 8px;
   --sf-radius-md: 12px;
   --sf-radius-lg: 18px;
-  --sf-shadow-sm: 0 1px 2px rgba(48, 32, 16, 0.05), 0 8px 18px rgba(48, 32, 16, 0.04);
-  --sf-shadow-md: 0 12px 28px rgba(48, 32, 16, 0.08);
-  --sf-shadow-lg: 0 24px 48px rgba(36, 24, 12, 0.14);
+  --sf-shadow-sm: 0 1px 2px rgba(60, 30, 18, 0.06), 0 6px 16px rgba(60, 30, 18, 0.05);
+  --sf-shadow-md: 0 2px 4px rgba(60, 30, 18, 0.05), 0 12px 28px rgba(60, 30, 18, 0.09);
+  --sf-shadow-lg: 0 4px 8px rgba(60, 30, 18, 0.06), 0 24px 48px rgba(43, 21, 12, 0.16);
 
   /* Brand & actions */
-  --sf-brand: #12332f;
-  --sf-brand-hover: #1b4a44;
-  --sf-brand-muted: #2f6a64;
-  --sf-primary: #1d6b62;
-  --sf-primary-hover: #16564f;
-  --sf-accent: #b35f28;
-  --sf-accent-hover: #944c1e;
+  --sf-brand: #3c1e12;
+  --sf-brand-hover: #52291a;
+  --sf-brand-muted: #6e3d24;
+  --sf-primary: #0b7a43;        /* La Victoria green, AA with white text (5.4) */
+  --sf-primary-hover: #08633a;
+  --sf-accent: #a34d1d;         /* crust terracotta, kept apart from danger red (5.2 on bg) */
+  --sf-accent-hover: #843e17;
+  --sf-highlight: #fce45a;      /* La Victoria yellow, softened; chocolate text on it is 11.8 */
   --sf-link: var(--sf-primary);
 
-  /* Semantic states */
-  --sf-success: #1f7a48;
-  --sf-success-bg: #e8f5ec;
-  --sf-success-border: #a8d4b8;
-  --sf-warning: #82590d; /* 5.8:1 on --sf-warning-bg (was #9a6b12, 4.35:1) */
-  --sf-warning-bg: #fef6e4;
-  --sf-warning-border: #e8c96a;
-  --sf-danger: #a83232;
-  --sf-danger-bg: #fdeeee;
-  --sf-danger-border: #e7a1a1;
-  --sf-info: #1a5f7a;
-  --sf-info-bg: #e8f2f7;
-  --sf-info-border: #9ec4d8;
+  /* Semantic states: done green, attention amber, problem red, info blue */
+  --sf-success: #17703c;
+  --sf-success-bg: #e5f4ea;
+  --sf-success-border: #a9d8b9;
+  --sf-warning: #845500;
+  --sf-warning-bg: #fff5d4;
+  --sf-warning-border: #ecd06a;
+  --sf-danger: #b42318;
+  --sf-danger-bg: #fdecea;
+  --sf-danger-border: #f2b1aa;
+  --sf-info: #1d5f8a;
+  --sf-info-bg: #e8f2fa;
+  --sf-info-border: #a7c8e2;
 
   /* Spacing scale */
   --sf-space-1: 0.25rem;
@@ -70,32 +88,32 @@
   --sf-content-wide: 1440px;
   --sf-touch-min: 44px;
 
-  /* Focus ring */
-  --sf-focus-ring: 0 0 0 3px rgba(29, 107, 98, 0.38);
+  /* Focus ring: green halo plus a chocolate edge so it shows on cream and on green */
+  --sf-focus-ring: 0 0 0 2px #fffdf8, 0 0 0 4px rgba(11, 122, 67, 0.55);
 
-  /* Paper wash (body background) */
+  /* Paper wash (body background): flour cream with a hint of La Victoria yellow */
   --sf-paper-wash:
-    radial-gradient(ellipse 78% 48% at 0% -12%, rgba(255, 252, 246, 0.98), transparent 56%),
-    radial-gradient(ellipse 52% 38% at 100% -8%, rgba(179, 95, 40, 0.16), transparent 52%),
-    radial-gradient(ellipse 80% 36% at 50% 115%, rgba(18, 51, 47, 0.06), transparent 58%);
+    radial-gradient(ellipse 78% 48% at 0% -12%, rgba(255, 253, 246, 0.98), transparent 56%),
+    radial-gradient(ellipse 52% 38% at 100% -8%, rgba(252, 228, 90, 0.14), transparent 52%),
+    radial-gradient(ellipse 80% 36% at 50% 115%, rgba(60, 30, 18, 0.05), transparent 58%);
 
-  /* Nav (referenced by nav.css) */
+  /* Nav (referenced by nav.css): chocolate bar, cream text, yellow active state */
   --sf-nav-bg: var(--sf-brand);
-  --sf-nav-bg-top: #1c4e47;
+  --sf-nav-bg-top: #4a2718;
   --sf-nav-border: var(--sf-brand-muted);
   --sf-nav-panel-bg: var(--sf-bg-elevated);
-  --sf-nav-text: #f7f3ea;
-  --sf-nav-text-muted: #d9ebe6;
-  --sf-nav-drawer: #0e2926;
-  --sf-nav-highlight: #f3d7a4;
+  --sf-nav-text: #fdf3dc;
+  --sf-nav-text-muted: #e6d3b3;
+  --sf-nav-drawer: #2b150c;
+  --sf-nav-highlight: var(--sf-highlight);
 
   /* Customer portal accents (portal_styles.php aliases these) */
-  --sf-portal-ink: #33251f;
+  --sf-portal-ink: #3c1e12;
   --sf-portal-cream: #fffdf8;
-  --sf-portal-terracotta: #b35f28;
-  --sf-portal-muted: #7a6a5c;
-  --sf-portal-border: #e4d8c6;
-  --sf-portal-green: #12332f;
-  --sf-portal-amber: #b8860b;
-  --sf-portal-sand: #f6f0e4;
+  --sf-portal-terracotta: #a34d1d;
+  --sf-portal-muted: #715c4d;
+  --sf-portal-border: #e8dcc0;
+  --sf-portal-green: #3c1e12;
+  --sf-portal-amber: #9a6a00;
+  --sf-portal-sand: #f9f3e6;
 }

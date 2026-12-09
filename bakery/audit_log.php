@@ -45,23 +45,23 @@ function bakery_audit_page_choice(string $group, string $token): string
 ?>
 <style>
 .audit-page { max-width: 1200px; margin: 1.5rem auto; padding: 0 1rem 2rem; font-family: Segoe UI, sans-serif; }
-.audit-page h1 { margin: 0 0 0.35rem; color: #2c3e50; font-size: 1.6rem; }
-.audit-page .lead { color: #666; margin: 0 0 1.25rem; }
-.audit-panel { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 1.25rem; }
+.audit-page h1 { margin: 0 0 0.35rem; color: #513628; font-size: 1.6rem; }
+.audit-page .lead { color: #716458; margin: 0 0 1.25rem; }
+.audit-panel { background: #fff; border: 1px solid #eee6d7; border-radius: 8px; padding: 1.25rem; }
 .audit-filters { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: end; margin-bottom: 1rem; }
-.audit-filters label { display: block; font-weight: 600; color: #333; font-size: 0.85rem; margin-bottom: 0.25rem; }
-.audit-filters input, .audit-filters select { padding: 0.45rem 0.55rem; border: 1px solid #ccc; border-radius: 4px; }
+.audit-filters label { display: block; font-weight: 600; color: #452e22; font-size: 0.85rem; margin-bottom: 0.25rem; }
+.audit-filters input, .audit-filters select { padding: 0.45rem 0.55rem; border: 1px solid #d1cbc5; border-radius: 4px; }
 .audit-filters button, .audit-export {
-  font-size: 0.9rem; padding: 0.45rem 0.75rem; border-radius: 4px; border: 1px solid #1a5276;
-  background: #1a5276; color: #fff; text-decoration: none; cursor: pointer;
+  font-size: 0.9rem; padding: 0.45rem 0.75rem; border-radius: 4px; border: 1px solid #1b517c;
+  background: #1b517c; color: #fff; text-decoration: none; cursor: pointer;
 }
-.audit-export { background: #fff; color: #1a5276; }
-.audit-note { color: #666; margin: 0 0 0.75rem; }
-.audit-missing { background: #fff3cd; color: #856404; padding: 0.75rem 1rem; border-radius: 4px; }
+.audit-export { background: #fff; color: #1b517c; }
+.audit-note { color: #716458; margin: 0 0 0.75rem; }
+.audit-missing { background: #fff4c6; color: #8e6004; padding: 0.75rem 1rem; border-radius: 4px; }
 .audit-wrap { overflow-x: auto; }
 .audit-table { width: 100%; border-collapse: collapse; }
-.audit-table th, .audit-table td { text-align: left; padding: 0.55rem 0.45rem; border-bottom: 1px solid #eee; vertical-align: top; font-size: 0.92rem; }
-.audit-table th { color: #555; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em; }
+.audit-table th, .audit-table td { text-align: left; padding: 0.55rem 0.45rem; border-bottom: 1px solid #f3eee2; vertical-align: top; font-size: 0.92rem; }
+.audit-table th { color: #5e534a; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em; }
 .audit-table code { font-size: 0.85rem; }
 </style>
 <div class="audit-page">

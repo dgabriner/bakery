@@ -31,14 +31,14 @@ if (!defined('ACCESS_ALLOWED')) {
 <script defer src="<?php echo bakery_asset_href('includes/login_audit.js'); ?>"></script>
 <style>
   :root {
-    --ink: var(--sf-portal-ink, #33251f);
-    --cream: var(--sf-portal-cream, #fffdf8);
-    --terracotta: var(--sf-portal-terracotta, #b75c3f);
-    --muted: var(--sf-portal-muted, #7a6a5c);
-    --border: var(--sf-portal-border, #e8ddd2);
-    --green: var(--sf-portal-green, #2d6a4f);
-    --amber: var(--sf-portal-amber, #b8860b);
-    --sand: var(--sf-portal-sand, #faf6f1);
+    --ink: var(--sf-portal-ink, #37241b);
+    --cream: var(--sf-portal-cream, #fffef8);
+    --terracotta: var(--sf-portal-terracotta, #c84d42);
+    --muted: var(--sf-portal-muted, #786b5e);
+    --border: var(--sf-portal-border, #eddcd0);
+    --green: var(--sf-portal-green, #2d6a4a);
+    --amber: var(--sf-portal-amber, #be830b);
+    --sand: var(--sf-portal-sand, #faf5f2);
     --nav-h: 64px;
     --top-h: 52px;
     --safe-b: env(safe-area-inset-bottom, 0px);
@@ -122,7 +122,7 @@ if (!defined('ACCESS_ALLOWED')) {
     background: #fff;
     border-top: 1px solid var(--border);
     bottom: 0;
-    box-shadow: 0 -4px 20px rgba(51, 37, 31, .06);
+    box-shadow: 0 -4px 20px rgba(55, 36, 27, .06);
     display: flex;
     left: 0;
     padding-bottom: var(--safe-b);
@@ -153,7 +153,7 @@ if (!defined('ACCESS_ALLOWED')) {
 
   /* ── More sheet ── */
   .portal-sheet-backdrop {
-    background: rgba(51, 37, 31, .4);
+    background: rgba(55, 36, 27, .4);
     inset: 0;
     opacity: 0;
     pointer-events: none;
@@ -204,7 +204,7 @@ if (!defined('ACCESS_ALLOWED')) {
   }
   .portal-sheet__link:last-child { border-bottom: 0; }
   .portal-sheet__link svg { flex-shrink: 0; height: 20px; opacity: .6; width: 20px; }
-  .portal-sheet__link--danger { color: #9b332c; }
+  .portal-sheet__link--danger { color: #9a352c; }
   .portal-sheet__lang { justify-content: space-between; padding: 10px 4px; }
   .bakery-lang-switch--portal { background: var(--sand); border-radius: 999px; display: inline-flex; gap: 2px; padding: 2px; }
   .bakery-lang-switch--portal .bakery-lang-switch__btn { border-radius: 999px; color: var(--muted); font-size: .78rem; padding: 5px 10px; text-decoration: none; }
@@ -235,7 +235,7 @@ if (!defined('ACCESS_ALLOWED')) {
   .day-section { padding: 0; }
 
   /* ── Hero (next delivery) ── */
-  .hero-card { border-color: #d4c4b8; }
+  .hero-card { border-color: #dfc1ac; }
   .hero-card .card-body { padding: 20px 18px; }
   .hero-label { color: var(--muted); font-size: .78rem; letter-spacing: .06em; margin: 0 0 6px; text-transform: uppercase; }
   .hero-date { font-family: Georgia, serif; font-size: 1.65rem; font-weight: normal; line-height: 1.2; margin: 0 0 14px; }
@@ -258,10 +258,10 @@ if (!defined('ACCESS_ALLOWED')) {
   .meta-row { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
   .badge { border-radius: 999px; display: inline-block; font-size: .75rem; font-weight: 600; letter-spacing: .02em; padding: 4px 10px; white-space: nowrap; }
   .badge-ok, .badge--active { background: #e8f5ee; color: var(--green); }
-  .badge-info { background: #eef2ff; color: #3730a3; }
-  .badge-warn, .badge--locked { background: #fff3cd; color: var(--amber); }
-  .badge-muted, .badge--skipped { background: #eee; color: var(--muted); }
-  .badge-danger, .badge--paused { background: #fde8e8; color: #9b332c; }
+  .badge-info { background: #e6f4ff; color: #1e4566; }
+  .badge-warn, .badge--locked { background: #fff4c6; color: var(--amber); }
+  .badge-muted, .badge--skipped { background: #f3eee2; color: var(--muted); }
+  .badge-danger, .badge--paused { background: #fde8e7; color: #9a352c; }
 
   /* ── Buttons ── */
   .btn {
@@ -289,9 +289,9 @@ if (!defined('ACCESS_ALLOWED')) {
 
   /* ── Notices ── */
   .notice { border-radius: 10px; font-size: .92rem; line-height: 1.45; margin-bottom: 16px; padding: 14px 16px; }
-  .notice--info { background: #f0f7ff; border: 1px solid #c5daf5; }
-  .notice--warn { background: #fff8e6; border: 1px solid #f0d88a; }
-  .notice--locked { background: #fde8e8; border: 1px solid #f0b8b8; }
+  .notice--info { background: #eef8ff; border: 1px solid #bedcf4; }
+  .notice--warn { background: #fff8de; border: 1px solid #f2d69d; }
+  .notice--locked { background: #fde8e7; border: 1px solid #efb8b4; }
   .empty-state { color: var(--muted); font-size: .95rem; line-height: 1.45; padding: 24px 0; text-align: center; }
 
   /* ── Order editing rows ── */
@@ -335,7 +335,7 @@ if (!defined('ACCESS_ALLOWED')) {
   .qty-input::-webkit-outer-spin-button, .qty-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   .qty-value { font-size: 1.1rem; min-width: 28px; text-align: center; }
   .qty-remove { background: none; border: 0; color: var(--muted); cursor: pointer; flex-shrink: 0; font-size: 1.35rem; height: 44px; line-height: 1; min-width: 44px; padding: 0; }
-  .qty-remove:hover { color: #9b332c; }
+  .qty-remove:hover { color: #9a352c; }
   .order-row.qty-saving { opacity: .65; pointer-events: none; }
   .empty-day { color: var(--muted); font-size: .88rem; padding: 16px; }
   .day-header { background: var(--sand); border-bottom: 1px solid var(--border); font-family: Georgia, serif; font-size: 1rem; padding: 12px 16px; }
@@ -364,7 +364,7 @@ if (!defined('ACCESS_ALLOWED')) {
   .attention-list li { border-bottom: 1px solid var(--border); font-size: .92rem; line-height: 1.4; padding: 12px 0; }
   .attention-list li:last-child { border-bottom: 0; }
   .attention-list a { color: var(--terracotta); font-weight: 500; }
-  .attention-list .level-warn a, .attention-list .level-warn { color: #9b332c; }
+  .attention-list .level-warn a, .attention-list .level-warn { color: #9a352c; }
 
   /* ── Delivery list items ── */
   .delivery-list { display: grid; gap: 10px; }
@@ -414,7 +414,7 @@ if (!defined('ACCESS_ALLOWED')) {
     transform: translateX(-50%);
     z-index: 70;
   }
-  .toast.error { background: #9b332c; }
+  .toast.error { background: #9a352c; }
   .request-form textarea { min-height: 100px; resize: vertical; }
 
   /* ── Billing helpers ── */
@@ -562,5 +562,5 @@ if (!defined('ACCESS_ALLOWED')) {
   .notify-check { align-items: center; display: flex; font-size: .88rem; gap: 8px; margin-top: 8px; }
   .section-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
   .section-status { color: var(--green); font-size: .82rem; min-height: 1.2em; }
-  .section-status.is-error { color: #b42318; }
+  .section-status.is-error { color: #b32518; }
 </style>

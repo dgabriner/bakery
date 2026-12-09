@@ -206,7 +206,7 @@ An independent review of the first push (b0cfaa2) found eight defects. All are f
 | 16 px fields (no iPhone zoom) | Many page styles set fields to 12–14 px: Time Clock, Login History, Bakery Manager notes, Counter Orders and more. | 16 px on any phone or touch screen. It wins over page styles, because most office phones are iPhones. |
 | 44 px targets | Undersized: Time Clock's "This week" and "Fix" links (21 px tall), the Staff page's Deactivate and Edit buttons (21 px), Login History's chips (32 px), Route Summary's filters (36 px), the Planning Console's links (32 px), Bakery Manager's Go button (36 px wide), Sales Home's "All" link (22 px), and the dashboard's brief links (21 px). The staff top bar on a phone had the brand link at 22 px tall and the menu and mode buttons at 38–39 px wide. | All 44 px (`--sf-touch-min`). |
 | Hover-only controls | Customer Schedule's Remove button and zone hint only appeared on mouse hover. | Always shown on touch screens, and on keyboard focus. |
-| Contrast (AA) | The muted text token was **4.2:1** on the page background and the warning text token was **4.35:1**, so all text using them failed. The active bottom tab was 4.1:1, and white on Route Summary's "Pending" badges was 4.3:1. | Tokens darkened within the same hue: muted `#5b6b66` (4.9:1), warning `#82590d` (5.8:1). Active tab and badges on the darker accent (5.7:1). |
+| Contrast (AA) | The muted text token was **4.2:1** on the page background and the warning text token was **4.35:1**, so all text using them failed. The active bottom tab was 4.1:1, and white on Route Summary's "Pending" badges was 4.3:1. | The palette from #171 (on `main` since 8 Dec) replaces both tokens and meets AA everywhere: muted text 5.7:1 on the page, warning 5.9:1. The static suite now calculates the contrast of each token pair instead of pinning values. The active tab and badges sit on the darker accent. Page styles that kept their own low-contrast greys and greens get AA overrides on top of the new palette. |
 | Focus ring | A box-shadow ring, hidden by any control with its own shadow. | A 3 px outline with 2 px offset. Pages with their own focus style keep it. |
 | Reduced motion | Not honoured. | Animations and transitions are cut for people who ask for less motion. |
 | `touch-action: manipulation` | Not set. | On every control, so there is no double-tap zoom wait. |
@@ -290,7 +290,7 @@ Login History also shows that Live recorded **57 `SyntaxError`s on Route Manager
 |---|---|
 | `includes/shell.js` | The overlay and Back helper; form lock and progress; the back-forward-cache reset; `data-sf-replace` and same-screen bottom tabs; `--sf-nav-h` for sticky headers. |
 | `css/base.css` (appended) | Outline focus ring, `touch-action`, 16 px phone fields, progress bar and busy spinner, overscroll containment, reduced motion, the `.sf-form-error` notice, sticky table headers on a computer, and print rules. |
-| `css/tokens.css` | `--sf-text-muted` and `--sf-warning` darkened to AA. |
+| `css/tokens.css` | No change left after merging #171's palette, which already meets AA; the static suite checks it by calculation. |
 | `css/nav.css` (appended) | Active bottom tab at AA; 44 px top-bar controls on a phone; sheets contain their scroll. |
 | `includes/manager_phone.php` | Tabs marked `data-sf-replace`. Sheet buttons marked `data-sf-sheet-open`, Close and the backdrop `data-sf-sheet-close`, and the sheet `data-sf-page-sheet`. Close Route carries `action=close_route` in a hidden field. |
 | `includes/store_photo_quick.php` | The quick-photo sheet closes with Back. |
@@ -306,7 +306,7 @@ Login History also shows that Live recorded **57 `SyntaxError`s on Route Manager
 - **Bakery Manager:** switching between Hoy, Rutas, Horno and Faltó no longer fills up Back. One Back leaves Bakery Manager.
 - **Saving:** the button shows a small spinner and a thin bar runs along the top until the page answers. A second tap does nothing.
 - **Text fields on phones are a little larger** (16 px), so an iPhone no longer zooms in when you tap one.
-- **Grey text is slightly darker** everywhere, and the selected bottom tab is a deeper orange.
+- **The selected bottom tab** is a deeper shade of the accent, and a few page labels that stayed pale under the new palette are darker.
 - **Printing** any staff page leaves out the menu bar and the photo button.
 
 ## Driver mode: the open Cursor PRs

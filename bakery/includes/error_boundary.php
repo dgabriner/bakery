@@ -105,7 +105,7 @@ function bakery_error_boundary_render(string $errorId): void
     header('Content-Type: text/html; charset=utf-8');
     $safe = htmlspecialchars($generic, ENT_QUOTES, 'UTF-8');
     echo "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Sour Flour OS</title>"
-        . '<style>body{font-family:system-ui,sans-serif;margin:0;padding:48px 20px;background:#f7f3ec;color:#1f2a24}main{max-width:32rem;margin:0 auto;background:#fff;border-radius:16px;padding:28px}h1{font-size:1.25rem;margin:0 0 12px}p{line-height:1.5}code{font-size:.95rem;background:#f1ece3;padding:2px 6px;border-radius:6px}a{color:#2f5d3a;font-weight:600;min-height:44px;display:inline-flex;align-items:center}</style></head><body><main>'
+        . '<style>body{font-family:system-ui,sans-serif;margin:0;padding:48px 20px;background:#f7f4e4;color:#36231a}main{max-width:32rem;margin:0 auto;background:#fff;border-radius:16px;padding:28px}h1{font-size:1.25rem;margin:0 0 12px}p{line-height:1.5}code{font-size:.95rem;background:#f3ecd4;padding:2px 6px;border-radius:6px}a{color:#714b37;font-weight:600;min-height:44px;display:inline-flex;align-items:center}</style></head><body><main>'
         . '<h1>' . $safe . '</h1>'
         . '<p>Error ID / ID de error: <code>' . htmlspecialchars($errorId, ENT_QUOTES, 'UTF-8') . '</code></p>'
         . '<p><a href="javascript:history.back()">&larr; Back / Volver</a></p>'

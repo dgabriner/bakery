@@ -213,35 +213,35 @@ $summary = $board['summary'];
 <style>
 .pmp-center{max-width:1280px;margin:0 auto;padding:20px 16px 48px}
 .pmp-heading{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:flex-start;margin-bottom:1rem}
-.pmp-eyebrow{margin:0;text-transform:uppercase;letter-spacing:.04em;font-size:.75rem;color:var(--sf-text-muted,#5b6b66)}
+.pmp-eyebrow{margin:0;text-transform:uppercase;letter-spacing:.04em;font-size:.75rem;color:var(--sf-text-muted,#715c4d)}
 .pmp-heading h1{margin:.15rem 0 .35rem;font-size:1.65rem}
-.pmp-heading p{margin:0;max-width:42rem;color:#3d4742}
+.pmp-heading p{margin:0;max-width:42rem;color:#5d3e2e}
 .pmp-heading-actions{display:flex;flex-wrap:wrap;gap:8px}
 .pmp-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:1rem 0}
 .pmp-filters label{display:flex;flex-direction:column;gap:4px;font-size:.85rem}
 .pmp-text-link{align-self:center;font-size:.9rem}
 .pmp-context{display:grid;grid-template-columns:minmax(140px,220px) 1fr;gap:12px;margin:1rem 0 1.25rem}
-.pmp-context-card{background:#f7f3ee;border:1px solid #e5ddd3;border-radius:10px;padding:12px 14px}
-.pmp-context-label{display:block;font-size:.75rem;text-transform:uppercase;letter-spacing:.03em;color:var(--sf-text-muted,#5b6b66);margin-bottom:4px}
+.pmp-context-card{background:#f9f2ee;border:1px solid #eddbce;border-radius:10px;padding:12px 14px}
+.pmp-context-label{display:block;font-size:.75rem;text-transform:uppercase;letter-spacing:.03em;color:var(--sf-text-muted,#715c4d);margin-bottom:4px}
 .pmp-cover-chips{display:flex;flex-wrap:wrap;gap:6px;margin:.35rem 0}
-.pmp-chip{display:inline-block;padding:4px 10px;border-radius:999px;background:#fff;border:1px solid #d7cfc4;text-decoration:none;color:#2c342f;font-size:.85rem}
-.pmp-chip.is-current{background:#5d3b2d;color:#fff;border-color:#5d3b2d}
-.pmp-muted{color:var(--sf-text-muted,#5b6b66);font-size:.85rem}
+.pmp-chip{display:inline-block;padding:4px 10px;border-radius:999px;background:#fff;border:1px solid #d5cfca;text-decoration:none;color:#442d21;font-size:.85rem}
+.pmp-chip.is-current{background:#5a3c2d;color:#fff;border-color:#5a3c2d}
+.pmp-muted{color:var(--sf-text-muted,#715c4d);font-size:.85rem}
 .pmp-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:1.25rem}
-.pmp-metric{background:#fff;border:1px solid #e5ddd3;border-radius:10px;padding:10px 12px}
-.pmp-metric span{display:block;font-size:.75rem;color:var(--sf-text-muted,#5b6b66)}
+.pmp-metric{background:#fff;border:1px solid #eddbce;border-radius:10px;padding:10px 12px}
+.pmp-metric span{display:block;font-size:.75rem;color:var(--sf-text-muted,#715c4d)}
 .pmp-metric strong{font-size:1.25rem}
-.pmp-metric.is-danger{border-color:#c45c4a;background:#fff5f3}
+.pmp-metric.is-danger{border-color:#cb564c;background:#fff4f4}
 .pmp-table-wrap{overflow-x:auto}
-.pmp-dough-row th{background:#f4ebe5;color:#5d3b2d;text-align:left;padding:8px 10px}
-.pmp-row--attention{background:#fffaf3}
-.pmp-status{display:inline-block;margin:1px 2px;padding:2px 7px;border-radius:999px;font-size:.75rem;background:#eee}
-.pmp-status--ok{background:#e5f3ea;color:#1f5a34}
-.pmp-status--warn{background:#fff0d6;color:#7a4d00}
-.pmp-status--danger{background:#fde4e0;color:#8a2a1b}
-.pmp-status--muted{background:#eceff1;color:#546e7a}
+.pmp-dough-row th{background:#f5eae4;color:#5a3c2d;text-align:left;padding:8px 10px}
+.pmp-row--attention{background:#fffaf6}
+.pmp-status{display:inline-block;margin:1px 2px;padding:2px 7px;border-radius:999px;font-size:.75rem;background:#f3eee2}
+.pmp-status--ok{background:#e4f4eb;color:#1f5a3a}
+.pmp-status--warn{background:#fff2bc;color:#943b00}
+.pmp-status--danger{background:#fde3e1;color:#8e251c}
+.pmp-status--muted{background:#f3eee3;color:#75685c}
 .pmp-notice{padding:10px 12px;border-radius:8px;margin:0 0 1rem}
-.pmp-notice.warning{background:#fff6e5;border:1px solid #e6c98a}
+.pmp-notice.warning{background:#fff8da;border:1px solid #e7c98c}
 .btn-sm{padding:4px 8px;font-size:.8rem}
 @media(max-width:800px){.pmp-context{grid-template-columns:1fr}.pmp-day-col{display:none}}
 </style>

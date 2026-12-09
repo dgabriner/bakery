@@ -175,7 +175,30 @@ $assert(strpos($base, '@media (prefers-reduced-motion: reduce)') !== false, 'mot
 $assert(strpos($base, '.sf-table thead th,') !== false && strpos($base, 'top: var(--sf-nav-h, 0px);') !== false && strpos($shell, "setProperty('--sf-nav-h'") !== false, 'long tables keep their headers in view below the top bar on a computer');
 $assert(strpos($base, '@media print {') !== false && strpos($base, '.bakery-nav,') !== false, 'printing a staff page drops the menus and keeps table headers on every sheet');
 $tokens = $read('css/tokens.css');
-$assert(strpos($tokens, '--sf-text-muted: #5b6b66;') !== false && strpos($tokens, '--sf-warning: #82590d;') !== false, 'muted and warning text tokens meet AA on their backgrounds');
+/** WCAG contrast of two #rrggbb tokens read from tokens.css. */
+$tokenHex = static function (string $css, string $name): ?string {
+    return preg_match('/' . preg_quote($name, '/') . ':\s*(#[0-9a-fA-F]{6})\b/', $css, $m) ? $m[1] : null;
+};
+$contrast = static function (?string $a, ?string $b): float {
+    if ($a === null || $b === null) {
+        return 0.0;
+    }
+    $lum = static function (string $hex): float {
+        $c = array_map(static function ($v) {
+            $v = hexdec($v) / 255;
+            return $v <= 0.03928 ? $v / 12.92 : (($v + 0.055) / 1.055) ** 2.4;
+        }, str_split(substr($hex, 1), 2));
+        return 0.2126 * $c[0] + 0.7152 * $c[1] + 0.0722 * $c[2];
+    };
+    $la = $lum($a);
+    $lb = $lum($b);
+    return (max($la, $lb) + 0.05) / (min($la, $lb) + 0.05);
+};
+foreach ([['--sf-text-muted', '--sf-bg'], ['--sf-text-muted', '--sf-surface'], ['--sf-text-secondary', '--sf-bg'], ['--sf-warning', '--sf-warning-bg'], ['--sf-danger', '--sf-danger-bg'], ['--sf-success', '--sf-success-bg'], ['--sf-info', '--sf-info-bg']] as [$fg, $bg]) {
+    $ratio = $contrast($tokenHex($tokens, $fg), $tokenHex($tokens, $bg));
+    $assert($ratio >= 4.5, sprintf('%s on %s meets AA (%.2f:1)', $fg, $bg, $ratio));
+}
+$assert($contrast('#ffffff', $tokenHex($tokens, '--sf-primary')) >= 4.5 && $contrast('#ffffff', $tokenHex($tokens, '--sf-accent-hover')) >= 4.5, 'white on the primary colour and on the active-tab accent meets AA');
 $assert(strpos($nav, '.bakery-nav--focused .bakery-nav__direct--active {') !== false && strpos($nav, 'background: var(--sf-accent-hover);') !== false, 'the active bottom tab reads at AA');
 $assert(strpos($nav, '.bakery-nav--ops .bakery-nav__menu-toggle,') !== false && strpos($nav, 'min-width: var(--sf-touch-min, 44px);') !== false, 'the staff top bar controls are 44px on a phone');
 $assert(strpos($read('css/time_clock.css'), '.time-clock__earlier-fix {') !== false && strpos($read('css/login_history.css'), '.login-history-ranges a {') !== false && strpos($read('css/route_summary.css'), '.rs-filter {') !== false, 'Time Clock fix links, Login History chips and Route Summary filters are 44px');

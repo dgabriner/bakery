@@ -13,9 +13,9 @@
   padding: 8px 14px;
   border: 1px solid rgba(255, 255, 255, 0.34);
   border-radius: 999px;
-  background: #156c43;
+  background: #156c3e;
   color: #fff;
-  box-shadow: 0 8px 22px rgba(15, 42, 32, 0.28);
+  box-shadow: 0 8px 22px rgba(15, 42, 28, 0.28);
   font: inherit;
   font-size: 0.9rem;
   font-weight: 800;
@@ -28,8 +28,8 @@
 
 .sf-quick-photo-fab:hover,
 .sf-quick-photo-fab:focus-visible {
-  background: #115836;
-  outline: 2px solid #f3d7a4;
+  background: #115832;
+  outline: 2px solid #f3d8a1;
   outline-offset: 2px;
 }
 
@@ -80,7 +80,7 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: rgba(15, 28, 26, 0.58);
+  background: rgba(35, 23, 17, 0.58);
   padding: 0;
 }
 
@@ -97,17 +97,17 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   max-height: min(94svh, 760px);
   display: flex;
   flex-direction: column;
-  background: #fffdf9;
-  color: #172b28;
+  background: #fffef8;
+  color: #36231a;
   border-radius: 20px 20px 0 0;
-  box-shadow: 0 -12px 36px rgba(10, 24, 22, 0.32);
+  box-shadow: 0 -12px 36px rgba(33, 18, 11, 0.32);
   overflow: hidden;
 }
 
 @media (min-width: 769px) {
   .sf-qp-sheet {
     border-radius: 18px;
-    box-shadow: 0 18px 48px rgba(10, 24, 22, 0.32);
+    box-shadow: 0 18px 48px rgba(33, 18, 11, 0.32);
   }
 }
 
@@ -117,8 +117,8 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   justify-content: space-between;
   gap: 10px;
   padding: max(12px, env(safe-area-inset-top, 12px)) 16px 12px;
-  border-bottom: 1px solid #e4ded3;
-  background: #faf5eb;
+  border-bottom: 1px solid #e9dfb5;
+  background: #f9f6e7;
 }
 
 .sf-qp-eyebrow {
@@ -127,14 +127,14 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: #5b6d68;
+  color: #74675b;
 }
 
 .sf-qp-title {
   margin: 2px 0 0;
   font-size: 1.15rem;
   font-weight: 800;
-  color: #132a26;
+  color: #342219;
 }
 
 .sf-qp-close {
@@ -142,10 +142,10 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   min-height: 44px;
   min-width: 68px;
   padding: 0 12px;
-  border: 1px solid #cbd5d1;
+  border: 1px solid #d7d2cc;
   border-radius: 10px;
   background: #fff;
-  color: #172b28;
+  color: #36231a;
   font: inherit;
   font-size: 0.88rem;
   font-weight: 750;
@@ -168,9 +168,9 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border: 1.5px solid #156c43;
+  border: 1.5px solid #156c3e;
   border-radius: 12px;
-  background: #edf8f1;
+  background: #ecf8f2;
 }
 
 .sf-qp-selected__info {
@@ -181,7 +181,7 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   display: block;
   font-size: 1rem;
   font-weight: 800;
-  color: #0f3d26;
+  color: #0f3e25;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -190,7 +190,7 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
 .sf-qp-selected__sub {
   display: block;
   font-size: 0.8rem;
-  color: #3c5b4b;
+  color: #724c38;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -201,10 +201,10 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   flex: 0 0 auto;
   min-height: 44px;
   padding: 6px 12px;
-  border: 1px solid #9cc5ae;
+  border: 1px solid #85cba5;
   border-radius: 10px;
   background: #fff;
-  color: #134a2e;
+  color: #134b2d;
   font: inherit;
   font-size: 0.82rem;
   font-weight: 750;
@@ -226,9 +226,9 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   min-height: 54px;
   padding: 10px 14px;
   border-radius: 14px;
-  border: 1px solid #cbd5d1;
+  border: 1px solid #d7d2cc;
   background: #fff;
-  color: #172b28;
+  color: #36231a;
   font: inherit;
   font-size: 0.98rem;
   font-weight: 800;
@@ -242,15 +242,15 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
 }
 
 .sf-qp-btn--primary {
-  background: #156c43;
-  border-color: #156c43;
+  background: #156c3e;
+  border-color: #156c3e;
   color: #fff;
-  box-shadow: 0 6px 18px rgba(21, 108, 67, 0.24);
+  box-shadow: 0 6px 18px rgba(21, 108, 62, 0.24);
 }
 
 .sf-qp-btn--primary:hover,
 .sf-qp-btn--primary:focus-visible {
-  background: #115836;
+  background: #115832;
 }
 
 .sf-qp-status {
@@ -258,20 +258,20 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   border-radius: 12px;
   font-size: 0.9rem;
   font-weight: 700;
-  background: #f1f5f4;
-  color: #1e3a36;
+  background: #f7f4ec;
+  color: #483023;
 }
 
 .sf-qp-status.is-success {
-  background: #dcfce7;
-  border: 1px solid #86efac;
-  color: #14532d;
+  background: #dafcea;
+  border: 1px solid #82efb5;
+  color: #145231;
 }
 
 .sf-qp-status.is-error {
-  background: #fee2e2;
-  border: 1px solid #fca5a5;
-  color: #7f1d1d;
+  background: #fee2e0;
+  border: 1px solid #fca59e;
+  color: #79241c;
 }
 
 .sf-qp-preview-card {
@@ -279,7 +279,7 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   align-items: center;
   gap: 12px;
   padding: 10px;
-  border: 1px solid #d5dedb;
+  border: 1px solid #e0dcd8;
   border-radius: 12px;
   background: #fff;
 }
@@ -289,7 +289,7 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   height: 68px;
   object-fit: cover;
   border-radius: 10px;
-  background: #e2e8f0;
+  background: #eee6d7;
   flex: 0 0 68px;
 }
 
@@ -310,10 +310,10 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   appearance: none;
   min-height: 44px;
   padding: 6px 8px;
-  border: 1px solid #cbd5d1;
+  border: 1px solid #d7d2cc;
   border-radius: 10px;
   background: #fff;
-  color: #243b37;
+  color: #4a3124;
   font: inherit;
   font-size: 0.78rem;
   font-weight: 750;
@@ -322,8 +322,8 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
 }
 
 .sf-qp-type-chip[aria-pressed="true"] {
-  background: #173f3a;
-  border-color: #173f3a;
+  background: #542f1c;
+  border-color: #542f1c;
   color: #fff;
 }
 
@@ -331,10 +331,10 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   width: 100%;
   min-height: 44px;
   padding: 9px 12px;
-  border: 1px solid #cbd5d1;
+  border: 1px solid #d7d2cc;
   border-radius: 10px;
   background: #fff;
-  color: #172b28;
+  color: #36231a;
   font: inherit;
   font-size: 0.9rem;
   box-sizing: border-box;
@@ -350,17 +350,17 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   margin: 0;
   font-size: 0.86rem;
   font-weight: 750;
-  color: #2c4a45;
+  color: #5d3e2e;
 }
 
 .sf-qp-search {
   width: 100%;
   min-height: 46px;
   padding: 9px 12px;
-  border: 1.5px solid #b8c7c2;
+  border: 1.5px solid #cac2bc;
   border-radius: 12px;
   background: #fff;
-  color: #172b28;
+  color: #36231a;
   font: inherit;
   font-size: 0.96rem;
   box-sizing: border-box;
@@ -381,7 +381,7 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: #5b6d68;
+  color: #74675b;
 }
 
 .sf-qp-store-row {
@@ -389,10 +389,10 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   width: 100%;
   min-height: 52px;
   padding: 9px 12px;
-  border: 1px solid #d5dedb;
+  border: 1px solid #e0dcd8;
   border-radius: 12px;
   background: #fff;
-  color: #172b28;
+  color: #36231a;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -404,13 +404,13 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
 
 .sf-qp-store-row:hover,
 .sf-qp-store-row:focus-visible {
-  border-color: #156c43;
+  border-color: #156c3e;
   background: #f3fbf6;
 }
 
 .sf-qp-store-row.is-selected {
-  border-color: #156c43;
-  background: #edf8f1;
+  border-color: #156c3e;
+  background: #ecf8f2;
 }
 
 .sf-qp-store-row__text {
@@ -422,7 +422,7 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   display: block;
   font-size: 0.95rem;
   font-weight: 800;
-  color: #132a26;
+  color: #342219;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -431,7 +431,7 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
 .sf-qp-store-row__sub {
   display: block;
   font-size: 0.78rem;
-  color: #586d68;
+  color: #74675b;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -450,13 +450,13 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 800;
-  background: #e6f4ec;
-  color: #14532d;
+  background: #e5f4ec;
+  color: #145231;
 }
 
 .sf-qp-badge--nearby {
-  background: #dbeafe;
-  color: #1e40af;
+  background: #d5ecfe;
+  color: #154d7c;
 }
 
 .sf-qp-cam-pill {
@@ -466,7 +466,7 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   width: 34px;
   height: 34px;
   border-radius: 999px;
-  background: #156c43;
+  background: #156c3e;
   color: #fff;
   font-size: 0.95rem;
 }
@@ -475,8 +475,8 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
 .bakery-nav__more-link--photo {
   appearance: none;
   width: 100%;
-  border: 1px solid rgba(134, 239, 172, 0.45);
-  background: #156c43 !important;
+  border: 1px solid rgba(130, 239, 181, 0.45);
+  background: #156c3e !important;
   color: #fff !important;
   cursor: pointer;
   font: inherit;
@@ -487,10 +487,10 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   min-height: var(--sf-touch-min, 44px);
   min-width: var(--sf-touch-min, 44px);
   padding: 6px 10px;
-  border: 1px solid #156c43;
+  border: 1px solid #156c3e;
   border-radius: 10px;
-  background: #edf8f1;
-  color: #134a2e;
+  background: #ecf8f2;
+  color: #134b2d;
   font: inherit;
   font-size: 0.8rem;
   font-weight: 800;
@@ -502,9 +502,9 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   appearance: none;
   min-height: 44px;
   padding: 6px 12px;
-  border: 1px solid #156c43;
+  border: 1px solid #156c3e;
   border-radius: 10px;
-  background: #156c43;
+  background: #156c3e;
   color: #fff;
   font: inherit;
   font-size: 0.82rem;

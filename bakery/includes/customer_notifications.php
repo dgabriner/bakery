@@ -414,9 +414,9 @@ function bakery_customer_notification_email_html($customerName, $body, $linkUrl 
         if (strpos($linkUrl, 'http') !== 0 && defined('BASE_URL')) {
             $href = htmlspecialchars(rtrim(BASE_URL, '/') . '/' . ltrim($linkUrl, '/'), ENT_QUOTES, 'UTF-8');
         }
-        $linkHtml = '<p style="margin-top:20px;"><a href="' . $href . '" style="color:#b75c3f;">View in customer portal</a></p>';
+        $linkHtml = '<p style="margin-top:20px;"><a href="' . $href . '" style="color:#c84d42;">View in customer portal</a></p>';
     }
-    return '<div style="font-family:sans-serif;color:#33251f;max-width:560px;">'
+    return '<div style="font-family:sans-serif;color:#37241b;max-width:560px;">'
         . '<p style="margin:0 0 20px;"><img src="' . $logoUrl . '" alt="Sour Flour" style="display:block;height:auto;max-width:180px;width:100%;"></p>'
         . '<p>Hello ' . $safeName . ',</p>'
         . '<p>' . $safeBody . '</p>'

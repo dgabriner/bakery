@@ -822,8 +822,8 @@ document.addEventListener('DOMContentLoaded', function() {
 .production-needs {
     margin: 18px 0 28px;
     padding: 22px;
-    background: #f7faf7;
-    border: 1px solid #d9e6dc;
+    background: #f5fbf7;
+    border: 1px solid #cde9da;
     border-radius: 12px;
 }
 
@@ -838,18 +838,18 @@ document.addEventListener('DOMContentLoaded', function() {
 .production-needs-heading h2,
 .production-class-header h3 {
     margin: 0;
-    color: #1d432c;
+    color: #513628;
 }
 
 .production-needs-heading p:not(.production-eyebrow) {
     margin: 6px 0 0;
-    color: #5c6e62;
+    color: #75685c;
     max-width: 760px;
 }
 
 .production-eyebrow {
     margin: 0 0 4px;
-    color: #2f7a4b;
+    color: #2f7a52;
     font-size: .76rem;
     font-weight: 700;
     letter-spacing: .08em;
@@ -878,12 +878,12 @@ document.addEventListener('DOMContentLoaded', function() {
     align-items: center;
     gap: 8px;
     font-weight: 600;
-    color: #405248;
+    color: #694634;
 }
 
 .production-date-filter input {
     padding: 8px;
-    border: 1px solid #c5d2c9;
+    border: 1px solid #d4cec8;
     border-radius: 5px;
     background: #fff;
 }
@@ -896,13 +896,13 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 .production-source.actual {
-    color: #075d83;
-    background: #deeff8;
+    color: #08599a;
+    background: #e2eef9;
 }
 
 .production-source.standing {
-    color: #745410;
-    background: #fff0c9;
+    color: #755310;
+    background: #fff2bc;
 }
 
 .production-notice {
@@ -912,13 +912,13 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 .production-notice.error {
-    color: #982727;
-    background: #fde9e9;
+    color: #922e25;
+    background: #fde9e8;
 }
 
 .production-notice.warning {
     color: #76540f;
-    background: #fff3d7;
+    background: #fff4ca;
 }
 
 .production-summary {
@@ -931,21 +931,21 @@ document.addEventListener('DOMContentLoaded', function() {
 .production-summary > div {
     padding: 14px;
     background: #fff;
-    border: 1px solid #dce7de;
+    border: 1px solid #ece4d2;
     border-radius: 8px;
 }
 
 .production-summary span,
 .production-summary small {
     display: block;
-    color: #66776c;
+    color: #7f7064;
     font-size: .78rem;
 }
 
 .production-summary strong {
     display: block;
     margin: 3px 0;
-    color: #1d432c;
+    color: #513628;
     font-size: 1.55rem;
 }
 
@@ -957,7 +957,7 @@ document.addEventListener('DOMContentLoaded', function() {
 .production-class {
     overflow: hidden;
     background: #fff;
-    border: 1px solid #dce6df;
+    border: 1px solid #ece3d0;
     border-top: 4px solid var(--class-color);
     border-radius: 9px;
 }
@@ -965,25 +965,25 @@ document.addEventListener('DOMContentLoaded', function() {
 .production-class-header {
     align-items: center;
     padding: 14px 16px;
-    background: #fbfcfb;
-    border-bottom: 1px solid #e4ebe6;
+    background: #fdfcf9;
+    border-bottom: 1px solid #f0e9da;
 }
 
 .production-class-header > div:first-child span {
     display: block;
-    color: #738178;
+    color: #8b7b6d;
     font-size: .72rem;
     text-transform: uppercase;
     letter-spacing: .05em;
 }
 
 .class-metrics span {
-    color: #5a695f;
+    color: #706458;
     font-size: .82rem;
 }
 
 .class-metrics strong {
-    color: #243e2e;
+    color: #4c3326;
 }
 
 .production-table-wrap {
@@ -999,14 +999,14 @@ document.addEventListener('DOMContentLoaded', function() {
 .production-table th,
 .production-table td {
     padding: 11px 13px;
-    border-bottom: 1px solid #e9eeea;
+    border-bottom: 1px solid #f3ece0;
     text-align: right;
     vertical-align: middle;
 }
 
 .production-table th {
-    color: #617168;
-    background: #f8faf8;
+    color: #786b5f;
+    background: #fbf9f6;
     font-size: .75rem;
     letter-spacing: .03em;
     text-transform: uppercase;
@@ -1020,7 +1020,7 @@ document.addEventListener('DOMContentLoaded', function() {
 .production-table td small {
     display: block;
     margin-top: 2px;
-    color: #7a887f;
+    color: #928274;
     font-size: .72rem;
 }
 
@@ -1045,7 +1045,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 .origin-list summary {
     cursor: pointer;
-    color: #1d432c;
+    color: #513628;
     font-size: .75rem;
     font-weight: 700;
 }
@@ -1072,12 +1072,12 @@ document.addEventListener('DOMContentLoaded', function() {
 
 .required-cell a.customer-hub-link,
 .customer-name a.customer-hub-link {
-    color: #1d432c;
+    color: #513628;
     font-weight: 700;
 }
 
 .origin-zone {
-    color: #617168;
+    color: #786b5f;
     font-size: .75rem;
 }
 
@@ -1087,8 +1087,8 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 .dough-total-row td {
-    background: #edf5ef;
-    color: #294b35;
+    background: #eaf6ef;
+    color: #5c3d2d;
 }
 
 .product-need-row td:first-child {
@@ -1100,21 +1100,21 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 .needs-attention {
-    color: #b32d2d !important;
+    color: #ac362b !important;
     font-weight: 700;
 }
 
 .is-covered {
-    color: #21703f !important;
+    color: #216f46 !important;
     font-weight: 700;
 }
 
 .production-empty {
     margin: 12px 0 0;
     padding: 18px;
-    color: #637168;
+    color: #796c5f;
     background: #fff;
-    border: 1px dashed #cdd8d0;
+    border: 1px dashed #dad5d0;
     border-radius: 7px;
 }
 
@@ -1128,7 +1128,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 .product-selector h2 {
     margin-top: 0;
-    color: #333;
+    color: #452e22;
 }
 
 .day-filter {
@@ -1140,12 +1140,12 @@ document.addEventListener('DOMContentLoaded', function() {
 
 .day-filter label {
     font-weight: 500;
-    color: #555;
+    color: #5e534a;
 }
 
 .day-filter select {
     padding: 8px 12px;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 4px;
     background: white;
     font-size: 14px;
@@ -1159,9 +1159,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
 .product-line-section h3 {
     margin: 0 0 15px 0;
-    color: #333;
+    color: #452e22;
     font-size: 1.2em;
-    border-bottom: 2px solid #007bff;
+    border-bottom: 2px solid #0081ea;
     padding-bottom: 5px;
 }
 
@@ -1173,7 +1173,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 .product-card {
     background: white;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 8px;
     padding: 15px;
     cursor: pointer;
@@ -1182,7 +1182,7 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 .product-card:hover {
-    border-color: #007bff;
+    border-color: #0081ea;
     box-shadow: 0 4px 8px rgba(0,0,0,0.1);
     transform: translateY(-2px);
 }
@@ -1196,7 +1196,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 .product-name {
     font-weight: bold;
-    color: #333;
+    color: #452e22;
     font-size: 1.1em;
     flex: 1;
 }
@@ -1210,25 +1210,25 @@ document.addEventListener('DOMContentLoaded', function() {
 
 .dough-type {
     font-size: 0.9em;
-    color: #666;
-    background: #f8f9fa;
+    color: #716458;
+    background: #fbf8f4;
     padding: 2px 6px;
     border-radius: 3px;
 }
 
 .price {
     font-weight: 500;
-    color: #28a745;
+    color: #28a562;
 }
 
 .product-defaults {
-    border-top: 1px solid #eee;
+    border-top: 1px solid #f3eee2;
     padding-top: 10px;
 }
 
 .defaults-label {
     font-size: 0.9em;
-    color: #666;
+    color: #716458;
     margin-bottom: 8px;
 }
 
@@ -1247,13 +1247,13 @@ document.addEventListener('DOMContentLoaded', function() {
 
 .day-label {
     font-size: 0.8em;
-    color: #666;
+    color: #716458;
     font-weight: 500;
 }
 
 .default-qty {
     font-size: 0.9em;
-    color: #333;
+    color: #452e22;
     font-weight: 500;
 }
 
@@ -1269,19 +1269,19 @@ document.addEventListener('DOMContentLoaded', function() {
     justify-content: space-between;
     align-items: center;
     padding: 20px;
-    border-bottom: 1px solid #eee;
+    border-bottom: 1px solid #f3eee2;
 }
 
 .results-header h2 {
     margin: 0;
-    color: #333;
+    color: #452e22;
 }
 
 .close-btn {
     background: none;
     border: none;
     font-size: 24px;
-    color: #666;
+    color: #716458;
     cursor: pointer;
     padding: 0;
     width: 30px;
@@ -1294,8 +1294,8 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 .close-btn:hover {
-    background: #f8f9fa;
-    color: #333;
+    background: #fbf8f4;
+    color: #452e22;
 }
 
 .results-content {
@@ -1309,7 +1309,7 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 .customer-section {
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 8px;
     overflow: hidden;
 }
@@ -1317,9 +1317,9 @@ document.addEventListener('DOMContentLoaded', function() {
 .section-title {
     margin: 0;
     padding: 15px 20px;
-    background: #f8f9fa;
-    border-bottom: 1px solid #ddd;
-    color: #333;
+    background: #fbf8f4;
+    border-bottom: 1px solid #e8dcc5;
+    color: #452e22;
     font-size: 1.1em;
 }
 
@@ -1329,7 +1329,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 .zone-section {
     margin-bottom: 20px;
-    border: 1px solid #e9ecef;
+    border: 1px solid #f2ebde;
     border-radius: 6px;
     overflow: hidden;
 }
@@ -1339,14 +1339,14 @@ document.addEventListener('DOMContentLoaded', function() {
     justify-content: space-between;
     align-items: center;
     padding: 12px 15px;
-    background: #f8f9fa;
-    border-bottom: 1px solid #e9ecef;
+    background: #fbf8f4;
+    border-bottom: 1px solid #f2ebde;
     cursor: pointer;
 }
 
 .zone-header h4 {
     margin: 0;
-    color: #333;
+    color: #452e22;
     font-size: 1em;
 }
 
@@ -1354,7 +1354,7 @@ document.addEventListener('DOMContentLoaded', function() {
     background: none;
     border: none;
     font-size: 16px;
-    color: #666;
+    color: #716458;
     cursor: pointer;
     padding: 4px 8px;
     border-radius: 4px;
@@ -1362,8 +1362,8 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 .toggle-zone:hover {
-    background: #e9ecef;
-    color: #333;
+    background: #f2ebde;
+    color: #452e22;
 }
 
 .zone-content {
@@ -1380,7 +1380,7 @@ document.addEventListener('DOMContentLoaded', function() {
     justify-content: space-between;
     align-items: center;
     padding: 12px;
-    border: 1px solid #e9ecef;
+    border: 1px solid #f2ebde;
     border-radius: 6px;
     margin-bottom: 8px;
     background: white;
@@ -1388,7 +1388,7 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 .customer-card:hover {
-    border-color: #007bff;
+    border-color: #0081ea;
     box-shadow: 0 2px 4px rgba(0,0,0,0.1);
 }
 
@@ -1398,7 +1398,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 .customer-name {
     font-weight: 500;
-    color: #333;
+    color: #452e22;
     margin-bottom: 4px;
 }
 
@@ -1409,7 +1409,7 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 .day-badge {
-    background: #007bff;
+    background: #0081ea;
     color: white;
     padding: 2px 6px;
     border-radius: 3px;
@@ -1418,7 +1418,7 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 .quantity-badge {
-    background: #28a745;
+    background: #28a562;
     color: white;
     padding: 2px 6px;
     border-radius: 3px;
@@ -1434,29 +1434,29 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 .source-badge.source-daily {
-    background: #075d83;
+    background: #08599a;
     color: #fff;
 }
 
 .source-badge.source-standing {
-    background: #745410;
+    background: #755310;
     color: #fff;
 }
 
 .source-badge.source-pan_dulce_standard {
-    background: #5c6e62;
+    background: #75685c;
     color: #fff;
 }
 
 .driver-info {
     font-size: 0.9em;
-    color: #666;
+    color: #716458;
     margin-top: 4px;
 }
 
 .customer-note {
     font-size: 0.9em;
-    color: #666;
+    color: #716458;
     font-style: italic;
 }
 
@@ -1467,21 +1467,21 @@ document.addEventListener('DOMContentLoaded', function() {
 .quantity-input {
     width: 80px;
     padding: 6px 8px;
-    border: 1px solid #ddd;
+    border: 1px solid #e8dcc5;
     border-radius: 4px;
     text-align: center;
     font-size: 0.9em;
 }
 
 .quantity-input:focus {
-    border-color: #007bff;
+    border-color: #0081ea;
     outline: none;
-    box-shadow: 0 0 0 2px rgba(0,123,255,0.25);
+    box-shadow: 0 0 0 2px rgba(0, 129, 234, 0.25);
 }
 
 .no-customers {
     text-align: center;
-    color: #666;
+    color: #716458;
     font-style: italic;
     padding: 20px;
 }

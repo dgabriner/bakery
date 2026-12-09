@@ -27,7 +27,7 @@
 
 .sales-home__add {
   align-items: center;
-  background: var(--sf-primary, #1f6c63);
+  background: var(--sf-primary, #206e44);
   border-radius: 14px;
   color: #fff;
   display: flex;
@@ -53,7 +53,7 @@
 }
 
 .sales-home__search input {
-  border: 2px solid var(--sf-border, #c5b8a5);
+  border: 2px solid var(--sf-border, #d8b299);
   border-radius: 12px;
   font-size: 1.15rem;
   padding: 0.7rem 0.9rem;
@@ -62,7 +62,7 @@
 
 .sales-home__search button,
 .sales-home__count {
-  background: var(--sf-primary, #1f6c63);
+  background: var(--sf-primary, #206e44);
   border: 0;
   border-radius: 14px;
   color: #fff;
@@ -121,7 +121,7 @@
 .sales-home__hits a {
   align-items: center;
   background: #fff;
-  border: 1px solid var(--sf-border, #ddd);
+  border: 1px solid var(--sf-border, #e8dcc5);
   border-radius: 12px;
   color: inherit;
   display: flex;
@@ -154,7 +154,7 @@
 .sales-home__form input,
 .sales-home__form select,
 .sales-home__form textarea {
-  border: 2px solid var(--sf-border, #c5b8a5);
+  border: 2px solid var(--sf-border, #d8b299);
   border-radius: 12px;
   font-size: 1.1rem;
   padding: 0.7rem 0.9rem;
@@ -166,7 +166,7 @@
 }
 
 .sales-home__form button {
-  background: var(--sf-primary, #1f6c63);
+  background: var(--sf-primary, #206e44);
   border: 0;
   border-radius: 14px;
   color: #fff;
@@ -191,7 +191,7 @@
 .sales-pipe__tabs a {
   align-items: center;
   background: #fff;
-  border: 2px solid var(--sf-border, #c5b8a5);
+  border: 2px solid var(--sf-border, #d8b299);
   border-radius: 12px;
   color: inherit;
   display: inline-flex;
@@ -204,7 +204,7 @@
 }
 
 .sales-pipe__tabs a.is-active {
-  background: var(--sf-primary, #1f6c63);
+  background: var(--sf-primary, #206e44);
   border-color: transparent;
   color: #fff;
 }
@@ -217,7 +217,7 @@
 
 .sales-pipe__row a {
   background: #fff;
-  border: 1px solid var(--sf-border, #ddd);
+  border: 1px solid var(--sf-border, #e8dcc5);
   border-radius: 12px;
   color: inherit;
   display: grid;
@@ -234,11 +234,11 @@
 }
 
 .sales-pipe__row.is-due a {
-  border-color: #b45309;
+  border-color: #b94f09;
 }
 
 .sales-leads-duplicate {
-  background: #fff4d6;
+  background: #fff4ca;
   border-radius: 10px;
   display: inline-block;
   font-weight: 700;

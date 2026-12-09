@@ -331,6 +331,24 @@ function bakery_hosted_migration_id_refusal(string $id, ?string $schemaDir = nul
     return '';
 }
 
+/**
+ * The id check for hosted Staging: the Staging migration run and both Live
+ * approval paths (Manager board Next and scripts/queue_hosted_live.php).
+ * They read SQL from the private .sourflour-migration-source folder, not from
+ * the web root's database/schema, and an older copy of that folder can still
+ * sit on the host without the newest files. The git-backed proof is the
+ * shipped id list in includes/schema_git_ids.php, which is committed and
+ * deploys with every release. Format, one-user and 114/115 checks still apply.
+ */
+function bakery_hosted_migration_staging_id_refusal(string $id): string
+{
+    $refusal = bakery_hosted_migration_id_refusal($id, null, false);
+    if ($refusal === '' && !in_array($id, bakery_hosted_migration_shipped_git_ids(), true)) {
+        $refusal = 'Refusing migration id ' . $id . '. It is not listed in includes/schema_git_ids.php, so it is not backed by a file in database/schema/.';
+    }
+    return $refusal;
+}
+
 /** Refuse SQL that changes one user's role or one user's row. */
 function bakery_hosted_migration_sql_user_refusal(string $sql): string
 {

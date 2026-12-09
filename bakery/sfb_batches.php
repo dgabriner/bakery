@@ -194,7 +194,7 @@ $portalCustomerName = $customer['name'];
                   <?php echo bakery_csrf_field(); ?>
                   <input type="hidden" name="action" value="abandon_batch">
                   <input type="hidden" name="batch_id" value="<?php echo (int)$batch['id']; ?>">
-                  <button type="submit" class="btn-link" style="color:#9b332c;"><?php bakery_te('sfb.abandon'); ?></button>
+                  <button type="submit" class="btn-link" style="color:#9a352c;"><?php bakery_te('sfb.abandon'); ?></button>
                 </form>
               <?php endif; ?>
             </div>

@@ -25,9 +25,9 @@
 }
 
 .dbrief-alert--danger {
-    background: #fdecea;
-    border: 1px solid #f5c2c0;
-    color: #842029;
+    background: #fdebea;
+    border: 1px solid #f5c2be;
+    color: #80271f;
 }
 
 .dbrief-header {
@@ -78,8 +78,8 @@
 }
 
 .dbrief-btn--primary {
-    background: var(--sf-accent, #8b4513);
-    border-color: var(--sf-accent, #8b4513);
+    background: var(--sf-accent, #8c4413);
+    border-color: var(--sf-accent, #8c4413);
     color: #fff;
 }
 
@@ -174,7 +174,7 @@
 }
 
 .dbrief-pill--tomorrow {
-    background: #2563eb;
+    background: #1170bd;
     color: #fff;
 }
 
@@ -185,22 +185,22 @@
 }
 
 .dbrief-pill--future {
-    background: #7c3aed;
+    background: #97562c;
     color: #fff;
 }
 
 .dbrief-run--ok { color: var(--sf-success); font-weight: 600; }
-.dbrief-run--warning { color: #b45309; font-weight: 600; }
-.dbrief-run--critical { color: #b91c1c; font-weight: 600; }
+.dbrief-run--warning { color: #b94f09; font-weight: 600; }
+.dbrief-run--critical { color: #b3281b; font-weight: 600; }
 .dbrief-run--muted { color: var(--sf-text-muted); }
 
 .dbrief-normal-note {
     margin: 0 0 var(--sf-space-3);
     padding: 0.65rem 0.85rem;
-    background: #ecfdf5;
-    border: 1px solid #a7f3d0;
+    background: #ecfdf4;
+    border: 1px solid #a9f3cc;
     border-radius: var(--sf-radius-sm);
-    color: #065f46;
+    color: #7b4529;
     font-size: 0.9rem;
 }
 
@@ -310,8 +310,8 @@
     color: var(--sf-text-secondary);
 }
 
-.dbrief-change--critical strong { color: #b91c1c; }
-.dbrief-change--warning strong { color: #b45309; }
+.dbrief-change--critical strong { color: #b3281b; }
+.dbrief-change--warning strong { color: #b94f09; }
 
 .dbrief-bullets {
     margin: 0.35rem 0 0;
@@ -320,7 +320,7 @@
 }
 
 .dbrief-bullets--warn li {
-    color: #92400e;
+    color: #90420e;
 }
 
 .dbrief-table {
@@ -351,7 +351,7 @@
 }
 
 .dbrief-row--warn {
-    background: #fffbeb;
+    background: #fffbea;
 }
 
 .dbrief-note-list {
@@ -385,9 +385,9 @@
 }
 
 .dbrief-callout--warn {
-    background: #fffbeb;
-    border: 1px solid #fcd34d;
-    color: #92400e;
+    background: #fffbea;
+    border: 1px solid #fdd178;
+    color: #90420e;
 }
 
 .dbrief-handoff-grid {

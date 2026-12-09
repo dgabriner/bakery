@@ -176,15 +176,15 @@ require __DIR__ . '/includes/nav.php';
 ?>
 <style>
 .photo-text-page { max-width: 820px; margin: 2rem auto; padding: 0 1rem 2rem; }
-.photo-text-card { background: #fff; border: 1px solid #d9e2e8; border-radius: 12px; padding: 1.5rem; box-shadow: 0 2px 8px rgba(20, 50, 70, .06); }
+.photo-text-card { background: #fff; border: 1px solid #eadfcb; border-radius: 12px; padding: 1.5rem; box-shadow: 0 2px 8px rgba(21, 50, 73, .06); }
 .photo-text-actions { display: flex; gap: .75rem; flex-wrap: wrap; margin: 1rem 0; }
-.photo-text-button { border: 0; border-radius: 7px; padding: .75rem 1rem; background: #156f86; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
-.photo-text-button.secondary { background: #eaf2f4; color: #12475a; }
+.photo-text-button { border: 0; border-radius: 7px; padding: .75rem 1rem; background: #127641; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.photo-text-button.secondary { background: #e5f4ec; color: #15456b; }
 .photo-text-button:disabled { opacity: .6; cursor: wait; }
-.photo-preview { display: none; max-width: 100%; max-height: 390px; object-fit: contain; border-radius: 8px; border: 1px solid #d9e2e8; margin-top: 1rem; }
-.photo-text-result { width: 100%; min-height: 180px; box-sizing: border-box; padding: .8rem; border: 1px solid #afc3cc; border-radius: 7px; font: 15px/1.45 ui-monospace, Consolas, monospace; }
-.photo-text-note { background: #f0f7f9; border-left: 4px solid #3c91a8; padding: .85rem 1rem; border-radius: 4px; }
-.photo-text-status { min-height: 1.4em; color: #8a3026; font-weight: 600; }
+.photo-preview { display: none; max-width: 100%; max-height: 390px; object-fit: contain; border-radius: 8px; border: 1px solid #eadfcb; margin-top: 1rem; }
+.photo-text-result { width: 100%; min-height: 180px; box-sizing: border-box; padding: .8rem; border: 1px solid #abc3d6; border-radius: 7px; font: 15px/1.45 ui-monospace, Consolas, monospace; }
+.photo-text-note { background: #eff8f3; border-left: 4px solid #369764; padding: .85rem 1rem; border-radius: 4px; }
+.photo-text-status { min-height: 1.4em; color: #8a2f26; font-weight: 600; }
 </style>
 <main class="photo-text-page">
   <h1>Photo to Text</h1>

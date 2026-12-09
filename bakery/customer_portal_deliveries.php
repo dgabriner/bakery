@@ -27,18 +27,18 @@ $portalCustomerName = $customer['name'];
   <title><?php echo htmlspecialchars($page_title); ?></title>
   <?php require __DIR__ . '/includes/portal_styles.php'; ?>
   <style>
-    .featured-card { background: linear-gradient(135deg, #fff 0%, #faf6f1 100%); border: 1px solid var(--border); border-radius: 14px; margin-bottom: 22px; padding: 20px; }
+    .featured-card { background: linear-gradient(135deg, #fff 0%, #faf5f2 100%); border: 1px solid var(--border); border-radius: 14px; margin-bottom: 22px; padding: 20px; }
     .featured-card .date { color: var(--muted); font-size: .85rem; margin-bottom: 4px; }
     .status-badge { border-radius: 999px; display: inline-block; font-size: .78rem; font-weight: 600; letter-spacing: .02em; padding: 5px 12px; text-transform: uppercase; }
-    .status-badge--confirmed { background: #eef2ff; color: #3730a3; }
-    .status-badge--preparing { background: #fef3c7; color: #92400e; }
-    .status-badge--out_for_delivery { background: #dbeafe; color: #1e40af; }
+    .status-badge--confirmed { background: #e6f4ff; color: #1e4566; }
+    .status-badge--preparing { background: #fef3c6; color: #90420e; }
+    .status-badge--out_for_delivery { background: #d5ecfe; color: #154d7c; }
     .status-badge--delivered { background: #e8f5ee; color: var(--green); }
-    .status-badge--skipped { background: #fde8e8; color: #9b332c; }
+    .status-badge--skipped { background: #fde8e7; color: #9a352c; }
     .progress-note { font-size: .9rem; font-weight: 600; margin-top: 8px; }
     .history-row { align-items: center; border-bottom: 1px solid var(--border); display: flex; gap: 12px; justify-content: space-between; padding: 14px 16px; text-decoration: none; color: inherit; }
     .history-row:last-child { border-bottom: 0; }
-    .history-row:hover { background: #faf6f1; }
+    .history-row:hover { background: #faf5f2; }
   </style>
 </head>
 <body>

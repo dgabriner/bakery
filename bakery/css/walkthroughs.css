@@ -6,7 +6,7 @@
   padding: 1.5rem 1rem 3rem;
 }
 .walkthroughs-hero {
-  background: linear-gradient(135deg, #173f3c 0%, #28615d 58%, #39776e 100%);
+  background: linear-gradient(135deg, #56301d 0%, #296344 58%, #347a54 100%);
   border-radius: var(--sf-radius-lg);
   box-shadow: var(--sf-shadow-md);
   color: #fff;
@@ -27,7 +27,7 @@
 }
 .walkthroughs-hero > * { position: relative; z-index: 1; }
 .walkthroughs-kicker {
-  color: #bfe5df;
+  color: #c0e6d2;
   font-size: .72rem;
   font-weight: 800;
   letter-spacing: .09em;
@@ -48,10 +48,10 @@
   max-width: 46rem;
 }
 .walkthroughs-note {
-  background: #fff8eb;
+  background: #fff9e0;
   border: 1px solid #ead5aa;
   border-radius: 10px;
-  color: #6d5633;
+  color: #7d4f2f;
   font-size: .88rem;
   margin: 0 0 1rem;
   padding: .75rem 1rem;
@@ -69,7 +69,7 @@
 .walkthroughs-card h2 {
   background: none;
   box-shadow: none;
-  color: #173f3c;
+  color: #56301d;
   font-size: 1.2rem;
   margin: 0 0 .35rem;
   padding: 0;
@@ -89,20 +89,20 @@
 }
 .walkthroughs-video.is-preferred { border-color: var(--sf-brand-muted); }
 .walkthroughs-video figcaption {
-  color: #24574f;
+  color: #754127;
   font-size: .78rem;
   font-weight: 750;
   margin: 0 0 .45rem;
 }
 .walkthroughs-video video {
-  background: #111;
+  background: #170f0c;
   border-radius: 8px;
   display: block;
   max-height: 420px;
   width: 100%;
 }
 .walkthroughs-download {
-  color: #a94f35;
+  color: #b94136;
   display: inline-block;
   font-size: .82rem;
   font-weight: 700;

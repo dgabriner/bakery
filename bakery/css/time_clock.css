@@ -12,7 +12,7 @@
 .time-clock__eyebrow,
 .time-clock__lead,
 .time-clock__empty {
-  color: var(--sf-text-muted, #5c534c);
+  color: var(--sf-text-muted, #5d5349);
 }
 
 .time-clock__eyebrow {
@@ -32,7 +32,7 @@
   margin-top: 1rem;
   padding: 1rem;
   background: var(--sf-surface, #fff);
-  border: 1px solid var(--sf-border, #e4d8cc);
+  border: 1px solid var(--sf-border, #ead6c9);
   border-radius: 16px;
 }
 
@@ -42,7 +42,7 @@
 }
 
 .time-clock__status--in {
-  color: #1f6b3a;
+  color: #1f6a42;
 }
 
 .time-clock__punch {
@@ -50,14 +50,14 @@
   min-height: 4.5rem;
   border: 0;
   border-radius: 14px;
-  background: #1f6b3a;
+  background: #1f6a42;
   color: #fff;
   font-size: 1.45rem;
   font-weight: 700;
 }
 
 .time-clock__punch--out {
-  background: #8a3b2b;
+  background: #93332b;
 }
 
 .time-clock__board h2 {
@@ -82,7 +82,7 @@
   justify-content: space-between;
   gap: 1rem;
   padding: 0.65rem 0;
-  border-bottom: 1px solid var(--sf-border, #e4d8cc);
+  border-bottom: 1px solid var(--sf-border, #ead6c9);
 }
 
 .time-clock__who {
@@ -94,7 +94,7 @@
 }
 
 .time-clock__role {
-  color: var(--sf-text-muted, #5c534c);
+  color: var(--sf-text-muted, #5d5349);
   font-size: 0.85rem;
 }
 
@@ -116,12 +116,12 @@
 .time-clock__table td {
   text-align: left;
   padding: 0.5rem 0.25rem;
-  border-bottom: 1px solid var(--sf-border, #e4d8cc);
+  border-bottom: 1px solid var(--sf-border, #ead6c9);
 }
 
 .time-clock__table th {
   font-size: 0.8rem;
-  color: var(--sf-text-muted, #5c534c);
+  color: var(--sf-text-muted, #5d5349);
 }
 
 .time-clock__week-jump {
@@ -160,7 +160,7 @@
   margin-top: 0.75rem;
   padding: 0.85rem;
   background: var(--sf-surface, #fff);
-  border: 1px solid var(--sf-border, #e4d8cc);
+  border: 1px solid var(--sf-border, #ead6c9);
   border-radius: 16px;
 }
 
@@ -185,7 +185,7 @@
   gap: 2px;
   padding: 0.35rem 0;
   border-radius: 8px;
-  background: #f6f1ea;
+  background: #f8f0ec;
   font-size: 0.72rem;
 }
 
@@ -194,24 +194,24 @@
 }
 
 .time-clock__day--flag {
-  background: #fff1e4;
+  background: #fff0e7;
 }
 
 .time-clock__earlier,
 .time-clock__was {
   margin: 0.6rem 0 0;
-  color: var(--sf-text-muted, #5c534c);
+  color: var(--sf-text-muted, #5d5349);
   font-size: 0.9rem;
 }
 
 .time-clock__fix {
   margin-top: 0.75rem;
   padding-top: 0.75rem;
-  border-top: 1px solid var(--sf-border, #e4d8cc);
+  border-top: 1px solid var(--sf-border, #ead6c9);
 }
 
 .time-clock__fix--flag {
-  background: #fff8f2;
+  background: #fff7f2;
   margin-left: -0.85rem;
   margin-right: -0.85rem;
   padding: 0.75rem 0.85rem 0;
@@ -226,13 +226,13 @@
   margin-left: 0.4rem;
   font-size: 0.75rem;
   font-weight: 700;
-  color: #8a3b2b;
+  color: #93332b;
 }
 
 .time-clock__flags {
   margin: 0.35rem 0 0;
   padding-left: 1.1rem;
-  color: #8a3b2b;
+  color: #93332b;
 }
 
 .time-clock__field {
@@ -255,7 +255,7 @@
   padding: 0.4rem 0.9rem;
   border: 0;
   border-radius: 10px;
-  background: #1f6b3a;
+  background: #1f6a42;
   color: #fff;
   font-weight: 700;
 }
