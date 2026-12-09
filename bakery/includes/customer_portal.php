@@ -107,29 +107,34 @@ function bakery_ensure_portal_schema(PDO $db) {
         'portal_enabled' => "ALTER TABLE customers ADD COLUMN portal_enabled TINYINT(1) NOT NULL DEFAULT 0",
         'pricing_tier' => "ALTER TABLE customers ADD COLUMN pricing_tier ENUM('retail', 'wholesale', 'custom') NOT NULL DEFAULT 'retail'",
     ];
+    $added = [];
     foreach ($columns as $col => $sql) {
         if (!bakery_portal_column_exists($db, 'customers', $col)) {
             try {
                 $db->exec($sql);
+                $added[$col] = true;
             } catch (Throwable $e) {
                 // Column may have been added concurrently.
             }
+            bakery_forget_column_exists('customers', $col);
         }
     }
 
-    if (bakery_portal_column_exists($db, 'customers', 'portal_phone_key')) {
+    // Migrations 042 and 043 create these keys together with their columns,
+    // so only a column added just now still needs its key. Attempting them on
+    // every request failed with "duplicate key name" twice per page view.
+    if (!empty($added['portal_phone_key'])) {
         try {
             $db->exec('CREATE UNIQUE INDEX uq_customers_portal_phone_key ON customers (portal_phone_key)');
         } catch (Throwable $e) {
-            // The index may already exist. New signups still check for an
-            // existing phone before attempting an insert.
+            // New signups still check for an existing phone before an insert.
         }
     }
-    if (bakery_portal_column_exists($db, 'customers', 'portal_code')) {
+    if (!empty($added['portal_code'])) {
         try {
             $db->exec('CREATE UNIQUE INDEX uq_customers_portal_code ON customers (portal_code)');
         } catch (Throwable $e) {
-            // Existing installations may already have the index.
+            // The key may already exist.
         }
     }
 
@@ -154,16 +159,12 @@ function bakery_ensure_portal_schema(PDO $db) {
     $done = true;
 }
 
+/** Same answer as column_exists(), which caches it; kept for existing callers. */
 function bakery_portal_column_exists(PDO $db, $table, $column) {
     if (!function_exists('table_exists') || !table_exists($db, $table)) {
         return false;
     }
-    $stmt = $db->prepare(
-        'SELECT COUNT(*) FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?'
-    );
-    $stmt->execute([(string)$table, (string)$column]);
-    return (int)$stmt->fetchColumn() > 0;
+    return column_exists($db, (string)$table, (string)$column);
 }
 
 function bakery_portal_customer_id() {

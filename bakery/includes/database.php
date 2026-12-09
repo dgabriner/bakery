@@ -87,11 +87,44 @@ function &bakery_table_exists_cache() {
     return $cache;
 }
 
+/**
+ * Every table name in the current database, read with one SHOW TABLES the
+ * first time a table is checked. null when the list cannot be read.
+ *
+ * @return array{loaded: bool, tables: array<string, true>|null}
+ */
+function &bakery_schema_table_list_cache() {
+    static $cache = ['loaded' => false, 'tables' => null];
+    return $cache;
+}
+
+/** @return array<string, true>|null */
+function bakery_schema_table_list($db) {
+    $list = &bakery_schema_table_list_cache();
+    if (!$list['loaded']) {
+        $list['loaded'] = true;
+        try {
+            $names = $db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+            $list['tables'] = array_fill_keys(array_map('strval', $names), true);
+        } catch (Throwable $e) {
+            $list['tables'] = null;
+        }
+    }
+    return $list['tables'];
+}
+
 function table_exists($db, $table) {
     $cache = &bakery_table_exists_cache();
     $key = (string)$table;
     if (array_key_exists($key, $cache)) {
         return $cache[$key];
+    }
+    // One SHOW TABLES answers for every table that exists. A name it lacks is
+    // still checked live below, so a table created later in the request is found.
+    $tables = bakery_schema_table_list($db);
+    if ($tables !== null && isset($tables[$key])) {
+        $cache[$key] = true;
+        return true;
     }
     try {
         $stmt = $db->prepare(
@@ -112,6 +145,11 @@ function table_exists($db, $table) {
 function bakery_forget_table_exists($table) {
     $cache = &bakery_table_exists_cache();
     unset($cache[(string)$table]);
+    // The table may have been dropped or rebuilt: reread the list and its columns.
+    $list = &bakery_schema_table_list_cache();
+    $list = ['loaded' => false, 'tables' => null];
+    $columns = &bakery_schema_table_columns_cache();
+    unset($columns[(string)$table]);
 }
 
 /**
@@ -127,11 +165,45 @@ function &bakery_schema_column_cache() {
     return $cache;
 }
 
+/**
+ * Lower-cased column names per table, read with one SHOW COLUMNS per table
+ * the first time one of its columns is checked. null when the table cannot be read.
+ *
+ * @return array<string, array<string, true>|null>
+ */
+function &bakery_schema_table_columns_cache() {
+    static $cache = [];
+    return $cache;
+}
+
+/** @return array<string, true>|null */
+function bakery_schema_table_columns($db, $table) {
+    $cache = &bakery_schema_table_columns_cache();
+    $key = (string)$table;
+    if (!array_key_exists($key, $cache)) {
+        try {
+            $safeTable = str_replace('`', '``', $key);
+            $names = $db->query("SHOW COLUMNS FROM `{$safeTable}`")->fetchAll(PDO::FETCH_COLUMN);
+            $cache[$key] = array_fill_keys(array_map('strtolower', array_map('strval', $names)), true);
+        } catch (Throwable $e) {
+            $cache[$key] = null;
+        }
+    }
+    return $cache[$key];
+}
+
 function column_exists($db, $table, $column) {
     $cache = &bakery_schema_column_cache();
     $key = (string)$table . '.' . (string)$column;
     if (array_key_exists($key, $cache)) {
         return $cache[$key];
+    }
+    // One SHOW COLUMNS answers for every column the table has. A column it
+    // lacks is still checked live below, so one added later in the request is found.
+    $columns = bakery_schema_table_columns($db, (string)$table);
+    if ($columns !== null && isset($columns[strtolower((string)$column)])) {
+        $cache[$key] = true;
+        return true;
     }
     try {
         $safeTable = str_replace('`', '``', (string)$table);
@@ -150,6 +222,9 @@ function column_exists($db, $table, $column) {
 function bakery_forget_column_exists($table, $column) {
     $cache = &bakery_schema_column_cache();
     unset($cache[(string)$table . '.' . (string)$column]);
+    // The column may have been dropped: reread the table's columns.
+    $columns = &bakery_schema_table_columns_cache();
+    unset($columns[(string)$table]);
 }
 
 /**

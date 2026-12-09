@@ -380,6 +380,61 @@ $assert(strpos($js, 'ago: pageAge()') !== false && strpos($js, 'performance.now(
 $api = (string)file_get_contents($root . '/login_audit_api.php');
 $assert(strpos($api, 'bakery_login_usage_record_batch') !== false && strpos($api, 'bakery_request_log_client_timing') !== false, 'the telemetry endpoint takes batches and page timing in the same request');
 
+// ---- Per-request schema probes ---------------------------------------------
+// table_exists() and column_exists() read the table list, and each table's
+// columns, once per request. A miss is still checked live, so a table or
+// column created later in the request is found, and the forget helpers make
+// a dropped one read as missing again.
+require_once $root . '/includes/customer_portal.php';
+$statements = static function (PDO $db): int {
+    return (int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetchColumn(1);
+};
+$tableCache = &bakery_table_exists_cache();
+$tableCache = [];
+bakery_forget_table_exists('zz_probe_cache');
+$before = $statements($db);
+$found = 0;
+foreach (['customers', 'standing_orders', 'daily_orders', 'daily_order_items', 'daily_order_assignments', 'products'] as $table) {
+    $found += table_exists($db, $table) ? 1 : 0;
+}
+$used = $statements($db) - $before - 1;
+$assert($found === 6, 'six core tables are found');
+$assert($used <= 1, "six table checks use one statement (used {$used})");
+
+$columnCache = &bakery_schema_column_cache();
+$columnCache = [];
+bakery_forget_column_exists('customers', 'id');
+$before = $statements($db);
+$found = 0;
+foreach (['id', 'name', 'address', 'is_active', 'zone'] as $column) {
+    $found += column_exists($db, 'customers', $column) ? 1 : 0;
+}
+$used = $statements($db) - $before - 1;
+$assert($found === 5, 'five customer columns are found');
+$assert($used <= 1, "five column checks on one table use one statement (used {$used})");
+$assert(column_exists($db, 'customers', 'NAME'), 'column names match regardless of case, as SHOW COLUMNS LIKE did');
+$assert(!column_exists($db, 'customers', 'zz_no_such_column'), 'a missing column reads as missing');
+$assert(
+    bakery_portal_column_exists($db, 'customers', 'portal_code') === column_exists($db, 'customers', 'portal_code'),
+    'the portal column check gives the shared cached answer'
+);
+
+$db->exec('DROP TABLE IF EXISTS zz_probe_cache');
+try {
+    $db->exec('CREATE TABLE zz_probe_cache (id INT NOT NULL PRIMARY KEY)');
+    $assert(table_exists($db, 'zz_probe_cache'), 'a table created after the list was read is still found');
+    $assert(column_exists($db, 'zz_probe_cache', 'id'), 'its columns are found');
+    $db->exec('ALTER TABLE zz_probe_cache ADD COLUMN note VARCHAR(10) NULL');
+    $assert(column_exists($db, 'zz_probe_cache', 'note'), 'a column added after the table was read is still found');
+    $db->exec('ALTER TABLE zz_probe_cache DROP COLUMN note');
+    bakery_forget_column_exists('zz_probe_cache', 'note');
+    $assert(!column_exists($db, 'zz_probe_cache', 'note'), 'a dropped column reads as missing after the forget call');
+} finally {
+    $db->exec('DROP TABLE IF EXISTS zz_probe_cache');
+    bakery_forget_table_exists('zz_probe_cache');
+}
+$assert(!table_exists($db, 'zz_probe_cache'), 'a dropped table reads as missing after the forget call');
+
 $failed = array_filter($results, static function ($r) {
     return !$r[0];
 });
