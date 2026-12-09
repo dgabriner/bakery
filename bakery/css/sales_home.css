@@ -260,3 +260,11 @@
     grid-template-columns: repeat(3, 1fr);
   }
 }
+
+/* Usability round two (#162): "All" and the board's filter links are 44px tap targets. */
+.sales-home__more a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--sf-touch-min, 44px);
+  padding: 0 0.4rem;
+}

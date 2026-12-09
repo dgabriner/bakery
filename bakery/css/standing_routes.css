@@ -1099,3 +1099,21 @@
     clip: rect(0, 0, 0, 0);
 }
 
+
+/* Usability round two (#162): AA contrast with the app palette (the Bootstrap
+   greys and blue here were 4.3:1 or less). */
+.sr-history-window,
+.sr-summary,
+.sr-cell-usual,
+.sr-cell-reason {
+    color: var(--sf-text-secondary);
+}
+.sr-apply,
+.sr-apply-store {
+    color: var(--sf-primary);
+    border-color: var(--sf-primary);
+}
+.sr-view-tab.is-active {
+    background: var(--sf-primary);
+    border-color: var(--sf-primary);
+}

@@ -717,3 +717,14 @@ body.workspace-manager {
     grid-column: 1 / -1;
   }
 }
+
+/* Usability round two (#162): the date Go button and the small text links are 44px tap targets. */
+.manager-phone__dates button {
+  min-width: var(--sf-touch-min, 44px);
+}
+.manager-phone__cadence a,
+.manager-phone__hero-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--sf-touch-min, 44px);
+}

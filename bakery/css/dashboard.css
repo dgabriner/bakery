@@ -925,3 +925,16 @@
 .dr-demand-confirm-form {
     margin: 0;
 }
+
+/* Usability round two (#162): small labels at AA contrast, 44px links on phones. */
+.ops-flow-label,
+.ops-flow-status {
+    color: var(--sf-text-secondary);
+}
+@media (max-width: 767px), (pointer: coarse) {
+    .ops-brief-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: var(--sf-touch-min, 44px);
+    }
+}

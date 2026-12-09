@@ -285,7 +285,7 @@ function bakery_login_history_render_person_card(array $personRow, bool $compact
       <label><?php bakery_te('login_history.through'); ?> <input type="date" name="until" value="<?php echo htmlspecialchars($filters['until']); ?>"></label>
       <?php if ($view === 'client_errors'): ?>
       <label><?php bakery_te('login_history.client_errors_page'); ?>
-        <input type="search" name="page_path" value="<?php echo htmlspecialchars((string)($filters['page_path'] ?? '')); ?>" placeholder="<?php echo htmlspecialchars(bakery_t('login_history.client_errors_page_ph')); ?>">
+        <input type="search" name="page_path" enterkeyhint="search" autocomplete="off" value="<?php echo htmlspecialchars((string)($filters['page_path'] ?? '')); ?>" placeholder="<?php echo htmlspecialchars(bakery_t('login_history.client_errors_page_ph')); ?>">
       </label>
       <?php endif; ?>
       <label><?php bakery_te('login_history.person'); ?>
@@ -361,7 +361,7 @@ function bakery_login_history_render_person_card(array $personRow, bool $compact
             <?php endforeach; ?>
           </select>
         </label>
-        <label><?php bakery_te('login_history.search'); ?> <input type="search" name="q" value="<?php echo htmlspecialchars($filters['q']); ?>" placeholder="<?php echo htmlspecialchars(bakery_t('login_history.search_ph')); ?>"></label>
+        <label><?php bakery_te('login_history.search'); ?> <input type="search" name="q" enterkeyhint="search" autocomplete="off" value="<?php echo htmlspecialchars($filters['q']); ?>" placeholder="<?php echo htmlspecialchars(bakery_t('login_history.search_ph')); ?>"></label>
       </div>
     </details>
   </form>

@@ -1082,3 +1082,21 @@
         grid-template-columns: 1fr 1fr !important;
     }
 }
+
+/* Touch screens have no hover: keep the remove button and the zone hint visible,
+   and show both while a row has keyboard focus (#162). */
+.customer-row:focus-within .btn-remove-customer,
+.clickable-customer:focus-within .zone-edit-hint,
+.clickable-customer:focus-visible .zone-edit-hint {
+    opacity: 1;
+}
+@media (hover: none) {
+    .btn-remove-customer,
+    .zone-edit-hint {
+        opacity: 1;
+    }
+    .btn-remove-customer {
+        min-height: var(--sf-touch-min, 44px);
+        min-width: var(--sf-touch-min, 44px);
+    }
+}

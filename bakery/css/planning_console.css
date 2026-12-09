@@ -3277,3 +3277,10 @@ thead .pc-col.is-today {
   margin: 0 0 0.35rem;
   font-size: 0.85rem;
 }
+
+/* Usability round two (#162): links in the owner rail are 44px tap targets on touch screens. */
+@media (pointer: coarse), (max-width: 767px) {
+  .pc-link {
+    min-height: var(--sf-touch-min, 44px);
+  }
+}

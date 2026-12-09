@@ -1093,3 +1093,13 @@ p.delivery-review__day-facts {
     font-size: 1.45rem;
   }
 }
+
+/* Usability round two (#162): AA contrast in the review grid. White on the old
+   green was 4.25:1, and the not-out and paused labels were 3.3:1. */
+.delivery-review {
+  --dr-good-bg: #237047;
+}
+.delivery-review .delivery-review__cell.is-not_out,
+.delivery-review .delivery-review__cell.is-paused {
+  color: #75614a;
+}

@@ -216,3 +216,19 @@
   .history-timeline { margin-left: .35rem; }
   .login-history-tabs a { border-radius: 999px; }
 }
+
+/* Usability round two (#162): range chips and filters are 44px tap targets. */
+.login-history-chips a,
+.login-history-ranges a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--sf-touch-min, 44px);
+}
+.login-history-filters input,
+.login-history-filters select,
+.login-history-filters button {
+  min-height: var(--sf-touch-min, 44px);
+}
+.login-history-label {
+  color: #6b5d54;
+}

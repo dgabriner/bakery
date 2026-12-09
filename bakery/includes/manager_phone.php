@@ -1563,7 +1563,8 @@ function bakery_manager_phone_tabs_html(array $ctx): string
     $html = '<nav class="manager-phone__tabs" aria-label="' . bakery_manager_phone_h(bakery_t('nav.manager_workspace_aria')) . '">';
     foreach (bakery_manager_phone_views() as $tab) {
         $active = $tab === $view;
-        $html .= '<a class="manager-phone__tab' . ($active ? ' is-active' : '') . '" href="'
+        // data-sf-replace: a tab swaps the page in place, so Back leaves Bakery Manager.
+        $html .= '<a class="manager-phone__tab' . ($active ? ' is-active' : '') . '" data-sf-replace href="'
             . bakery_manager_phone_h(bakery_manager_phone_href($date, $tab)) . '"' . ($active ? ' aria-current="page"' : '') . '>'
             . bakery_manager_phone_h(bakery_t('nav.manager_' . $tab)) . '</a>';
     }
@@ -1664,9 +1665,9 @@ function bakery_manager_phone_render(array $ctx): void
   <?php echo bakery_manager_card_annotation($ctx, 'adjust_bar'); ?>
   <nav class="manager-phone__adjust" aria-label="<?php bakery_te('manager_phone.adjust_aria'); ?>">
     <button type="button" class="manager-phone__adjust-btn manager-phone__adjust-btn--photo" data-open-store-photo data-date="<?php echo $h($date); ?>">&#128247; <?php bakery_te('store_photo.fab'); ?></button>
-    <a class="manager-phone__adjust-btn" data-sheet="move" href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'move'])); ?>"><?php bakery_te('manager_phone.move_stop'); ?></a>
-    <a class="manager-phone__adjust-btn" data-sheet="qty" href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'qty'])); ?>"><?php bakery_te('manager_phone.change_qty'); ?></a>
-    <a class="manager-phone__adjust-btn" data-sheet="skip" href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'skip'])); ?>"><?php bakery_te('manager_phone.skip_stop'); ?></a>
+    <a class="manager-phone__adjust-btn" data-sheet="move" data-sf-sheet-open href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'move'])); ?>"><?php bakery_te('manager_phone.move_stop'); ?></a>
+    <a class="manager-phone__adjust-btn" data-sheet="qty" data-sf-sheet-open href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'qty'])); ?>"><?php bakery_te('manager_phone.change_qty'); ?></a>
+    <a class="manager-phone__adjust-btn" data-sheet="skip" data-sf-sheet-open href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'skip'])); ?>"><?php bakery_te('manager_phone.skip_stop'); ?></a>
   </nav>
   <?php endif; ?>
   <?php if (!empty($ctx['show_prefs'])) { echo bakery_manager_phone_prefs_html($ctx); } ?>
@@ -2148,7 +2149,7 @@ function bakery_manager_phone_card_driver_missions(array $ctx, array $v): void
             ], 'manager-phone__btn route-restore-btn'); ?>
           <?php endif; ?>
           <?php if ($needsClose && !$isClosed): ?>
-            <a class="manager-phone__btn manager-phone__btn--primary" href="<?php echo $h(bakery_manager_phone_href($date, 'routes', ['sheet' => 'close', 'driver_id' => $id])); ?>"><?php bakery_te('manager_phone.close_route'); ?></a>
+            <a class="manager-phone__btn manager-phone__btn--primary" data-sf-sheet-open href="<?php echo $h(bakery_manager_phone_href($date, 'routes', ['sheet' => 'close', 'driver_id' => $id])); ?>"><?php bakery_te('manager_phone.close_route'); ?></a>
           <?php endif; ?>
           <a class="manager-phone__btn" href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'route_photo_journey.php?date=' . rawurlencode($date) . '&driver_id=' . $id); ?>"><?php bakery_te('manager_phone.journey'); ?></a>
           <a class="manager-phone__btn" href="<?php echo $h(is_array($ctx['my_route'] ?? null) && (int)$ctx['my_route']['driver_id'] === $id ? (string)$ctx['my_route']['href'] : (defined('BASE_URL') ? BASE_URL : '') . 'driver.php?driver_id=' . $id . '&date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.open_route'); ?></a>
@@ -2690,10 +2691,13 @@ function bakery_manager_phone_render_sheet(array $ctx): void
     $close = bakery_manager_phone_href($date, $view);
     $drivers = $ctx['routePlan']['drivers'] ?? [];
     ?>
-<div class="manager-phone-sheet" role="dialog" aria-modal="true" data-sheet="<?php echo $h($sheet); ?>">
-  <a class="manager-phone-sheet__backdrop" href="<?php echo $h($close); ?>" aria-label="<?php bakery_te('common.close'); ?>"></a>
+<?php /* The sheet is its own page (shell.js, data-sf-page-sheet): the phone Back button goes
+   to Bakery Manager under it, Close, the backdrop and Escape go back the same way, and a
+   save lands on the result without leaving the sheet in history. */ ?>
+<div class="manager-phone-sheet" role="dialog" aria-modal="true" data-sheet="<?php echo $h($sheet); ?>" data-sf-page-sheet>
+  <a class="manager-phone-sheet__backdrop" href="<?php echo $h($close); ?>" data-sf-sheet-close tabindex="-1" aria-label="<?php bakery_te('common.close'); ?>"></a>
   <div class="manager-phone-sheet__card">
-    <a class="manager-phone-sheet__close" href="<?php echo $h($close); ?>"><?php bakery_te('common.close'); ?></a>
+    <a class="manager-phone-sheet__close" href="<?php echo $h($close); ?>" data-sf-sheet-close><?php bakery_te('common.close'); ?></a>
     <?php if ($sheet === 'move'): ?>
       <h2><?php bakery_te('manager_phone.move_stop'); ?></h2>
       <form method="post" class="manager-phone-sheet__form">
@@ -2735,7 +2739,7 @@ function bakery_manager_phone_render_sheet(array $ctx): void
         <ul class="manager-phone__list">
           <?php foreach ($ctx['qty_matches'] as $match): ?>
             <li>
-              <a href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'qty', 'customer_id' => (int)$match['id'], 'q' => (string)$ctx['qty_query']])); ?>">
+              <a data-sf-replace href="<?php echo $h(bakery_manager_phone_href($date, $view, ['sheet' => 'qty', 'customer_id' => (int)$match['id'], 'q' => (string)$ctx['qty_query']])); ?>">
                 <?php echo $h($match['name']); ?>
               </a>
             </li>
@@ -2796,6 +2800,8 @@ function bakery_manager_phone_render_sheet(array $ctx): void
           <input type="hidden" name="delivery_date" value="<?php echo $h($date); ?>">
           <input type="hidden" name="driver_id" value="<?php echo $closeDriverId; ?>">
           <input type="hidden" name="return" value="manager">
+          <?php /* Old Safari and Chrome do not send the pressed button: carry the action. */ ?>
+          <input type="hidden" name="action" value="close_route">
           <ul class="manager-phone__closeout-lines" data-van-math="loaded - delivered - credits - returned - wasted">
             <?php foreach ($lines as $line):
                 $pid = (int)$line['product_id'];

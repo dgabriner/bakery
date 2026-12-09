@@ -154,14 +154,14 @@ if ($sfQuickPhotoUser && in_array($sfQuickPhotoRole, $sfQuickPhotoEligibleRoles,
   <span><?php bakery_te('store_photo.fab'); ?></span>
 </button>
 
-<div class="sf-qp-modal" id="sfQuickPhotoModal" role="dialog" aria-modal="true" aria-labelledby="sfQuickPhotoTitle" hidden>
+<div class="sf-qp-modal" id="sfQuickPhotoModal" role="dialog" aria-modal="true" aria-labelledby="sfQuickPhotoTitle" data-sf-overlay hidden>
   <div class="sf-qp-sheet">
     <div class="sf-qp-header">
       <div>
         <span class="sf-qp-eyebrow"><?php bakery_te('store_photo.eyebrow'); ?></span>
         <h2 class="sf-qp-title" id="sfQuickPhotoTitle"><?php bakery_te('store_photo.title'); ?></h2>
       </div>
-      <button type="button" class="sf-qp-close" id="sfQuickPhotoClose"><?php bakery_te('common.close'); ?></button>
+      <button type="button" class="sf-qp-close" id="sfQuickPhotoClose" data-sf-overlay-close><?php bakery_te('common.close'); ?></button>
     </div>
     <div class="sf-qp-body">
       <div class="sf-qp-selected" id="sfQuickSelectedBox" hidden>

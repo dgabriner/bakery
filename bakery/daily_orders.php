@@ -439,7 +439,7 @@ $summary = $demandSummaryAll['summary'];
         <?php endif; ?>
         <div class="filter-group">
             <label for="customer">Customer</label>
-            <input type="search" id="customer" name="customer" value="<?= htmlspecialchars($customerSearch) ?>" placeholder="Search name">
+            <input type="search" id="customer" name="customer" value="<?= htmlspecialchars($customerSearch) ?>" placeholder="Search name" enterkeyhint="search" autocomplete="off">
         </div>
         <?php if ($viewMode !== 'visit'): ?>
         <div class="filter-group">
