@@ -1219,6 +1219,28 @@ function bakery_require_role($roles) {
 }
 
 /**
+ * File name of the script this request runs, such as "customers.php".
+ *
+ * PHP_SELF also carries any path written after the script
+ * ("/customers.php/x.php" gives "x.php"), so the gate must not decide from it.
+ * SCRIPT_NAME and SCRIPT_FILENAME come from the server, not the client.
+ */
+function bakery_request_script_name(array $server): string {
+    foreach (['SCRIPT_NAME', 'SCRIPT_FILENAME'] as $key) {
+        $name = basename((string)($server[$key] ?? ''));
+        if (substr($name, -4) === '.php') {
+            return $name;
+        }
+    }
+    $self = (string)($server['PHP_SELF'] ?? '');
+    $pathInfo = (string)($server['PATH_INFO'] ?? '');
+    if ($pathInfo !== '' && substr($self, -strlen($pathInfo)) === $pathInfo) {
+        $self = substr($self, 0, -strlen($pathInfo));
+    }
+    return basename($self);
+}
+
+/**
  * Enforce auth + CSRF for web requests after DB is ready.
  */
 function bakery_enforce_request_security(PDO $db = null) {
@@ -1229,7 +1251,7 @@ function bakery_enforce_request_security(PDO $db = null) {
     require_once __DIR__ . '/customer_portal.php';
     require_once __DIR__ . '/sf_baker.php';
 
-    $script = basename($_SERVER['PHP_SELF'] ?? '');
+    $script = bakery_request_script_name($_SERVER);
 
     // A driver who opens the login bookmark after PHP session cleanup should
     // still land directly on My Route from the trusted phone credential.

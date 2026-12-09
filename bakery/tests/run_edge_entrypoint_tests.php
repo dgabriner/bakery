@@ -125,6 +125,13 @@ if ($stale !== false) {
         $assert(strpos($body, $root) === false && strpos($body, 'PHP ' . PHP_VERSION) === false && strpos($body, 'bytes') === false, 'ping.php discloses no path, version, or file inventory');
         [$code, , $body] = $status('/anything_new_api.php');
         $assert($code === 404, 'unknown *_api.php is a 404, not a page');
+
+        // A public page name written after a staff page must not open the staff page.
+        foreach (['/customers.php/login.php', '/customer_pricing.php/customer_login.php', '/billing_center.php/survey.php'] as $path) {
+            [$code, $location] = $status($path);
+            $assert($code !== 200 && ($code === 404 || strpos($location, 'login.php') !== false),
+                "unauthenticated $path does not open the staff page (got $code)");
+        }
     }
     if (is_resource($server)) {
         proc_terminate($server);
