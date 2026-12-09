@@ -1635,10 +1635,13 @@ function bakery_manager_phone_render(array $ctx): void
       <a href="<?php echo $h(bakery_manager_phone_href($ctx['nextDate'], $view)); ?>"><?php bakery_te('common.next'); ?></a>
     </nav>
     <p class="manager-phone__when"><?php echo $h((string)$ctx['dateDisplay']); ?></p>
-    <?php if (($ctx['viewer_role'] ?? '') === 'administrator'): ?>
+    <?php if (in_array(($ctx['viewer_role'] ?? ''), ['administrator', 'manager'], true)): ?>
       <p class="manager-phone__hero-links">
+        <a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'planning_console.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('nav.item.planning_console'); ?></a>
+        <?php if (($ctx['viewer_role'] ?? '') === 'administrator'): ?>
         <a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'daily_run.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('nav.item.daily_run'); ?></a>
         <a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'daily_brief.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('nav.item.daily_brief'); ?></a>
+        <?php endif; ?>
       </p>
     <?php endif; ?>
   </header>

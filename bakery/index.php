@@ -224,6 +224,9 @@ require_once 'includes/nav.php';
                 <div class="ops-flow-head">
                     <h2><?php bakery_te('dashboard.day_flow'); ?></h2>
                     <p><?php bakery_te('dashboard.day_flow_desc'); ?></p>
+                    <a class="ops-brief-link" href="<?php echo htmlspecialchars(BASE_URL); ?>planning_console.php?date=<?php echo urlencode($selectedDate); ?>">
+                        <?php bakery_te('nav.item.planning_console'); ?> →
+                    </a>
                     <a class="ops-brief-link" href="<?php echo htmlspecialchars(BASE_URL); ?>daily_run.php?date=<?php echo urlencode($selectedDate); ?>">
                         <?php bakery_te('nav.item.daily_run'); ?> →
                     </a>
