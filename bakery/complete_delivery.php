@@ -465,7 +465,7 @@ function bakery_apply_delivery_line_quantities(PDO $db, int $dailyOrderId, array
     $itemStmt = $db->prepare(
         'SELECT id, quantity, delivered_quantity, unit_price' . $estimatedSelect . '
          FROM daily_order_items
-         WHERE daily_order_id = ?
+         WHERE daily_order_id = ?' . bakery_delivery_goods_only_sql($db) . '
          ORDER BY id'
     );
     $itemStmt->execute([$dailyOrderId]);
@@ -612,6 +612,21 @@ function bakery_delivery_log_price_repair(
     );
 }
 
+/**
+ * SQL that keeps store-credit lines out of a query about the goods on an order.
+ *
+ * A store-credit line is money taken back at the door, written at confirm with
+ * the credits as its quantity. It is not pieces ordered or delivered, so
+ * counting it would change the price and the delivered split on a re-confirm.
+ */
+function bakery_delivery_goods_only_sql(PDO $db, string $alias = ''): string {
+    if (!function_exists('column_exists') || !column_exists($db, 'daily_order_items', 'is_store_credit')) {
+        return '';
+    }
+    $column = ($alias !== '' ? $alias . '.' : '') . 'is_store_credit';
+    return " AND COALESCE({$column}, 0) = 0";
+}
+
 function bakery_delivery_invoice(PDO $db, int $dailyOrderId): array {
     $orderStmt = $db->prepare(
         'SELECT do.id, do.customer_id, do.order_date, do.status, do.total_amount,
@@ -655,7 +670,7 @@ function bakery_delivery_invoice(PDO $db, int $dailyOrderId): array {
          JOIN products p ON p.id = doi.product_id
          LEFT JOIN dough_types dt ON dt.id = p.dough_type_id
          LEFT JOIN product_lines pl ON pl.id = dt.product_line_id
-         WHERE doi.daily_order_id = ?
+         WHERE doi.daily_order_id = ?" . bakery_delivery_goods_only_sql($db, 'doi') . "
          ORDER BY pl.name, dt.name, p.name"
     );
     $itemStmt->execute([$dailyOrderId]);
@@ -717,7 +732,10 @@ function bakery_delivery_invoice(PDO $db, int $dailyOrderId): array {
     $orderTotal = $order['delivery_confirmed_at'] !== null && $order['delivery_order_total'] !== null
         ? round((float)$order['delivery_order_total'], 2)
         : round($storedOrderTotal, 2);
-    $averagePrice = $orderedPieces > 0 ? round($orderTotal / $orderedPieces, 4) : 0.0;
+    // A piece is priced from this order's own line prices. The confirmed total
+    // is already net of door credits, so dividing it by the ordered pieces
+    // lowered the price on every re-confirm.
+    $averagePrice = $orderedPieces > 0 ? round($storedOrderTotal / $orderedPieces, 4) : 0.0;
 
     return [
         'order' => $order,
@@ -796,6 +814,7 @@ function bakery_delivery_repair_missing_item_prices(PDO $db, int $dailyOrderId):
          LEFT JOIN product_lines pl ON pl.id = dt.product_line_id
          WHERE doi.daily_order_id = ? AND doi.quantity > 0
            AND (doi.unit_price IS NULL OR doi.unit_price <= 0)" . $noChargeClause
+        . bakery_delivery_goods_only_sql($db, 'doi')
     );
     $stmt->execute([$dailyOrderId]);
     $update = $db->prepare(
@@ -895,6 +914,7 @@ function bakery_apply_driver_price(PDO $db, int $dailyOrderId, float $pricePerPi
         : '0 AS is_no_charge';
     $itemStmt = $db->prepare(
         "SELECT id, quantity, unit_price, {$noChargeSelect} FROM daily_order_items WHERE daily_order_id = ?"
+        . bakery_delivery_goods_only_sql($db)
     );
     $itemStmt->execute([$dailyOrderId]);
     $items = $itemStmt->fetchAll(PDO::FETCH_ASSOC);
