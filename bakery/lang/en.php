@@ -7282,6 +7282,8 @@ return [
     'formula_readout.piece_weight' => 'Piece weight',
     'formula_readout.starter_not_folded' => 'The starter is not complete, so its flour and water are not folded in.',
 
+    'billing.portal_tips_paid' => 'Portal tips paid (:count)',
+
     'ux.stage.demand' => 'Demand',
     'ux.stage.production' => 'Production',
     'ux.stage.pack' => 'Pack',
