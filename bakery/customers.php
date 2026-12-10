@@ -543,7 +543,7 @@ if (!$salesReadOnly) {
                             <button class="btn-icon" onclick="copyCustomer(<?php echo htmlspecialchars(json_encode($customer)); ?>)" title="Copy Customer">
                                 📋
                             </button>
-                            <button class="btn-icon" onclick="deleteCustomer(<?php echo $customer['id']; ?>, '<?php echo htmlspecialchars($customer['name'], ENT_QUOTES); ?>')" title="Delete Customer">
+                            <button class="btn-icon" onclick="deleteCustomer(<?php echo (int)$customer['id']; ?>, <?php echo bakery_json_for_attr($customer['name']); ?>)" title="Delete Customer">
                                 🗑️
                             </button>
                             <?php endif; ?>

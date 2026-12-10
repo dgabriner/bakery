@@ -921,7 +921,7 @@ $summary = $demandSummaryAll['summary'];
                                 <?php if ($rc['state'] === 'empty_daily'): ?>
                                     <button type="button"
                                             class="btn btn-small btn-outline-danger"
-                                            onclick="removeDatedOrder(<?= (int)$rc['daily_order_id'] ?>, <?= json_encode($rc['customer_name']) ?>)">
+                                            onclick="removeDatedOrder(<?= (int)$rc['daily_order_id'] ?>, <?= bakery_json_for_attr($rc['customer_name']) ?>)">
                                         Remove dated order
                                     </button>
                                 <?php endif; ?>
@@ -1179,7 +1179,7 @@ $summary = $demandSummaryAll['summary'];
                                 <p class="muted">This dated order has no line items yet.</p>
                                 <button type="button"
                                         class="btn btn-small btn-outline-danger"
-                                        onclick="removeDatedOrder(<?= (int)$order['id'] ?>, <?= json_encode($order['customer_name']) ?>)">
+                                        onclick="removeDatedOrder(<?= (int)$order['id'] ?>, <?= bakery_json_for_attr($order['customer_name']) ?>)">
                                     Remove dated order
                                 </button>
                             </div>

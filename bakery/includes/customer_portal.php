@@ -392,7 +392,9 @@ function bakery_portal_sign_in_or_register(PDO $db, $phone, $code): array {
 function bakery_portal_safe_next($candidate, string $fallback): string
 {
     $candidate = is_string($candidate) ? $candidate : '';
-    if ($candidate === '' || strpbrk($candidate, "\r\n\0") !== false) {
+    // Any control character (TAB included) or DEL is refused: browsers drop
+    // some of them, which can turn "/<TAB>/host" into "//host".
+    if ($candidate === '' || preg_match('/[\x00-\x1F\x7F]/', $candidate)) {
         return $fallback;
     }
     if ($candidate[0] !== '/' || (isset($candidate[1]) && ($candidate[1] === '/' || $candidate[1] === '\\'))) {

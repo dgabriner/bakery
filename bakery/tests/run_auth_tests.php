@@ -198,6 +198,18 @@ t_assert(in_array('guias.php', bakery_public_scripts(), true), 'driver guides pa
 t_assert(in_array('login.php', bakery_public_scripts(), true), 'login is public');
 t_assert(in_array('customer_qr_login.php', bakery_public_scripts(), true), 'customer QR entry is public');
 t_assert(!in_array('baker.php', bakery_public_scripts(), true), 'baker.php is not public');
+
+// The gate decides from the script that runs, never from a path written after it.
+t_assert(bakery_request_script_name(['SCRIPT_NAME' => '/customers.php', 'PHP_SELF' => '/customers.php/login.php', 'PATH_INFO' => '/login.php']) === 'customers.php',
+    'a path after the script does not rename the script');
+t_assert(bakery_request_script_name(['SCRIPT_NAME' => '/bake/login.php', 'PHP_SELF' => '/bake/login.php']) === 'login.php',
+    'the login page is still login.php under an app folder');
+t_assert(bakery_request_script_name(['SCRIPT_NAME' => '/cgi-bin/php-cgi', 'SCRIPT_FILENAME' => '/home/site/bake/customers.php', 'PHP_SELF' => '/customers.php/survey.php']) === 'customers.php',
+    'a CGI wrapper name falls back to the script file');
+t_assert(bakery_request_script_name(['PHP_SELF' => '/customers.php/customer_login.php', 'PATH_INFO' => '/customer_login.php']) === 'customers.php',
+    'with no server script name, the path after PHP_SELF is removed');
+t_assert(!in_array(bakery_request_script_name(['SCRIPT_NAME' => '/billing_center.php', 'PHP_SELF' => '/billing_center.php/survey.php', 'PATH_INFO' => '/survey.php']), bakery_public_scripts(), true),
+    'a staff page with a public page name after it is not public');
 t_assert(in_array('test.php', bakery_diagnostic_scripts(), true), 'test.php is diagnostic');
 t_assert(in_array('complete_delivery.php', bakery_driver_scripts(), true), 'complete_delivery is driver-accessible');
 t_assert(in_array('driver_session_ping.php', bakery_driver_scripts(), true), 'driver session ping is driver-accessible');
