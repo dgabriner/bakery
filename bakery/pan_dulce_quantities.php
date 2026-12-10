@@ -85,6 +85,7 @@ try {
                     $note === '' ? null : $note,
                 ]);
             }
+            bakery_pack_yields_forget();
             $message = bakery_t('pan_dulce.msg_yields_saved');
         } elseif ($action === 'dough_yields') {
             if (!$packReady) {
@@ -120,6 +121,7 @@ try {
                     $note === '' ? null : $note,
                 ]);
             }
+            bakery_pack_yields_forget();
             $message = bakery_t('pan_dulce.msg_dough_yields_saved');
         } elseif ($action === 'aliases') {
             if (!$packReady) {
