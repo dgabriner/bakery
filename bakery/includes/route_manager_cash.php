@@ -82,6 +82,29 @@ function route_manager_cash_shape_row(array $row): array
     ];
 }
 
+/**
+ * A store still Pending, with no delivery confirmation, is not cash yet.
+ * A confirmation stamp counts even when the assignment status is still pending.
+ * An older stop already marked delivered, with no stamp, still counts.
+ */
+function route_manager_cash_is_unconfirmed_pending(array $delivery): bool
+{
+    if (trim((string)($delivery['delivery_confirmed_at'] ?? '')) !== '') {
+        return false;
+    }
+    $sawStatus = false;
+    foreach (['delivery_status', 'assignment_status', 'order_status'] as $key) {
+        if (!array_key_exists($key, $delivery)) {
+            continue;
+        }
+        $sawStatus = true;
+        if (strtolower(trim((string)$delivery[$key])) === 'pending') {
+            return true;
+        }
+    }
+    return !$sawStatus;
+}
+
 function route_manager_compute_cash_summary(array $deliveries, ?float $cashTurnedIn = null): array
 {
     $collected = 0.0;
@@ -96,7 +119,13 @@ function route_manager_compute_cash_summary(array $deliveries, ?float $cashTurne
     $prepaidStopCount = 0;
 
     foreach ($deliveries as $delivery) {
-        $status = $delivery['delivery_status'] ?? 'pending';
+        if (route_manager_cash_is_unconfirmed_pending($delivery)) {
+            continue;
+        }
+        $status = (string)($delivery['delivery_status'] ?? 'pending');
+        if (trim((string)($delivery['delivery_confirmed_at'] ?? '')) !== '' && $status === 'pending') {
+            $status = 'delivered';
+        }
         if ($status === 'cancelled' || $status === 'failed') {
             continue;
         }

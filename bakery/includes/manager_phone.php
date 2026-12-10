@@ -603,7 +603,11 @@ function bakery_manager_phone_driver_cash(array $stops, ?array $turnin): array
             continue;
         }
         $stop = bakery_manager_phone_shape_stop($stop);
-        $stop['delivery_status'] = (string)$stop['cash_delivery_status'];
+        $rawStatus = (string)($stop['delivery_status'] ?? 'pending');
+        if (!isset($stop['assignment_status']) || (string)$stop['assignment_status'] === '') {
+            $stop['assignment_status'] = $rawStatus;
+        }
+        $stop['delivery_status'] = (string)($stop['cash_delivery_status'] ?? $rawStatus);
         $rows[] = $stop;
     }
     $summary = route_manager_compute_cash_summary($rows, $turnin !== null ? (float)$turnin['amount'] : null);

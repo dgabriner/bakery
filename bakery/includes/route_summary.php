@@ -263,6 +263,7 @@ function bakery_route_summary_build_day(array $driversData, array $photosByStop,
         $driverArrivalOnly = 0;
         $driverArrivalPhotos = 0;
         $driverPodPhotos = 0;
+        $driverSold = 0.0;
         foreach ($driver['deliveries'] ?? [] as $delivery) {
             $driverId = (int)($driver['id'] ?? $delivery['driver_id'] ?? 0);
             $customerId = (int)($delivery['customer_id'] ?? 0);
@@ -329,6 +330,7 @@ function bakery_route_summary_build_day(array $driversData, array $photosByStop,
             if ($stop['counts_toward_sold']) {
                 $stats['sold'] += $sold;
                 $stats['pieces'] += $pieces;
+                $driverSold += $sold;
             }
 
             $driverAllStops[] = $stop;
@@ -347,7 +349,7 @@ function bakery_route_summary_build_day(array $driversData, array $photosByStop,
             'name' => (string)($driver['name'] ?? ''),
             'stops' => $visibleStops,
             'stop_count' => count($visibleStops),
-            'sold' => (float)($cashSummary['total_sold'] ?? 0),
+            'sold' => round($driverSold, 2),
             'photo_count' => $driverPhotos,
             'arrival_photo_count' => $driverArrivalPhotos,
             'pod_photo_count' => $driverPodPhotos,
