@@ -48,7 +48,7 @@ bash scripts/run_test_gate.sh                                             # full
 .\scripts\run_local_test_gate.ps1                                        # desktop full gate (snapshot-based)
 ```
 
-Pull requests run the full gate. The job name is `gate`. To require it before a merge to `main`: Settings → Rules → Rulesets → New branch ruleset, target the default branch, enable "Require status checks to pass", and add the check `Bakery test gate / gate`.
+Pull requests run the full gate. The job name is `gate`. To require it before a merge to `main`: Settings → Rules → Rulesets → New branch ruleset, target the default branch, enable "Require status checks to pass", and add the check `gate` (shown as `Bakery test gate / gate` on a pull request).
 
 Tests target `bakerysf_test` only (`includes/test_target_guard.php` refuses anything else). `includes/agent_work_map.php` maps files → suites → invariants; a new suite must be registered there in the same change.
 
