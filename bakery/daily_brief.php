@@ -302,11 +302,11 @@ $relationLabel = static function (string $relation): string {
                     </span>
                 </div>
                 <p class="dbrief-lead"><?php echo htmlspecialchars($brief['drivers']['summary']); ?></p>
-                <?php if ($brief['drivers']['unassigned'] !== null && $brief['drivers']['unassigned'] > 0): ?>
-                    <p class="dbrief-callout dbrief-callout--warn">
-                        <?php echo htmlspecialchars(bakery_t('brief.unassigned_orders', ['count' => (int)$brief['drivers']['unassigned']])); ?>
-                    </p>
-                <?php endif; ?>
+                <?php
+                if (is_array($brief['operating'] ?? null)) {
+                    echo bakery_operating_today_summary_html($brief['operating'], is_array($brief['operating_quiet'] ?? null) ? $brief['operating_quiet'] : [], false);
+                }
+                ?>
                 <?php if ($brief['drivers']['routes'] !== []): ?>
                     <table class="dbrief-table">
                         <thead>

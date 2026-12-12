@@ -240,6 +240,10 @@ function bakery_today_push_missed(PDO $db, string $date, string $when, array &$i
  */
 function bakery_today_push_pack(PDO $db, string $date, string $when, array &$items, array &$seen): void
 {
+    $recording = bakery_operating_recording($db, $date);
+    if (($recording['production'] ?? '') !== 'recorded') {
+        return;
+    }
     $whenLabel = bakery_today_when_label($when);
     foreach (bakery_exception_desk_product_shortages($db, $date) as $shortage) {
         if (!is_array($shortage)) {
@@ -410,6 +414,13 @@ function bakery_today_collect(PDO $db, string $asOf): array
         }
 
         $skip = [];
+        foreach (bakery_operating_floor_untracked_types() as $type) {
+            $skip[$type] = true;
+        }
+        $recording = bakery_operating_recording($db, $date);
+        if (($recording['production'] ?? '') !== 'recorded') {
+            $skip['production_fg_shortfall'] = true;
+        }
         foreach ($added as $item) {
             $type = (string)($item['type'] ?? '');
             if (in_array($type, ['delivery_unassigned', 'delivery_failed', 'production_fg_shortfall', 'invoice_unconfirmed'], true)) {

@@ -293,7 +293,7 @@ assert_true($nophoto !== null, 'delivered stop without a photo is on the list');
 assert_true(today_match($items, 'unphotographed', $names['photo']) === null, 'a photographed delivery is not listed as missing a photo');
 assert_true($openbill !== null, 'never-confirmed delivery is on the list');
 assert_true($unpriced !== null && strpos((string)$unpriced['sentence'], $productName) !== false, 'unpriced line names the product');
-assert_true($pack !== null, 'pack shortfall names the short product');
+assert_true($pack === null, 'a product shortfall is not a red alarm when production was not recorded');
 assert_true($stale !== null, 'past-dated Pending order is on the list');
 assert_true($tomorrowItem !== null && ($tomorrowItem['when'] ?? '') === 'tomorrow', 'tomorrow unassigned stop is marked tomorrow');
 
@@ -302,7 +302,6 @@ assert_eq('critical', $failed['severity'] ?? null, 'failed stop is critical');
 assert_eq('warning', $nophoto['severity'] ?? null, 'missing photo is a warning');
 assert_eq('info', $openbill['severity'] ?? null, 'never confirmed stays info, matching the command center');
 assert_eq('warning', $unpriced['severity'] ?? null, 'unpriced line is a warning');
-assert_eq('critical', $pack['severity'] ?? null, 'pack shortfall is critical');
 assert_eq('warning', $stale['severity'] ?? null, 'past-dated Pending order is a warning');
 assert_eq('past', $stale['when'] ?? null, 'past-dated Pending order is earlier than today');
 
@@ -311,7 +310,7 @@ assert_true(strpos((string)$failed['href'], 'manager.php') !== false && strpos((
 assert_true(strpos((string)$nophoto['href'], 'route_summary.php') !== false && strpos((string)$nophoto['href'], 'filter=missing') !== false, 'missing photo links to Route Summary');
 assert_true(strpos((string)$openbill['href'], 'billing_center.php') !== false, 'never confirmed links to Billing Center');
 assert_true(strpos((string)$unpriced['href'], 'billing_center.php') !== false, 'unpriced line links to Billing Center');
-assert_true(strpos((string)$pack['href'], 'pack_list.php') !== false && strpos((string)$pack['href'], 'attention=shortfall') !== false, 'pack shortfall links to the pack list');
+assert_true($pack === null, 'the pack shortfall link is absent until production is recorded');
 assert_true(strpos((string)$stale['href'], 'account_health.php') !== false && strpos((string)$stale['href'], 'sort=stale') !== false, 'past-dated Pending order links to Account Health');
 
 $duplicateBlocker = false;
@@ -437,6 +436,200 @@ if (is_resource($server)) {
 
 $afterHttp = $counts($db, $countTables);
 assert_eq($before, $afterHttp, 'HTTP reads do not write');
+
+echo "\n=== One operating day on Manager, Dashboard, and Daily Brief ===\n";
+require_once $root . '/includes/daily_brief.php';
+$opProducts = $db->query('SELECT id FROM products ORDER BY id LIMIT 3')->fetchAll(PDO::FETCH_COLUMN);
+assert_eq(3, count($opProducts), 'fixture catalog has three products for a multi-line stop');
+$opProductA = (int)$opProducts[0];
+$opProductB = (int)$opProducts[1];
+$opProductC = (int)$opProducts[2];
+$opDate = '2099-08-11';
+$opYesterday = '2099-08-10';
+$opNow = new DateTimeImmutable($opDate . ' 15:00:00', new DateTimeZone('America/Los_Angeles'));
+$opBefore = bakery_operating_today($db, $opDate, $opNow);
+$opPrefix = 'Op ' . bin2hex(random_bytes(3));
+$opNames = [
+    'line' => $opPrefix . ' Line',
+    'ada_done' => $opPrefix . ' AdaDone',
+    'ada_open_a' => $opPrefix . ' AdaOpenA',
+    'ada_open_b' => $opPrefix . ' AdaOpenB',
+    'bea' => $opPrefix . ' Bea',
+    'cal' => $opPrefix . ' Cal',
+    'done' => $opPrefix . ' DoneStore',
+    'uno' => $opPrefix . ' Uno',
+    'zero' => $opPrefix . ' Zero',
+    'stand' => $opPrefix . ' Stand',
+    'stand_done' => $opPrefix . ' StandDone',
+    'stand_zero' => $opPrefix . ' StandZero',
+    'marcos_a' => $opPrefix . ' MarcosA',
+    'marcos_b' => $opPrefix . ' MarcosB',
+];
+$opCustomers = [];
+foreach ($opNames as $key => $name) {
+    $insertCustomer->execute([$name]);
+    $opCustomers[$key] = (int)$db->lastInsertId();
+}
+$opDriverNames = [
+    'line' => $opPrefix . ' LineDriver',
+    'ada' => $opPrefix . ' Ada',
+    'bea' => $opPrefix . ' BeaDriver',
+    'cal' => $opPrefix . ' CalDriver',
+    'done' => $opPrefix . ' DoneDriver',
+    'marcos' => $opPrefix . ' Marcos',
+];
+$opDrivers = [];
+foreach ($opDriverNames as $key => $name) {
+    $insertDriver->execute([$name]);
+    $opDrivers[$key] = (int)$db->lastInsertId();
+}
+$opOrder = static function (int $customerId, string $when) use ($insertOrder, $db): int {
+    $insertOrder->execute([$customerId, $when, 'pending', null]);
+    return (int)$db->lastInsertId();
+};
+$lineOrder = $opOrder($opCustomers['line'], $opDate);
+$insertLine->execute([$lineOrder, $opProductA, 2, 1, 2]);
+$insertLine->execute([$lineOrder, $opProductB, 3, 1, 3]);
+$insertLine->execute([$lineOrder, $opProductC, 4, 1, 4]);
+$insertStop->execute([$lineOrder, $opDrivers['line'], $opDate, 1, 'delivered', '09:00:00']);
+$adaDone = $opOrder($opCustomers['ada_done'], $opDate);
+$insertLine->execute([$adaDone, $productId, 1, 1, 1]);
+$insertStop->execute([$adaDone, $opDrivers['ada'], $opDate, 1, 'delivered', '10:00:00']);
+$adaOpenA = $opOrder($opCustomers['ada_open_a'], $opDate);
+$insertLine->execute([$adaOpenA, $productId, 1, 1, 1]);
+$insertStop->execute([$adaOpenA, $opDrivers['ada'], $opDate, 2, 'pending', null]);
+$adaOpenB = $opOrder($opCustomers['ada_open_b'], $opDate);
+$insertLine->execute([$adaOpenB, $productId, 1, 1, 1]);
+$insertStop->execute([$adaOpenB, $opDrivers['ada'], $opDate, 3, 'pending', null]);
+$beaOrder = $opOrder($opCustomers['bea'], $opDate);
+$insertLine->execute([$beaOrder, $productId, 1, 1, 1]);
+$insertStop->execute([$beaOrder, $opDrivers['bea'], $opDate, 1, 'failed', null]);
+$calOrder = $opOrder($opCustomers['cal'], $opDate);
+$insertLine->execute([$calOrder, $productId, 1, 1, 1]);
+$insertStop->execute([$calOrder, $opDrivers['cal'], $opDate, 1, 'pending', null]);
+$db->prepare('INSERT INTO driver_loads (driver_id, delivery_date, status) VALUES (?, ?, ?)')
+    ->execute([$opDrivers['cal'], $opDate, 'reconciled']);
+$doneOrder = $opOrder($opCustomers['done'], $opDate);
+$insertLine->execute([$doneOrder, $productId, 1, 1, 1]);
+$insertStop->execute([$doneOrder, $opDrivers['done'], $opDate, 1, 'delivered', '11:00:00']);
+$unoOrder = $opOrder($opCustomers['uno'], $opDate);
+$insertLine->execute([$unoOrder, $productId, 4, 1, 4]);
+$zeroOrder = $opOrder($opCustomers['zero'], $opDate);
+$insertLine->execute([$zeroOrder, $productId, 0, 1, 0]);
+$marcosA = $opOrder($opCustomers['marcos_a'], $opYesterday);
+$insertLine->execute([$marcosA, $productId, 1, 1, 1]);
+$insertStop->execute([$marcosA, $opDrivers['marcos'], $opYesterday, 1, 'pending', null]);
+$marcosB = $opOrder($opCustomers['marcos_b'], $opYesterday);
+$insertLine->execute([$marcosB, $productId, 1, 1, 1]);
+$insertStop->execute([$marcosB, $opDrivers['marcos'], $opYesterday, 2, 'pending', null]);
+$opDay = (int)date('N', strtotime($opDate));
+$insertStanding = $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)');
+$insertStanding->execute([$opCustomers['stand'], $productId, $opDay, 3]);
+$insertStanding->execute([$opCustomers['stand_done'], $productId, $opDay, 3]);
+$insertStanding->execute([$opCustomers['stand_zero'], $productId, $opDay, 0]);
+$standDoneOrder = $opOrder($opCustomers['stand_done'], $opDate);
+$insertLine->execute([$standDoneOrder, $productId, 1, 1, 1]);
+$insertStop->execute([$standDoneOrder, $opDrivers['done'], $opDate, 2, 'delivered', '11:30:00']);
+
+$op = bakery_operating_today($db, $opDate, $opNow);
+assert_eq(true, $op['available'], 'operating summary is available');
+assert_eq($opDate, $op['date'], 'operating summary uses the requested date');
+assert_eq('America/Los_Angeles', $op['timezone'], 'operating summary uses the bakery time zone');
+assert_eq(false, $op['day_over'], 'the operating day is not over at 3pm');
+assert_eq($opBefore['stops']['total'] + 8, $op['stops']['total'], 'stops are assignments, including the standing customer who has an order');
+assert_eq($opBefore['stops']['delivered'] + 4, $op['stops']['delivered'], 'delivered stops are counted once');
+assert_eq($opBefore['stops']['failed'] + 1, $op['stops']['failed'], 'one failed stop');
+assert_eq($opBefore['stops']['open'] + 2, $op['stops']['open'], 'two stops are still out on a live route');
+assert_eq($opBefore['stops']['missed'] + 2, $op['stops']['missed'], 'missed is the failed stop plus the leftover stop on a finished route');
+assert_eq($opBefore['stops']['closed'] + 5, $op['stops']['closed'], 'closed is delivered plus failed');
+assert_eq($opBefore['stops']['not_delivered'] + 4, $op['stops']['not_delivered'], 'not delivered is everything except delivered');
+assert_eq($opBefore['unassigned_stops'] + 1, $op['unassigned_stops'], 'one new stop with pieces and no driver');
+assert_true(in_array($unoOrder, $op['unassigned_order_ids'], true), 'the order with pieces and no driver is counted');
+assert_true(!in_array($zeroOrder, $op['unassigned_order_ids'], true), 'a zero-quantity order is not a stop with no driver');
+assert_eq($opBefore['standing_without_order'] + 1, $op['standing_without_order'], 'one new standing customer has no order');
+assert_eq(2, $op['yesterday_unclosed']['total'] - $opBefore['yesterday_unclosed']['total'], 'yesterday gained two stops with no outcome');
+$opMarcos = false;
+foreach ($op['yesterday_unclosed']['by_driver'] as $opDriverRow) {
+    if (strpos((string)($opDriverRow['name'] ?? ''), 'Marcos') !== false) {
+        $opMarcos = true;
+    }
+}
+assert_true($opMarcos, 'yesterday names the driver');
+
+$briefDrivers = bakery_daily_brief_drivers($db, $opDate, [
+    'links' => ['driver_assignment' => 'a', 'daily_route' => 'b', 'driver_load' => 'c'],
+    'inventory_ready' => false,
+], $op);
+assert_eq($op['unassigned_stops'], $briefDrivers['unassigned'], 'Daily Brief uses the same unassigned count');
+$lineRoute = null;
+foreach ($briefDrivers['routes'] as $route) {
+    if ((int)$route['driver_id'] === $opDrivers['line']) {
+        $lineRoute = $route;
+    }
+}
+assert_true(is_array($lineRoute), 'Daily Brief lists the multi-line route');
+assert_eq(1, (int)$lineRoute['stop_count'], 'a three-line order is one stop');
+assert_eq(1, (int)$lineRoute['delivered_stops'], 'delivered stops are not multiplied by order lines');
+assert_eq(9, (int)$lineRoute['units'], 'units still add the lines');
+$adaRoute = null;
+foreach ($briefDrivers['routes'] as $route) {
+    if ((int)$route['driver_id'] === $opDrivers['ada']) {
+        $adaRoute = $route;
+    }
+}
+assert_eq(2, (int)($adaRoute['open_stops'] ?? -1), 'Daily Brief open stops match the live route');
+
+$summaryHtml = bakery_operating_today_summary_html($op, [[
+    'title' => 'Production plan not committed',
+    'type' => 'production_plan_uncommitted',
+]]);
+assert_true(strpos($summaryHtml, 'data-unassigned="' . (int)$op['unassigned_stops'] . '"') !== false, 'the summary marks the unassigned count');
+assert_true(strpos($summaryHtml, 'data-stops-open="' . (int)$op['stops']['open'] . '"') !== false, 'the summary marks the open count');
+assert_true(strpos($summaryHtml, 'data-stops-missed="' . (int)$op['stops']['missed'] . '"') !== false, 'the summary marks the missed count');
+assert_true(strpos($summaryHtml, 'data-yesterday-unclosed="2"') !== false, 'the summary marks yesterday');
+assert_true(strpos($summaryHtml, 'ops.today.stops_no_driver') !== false, 'the unassigned sentence is the shared wording');
+assert_true(strpos($summaryHtml, 'view=missed') !== false && strpos($summaryHtml, $opYesterday) !== false, 'yesterday links to the missed list');
+assert_true(strpos($summaryHtml, 'Marcos') !== false, 'yesterday names Marcos');
+assert_true(strpos($summaryHtml, 'Not tracked here') !== false, 'an unrecorded step is a quiet line');
+assert_true(strpos($summaryHtml, 'sf-alert--error') !== false, 'stops with no driver stay loud');
+
+$applied = bakery_manager_phone_apply_operating([
+    'operating' => $op,
+    'unassigned' => 99,
+    'pending' => 99,
+    'failed' => 99,
+    'missed' => ['failed' => [], 'pending' => [
+        ['driver_id' => $opDrivers['ada'], 'customer_name' => 'A'],
+        ['driver_id' => $opDrivers['cal'], 'customer_name' => 'C'],
+    ], 'unassigned' => [[], [], []]],
+]);
+assert_eq($op['unassigned_stops'], $applied['unassigned'], 'Manager uses the same unassigned count');
+assert_eq((int)$op['stops']['open'], $applied['pending'], 'Manager in-progress uses the open count');
+assert_eq((int)$op['stops']['failed'], $applied['failed'], 'Manager failed uses the failed count');
+assert_eq(false, !empty($applied['missed']['pending'][0]['missed']), 'Ada is still out, so the stop is not missed');
+assert_eq(true, !empty($applied['missed']['pending'][1]['missed']), 'Cal finished the route, so the leftover stop is missed');
+
+foreach ([
+    'index.php' => $root . '/index.php',
+    'manager.php' => $root . '/includes/manager_phone.php',
+    'daily_brief.php' => $root . '/daily_brief.php',
+] as $opPage => $opPath) {
+    $opSrc = (string)file_get_contents($opPath);
+    assert_true(strpos($opSrc, 'bakery_operating_today_summary_html') !== false, $opPage . ' prints the shared summary');
+}
+assert_true(strpos((string)file_get_contents($root . '/manager.php'), "'operating' => \$operatingToday") !== false, 'manager.php passes the shared summary into the phone');
+
+$opDeleteOrders = $db->prepare('DELETE FROM daily_orders WHERE customer_id = ?');
+foreach ($opCustomers as $opCustomerId) {
+    $opDeleteOrders->execute([$opCustomerId]);
+}
+$db->prepare('DELETE FROM standing_orders WHERE customer_id IN (' . implode(',', array_map('intval', $opCustomers)) . ')')->execute();
+$db->prepare('DELETE FROM driver_loads WHERE driver_id IN (' . implode(',', array_map('intval', $opDrivers)) . ')')->execute();
+$db->prepare('DELETE FROM drivers WHERE id IN (' . implode(',', array_map('intval', $opDrivers)) . ')')->execute();
+$opDeleteCustomers = $db->prepare('DELETE FROM customers WHERE id = ?');
+foreach ($opCustomers as $opCustomerId) {
+    $opDeleteCustomers->execute([$opCustomerId]);
+}
 
 if (is_array($previousInventory)) {
     $db->prepare(

@@ -474,6 +474,11 @@ $exceptionState = static function (string $severity): string {
     return in_array($severity, ['critical', 'warning', 'info'], true) ? $severity : 'warning';
 };
 
+$operatingToday = bakery_operating_today($db, $selectedDate);
+$alarmSplit = bakery_operating_split_alarms($db, $exceptions, $operatingToday);
+$exceptions = $alarmSplit['red'];
+$operatingQuiet = $alarmSplit['quiet'];
+
 // Both roles render the same registry-driven cards (bakery_manager_card_registry).
 // bakery_manager_is_phone_workspace() decides only the nav shell; viewers without
 // the manager nav get the four tabs in the page.
@@ -506,6 +511,8 @@ $phoneCtx = bakery_manager_phone_build($db, [
     'bakerRows' => $bakerRows,
     'bakerActivityAvailable' => $bakerActivityAvailable,
     'exceptions' => $exceptions,
+    'operating' => $operatingToday,
+    'operating_quiet' => $operatingQuiet,
     'recoveryCases' => $recoveryCases,
     'untriagedFailedStops' => $untriagedFailedStops,
     'error' => $managerError,
@@ -631,9 +638,31 @@ if (!bakery_manager_is_phone_workspace()) {
     <p class="manager-section__intro">This panel is read-only: route changes stay in Driver Assignment, which preserves its assignment safety checks.</p>
     <div class="manager-route-plan-grid">
       <div>
-        <h3>Unassigned stops by zone <small><?php echo number_format((int)($routePlan['unassigned_count'] ?? 0)); ?> total · <?php echo number_format((int)($routePlan['tight_window_count'] ?? 0)); ?> tight window(s)</small></h3>
-        <?php if (!empty($routePlan['unassigned_by_zone'])): ?>
+        <?php
+          $filterUnassigned = !empty($phoneCtx['operating']['available']);
+          $deskUnassignedIds = [];
+          if ($filterUnassigned) {
+              foreach ($phoneCtx['operating']['unassigned_order_ids'] ?? [] as $orderId) {
+                  $deskUnassignedIds[(int)$orderId] = true;
+              }
+          }
+          $deskUnassignedCount = $filterUnassigned
+              ? (int)$phoneCtx['operating']['unassigned_stops']
+              : (int)($routePlan['unassigned_count'] ?? 0);
+        ?>
+        <?php if ($deskUnassignedCount > 0 && !empty($routePlan['unassigned_by_zone'])): ?>
+        <h3><?php echo htmlspecialchars(bakery_operating_stops_no_driver_text($deskUnassignedCount)); ?></h3>
           <?php foreach ($routePlan['unassigned_by_zone'] as $zone => $stops): ?>
+            <?php
+              if ($filterUnassigned) {
+                  $stops = array_values(array_filter($stops, static function ($stop) use ($deskUnassignedIds): bool {
+                      return isset($deskUnassignedIds[(int)($stop['daily_order_id'] ?? 0)]);
+                  }));
+              }
+              if ($stops === []) {
+                  continue;
+              }
+            ?>
             <article class="manager-zone-group"><h4><?php echo htmlspecialchars((string)$zone); ?> <span><?php echo count($stops); ?> stop(s)</span></h4><ul>
               <?php foreach ($stops as $stop): ?>
                 <li><strong><?php echo htmlspecialchars((string)$stop['customer_name']); ?></strong><span class="sf-badge sf-badge--<?php echo $stop['window_pressure'] === 'tight' ? 'danger' : ($stop['window_pressure'] === 'deadline' ? 'warning' : 'neutral'); ?>"><?php echo htmlspecialchars((string)$stop['window_label']); ?></span><a href="<?php echo htmlspecialchars(bakery_ops_link_driver_assignment($selectedDate, ['focus_order' => (int)$stop['daily_order_id']], 'manager')); ?>">Assign safely</a></li>

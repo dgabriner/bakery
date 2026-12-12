@@ -938,3 +938,17 @@
         min-height: var(--sf-touch-min, 44px);
     }
 }
+
+.ops-today {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0 0 1.25rem;
+}
+.ops-today .sf-btn {
+    width: 100%;
+    height: auto;
+    min-height: var(--sf-touch-min, 44px);
+    white-space: normal;
+    text-align: start;
+    justify-content: flex-start;
+}
