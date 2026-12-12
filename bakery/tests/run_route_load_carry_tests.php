@@ -88,16 +88,25 @@ bakery_set_locale('en', false);
 echo "\n=== Hooks ===\n";
 $closeSrc = (string)file_get_contents($root . '/includes/daily_run.php');
 $schedSrc = (string)file_get_contents($root . '/scripts/demand_scheduler.php');
+$genSrc = (string)file_get_contents($root . '/includes/daily_order_generation.php');
 $deliverSrc = (string)file_get_contents($root . '/complete_delivery.php');
 $assert(strpos($closeSrc, 'bakery_pan_carry_forward_day') !== false, 'close of day carries missed pan dulce');
-$assert(strpos($schedSrc, 'bakery_pan_carry_forward_recent') !== false, 'demand_scheduler carries recent misses');
-$assert(strpos($schedSrc, 'bakery_route_load_rebuild') !== false, 'demand_scheduler rebuilds route time history');
+$assert(strpos($schedSrc, 'bakery_demand_overnight_run') !== false, 'demand_scheduler runs the shared overnight build');
+$assert(strpos($genSrc, 'bakery_pan_carry_forward_recent') !== false, 'the overnight build carries recent misses');
+$assert(strpos($genSrc, 'bakery_route_load_rebuild') !== false, 'the overnight build rebuilds route time history');
 $assert(strpos($deliverSrc, 'bakery_route_load_refresh_order') !== false, 'a delivery close refreshes that stop');
-$assert(strpos($schedSrc, 'bakery_ensure_daily_orders_horizon') !== false, 'the overnight job still materializes dated orders');
+$assert(strpos($genSrc, 'bakery_ensure_daily_orders_horizon') !== false, 'the overnight job still materializes dated orders');
 
 echo "\n=== History and carry on bakerysf_test ===\n";
 $assert(bakery_route_load_ready($db), 'migration 112 route load settings are installed');
 $assert(bakery_pan_carry_ready($db), 'migration 112 carry table is installed');
+if (!function_exists('column_exists') || !column_exists($db, 'route_load_settings', 'carry_only_real_misses')) {
+    $db->exec('ALTER TABLE route_load_settings ADD COLUMN carry_only_real_misses TINYINT(1) NOT NULL DEFAULT 1');
+}
+$assert(bakery_pan_carry_only_real_misses($db) === true, 'carry_only_real_misses defaults to copying only real misses');
+$setCarryRule = static function (bool $onlyReal) use ($db): void {
+    $db->prepare('UPDATE route_load_settings SET carry_only_real_misses = ? WHERE id = 1')->execute([$onlyReal ? 1 : 0]);
+};
 
 $panId = (int)$db->query(
     "SELECT p.id FROM products p
@@ -200,6 +209,9 @@ $cleanup = static function () use ($db, &$customerIds, &$driverIds, $prefix, $sa
     $driveStmt = $db->prepare('INSERT INTO route_drive_stats (from_customer_id, to_customer_id, median_minutes, sample_count) VALUES (?, ?, ?, ?)');
     foreach ($savedDrive as $row) {
         $driveStmt->execute([(int)$row['from_customer_id'], (int)$row['to_customer_id'], $row['median_minutes'], (int)$row['sample_count']]);
+    }
+    if (function_exists('column_exists') && column_exists($db, 'route_load_settings', 'carry_only_real_misses')) {
+        $db->exec('UPDATE route_load_settings SET carry_only_real_misses = 1 WHERE id = 1');
     }
 };
 register_shutdown_function($cleanup);
@@ -351,6 +363,10 @@ $cleared = bakery_route_load_report($db, '2026-10-23', $driver);
 $assert(($cleared['warnings'] ?? []) === [], 'raising both limits clears the flag and does not edit the route');
 $assert($assignmentCount($marcosStops[0]['order_id'] > 0 ? (int)$db->query('SELECT customer_id FROM daily_orders WHERE id = ' . (int)$marcosStops[0]['order_id'])->fetchColumn() : 0, '2026-10-23') === 1, 'the warning leaves the first stop in place');
 bakery_route_load_save_settings($db, $savedSettings);
+
+// The checks below lock the previous rule. The new rule is tested after them.
+$setCarryRule(false);
+$assert(bakery_pan_carry_only_real_misses($db) === false, 'the previous carry rule can be turned back on');
 
 // Each source day below is a recorded route: the driver closed at least one stop.
 foreach (['2026-10-20', '2026-10-22', '2026-10-23', '2026-10-25'] as $anchorDate) {
@@ -515,6 +531,53 @@ $board = bakery_pan_carry_board_html($db, '2026-10-26', ['role_slug' => 'manager
 $assert(strpos($board, 'Pendiente de ayer') !== false || strpos($board, 'Left from yesterday') !== false, 'the board shows the carry label');
 $assert(strpos($board, 'remove_pan_carry') !== false, 'a manager gets one remove control');
 $assert(bakery_pan_carry_board_html($db, '2026-10-26', ['role_slug' => 'driver', 'id' => 2]) === '', 'a driver does not get the manager carry board');
+
+echo "\n=== Real misses only ===\n";
+$setCarryRule(true);
+$assert(bakery_pan_carry_only_real_misses($db) === true, 'the new carry rule is on for the second pass');
+$realDay = '2026-11-05';
+$realNext = '2026-11-06';
+$assert(bakery_pan_carry_next_service_date($db, $realDay) === $realNext, 'Thursday 5 Nov rolls to Friday 6 Nov');
+$insertStop($insertCustomer('Real Anchor'), $realDay, $driver, 1, $panId, 2, 2.25, 'delivered');
+$openReal = $insertCustomer('Real Open');
+$insertStop($openReal, $realDay, $driver, 2, $panId, 5, 2.25, 'pending');
+$quietReal = $insertCustomer('Real Quiet');
+$insertStop($quietReal, $realDay, $quietDriver, 1, $panId, 9, 2.25, 'pending');
+$failedReal = $insertCustomer('Real Failed');
+$insertStop($failedReal, $realDay, $driver, 3, $panId, 4, 2.25, 'failed');
+$askedReal = $insertCustomer('Real Asked');
+$askedStop = $insertStop($askedReal, $realDay, $driver, 4, $panId, 6, 2.25, 'pending');
+$carryRows = static function (int $customerId, string $date) use ($db): int {
+    $stmt = $db->prepare('SELECT COUNT(*) FROM route_carry_forwards WHERE customer_id = ? AND source_date = ?');
+    $stmt->execute([$customerId, $date]);
+    return (int)$stmt->fetchColumn();
+};
+$assert(bakery_pan_carry_manager_request($db, (int)$askedStop['assignment_id'], 1) === true, 'a manager can ask to carry one open stop');
+$assert(bakery_pan_carry_manager_request($db, (int)$askedStop['assignment_id'], 1) === true, 'asking again does not add a second request');
+$realCounts = bakery_pan_carry_forward_day($db, $realDay);
+$assert($assignmentCount($openReal, $realNext) === 0, 'an open stop is not copied when nobody marked it not delivered');
+$assert($assignmentCount($quietReal, $realNext) === 0, 'an unrecorded stop on a route with nothing closed is not copied');
+$assert($panQty($failedReal, $realNext) === 4 && $assignmentCount($failedReal, $realNext) === 1, 'a not-delivered stop is copied once');
+$assert($panQty($askedReal, $realNext) === 6 && $assignmentCount($askedReal, $realNext) === 1, 'a stop a manager asked to carry is copied once');
+$assert($carryRows($failedReal, $realDay) === 1 && $carryRows($askedReal, $realDay) === 1, 'each real miss has one carry row');
+$reportIds = [];
+$reportPieces = 0;
+foreach (bakery_pan_carry_unrecorded_report($db, $realDay) as $reportRow) {
+    $reportIds[] = (int)$reportRow['customer_id'];
+    if ((int)$reportRow['customer_id'] === $openReal) {
+        $reportPieces = (int)$reportRow['pieces'];
+    }
+}
+$assert(in_array($openReal, $reportIds, true) && in_array($quietReal, $reportIds, true), 'unrecorded stops are reported');
+$assert(!in_array($failedReal, $reportIds, true) && !in_array($askedReal, $reportIds, true), 'copied stops are not listed as unrecorded');
+$assert($reportPieces === 5, 'the report names the pieces that were not copied');
+$assert((int)$realCounts['reported'] >= 2, 'the carry run counts the unrecorded stops');
+$againReal = bakery_pan_carry_forward_day($db, $realDay);
+$assert($againReal['carried'] === 0 && $assignmentCount($failedReal, $realNext) === 1 && $carryRows($failedReal, $realDay) === 1, 'running the carry again does not add a second copy');
+$assert($assignmentCount($askedReal, $realNext) === 1 && $carryRows($askedReal, $realDay) === 1, 'running the carry again does not copy the manager request twice');
+$thirdReal = bakery_pan_carry_forward_day($db, $realDay);
+$assert($thirdReal['carried'] === 0 && $assignmentCount($failedReal, $realNext) === 1 && $assignmentCount($askedReal, $realNext) === 1, 'a third carry run still does not add a copy');
+$assert($assignmentCount($openReal, $realNext) === 0, 'the unrecorded stop stays off the next day');
 
 echo "\n=== " . ($fail === 0 ? 'OK' : 'FAILED') . " failures=$fail ===\n";
 exit($fail === 0 ? 0 : 1);

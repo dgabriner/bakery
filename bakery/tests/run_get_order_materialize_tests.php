@@ -82,8 +82,10 @@ $assert(
 );
 
 $cronSrc = (string)file_get_contents($root . '/scripts/demand_scheduler.php');
+$genCronSrc = (string)file_get_contents($root . '/includes/daily_order_generation.php');
 $assert(
-    strpos($cronSrc, 'bakery_ensure_daily_orders_horizon(') !== false,
+    strpos($cronSrc, 'bakery_demand_overnight_run(') !== false
+        && strpos($genCronSrc, 'bakery_ensure_daily_orders_horizon(') !== false,
     'demand scheduler cron still materializes the horizon'
 );
 
