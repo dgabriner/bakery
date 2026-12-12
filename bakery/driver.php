@@ -17,6 +17,8 @@ require_once 'includes/driver_closeout.php';
 require_once 'includes/driver_route_control.php';
 require_once 'includes/stop_proof.php';
 require_once 'includes/route_summary.php';
+require_once 'includes/delivery_proof.php';
+require_once 'includes/cod_square_guard.php';
 
 bakery_customer_account_ensure_schema($db);
 
@@ -264,6 +266,127 @@ $totalStops = 0;
 $totalAmount = 0;
 $driverCompletedStops = 0;
 $driverLoadItems = [];
+
+/**
+ * One clock setting for the in-app reminder. Default is 4 PM local time.
+ * BAKERY_DRIVER_ROUTE_REMINDER_HOUR overrides it (0-23). Hours outside that
+ * range fall back to 4 PM so a bad value cannot silence the reminder.
+ */
+function bakery_driver_route_reminder_hour(): int
+{
+    $raw = getenv('BAKERY_DRIVER_ROUTE_REMINDER_HOUR');
+    if ($raw === false || $raw === '') {
+        return 16;
+    }
+    $hour = (int)$raw;
+    if ($hour < 0 || $hour > 23) {
+        return 16;
+    }
+    return $hour;
+}
+
+/**
+ * The reminder is due only on today's route, once the clock reaches the hour.
+ */
+function bakery_driver_route_reminder_due(string $routeDate, int $nowHour, string $today): bool
+{
+    if ($routeDate === '' || $routeDate !== $today) {
+        return false;
+    }
+    return $nowHour >= bakery_driver_route_reminder_hour();
+}
+
+/**
+ * Stops the driver has not recorded yet. Delivered, failed, cancelled, and
+ * office-flagged stops are already closed.
+ *
+ * @param list<array<string,mixed>> $stops
+ * @return list<array<string,mixed>>
+ */
+function bakery_driver_sweep_open_stops(array $stops): array
+{
+    $open = [];
+    foreach ($stops as $stop) {
+        if (!is_array($stop)) {
+            continue;
+        }
+        $status = (string)($stop['delivery_status'] ?? 'pending');
+        if (in_array($status, ['delivered', 'cancelled', 'failed', 'office_flag'], true)) {
+            continue;
+        }
+        $open[] = $stop;
+    }
+    return $open;
+}
+
+/**
+ * Cash follows the existing confirm. Invoice and check customers, and Square
+ * stops that already block COD, do not send a collected amount. Every other
+ * stop sends the planned order total, which signature confirms ignore.
+ *
+ * @param array<string,mixed> $stop
+ */
+function bakery_driver_sweep_sends_cash(array $stop): bool
+{
+    $terms = strtolower(trim((string)($stop['payment_terms'] ?? '')));
+    if ($terms === 'invoice' || $terms === 'check') {
+        return false;
+    }
+    if (function_exists('bakery_cod_cash_blocked') && bakery_cod_cash_blocked([
+        'square_invoice_id' => (string)($stop['square_invoice_id'] ?? ''),
+        'square_status' => (string)($stop['square_status'] ?? ''),
+        'square_paid_at' => (string)($stop['square_paid_at'] ?? ''),
+        'cod_square_override_reason' => (string)($stop['cod_square_override_reason'] ?? ''),
+    ])) {
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Same 16-character route hash the snapshot endpoint uses, from stops already loaded.
+ *
+ * @param list<array<string,mixed>> $orderedStops
+ */
+function bakery_driver_route_snapshot_hash_from_stops(array $orderedStops): string
+{
+    $stops = [];
+    foreach ($orderedStops as $stop) {
+        if (!is_array($stop)) {
+            continue;
+        }
+        $order = $stop['route_order'] ?? null;
+        $status = (string)($stop['delivery_status'] ?? '');
+        if ($status === '') {
+            $status = 'pending';
+        }
+        $stops[] = [
+            'id' => (int)($stop['daily_order_id'] ?? 0),
+            'order' => ($order === null || $order === '') ? null : (int)$order,
+            'status' => $status,
+        ];
+    }
+    return substr(sha1((string)json_encode($stops)), 0, 16);
+}
+
+/**
+ * A Before, After, or Receipt photo is enough for the existing confirm gate.
+ *
+ * @param list<array<string,mixed>> $photos
+ */
+function bakery_driver_stop_has_proof(array $photos): bool
+{
+    foreach ($photos as $photo) {
+        if (!is_array($photo)) {
+            continue;
+        }
+        $type = (string)($photo['photo_type'] ?? '');
+        if (function_exists('bakery_delivery_is_proof_photo_type') && bakery_delivery_is_proof_photo_type($type)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 /**
  * True when a customer pin is a usable WGS84 point (not empty / 0,0).
@@ -767,6 +890,20 @@ if ($selectedDriverId > 0 && $driver) {
         $coordSelect = $hasCustomerCoords
             ? 'c.latitude, c.longitude,'
             : 'NULL as latitude, NULL as longitude,';
+        $sweepPaySelect = '';
+        if (column_exists($db, 'customers', 'payment_terms')) {
+            $sweepPaySelect .= 'c.payment_terms,';
+        }
+        if (column_exists($db, 'customers', 'payment_collection')) {
+            $sweepPaySelect .= 'c.payment_collection,';
+        }
+        $sweepSquareSelect = '';
+        if (column_exists($db, 'daily_orders', 'square_invoice_id')) {
+            $sweepSquareSelect .= 'do.square_invoice_id, do.square_status, do.square_paid_at,';
+        }
+        if (column_exists($db, 'daily_orders', 'cod_square_override_reason')) {
+            $sweepSquareSelect .= 'do.cod_square_override_reason,';
+        }
 
         $stmt = $db->prepare("
             SELECT
@@ -774,6 +911,7 @@ if ($selectedDriverId > 0 && $driver) {
                 c.name as customer_name,
                 c.address as customer_address,
                 {$coordSelect}
+                {$sweepPaySelect}
                 c.phone as customer_phone,
                 c.deliver_after,
                 c.deliver_by,
@@ -782,6 +920,7 @@ if ($selectedDriverId > 0 && $driver) {
                 c.zone,
                 do.id as daily_order_id,
                 do.total_amount,
+                {$sweepSquareSelect}
                 do.notes as order_notes,
                 doa.id as assignment_id,
                 doa.route_order,
@@ -840,6 +979,13 @@ if ($selectedDriverId > 0 && $driver) {
                 'assignment_id' => (int)($row['assignment_id'] ?? 0),
                 'total_amount' => $row['total_amount'],
                 'ordered_pieces' => (int)($row['ordered_pieces'] ?? 0),
+                'payment_terms' => (string)($row['payment_terms'] ?? ''),
+                'payment_collection' => (string)($row['payment_collection'] ?? ''),
+                'square_invoice_id' => (string)($row['square_invoice_id'] ?? ''),
+                'square_status' => (string)($row['square_status'] ?? ''),
+                'square_paid_at' => (string)($row['square_paid_at'] ?? ''),
+                'cod_square_override_reason' => (string)($row['cod_square_override_reason'] ?? ''),
+                'has_proof' => false,
                 'lines' => $routeLinesByOrder[(int)$row['daily_order_id']] ?? [],
                 'order_notes' => trim((string)($row['order_notes'] ?? '')),
                 'assignment_notes' => trim((string)($row['assignment_notes'] ?? '')),
@@ -858,6 +1004,7 @@ if ($selectedDriverId > 0 && $driver) {
             $photoKey = (int)$stop['driver_id'] . ':' . (int)$stop['customer_id'];
             $stopPhotos = $routePhotos[$photoKey] ?? [];
             $orderedStops[$stopIndex]['photos'] = $stopPhotos;
+            $orderedStops[$stopIndex]['has_proof'] = bakery_driver_stop_has_proof($stopPhotos);
             $orderedStops[$stopIndex]['needs_photo_2'] = bakery_stop_needs_photo_2($stopPhotos, (string)$stop['delivery_status']);
             $orderedStops[$stopIndex]['has_after_photo'] = bakery_stop_proof_class($stopPhotos, (string)$stop['delivery_status']) === 'after';
         }
@@ -938,6 +1085,11 @@ if ($driverStopMissing && function_exists('bakery_t')) {
     $routeParamNotices[] = bakery_t('driver.stop_not_found');
 }
 $remainingStops = count($upcomingStops) + ($nextStop ? 1 : 0);
+$sweepStops = ($selectedDate === $todayDate && empty($routePrepMode))
+    ? bakery_driver_sweep_open_stops($orderedStops)
+    : [];
+$sweepCount = count($sweepStops);
+$sweepReminder = $sweepCount > 0 && bakery_driver_route_reminder_due($selectedDate, (int)date('G'), $todayDate);
 $pastStopCount = count($pastStops);
 $prepPieceTotal = 0;
 foreach ($orderedStops as $stop) {
@@ -1185,7 +1337,7 @@ document.body.classList.add('driver-route-prep');
     <p class="exception-desk__reported" role="status"><?php echo htmlspecialchars($driverDeskNotice, ENT_QUOTES, 'UTF-8'); ?></p>
     <?php endif; ?>
     <?php
-    if ($selectedDriverId > 0 && $driver && empty($showSelector)) {
+    if ($selectedDriverId > 0 && $driver && empty($showSelector) && (string)($_GET['closeout'] ?? '') === '1') {
         bakery_driver_closeout_render($db, $selectedDate, (int)$selectedDriverId, [
             'open' => (string)($_GET['closeout'] ?? '') === '1',
             'driver_only' => (bool)$isAuthenticatedDriver,
@@ -1216,6 +1368,17 @@ document.body.classList.add('driver-route-prep');
                 <a class="route-prep-preview-link" href="<?php echo htmlspecialchars($prepDriveUrl, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.prep_drive_preview'); ?></a>
             </div>
         </section>
+        <?php endif; ?>
+        <?php if ($sweepCount > 0): ?>
+        <div class="driver-sweep-entry">
+            <?php if ($sweepReminder): ?>
+            <button type="button" class="driver-sweep-banner" id="driverSweepBanner">
+                <strong><?php echo (int)$sweepCount; ?></strong>
+                <span><?php bakery_te('driver.sweep_unrecorded'); ?></span>
+            </button>
+            <?php endif; ?>
+            <button type="button" class="driver-sweep-launch" id="driverSweepOpen"><?php bakery_te('driver.sweep_finish'); ?></button>
+        </div>
         <?php endif; ?>
         <div class="route-mobile-progress" aria-live="polite" <?php echo $totalStops > 0 && !$routePrepMode ? '' : 'hidden'; ?>>
             <div class="route-mobile-progress-row">
@@ -1609,15 +1772,12 @@ document.body.classList.add('driver-route-prep');
 <?php if ($selectedDriverId > 0 && $driver && empty($showSelector) && empty($routePrepMode) && $totalStops > 0): ?>
 <?php if (!empty($driverRouteControls)):
     $driverLoadEditor = [];
-    if (function_exists('bakery_inventory_pickup_manifests') && bakery_inventory_ready($db)) {
-        $controlManifests = bakery_inventory_pickup_manifests($db, $selectedDate, [(int)$selectedDriverId]);
-        foreach ($controlManifests[(int)$selectedDriverId] ?? [] as $loadItem) {
-            $driverLoadEditor[] = [
-                'product_id' => (int)($loadItem['product_id'] ?? 0),
-                'name' => (string)($loadItem['name'] ?? ''),
-                'quantity' => (int)($loadItem['loaded_quantity'] ?? 0),
-            ];
-        }
+    foreach ($driverLoadItems as $loadItem) {
+        $driverLoadEditor[] = [
+            'product_id' => (int)($loadItem['product_id'] ?? 0),
+            'name' => (string)($loadItem['name'] ?? ''),
+            'quantity' => (int)($loadItem['loaded_quantity'] ?? 0),
+        ];
     }
 ?>
 <div id="driverControlSheet" class="driver-control-sheet" hidden>
@@ -1651,6 +1811,62 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
 </script>
 <?php endif; ?>
 <a class="driver-closeout-bar" id="driverCloseoutBar" href="<?php echo htmlspecialchars(bakery_driver_closeout_href($selectedDate, (int)$selectedDriverId), ENT_QUOTES, 'UTF-8'); ?>"<?php echo $remainingStops === 0 ? '' : ' hidden'; ?>><?php bakery_te('driver.close_route'); ?></a>
+<?php endif; ?>
+<?php if ($sweepCount > 0): ?>
+<div id="driverSweep" class="driver-sweep" data-sf-overlay hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="driverSweepTitle" data-driver-id="<?php echo (int)$selectedDriverId; ?>" data-auto-open="<?php echo $sweepReminder ? '1' : '0'; ?>">
+    <div class="driver-sweep-bar">
+        <button type="button" class="driver-sweep-back" id="driverSweepBack"><?php bakery_te('driver.back'); ?></button>
+        <h2 id="driverSweepTitle"><span id="driverSweepCount"><?php echo (int)$sweepCount; ?></span> <span><?php bakery_te('driver.sweep_unrecorded'); ?></span></h2>
+    </div>
+    <div id="driverSweepList">
+        <?php foreach ($sweepStops as $sweepStop):
+            $sweepPieces = (int)($sweepStop['ordered_pieces'] ?? 0);
+            $sweepTotal = number_format((float)($sweepStop['total_amount'] ?? 0), 2, '.', '');
+            $sweepCash = bakery_driver_sweep_sends_cash($sweepStop);
+            $sweepProof = !empty($sweepStop['has_proof']);
+        ?>
+        <article class="driver-sweep-stop" data-sweep-stop
+            data-order-id="<?php echo (int)$sweepStop['daily_order_id']; ?>"
+            data-assignment-id="<?php echo (int)($sweepStop['assignment_id'] ?? 0); ?>"
+            data-pieces="<?php echo $sweepPieces; ?>"
+            data-total="<?php echo htmlspecialchars($sweepTotal, ENT_QUOTES, 'UTF-8'); ?>"
+            data-send-cash="<?php echo $sweepCash ? '1' : '0'; ?>"
+            data-has-proof="<?php echo $sweepProof ? '1' : '0'; ?>"
+            data-name="<?php echo htmlspecialchars((string)$sweepStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>">
+            <h3><?php echo htmlspecialchars((string)$sweepStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?></h3>
+            <p class="driver-sweep-pieces"><strong><?php echo $sweepPieces; ?></strong> <?php bakery_te('driver.sweep_pieces'); ?></p>
+            <div class="driver-sweep-actions">
+                <button type="button" class="driver-sweep-choice driver-sweep-choice--delivered" data-sweep-action="delivered"><?php bakery_te('driver.sweep_delivered'); ?></button>
+                <button type="button" class="driver-sweep-choice driver-sweep-choice--missed" data-sweep-action="not_delivered"><?php bakery_te('driver.sweep_not_delivered'); ?></button>
+            </div>
+            <div class="driver-sweep-followup" data-sweep-followup hidden></div>
+            <p class="driver-sweep-error" data-sweep-error hidden role="alert"></p>
+        </article>
+        <?php endforeach; ?>
+    </div>
+    <p class="driver-sweep-done" id="driverSweepDone" hidden><?php bakery_te('driver.sweep_done'); ?></p>
+    <template id="driverSweepProofReasons">
+        <p class="driver-sweep-prompt"><?php bakery_te('driver.sweep_proof'); ?></p>
+        <div class="driver-sweep-reasons">
+            <?php foreach (bakery_delivery_proof_skip_reasons() as $proofCode): ?>
+            <button type="button" class="driver-sweep-reason" data-proof-reason="<?php echo htmlspecialchars($proofCode, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars(bakery_t('driver.no_photo_reason_' . $proofCode), ENT_QUOTES, 'UTF-8'); ?></button>
+            <?php endforeach; ?>
+        </div>
+    </template>
+    <template id="driverSweepFailReasons">
+        <p class="driver-sweep-prompt"><?php bakery_te('driver.sweep_why'); ?></p>
+        <div class="driver-sweep-reasons">
+            <?php foreach (bakery_delivery_recovery_reason_codes() as $failCode => $_failLabel): ?>
+            <button type="button" class="driver-sweep-reason" data-fail-reason="<?php echo htmlspecialchars((string)$failCode, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars(bakery_exception_desk_reason_label((string)$failCode), ENT_QUOTES, 'UTF-8'); ?></button>
+            <?php endforeach; ?>
+        </div>
+        <label class="driver-sweep-note" data-sweep-note hidden>
+            <span><?php bakery_te('driver.sweep_note'); ?></span>
+            <textarea rows="2" maxlength="2000" data-sweep-note-input></textarea>
+        </label>
+        <button type="button" class="driver-sweep-choice driver-sweep-choice--missed" data-sweep-save-fail hidden><?php bakery_te('driver.sweep_save'); ?></button>
+    </template>
+</div>
 <?php endif; ?>
 
 <div class="route-sticky-dock" id="routeStickyDock" <?php echo ($heroStop && empty($routePrepMode)) ? '' : 'hidden'; ?> aria-hidden="<?php echo ($heroStop && empty($routePrepMode)) ? 'false' : 'true'; ?>">
@@ -2312,6 +2528,16 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'second_photo_toast_action' => bakery_t('driver.second_photo_toast_action'),
     'take_second_photo' => bakery_t('driver.take_second_photo'),
     'back' => bakery_t('driver.back'),
+    'sweep_unrecorded' => bakery_t('driver.sweep_unrecorded'),
+    'sweep_finish' => bakery_t('driver.sweep_finish'),
+    'sweep_delivered' => bakery_t('driver.sweep_delivered'),
+    'sweep_not_delivered' => bakery_t('driver.sweep_not_delivered'),
+    'sweep_proof' => bakery_t('driver.sweep_proof'),
+    'sweep_why' => bakery_t('driver.sweep_why'),
+    'sweep_note' => bakery_t('driver.sweep_note'),
+    'sweep_save' => bakery_t('driver.sweep_save'),
+    'sweep_done' => bakery_t('driver.sweep_done'),
+    'sweep_pieces' => bakery_t('driver.sweep_pieces'),
     'use_phone_camera' => bakery_t('driver.use_phone_camera'),
     'use_in_app_camera' => bakery_t('driver.use_in_app_camera'),
 ], JSON_UNESCAPED_UNICODE); ?>;
@@ -2325,7 +2551,7 @@ window.__DRIVER_ROUTE_BOOT__ = <?php echo json_encode([
     'locale' => function_exists('bakery_locale') ? bakery_locale() : 'en',
     'prepMode' => !empty($routePrepMode),
     'snapshotHash' => ($selectedDriverId > 0 && !empty($driver) && $totalStops > 0)
-        ? bakery_driver_route_snapshot($db, (int)$selectedDriverId, $selectedDate)['hash']
+        ? bakery_driver_route_snapshot_hash_from_stops($orderedStops)
         : '',
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>;
 </script>
