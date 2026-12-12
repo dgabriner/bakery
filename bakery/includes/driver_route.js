@@ -1,5 +1,61 @@
 (function () {
     var di = window.__DRIVER_PAGE_I18N__ || {};
+
+    function bakerySweepConfirmBody(stop, requestId, proofReason) {
+        var body = 'action=confirm_delivery'
+            + '&daily_order_id=' + encodeURIComponent(String(stop.dailyOrderId))
+            + '&delivered_pieces=' + encodeURIComponent(String(stop.pieces))
+            + '&credits_taken_back=0';
+        if (stop.sendCash) {
+            body += '&amount_collected=' + encodeURIComponent(String(stop.total));
+        }
+        if (!stop.hasProof) {
+            body += '&proof_skip=1&proof_skip_reason=' + encodeURIComponent(String(proofReason || ''));
+        }
+        if (requestId) {
+            body += '&client_request_id=' + encodeURIComponent(String(requestId));
+        }
+        return body;
+    }
+
+    function bakerySweepFailBody(stop, reason, note, csrf) {
+        var body = 'action=report_failed_stop'
+            + '&daily_order_id=' + encodeURIComponent(String(stop.dailyOrderId))
+            + '&assignment_id=' + encodeURIComponent(String(stop.assignmentId || ''))
+            + '&reason_code=' + encodeURIComponent(String(reason || ''))
+            + '&manager_note=' + encodeURIComponent(String(note || ''));
+        if (csrf) {
+            body += '&csrf_token=' + encodeURIComponent(String(csrf));
+        }
+        return body;
+    }
+
+    // One deliberate tap, one request. A missing reason posts nothing.
+    function bakerySweepPlanTap(action, stop, reason, note) {
+        if (!stop || !stop.dailyOrderId) return { posts: 0 };
+        if (action === 'delivered') {
+            if (!stop.hasProof && !reason) return { posts: 0, needs: 'proof' };
+            return { posts: 1, body: bakerySweepConfirmBody(stop, 'req', reason) };
+        }
+        if (action === 'not_delivered') {
+            if (!reason) return { posts: 0, needs: 'reason' };
+            if (reason === 'other' && !String(note || '').trim()) return { posts: 0, needs: 'note' };
+            var officeNote = String(note || '').trim();
+            if (!officeNote) officeNote = String(stop.reasonLabel || reason);
+            return { posts: 1, body: bakerySweepFailBody(stop, reason, officeNote, '') };
+        }
+        return { posts: 0 };
+    }
+
+    function bakerySweepReminderDue(routeDate, today, nowHour, reminderHour) {
+        if (!routeDate || routeDate !== today) return false;
+        return Number(nowHour) >= Number(reminderHour);
+    }
+
+    window.bakerySweepConfirmBody = bakerySweepConfirmBody;
+    window.bakerySweepFailBody = bakerySweepFailBody;
+    window.bakerySweepPlanTap = bakerySweepPlanTap;
+    window.bakerySweepReminderDue = bakerySweepReminderDue;
     var boot = window.__DRIVER_ROUTE_BOOT__ || {};
 
     var DRIVER_MONTHS_ES = ['', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -1869,6 +1925,10 @@
             if (failModal && !failModal.hidden) closeFailStopModal({ fromPop: true });
             return true;
         }
+        if (name === 'sweep') {
+            closeDriverSweep({ fromPop: true });
+            return true;
+        }
         if (name === 'adjust') {
             if (routeAdjust.open && reorderIsDirty()) {
                 var discard = window.confirm(di.discard_changes || 'Discard changes?');
@@ -1948,6 +2008,8 @@
             if (moreMenu && moreMenu.open) return true;
             var controlSheet = document.getElementById('driverControlSheet');
             if (controlSheet && !controlSheet.hidden) return true;
+            var sweepPanel = document.getElementById('driverSweep');
+            if (sweepPanel && !sweepPanel.hidden) return true;
             return !!routeAdjust.open || dragState.active;
         };
 
@@ -2342,6 +2404,297 @@
         var refresh = document.getElementById('nowStripRefresh');
         if (refresh) {
             refresh.addEventListener('click', function () { window.location.reload(); });
+        }
+    }
+
+    function sweepPanel() {
+        return document.getElementById('driverSweep');
+    }
+
+    function openDriverSweep() {
+        var panel = sweepPanel();
+        if (!panel) return;
+        panel.hidden = false;
+        panel.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('driver-sweep-open');
+        pushLayer('sweep');
+        var back = document.getElementById('driverSweepBack');
+        if (back && back.focus) {
+            try { back.focus({ preventScroll: true }); } catch (err) { back.focus(); }
+        }
+    }
+
+    function closeDriverSweep(opts) {
+        opts = opts || {};
+        var panel = sweepPanel();
+        if (panel && !panel.hidden) {
+            panel.hidden = true;
+            panel.setAttribute('aria-hidden', 'true');
+        }
+        document.body.classList.remove('driver-sweep-open');
+        if (panel) {
+            Array.prototype.forEach.call(panel.querySelectorAll('[data-sweep-stop]'), function (row) {
+                if (row.getAttribute('aria-busy') === 'true' || row.getAttribute('data-sweep-outcome')) return;
+                var box = row.querySelector('[data-sweep-followup]');
+                if (box) {
+                    box.hidden = true;
+                    box.textContent = '';
+                }
+                var error = row.querySelector('[data-sweep-error]');
+                if (error) {
+                    error.hidden = true;
+                    error.textContent = '';
+                }
+            });
+        }
+        if (!opts.fromPop) popLayerIfOurs('sweep');
+    }
+
+    function sweepStopData(row) {
+        return {
+            dailyOrderId: parseInt(row.getAttribute('data-order-id') || '0', 10),
+            assignmentId: parseInt(row.getAttribute('data-assignment-id') || '0', 10),
+            pieces: parseInt(row.getAttribute('data-pieces') || '0', 10),
+            total: row.getAttribute('data-total') || '0.00',
+            sendCash: row.getAttribute('data-send-cash') === '1',
+            hasProof: row.getAttribute('data-has-proof') === '1'
+        };
+    }
+
+    function sweepLock(row, locked) {
+        row.setAttribute('aria-busy', locked ? 'true' : 'false');
+        Array.prototype.forEach.call(row.querySelectorAll('button'), function (btn) {
+            btn.disabled = !!locked;
+        });
+    }
+
+    function sweepError(row, message) {
+        var el = row.querySelector('[data-sweep-error]');
+        if (!el) return;
+        el.hidden = !message;
+        el.textContent = message || '';
+    }
+
+    function refreshSweepChrome() {
+        var list = document.getElementById('driverSweepList');
+        var left = list ? list.querySelectorAll('[data-sweep-stop]:not([data-sweep-done="1"])').length : 0;
+        var countEl = document.getElementById('driverSweepCount');
+        if (countEl) countEl.textContent = String(left);
+        var banner = document.getElementById('driverSweepBanner');
+        if (banner) {
+            var strong = banner.querySelector('strong');
+            if (strong) strong.textContent = String(left);
+            banner.hidden = left === 0;
+        }
+        var launch = document.getElementById('driverSweepOpen');
+        if (launch) launch.hidden = left === 0;
+        var done = document.getElementById('driverSweepDone');
+        if (done) done.hidden = left !== 0;
+    }
+
+    function finishSweepRow(row, outcome, message) {
+        if (!row || row.getAttribute('data-sweep-done') === '1') return;
+        row.setAttribute('data-sweep-done', '1');
+        refreshSweepChrome();
+        var id = row.getAttribute('data-order-id');
+        if (outcome === 'failed' && window.DriverRoute && typeof window.DriverRoute.afterStopFailed === 'function') {
+            window.DriverRoute.afterStopFailed(id, message);
+        } else if (window.DriverRoute && typeof window.DriverRoute.afterDeliveryComplete === 'function') {
+            window.DriverRoute.afterDeliveryComplete(id, message);
+        }
+        row.hidden = true;
+    }
+
+    function sweepClone(id) {
+        var tpl = document.getElementById(id);
+        if (!tpl) return null;
+        if (tpl.content && tpl.content.cloneNode) return tpl.content.cloneNode(true);
+        var wrap = document.createElement('div');
+        wrap.innerHTML = tpl.innerHTML;
+        var frag = document.createDocumentFragment();
+        while (wrap.firstChild) frag.appendChild(wrap.firstChild);
+        return frag;
+    }
+
+    function showSweepFollowup(row, which) {
+        var box = row.querySelector('[data-sweep-followup]');
+        if (!box) return;
+        box.hidden = false;
+        box.textContent = '';
+        var clone = sweepClone(which === 'proof' ? 'driverSweepProofReasons' : 'driverSweepFailReasons');
+        if (clone) box.appendChild(clone);
+    }
+
+    function postSweep(row, body, requestId, outcome) {
+        var stopId = row.getAttribute('data-order-id');
+        var outbox = window.BakeryDriverOutbox;
+        var offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        sweepLock(row, true);
+        sweepError(row, '');
+        row.setAttribute('data-sweep-outcome', outcome);
+
+        function markQueued() {
+            if (row.getAttribute('data-sweep-done') === '1') return;
+            sweepError(row, di.outbox_queued || 'Queued');
+        }
+
+        function queue() {
+            if (!outbox || typeof outbox.enqueueConfirm !== 'function') {
+                sweepLock(row, false);
+                sweepError(row, di.offline_finish_blocked || di.could_not_complete_delivery || '');
+                return;
+            }
+            var id = requestId || (typeof outbox.newId === 'function' ? outbox.newId('confirm') : '');
+            outbox.enqueueConfirm({
+                id: id,
+                dailyOrderId: parseInt(stopId || '0', 10),
+                body: body
+            }).then(function () {
+                markQueued();
+            }).catch(function () {
+                sweepLock(row, false);
+                sweepError(row, di.could_not_complete_delivery || '');
+            });
+        }
+
+        if (offline) {
+            queue();
+            return;
+        }
+
+        fetch('complete_delivery.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            credentials: 'same-origin',
+            body: body
+        }).then(function (response) {
+            return response.json();
+        }).then(function (data) {
+            if (!data || !data.success) {
+                var serverError = new Error((data && (data.error || data.message)) || di.could_not_complete_delivery || '');
+                serverError.sweepServer = true;
+                throw serverError;
+            }
+            finishSweepRow(row, outcome, data.message || '');
+        }).catch(function (err) {
+            if (err && err.sweepServer) {
+                sweepLock(row, false);
+                sweepError(row, err.message || di.could_not_complete_delivery || '');
+                return;
+            }
+            queue();
+        });
+    }
+
+    function confirmSweepDelivered(row, proofReason) {
+        var stop = sweepStopData(row);
+        var plan = bakerySweepPlanTap('delivered', stop, proofReason, '');
+        if (!plan.posts) {
+            showSweepFollowup(row, 'proof');
+            return;
+        }
+        var outbox = window.BakeryDriverOutbox;
+        var requestId = outbox && typeof outbox.newId === 'function' ? outbox.newId('confirm') : '';
+        postSweep(row, bakerySweepConfirmBody(stop, requestId, proofReason), requestId, 'delivered');
+    }
+
+    function confirmSweepMissed(row, reason, note, label) {
+        var stop = sweepStopData(row);
+        stop.reasonLabel = label || reason;
+        var plan = bakerySweepPlanTap('not_delivered', stop, reason, note);
+        if (!plan.posts) return false;
+        var officeNote = String(note || '').trim() || stop.reasonLabel;
+        postSweep(row, bakerySweepFailBody(stop, reason, officeNote, ''), '', 'failed');
+        return true;
+    }
+
+    function initDriverSweep() {
+        var panel = sweepPanel();
+        if (!panel || panel.getAttribute('data-sweep-bound') === '1') return;
+        panel.setAttribute('data-sweep-bound', '1');
+
+        var openBtn = document.getElementById('driverSweepOpen');
+        if (openBtn) openBtn.addEventListener('click', function () { openDriverSweep(); });
+        var banner = document.getElementById('driverSweepBanner');
+        if (banner) banner.addEventListener('click', function () { openDriverSweep(); });
+        var back = document.getElementById('driverSweepBack');
+        if (back) back.addEventListener('click', function () { closeDriverSweep(); });
+
+        panel.addEventListener('click', function (event) {
+            var target = event.target;
+            if (!target || !target.closest) return;
+            var row = target.closest('[data-sweep-stop]');
+            if (!row || row.getAttribute('aria-busy') === 'true' || row.getAttribute('data-sweep-done') === '1') return;
+            if (target.closest('[data-sweep-action="delivered"]')) {
+                event.preventDefault();
+                confirmSweepDelivered(row, '');
+                return;
+            }
+            if (target.closest('[data-sweep-action="not_delivered"]')) {
+                event.preventDefault();
+                showSweepFollowup(row, 'fail');
+                return;
+            }
+            var proofBtn = target.closest('[data-proof-reason]');
+            if (proofBtn) {
+                event.preventDefault();
+                confirmSweepDelivered(row, proofBtn.getAttribute('data-proof-reason') || '');
+                return;
+            }
+            var failBtn = target.closest('[data-fail-reason]');
+            if (failBtn) {
+                event.preventDefault();
+                var code = failBtn.getAttribute('data-fail-reason') || '';
+                var box = row.querySelector('[data-sweep-followup]');
+                if (code === 'other') {
+                    var noteWrap = box && box.querySelector('[data-sweep-note]');
+                    var save = box && box.querySelector('[data-sweep-save-fail]');
+                    if (noteWrap) noteWrap.hidden = false;
+                    if (save) {
+                        save.hidden = false;
+                        save.setAttribute('data-fail-code', code);
+                        save.setAttribute('data-fail-label', (failBtn.textContent || code).trim());
+                    }
+                    sweepError(row, '');
+                    return;
+                }
+                var label = (failBtn.textContent || '').trim();
+                if (!confirmSweepMissed(row, code, label, label)) {
+                    sweepError(row, di.problem_reason_required || '');
+                }
+                return;
+            }
+            var saveFail = target.closest('[data-sweep-save-fail]');
+            if (saveFail) {
+                event.preventDefault();
+                var noteInput = row.querySelector('[data-sweep-note-input]');
+                var typed = noteInput ? String(noteInput.value || '').trim() : '';
+                if (!typed) {
+                    sweepError(row, di.fail_other_note || di.problem_reason_required || '');
+                    return;
+                }
+                confirmSweepMissed(row, saveFail.getAttribute('data-fail-code') || 'other', typed, saveFail.getAttribute('data-fail-label') || '');
+            }
+        });
+
+        window.addEventListener('bakery-outbox', function (event) {
+            var detail = (event && event.detail) || {};
+            if (detail.status !== 'synced') return;
+            var row = panel.querySelector('[data-sweep-stop][data-order-id="' + String(detail.dailyOrderId || '') + '"]');
+            if (!row || row.getAttribute('data-sweep-done') === '1') return;
+            if (row.getAttribute('data-sweep-outcome')) {
+                finishSweepRow(row, row.getAttribute('data-sweep-outcome'), di.outbox_synced || '');
+            }
+        });
+
+        if (panel.getAttribute('data-auto-open') === '1') {
+            var seenKey = 'bakerySweepSeen:' + String((window.__DRIVER_ROUTE_BOOT__ || {}).routeDate || '') + ':' + String(panel.getAttribute('data-driver-id') || '');
+            var seen = false;
+            try { seen = window.localStorage.getItem(seenKey) === '1'; } catch (err) { seen = false; }
+            if (!seen) {
+                try { window.localStorage.setItem(seenKey, '1'); } catch (err2) {}
+                openDriverSweep();
+            }
         }
     }
 
@@ -2817,6 +3170,7 @@
 
         bindReorderDrag();
         initRouteView();
+        initDriverSweep();
         initWakeLock();
         initMapsAppChoice();
         initDataSaverChoice();

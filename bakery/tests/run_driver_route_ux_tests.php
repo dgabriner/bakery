@@ -1010,6 +1010,163 @@ driver_ux_assert(
         && strpos(substr($pulseBlock, 0, -1), '?>') === strlen(rtrim($pulseBlock)) - 2
 );
 
+$sweepAt = strpos($driverSource, 'function bakery_driver_route_reminder_hour(): int');
+$sweepEnd = $sweepAt === false ? false : strpos($driverSource, 'function bakery_driver_valid_latlng', $sweepAt);
+$sweepFns = ($sweepAt !== false && $sweepEnd !== false) ? substr($driverSource, $sweepAt, $sweepEnd - $sweepAt) : '';
+if ($sweepFns !== '') {
+    eval($sweepFns);
+}
+$sweepOpen = function_exists('bakery_driver_sweep_open_stops')
+    ? bakery_driver_sweep_open_stops([
+        ['delivery_status' => 'pending', 'customer_name' => 'Ada'],
+        ['delivery_status' => 'delivered', 'customer_name' => 'Bea'],
+        ['delivery_status' => 'failed', 'customer_name' => 'Cal'],
+        ['delivery_status' => 'office_flag', 'customer_name' => 'Dee'],
+        ['delivery_status' => 'in_transit', 'customer_name' => 'Eli'],
+        ['delivery_status' => 'cancelled', 'customer_name' => 'Fay'],
+    ])
+    : [];
+$sweepNames = array_map(static function (array $stop): string {
+    return (string)$stop['customer_name'];
+}, $sweepOpen);
+putenv('BAKERY_DRIVER_ROUTE_REMINDER_HOUR');
+$reminderDefault = function_exists('bakery_driver_route_reminder_due')
+    && bakery_driver_route_reminder_hour() === 16
+    && bakery_driver_route_reminder_due('2026-12-11', 15, '2026-12-11') === false
+    && bakery_driver_route_reminder_due('2026-12-11', 16, '2026-12-11') === true
+    && bakery_driver_route_reminder_due('2026-12-11', 18, '2026-12-11') === true
+    && bakery_driver_route_reminder_due('2026-12-10', 18, '2026-12-11') === false;
+putenv('BAKERY_DRIVER_ROUTE_REMINDER_HOUR=9');
+$reminderOverride = function_exists('bakery_driver_route_reminder_hour')
+    && bakery_driver_route_reminder_hour() === 9
+    && bakery_driver_route_reminder_due('2026-12-11', 8, '2026-12-11') === false
+    && bakery_driver_route_reminder_due('2026-12-11', 9, '2026-12-11') === true;
+putenv('BAKERY_DRIVER_ROUTE_REMINDER_HOUR=99');
+$reminderBad = function_exists('bakery_driver_route_reminder_hour') && bakery_driver_route_reminder_hour() === 16;
+putenv('BAKERY_DRIVER_ROUTE_REMINDER_HOUR');
+require_once $root . '/includes/cod_square_guard.php';
+$cashPlanned = function_exists('bakery_driver_sweep_sends_cash') && bakery_driver_sweep_sends_cash(['total_amount' => '24.00']);
+$cashInvoice = function_exists('bakery_driver_sweep_sends_cash') && bakery_driver_sweep_sends_cash(['payment_terms' => 'invoice']) === false;
+$cashPrepaid = function_exists('bakery_driver_sweep_sends_cash') && bakery_driver_sweep_sends_cash([
+    'square_invoice_id' => 'inv_1',
+    'square_status' => 'PAID',
+]) === false;
+$hashStops = [['daily_order_id' => 5, 'route_order' => null, 'delivery_status' => '']];
+$hashExpected = substr(sha1((string)json_encode([['id' => 5, 'order' => null, 'status' => 'pending']])), 0, 16);
+$hashActual = function_exists('bakery_driver_route_snapshot_hash_from_stops')
+    ? bakery_driver_route_snapshot_hash_from_stops($hashStops)
+    : '';
+driver_ux_assert(
+    'the sweep lists only stops that are not recorded yet',
+    $sweepNames === ['Ada', 'Eli']
+        && strpos($driverSource, 'data-sweep-action="delivered"') !== false
+        && strpos($driverSource, 'data-sweep-action="not_delivered"') !== false
+        && strpos($driverSource, 'id="driverSweep"') !== false
+        && strpos($driverSource, 'id="driverSweepOpen"') !== false
+        && strpos($driverSource, 'id="driverSweepBack"') !== false
+);
+driver_ux_assert(
+    'the reminder is 4 PM today unless one setting names another hour',
+    $reminderDefault && $reminderOverride && $reminderBad
+        && strpos($driverSource, 'id="driverSweepBanner"') !== false
+);
+driver_ux_assert(
+    'delivered as planned sends the planned total only when cash is still collected',
+    $cashPlanned && $cashInvoice && $cashPrepaid
+);
+driver_ux_assert(
+    'the route hash is built from stops already loaded',
+    $hashActual === $hashExpected && $hashActual !== ''
+        && strpos($driverSource, 'bakery_driver_route_snapshot($db') === false
+        && substr_count($driverSource, 'bakery_inventory_pickup_manifests(') === 1
+        && substr_count($driverSource, 'bakery_delivery_empty_flagged_order_ids(') === 1
+        && strpos($driverSource, "(string)(\$_GET['closeout'] ?? '') === '1'") !== false
+);
+
+$sweepScript = <<<'JS'
+const fs = require('fs');
+const vm = require('vm');
+const sandbox = {
+  window: { __DRIVER_PAGE_I18N__: {}, __DRIVER_ROUTE_BOOT__: { routeDate: '2026-12-11' } },
+  document: {
+    addEventListener: function () {},
+    getElementById: function () { return null; },
+    querySelector: function () { return null; },
+    querySelectorAll: function () { return []; },
+    documentElement: { classList: { toggle: function () {} } },
+    body: { classList: { add: function () {}, remove: function () {}, contains: function () { return false; }, toggle: function () {} }, style: { setProperty: function () {} } }
+  },
+  history: { replaceState: function () {}, pushState: function () {}, back: function () {}, state: null },
+  location: { search: '', pathname: '/driver.php', hash: '', assign: function () {} },
+  URLSearchParams: URLSearchParams,
+  console: console,
+  navigator: { onLine: true },
+  fetch: function () { return Promise.resolve({ json: function () { return Promise.resolve({}); } }); },
+  setTimeout: function () {},
+  clearTimeout: function () {},
+  localStorage: { getItem: function () { return null; }, setItem: function () {} },
+  sessionStorage: { getItem: function () { return null; }, setItem: function () {} }
+};
+sandbox.window.window = sandbox.window;
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
+const plan = sandbox.window.bakerySweepPlanTap;
+const due = sandbox.window.bakerySweepReminderDue;
+const stop = { dailyOrderId: 9, assignmentId: 3, pieces: 12, total: '24.00', sendCash: true, hasProof: true, reasonLabel: 'Access issue' };
+const delivered = plan('delivered', stop, '', '');
+const again = plan('delivered', { dailyOrderId: 10, assignmentId: 4, pieces: 4, total: '8.00', sendCash: true, hasProof: true }, '', '');
+const noReason = plan('not_delivered', stop, '', '');
+const missed = plan('not_delivered', stop, 'access_issue', '');
+const other = plan('not_delivered', stop, 'other', '');
+const otherOk = plan('not_delivered', stop, 'other', 'Store was closed');
+const prepaid = plan('delivered', { dailyOrderId: 11, pieces: 2, total: '10.00', sendCash: false, hasProof: true }, '', '');
+const noPhoto = plan('delivered', { dailyOrderId: 12, pieces: 2, total: '10.00', sendCash: true, hasProof: false }, '', '');
+const withPhotoReason = plan('delivered', { dailyOrderId: 12, pieces: 2, total: '10.00', sendCash: true, hasProof: false }, 'camera_broken', '');
+function bad(message) { console.error(message); process.exit(1); }
+if (!delivered || delivered.posts !== 1) bad('delivered posts');
+if (delivered.body.indexOf('action=confirm_delivery') < 0) bad('confirm action');
+if (delivered.body.indexOf('delivered_pieces=12') < 0 || delivered.body.indexOf('credits_taken_back=0') < 0) bad('planned pieces');
+if (delivered.body.indexOf('amount_collected=24.00') < 0) bad('planned cash');
+if (delivered.body.indexOf('proof_skip') >= 0) bad('proof skip on a photo stop');
+if (!again || again.posts !== 1 || again.body.indexOf('daily_order_id=10') < 0 || again.body.indexOf('daily_order_id=9') >= 0) bad('one stop per tap');
+if (!noReason || noReason.posts !== 0 || noReason.needs !== 'reason') bad('reason required');
+if (!missed || missed.posts !== 1 || missed.body.indexOf('action=report_failed_stop') < 0 || missed.body.indexOf('reason_code=access_issue') < 0) bad('failed stop');
+if (missed.body.indexOf('manager_note=Access%20issue') < 0) bad('reason becomes the note');
+if (!other || other.posts !== 0) bad('other needs a note');
+if (!otherOk || otherOk.posts !== 1 || otherOk.body.indexOf('Store%20was%20closed') < 0) bad('other note');
+if (!prepaid || prepaid.posts !== 1 || prepaid.body.indexOf('amount_collected') >= 0) bad('prepaid omits cash');
+if (!noPhoto || noPhoto.posts !== 0 || noPhoto.needs !== 'proof') bad('no photo waits');
+if (!withPhotoReason || withPhotoReason.posts !== 1 || withPhotoReason.body.indexOf('proof_skip_reason=camera_broken') < 0) bad('photo reason');
+if (due('2026-12-11', '2026-12-11', 15, 16) !== false || due('2026-12-11', '2026-12-11', 16, 16) !== true) bad('reminder hour');
+if (due('2026-12-10', '2026-12-11', 18, 16) !== false) bad('reminder is today only');
+JS;
+$sweepFile = tempnam(sys_get_temp_dir(), 'bakery-sweep-');
+$sweepOk = false;
+if ($sweepFile !== false) {
+    file_put_contents($sweepFile, $sweepScript);
+    $sweepOut = (string)shell_exec('node ' . escapeshellarg($sweepFile) . ' ' . escapeshellarg($root . '/includes/driver_route.js') . ' 2>&1');
+    $sweepOk = $sweepOut === '';
+    if (!$sweepOk && $sweepOut !== '') {
+        echo $sweepOut;
+    }
+    @unlink($sweepFile);
+}
+driver_ux_assert(
+    'each sweep tap confirms one stop, and not delivered needs a reason',
+    $sweepOk
+        && strpos($routeJs, "pushLayer('sweep')") !== false
+        && strpos($routeJs, "name === 'sweep'") !== false
+        && strpos($routeJs, 'enqueueConfirm') !== false
+);
+driver_ux_assert(
+    'sweep controls are at least 44px and the sheet covers the bottom nav',
+    strpos($styles, '.driver-sweep-banner,') !== false
+        && strpos($styles, 'min-height: 48px;') !== false
+        && strpos($styles, 'z-index: 11000;') !== false
+        && strpos($styles, 'font-size: 16px;') !== false
+        && strpos($styles, 'safe-area-inset-bottom') !== false
+);
+
 if ($failures > 0) {
     echo "{$failures} failed\n";
     exit(1);
