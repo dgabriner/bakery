@@ -107,29 +107,34 @@ function bakery_ensure_portal_schema(PDO $db) {
         'portal_enabled' => "ALTER TABLE customers ADD COLUMN portal_enabled TINYINT(1) NOT NULL DEFAULT 0",
         'pricing_tier' => "ALTER TABLE customers ADD COLUMN pricing_tier ENUM('retail', 'wholesale', 'custom') NOT NULL DEFAULT 'retail'",
     ];
+    $added = [];
     foreach ($columns as $col => $sql) {
         if (!bakery_portal_column_exists($db, 'customers', $col)) {
             try {
                 $db->exec($sql);
+                $added[$col] = true;
             } catch (Throwable $e) {
                 // Column may have been added concurrently.
             }
+            bakery_forget_column_exists('customers', $col);
         }
     }
 
-    if (bakery_portal_column_exists($db, 'customers', 'portal_phone_key')) {
+    // Migrations 042 and 043 create these keys together with their columns,
+    // so only a column added just now still needs its key. Attempting them on
+    // every request failed with "duplicate key name" twice per page view.
+    if (!empty($added['portal_phone_key'])) {
         try {
             $db->exec('CREATE UNIQUE INDEX uq_customers_portal_phone_key ON customers (portal_phone_key)');
         } catch (Throwable $e) {
-            // The index may already exist. New signups still check for an
-            // existing phone before attempting an insert.
+            // New signups still check for an existing phone before an insert.
         }
     }
-    if (bakery_portal_column_exists($db, 'customers', 'portal_code')) {
+    if (!empty($added['portal_code'])) {
         try {
             $db->exec('CREATE UNIQUE INDEX uq_customers_portal_code ON customers (portal_code)');
         } catch (Throwable $e) {
-            // Existing installations may already have the index.
+            // The key may already exist.
         }
     }
 
@@ -154,16 +159,12 @@ function bakery_ensure_portal_schema(PDO $db) {
     $done = true;
 }
 
+/** Same answer as column_exists(), which caches it; kept for existing callers. */
 function bakery_portal_column_exists(PDO $db, $table, $column) {
     if (!function_exists('table_exists') || !table_exists($db, $table)) {
         return false;
     }
-    $stmt = $db->prepare(
-        'SELECT COUNT(*) FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?'
-    );
-    $stmt->execute([(string)$table, (string)$column]);
-    return (int)$stmt->fetchColumn() > 0;
+    return column_exists($db, (string)$table, (string)$column);
 }
 
 function bakery_portal_customer_id() {
@@ -651,30 +652,44 @@ function bakery_resolve_customer_price(PDO $db, array $customer, array $product)
 }
 
 /**
- * Paused week starts (Monday) for one customer — cached per request.
+ * Request cache for bakery_customer_paused_week_starts(), keyed by connection.
+ *
+ * @return array<int, array<int, array<string, true>>>
+ */
+function &bakery_customer_paused_week_starts_cache(): array {
+    static $cache = [];
+    return $cache;
+}
+
+/** Drop cached week pauses. Every writer of standing_order_pauses calls this. */
+function bakery_customer_paused_week_starts_forget(): void {
+    $cache = &bakery_customer_paused_week_starts_cache();
+    $cache = [];
+}
+
+/**
+ * Paused week starts (Monday) for one customer, cached per request.
+ *
+ * Demand builders ask for every customer, so the first call loads all paused
+ * weeks in one query (the table holds a handful of rows) instead of one query
+ * per customer.
  *
  * @return array<string, true>
  */
 function bakery_customer_paused_week_starts(PDO $db, $customerId) {
-    static $cache = [];
-    $customerId = (int)$customerId;
-    if (array_key_exists($customerId, $cache)) {
-        return $cache[$customerId];
+    $cache = &bakery_customer_paused_week_starts_cache();
+    $key = spl_object_id($db);
+    if (!isset($cache[$key])) {
+        $byCustomer = [];
+        if (table_exists($db, 'standing_order_pauses')) {
+            $rows = $db->query('SELECT customer_id, week_start FROM standing_order_pauses')->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($rows as $row) {
+                $byCustomer[(int)$row['customer_id']][(string)$row['week_start']] = true;
+            }
+        }
+        $cache[$key] = $byCustomer;
     }
-    if (!table_exists($db, 'standing_order_pauses')) {
-        $cache[$customerId] = [];
-        return $cache[$customerId];
-    }
-    $stmt = $db->prepare(
-        'SELECT week_start FROM standing_order_pauses WHERE customer_id = ?'
-    );
-    $stmt->execute([$customerId]);
-    $weeks = [];
-    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $weekStart) {
-        $weeks[(string)$weekStart] = true;
-    }
-    $cache[$customerId] = $weeks;
-    return $cache[$customerId];
+    return $cache[$key][(int)$customerId] ?? [];
 }
 
 function bakery_customer_week_is_paused(PDO $db, $customerId, $weekStart) {

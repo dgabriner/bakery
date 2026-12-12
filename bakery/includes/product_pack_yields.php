@@ -20,6 +20,57 @@ function bakery_pack_yields_ready(PDO $db): bool
 }
 
 /**
+ * Request cache of pack yields and product dough types.
+ *
+ * Pack List asks for each line it draws, which cost thousands of queries per
+ * view. The yield tables hold one row per product or dough type, so each is
+ * read once. Every writer of those tables calls bakery_pack_yields_forget().
+ */
+function &bakery_pack_yield_cache(): array
+{
+    static $cache = [];
+    return $cache;
+}
+
+function bakery_pack_yields_forget(): void
+{
+    $cache = &bakery_pack_yield_cache();
+    $cache = [];
+}
+
+/** @return array<int, array<string,mixed>> rows keyed by $keyColumn */
+function bakery_pack_yield_rows(PDO $db, string $table, string $keyColumn): array
+{
+    $cache = &bakery_pack_yield_cache();
+    $slot = spl_object_id($db) . '|' . $table;
+    if (!isset($cache[$slot])) {
+        $rows = [];
+        foreach ($db->query('SELECT * FROM ' . $table)->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $rows[(int)$row[$keyColumn]] = $rows[(int)$row[$keyColumn]] ?? $row;
+        }
+        $cache[$slot] = $rows;
+    }
+    return $cache[$slot];
+}
+
+/** A product's dough type id, or 0. Products are read once per request. */
+function bakery_pack_product_dough_type_id(PDO $db, int $productId): int
+{
+    $cache = &bakery_pack_yield_cache();
+    $slot = spl_object_id($db) . '|products';
+    if (!isset($cache[$slot])) {
+        $cache[$slot] = array_map('intval', $db->query('SELECT id, dough_type_id FROM products')->fetchAll(PDO::FETCH_KEY_PAIR));
+    }
+    if (!array_key_exists($productId, $cache[$slot])) {
+        // A product added later in this request.
+        $stmt = $db->prepare('SELECT dough_type_id FROM products WHERE id = ? LIMIT 1');
+        $stmt->execute([$productId]);
+        $cache[$slot][$productId] = (int)$stmt->fetchColumn();
+    }
+    return $cache[$slot][$productId];
+}
+
+/**
  * Seed missing catalog SKUs and gallon/tray estimates (idempotent).
  */
 function bakery_pack_ensure_defaults(PDO $db): void
@@ -78,6 +129,7 @@ function bakery_pack_ensure_defaults(PDO $db): void
             $ins->execute([$id, $unit, $pcs, $ppt, $note]);
         }
     }
+    bakery_pack_yields_forget();
 }
 
 /**
@@ -153,10 +205,7 @@ function bakery_pack_product_yield(PDO $db, int $productId): ?array
     if (!bakery_pack_yields_ready($db) || $productId <= 0) {
         return null;
     }
-    $stmt = $db->prepare('SELECT * FROM product_pack_yields WHERE product_id = ? LIMIT 1');
-    $stmt->execute([$productId]);
-    $row = $stmt->fetch(PDO::FETCH_ASSOC);
-    return $row ?: null;
+    return bakery_pack_yield_rows($db, 'product_pack_yields', 'product_id')[$productId] ?? null;
 }
 
 /**
@@ -169,10 +218,7 @@ function bakery_pack_dough_yield(PDO $db, int $doughTypeId): ?array
     if (!bakery_pack_yields_ready($db) || $doughTypeId <= 0) {
         return null;
     }
-    $stmt = $db->prepare('SELECT * FROM dough_type_pack_yields WHERE dough_type_id = ? LIMIT 1');
-    $stmt->execute([$doughTypeId]);
-    $row = $stmt->fetch(PDO::FETCH_ASSOC);
-    return $row ?: null;
+    return bakery_pack_yield_rows($db, 'dough_type_pack_yields', 'dough_type_id')[$doughTypeId] ?? null;
 }
 
 /**
@@ -914,9 +960,7 @@ function bakery_pack_count_breakdown(PDO $db, int $productId, int $pieces): arra
         }
     }
     if ($perTray === null || $perTray <= 1) {
-        $stmt = $db->prepare('SELECT dough_type_id FROM products WHERE id = ? LIMIT 1');
-        $stmt->execute([$productId]);
-        $dough = bakery_pack_dough_yield($db, (int)$stmt->fetchColumn());
+        $dough = bakery_pack_dough_yield($db, bakery_pack_product_dough_type_id($db, $productId));
         if ($dough && (int)($dough['pieces_per_tray'] ?? 0) > 1) {
             $perTray = (int)$dough['pieces_per_tray'];
         }
@@ -1015,6 +1059,7 @@ function bakery_pack_save_count_units(PDO $db, int $productId, $piecesPerTray, $
             $stmt->execute([$productId, $tray]);
         }
     }
+    bakery_pack_yields_forget();
 
     $fresh = bakery_pack_count_breakdown($db, $productId, 0);
     return [

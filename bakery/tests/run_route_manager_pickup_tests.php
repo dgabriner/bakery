@@ -113,6 +113,8 @@ if (function_exists('bakery_pack_yields_ready') && bakery_pack_yields_ready($db)
     } else {
         $db->prepare('DELETE FROM product_pack_yields WHERE product_id = ?')->execute([$productId]);
     }
+    // Raw writes bypass the yield writers, which refresh the request cache.
+    bakery_pack_yields_forget();
 }
 
 $incompleteDate = '2099-11-05';

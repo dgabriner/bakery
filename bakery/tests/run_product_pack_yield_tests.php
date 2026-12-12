@@ -91,6 +91,7 @@ $assert($weightOf($db, 'Colchón') === 52, 'Colchón piece weight 52 g (1.5 batc
 $assert(bakery_pack_barra_to_rebanada($db, 2.0) === 12, '2 Barras → 12 Rebanada');
 $nuezBare = $productId($db, 'Nuez');
 $db->prepare('DELETE FROM product_pack_yields WHERE product_id = ?')->execute([$nuezBare]);
+bakery_pack_yields_forget(); // raw writes bypass the yield writers' cache refresh
 $nuezBarePcs = bakery_pack_to_pieces($db, $nuezBare, 1.0, 'gallon');
 $assert($nuezBarePcs > 0, '1 gal Nuez without pack-yield row does not throw');
 bakery_pack_ensure_defaults($db);
@@ -239,11 +240,13 @@ $colHasBox = (bool)$db->query(
 )->fetchColumn();
 if ($colHasBox) {
     $db->prepare('UPDATE product_pack_yields SET pieces_per_box = 40 WHERE product_id = ?')->execute([$conchas]);
+    bakery_pack_yields_forget();
     $boxBreak = bakery_pack_count_breakdown($db, $conchas, 440);
     $assert($boxBreak['boxes'] === 11 && $boxBreak['box_remainder'] === 0, '440 conchas → 11 boxes of 40');
     $savedBox = bakery_pack_save_count_units($db, $conchas, 20, 40);
     $assert((int)$savedBox['pieces_per_box'] === 40, 'pack unit save writes pieces_per_box');
     $db->prepare('UPDATE product_pack_yields SET pieces_per_box = NULL WHERE product_id = ?')->execute([$conchas]);
+    bakery_pack_yields_forget();
 }
 
 echo "\n$pass passed, $fail failed\n";

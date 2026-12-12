@@ -223,6 +223,8 @@ if ($productA <= 0 || $productB <= 0 || $productA === $productB) {
             $db->prepare(
                 'INSERT INTO standing_order_pauses (customer_id, week_start) VALUES (?, ?)'
             )->execute([$pausedId, bakery_week_start_monday($healDate)]);
+            // A raw insert bypasses the writer, which refreshes the request cache.
+            bakery_customer_paused_week_starts_forget();
         }
 
         $first = bakery_generate_daily_orders_from_standing($db, $healDate, [

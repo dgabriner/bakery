@@ -295,6 +295,8 @@ try {
     if (table_exists($db, 'standing_order_pauses')) {
         $db->prepare('INSERT INTO standing_order_pauses (customer_id, week_start) VALUES (?, ?)')
             ->execute([$pauseId, bakery_week_start_monday($lifeDate)]);
+        // A raw insert bypasses the writer, which refreshes the request cache.
+        bakery_customer_paused_week_starts_forget();
     }
 
     $driverId = 0;

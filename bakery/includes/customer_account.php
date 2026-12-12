@@ -44,6 +44,7 @@ function bakery_customer_account_ensure_schema(PDO $db): void
             } catch (Throwable $e) {
                 // Idempotent — ignore duplicate column errors.
             }
+            bakery_forget_column_exists('customers', $col);
         }
     }
 
