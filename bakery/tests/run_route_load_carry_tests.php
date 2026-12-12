@@ -516,5 +516,56 @@ $assert(strpos($board, 'Pendiente de ayer') !== false || strpos($board, 'Left fr
 $assert(strpos($board, 'remove_pan_carry') !== false, 'a manager gets one remove control');
 $assert(bakery_pan_carry_board_html($db, '2026-10-26', ['role_slug' => 'driver', 'id' => 2]) === '', 'a driver does not get the manager carry board');
 
+echo "\n=== Stop limit and last app use ===\n";
+$GLOBALS['bakery_i18n_catalog'] = null;
+bakery_set_locale('en', false);
+$assert(bakery_route_stop_limit_line('Marcos', 26, 15) === 'Marcos: 26 stops, limit 15', 'Marcos over 15 uses the limit sentence');
+$assert(bakery_route_stop_limit_line('Sergio', 22, 15) === 'Sergio: 22 stops, limit 15', 'Sergio over 15 uses the limit sentence');
+$assert(bakery_route_stop_limit_line('Marcos', 15, 15) === null, 'exactly 15 stops is not a warning');
+$assert(bakery_route_stop_limit_line('Marcos', 14, 15) === null, 'under the limit is not a warning');
+
+$now = strtotime('2026-12-11 15:00:00');
+$exact = bakery_driver_app_use_summary(['2026-12-09 15:00:00'], $now);
+$assert($exact['stale'] === false, 'exactly 2 days is not more than 2 days');
+$older = bakery_driver_app_use_summary(['2026-12-09 14:59:59'], $now);
+$assert($older['stale'] === true && $older['label'] === 'December 9, 2026', 'more than 2 days is a warning date');
+$never = bakery_driver_app_use_summary([], $now);
+$assert($never['stale'] === true && $never['label'] === '', 'no visit is stale');
+$assert(bakery_driver_last_used_text(['label' => 'August 30, 2026', 'stale' => true]) === 'Last used the app: August 30, 2026. More than 2 days ago', 'stale last-used sentence');
+$assert(bakery_driver_last_used_text(['label' => '', 'stale' => true]) === 'Last used the app: never', 'missing last-used sentence');
+
+$roleId = (int)$db->query("SELECT id FROM roles WHERE slug = 'driver' LIMIT 1")->fetchColumn();
+$db->prepare('INSERT INTO drivers (name) VALUES (?)')->execute(['Activity Driver']);
+$activityDriverId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO users (email, password_hash, login_code, display_name, role_id, driver_id, is_active, last_login_at)
+     VALUES (?, ?, NULL, ?, ?, ?, 1, ?)'
+)->execute([
+    'activity-driver-' . $activityDriverId . '@example.test',
+    'not-a-secret',
+    'Activity Driver',
+    $roleId,
+    $activityDriverId,
+    '2026-08-30 08:00:00',
+]);
+$activityUserId = (int)$db->lastInsertId();
+$august = bakery_driver_last_app_use($db, $now);
+$assert(($august[$activityDriverId]['label'] ?? '') === 'August 30, 2026', 'last login is the app date');
+$assert(($august[$activityDriverId]['stale'] ?? false) === true, 'August 30 is more than 2 days before December 11');
+$db->prepare(
+    "INSERT INTO login_audit (auth_type, user_id, principal, outcome, login_at, last_seen_at)
+     VALUES ('staff', ?, 'Activity Driver', 'success', ?, ?)"
+)->execute([$activityUserId, '2026-12-11 14:00:00', '2026-12-11 14:30:00']);
+$today = bakery_driver_last_app_use($db, $now);
+$assert(($today[$activityDriverId]['stale'] ?? true) === false, 'a visit today is not stale');
+$assert(($today[$activityDriverId]['label'] ?? '') === 'December 11, 2026', 'last seen wins over the old login');
+
+$labels = bakery_customer_overview_day_labels();
+$assert(($labels[7] ?? '') === 'Sun' && !isset($labels[0]), 'Customer Overview keys Sunday as 7');
+$sunday = bakery_customer_overview_store_day([], 0, ['driver_id' => 1, 'driver_name' => 'Legacy']);
+$assert($sunday['added'] === true && isset($sunday['days'][7]) && !isset($sunday['days'][0]), 'stored Sunday 0 shows on Sunday');
+$sunday = bakery_customer_overview_store_day($sunday['days'], 7, ['driver_id' => 4, 'driver_name' => 'Canonical']);
+$assert($sunday['added'] === false && (int)$sunday['days'][7]['driver_id'] === 4, 'stored Sunday 7 replaces the legacy row without a second visit');
+
 echo "\n=== " . ($fail === 0 ? 'OK' : 'FAILED') . " failures=$fail ===\n";
 exit($fail === 0 ? 0 : 1);

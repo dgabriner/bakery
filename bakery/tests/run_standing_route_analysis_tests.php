@@ -98,5 +98,10 @@ assert_true(!bakery_standing_zone_is_fuzzy(4, 'mission'), 'Thu Mission is not fu
 
 $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$customerId]);
 
+$standingJs = (string)file_get_contents($root . '/includes/standing_routes.js');
+assert_true(strpos($standingJs, 'function bakeryWarnStandingStopLimit') !== false, 'standing routes warn before saving an over-limit day');
+assert_true(strpos($standingJs, 'stops, limit ') !== false, 'the standing-route warning names the stop limit');
+assert_true(strpos($standingJs, 'bakeryLoadDriverLastUsed') !== false, 'standing routes ask for each driver\'s last app use');
+
 echo "\n{$GLOBALS['TEST_PASS']} passed, {$GLOBALS['TEST_FAIL']} failed\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);

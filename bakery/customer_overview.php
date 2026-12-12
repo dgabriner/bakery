@@ -3,6 +3,7 @@ define('ACCESS_ALLOWED', true);
 require_once 'includes/config.php';
 require_once 'includes/database.php';
 require_once 'includes/customer_order_mutations.php';
+require_once 'includes/route_load.php';
 
 // Add cache-busting headers to ensure fresh data
 header('Cache-Control: no-cache, no-store, must-revalidate');
@@ -50,25 +51,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             throw new RuntimeException('Reactivate this client before changing delivery assignments.');
         }
         
-        if ($driverId === null) {
+        $driverId = $driverId === null ? null : (int)$driverId;
+        if ($driverId === null || $driverId <= 0) {
             // Remove the standing route entry
             $dayClause = $dayOfWeek === 7 ? 'IN (0, 7)' : '= ?';
             $stmt = $db->prepare("DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week $dayClause");
             $stmt->execute($dayOfWeek === 7 ? [$customerId] : [$customerId, $dayOfWeek]);
         } else {
-            // Check if route already exists
-            $stmt = $db->prepare("SELECT id FROM standing_routes WHERE customer_id = ? AND day_of_week = ?");
-            $stmt->execute([$customerId, $dayOfWeek]);
-            $existing = $stmt->fetch();
-            
-            if ($existing) {
-                // Update existing route
-                $stmt = $db->prepare("UPDATE standing_routes SET driver_id = ? WHERE customer_id = ? AND day_of_week = ?");
-                $stmt->execute([$driverId, $customerId, $dayOfWeek]);
-            } else {
-                // Create new route
-                $stmt = $db->prepare("INSERT INTO standing_routes (customer_id, driver_id, day_of_week) VALUES (?, ?, ?)");
-                $stmt->execute([$customerId, $driverId, $dayOfWeek]);
+            $driverRow = bakery_get_driver_by_id($db, $driverId);
+            if (!$driverRow) {
+                throw new RuntimeException('Invalid driver selected');
+            }
+            if ((int)($driverRow['archived'] ?? 0) === 1) {
+                throw new RuntimeException('Cannot assign an archived driver');
+            }
+            $ownTx = !$db->inTransaction();
+            if ($ownTx) {
+                $db->beginTransaction();
+            }
+            try {
+                if ($dayOfWeek === 7) {
+                    $db->prepare('DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week = 0')
+                        ->execute([$customerId]);
+                }
+                $stmt = $db->prepare('SELECT id FROM standing_routes WHERE customer_id = ? AND day_of_week = ?');
+                $stmt->execute([$customerId, $dayOfWeek]);
+                $existing = $stmt->fetch();
+                if ($existing) {
+                    $stmt = $db->prepare('UPDATE standing_routes SET driver_id = ? WHERE customer_id = ? AND day_of_week = ?');
+                    $stmt->execute([$driverId, $customerId, $dayOfWeek]);
+                } else {
+                    $stmt = $db->prepare('INSERT INTO standing_routes (customer_id, driver_id, day_of_week) VALUES (?, ?, ?)');
+                    $stmt->execute([$customerId, $driverId, $dayOfWeek]);
+                }
+                if ($ownTx) {
+                    $db->commit();
+                }
+            } catch (Throwable $writeError) {
+                if ($ownTx && $db->inTransaction()) {
+                    $db->rollBack();
+                }
+                throw $writeError;
             }
         }
         
@@ -83,6 +106,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // Get customer data grouped by zone with delivery schedules and driver information
 $customerData = [];
 $visitStats = [];
+$drivers = [];
+$overviewStopCounts = [];
+$overviewMaxStops = 15;
 
 try {
     // Get all customers with their delivery schedules and driver info
@@ -119,10 +145,14 @@ try {
     ];
     
     $drivers = [];
+    $driverAppUse = bakery_driver_last_app_use($db);
     foreach (bakery_get_drivers($db) as $index => $driver) {
+        $activity = $driverAppUse[(int)$driver['id']] ?? ['label' => '', 'stale' => true];
         $drivers[$driver['id']] = [
             'name' => $driver['name'],
-            'color' => $driverColors[$index % count($driverColors)]
+            'color' => $driverColors[$index % count($driverColors)],
+            'last_used' => bakery_driver_last_used_text($activity),
+            'stale' => !empty($activity['stale']),
         ];
     }
     
@@ -148,16 +178,38 @@ try {
         
         if ($row['day_of_week'] !== null) {
             $driverColor = isset($drivers[$row['driver_id']]) ? $drivers[$row['driver_id']]['color'] : '#6c757d';
-            $customerDeliveries[$customerId]['delivery_days'][(int)$row['day_of_week']] = [
-                'driver_id' => $row['driver_id'],
-                'driver_name' => $row['driver_name'],
-                'driver_initial' => $row['driver_name'] ? strtoupper(substr($row['driver_name'], 0, 1)) : 'X',
-                'driver_color' => $driverColor
-            ];
-            $customerDeliveries[$customerId]['visit_count']++;
+            $placed = bakery_customer_overview_store_day(
+                $customerDeliveries[$customerId]['delivery_days'],
+                $row['day_of_week'],
+                [
+                    'driver_id' => $row['driver_id'],
+                    'driver_name' => $row['driver_name'],
+                    'driver_initial' => $row['driver_name'] ? strtoupper(substr($row['driver_name'], 0, 1)) : 'X',
+                    'driver_color' => $driverColor,
+                ]
+            );
+            $customerDeliveries[$customerId]['delivery_days'] = $placed['days'];
+            if ($placed['added']) {
+                $customerDeliveries[$customerId]['visit_count']++;
+            }
         }
     }
     
+    $overviewStopCounts = [];
+    foreach ($customerDeliveries as $countedCustomer) {
+        foreach ($countedCustomer['delivery_days'] as $countedDay => $countedDelivery) {
+            $countedDriverId = (int)($countedDelivery['driver_id'] ?? 0);
+            if ($countedDriverId <= 0) {
+                continue;
+            }
+            if (!isset($overviewStopCounts[$countedDay][$countedDriverId])) {
+                $overviewStopCounts[$countedDay][$countedDriverId] = 0;
+            }
+            $overviewStopCounts[$countedDay][$countedDriverId]++;
+        }
+    }
+    $overviewMaxStops = (int)bakery_route_load_settings($db)['max_stops'];
+
     // Group by zone using the same simple logic as customer_schedule.php
     $customersByZone = [];
     foreach ($customerDeliveries as $customer) {
@@ -216,10 +268,7 @@ try {
     $error = 'Error loading customer data: ' . htmlspecialchars($e->getMessage());
 }
 
-$days = [
-    1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 
-    5 => 'Fri', 6 => 'Sat', 0 => 'Sun'
-];
+$days = bakery_customer_overview_day_labels();
 $initialStatusFilter = in_array($_GET['client_status'] ?? '', ['active', 'inactive', 'all'], true)
     ? $_GET['client_status']
     : 'active';
@@ -728,11 +777,23 @@ require_once 'includes/nav.php';
     align-items: center;
     gap: 8px;
     padding: 15px;
+    min-height: 44px;
     border: 2px solid #eae0cd;
     border-radius: 10px;
     cursor: pointer;
     transition: all 0.3s ease;
     background: white;
+}
+.driver-last-used {
+    display: block;
+    font-size: 16px;
+    line-height: 1.3;
+    text-align: center;
+    color: #334155;
+}
+.driver-last-used.is-stale {
+    color: #9a3412;
+    font-weight: 700;
 }
 
 .driver-icon-option:hover {
@@ -1170,6 +1231,7 @@ require_once 'includes/nav.php';
                             <span class="driver-icon-initial"><?php echo strtoupper(substr($driverInfo['name'], 0, 1)); ?></span>
                         </div>
                         <span class="driver-icon-name"><?php echo htmlspecialchars($driverInfo['name']); ?></span>
+                        <span class="driver-last-used<?php echo !empty($driverInfo['stale']) ? ' is-stale' : ''; ?>"><?php echo htmlspecialchars((string)($driverInfo['last_used'] ?? '')); ?></span>
                     </div>
                 <?php endforeach; ?>
             </div>
@@ -1190,7 +1252,14 @@ require_once 'includes/nav.php';
 let currentDriverAssignment = null;
 
 // Store driver data for real-time updates
-const driversData = <?php echo json_encode($drivers); ?>;
+const driversData = <?php echo json_encode($drivers ?? []); ?>;
+const overviewStopCounts = <?php echo json_encode($overviewStopCounts ?? new stdClass()); ?>;
+const overviewMaxStops = <?php echo (int)($overviewMaxStops ?? 15); ?>;
+const overviewStopLimitPattern = <?php echo json_encode(bakery_route_load_text(
+    'route_load.stop_limit',
+    ['name' => '__NAME__', 'stops' => '__STOPS__', 'limit' => '__LIMIT__'],
+    '__NAME__: __STOPS__ stops, limit __LIMIT__'
+)); ?>;
 
 document.addEventListener('DOMContentLoaded', function() {
     const frequencyFilter = document.getElementById('frequencyFilter');
@@ -1320,7 +1389,24 @@ function hideDriverAssignModal() {
 
 function selectDriver(driverId) {
     if (!currentDriverAssignment) return;
-    
+    if (driverId) {
+        var day = String(currentDriverAssignment.dayOfWeek);
+        var dayCounts = (overviewStopCounts && overviewStopCounts[day]) || {};
+        var currentId = currentDriverAssignment.daySlot
+            ? (currentDriverAssignment.daySlot.dataset.currentDriverId || '')
+            : '';
+        var next = parseInt(dayCounts[driverId] || dayCounts[String(driverId)] || 0, 10);
+        if (String(currentId) !== String(driverId)) next += 1;
+        var limit = parseInt(overviewMaxStops, 10) || 15;
+        if (next > limit) {
+            var driver = driversData[driverId] || driversData[String(driverId)] || {};
+            var line = String(overviewStopLimitPattern || '__NAME__: __STOPS__ stops, limit __LIMIT__')
+                .replace('__NAME__', driver.name || 'Driver')
+                .replace('__STOPS__', String(next))
+                .replace('__LIMIT__', String(limit));
+            window.alert(line);
+        }
+    }
     saveDriverAssignment(driverId);
 }
 
