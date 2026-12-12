@@ -144,9 +144,18 @@ function bakery_time_clock_system_note(): string
     return 'system: Auto-closed: no clock out';
 }
 
+function bakery_time_clock_zone(): DateTimeZone
+{
+    static $zone = null;
+    if (!$zone instanceof DateTimeZone) {
+        $zone = new DateTimeZone('America/Los_Angeles');
+    }
+    return $zone;
+}
+
 function bakery_time_clock_pt(int $ts): DateTimeImmutable
 {
-    return (new DateTimeImmutable('@' . $ts))->setTimezone(new DateTimeZone('America/Los_Angeles'));
+    return (new DateTimeImmutable('@' . $ts))->setTimezone(bakery_time_clock_zone());
 }
 
 function bakery_time_clock_stamp_from(int $ts): string
@@ -474,16 +483,88 @@ function bakery_time_clock_overrides_ready(PDO $db): bool
     }
 }
 
-/** Monday of the week that contains $date, in the app timezone. */
-function bakery_time_clock_week_monday(?string $date = null): string
+/**
+ * Monday of the week that contains $date, on the bakery clock (Pacific).
+ * An empty date uses $now. Sunday night Pacific stays in the week that is
+ * ending, even when the server clock has already rolled to Monday UTC.
+ */
+function bakery_time_clock_week_monday(?string $date = null, ?int $now = null): string
 {
     $date = trim((string)$date);
-    $ts = $date !== '' ? strtotime($date . ' 12:00:00') : false;
-    if ($ts === false) {
-        $ts = strtotime(date('Y-m-d') . ' 12:00:00') ?: time();
+    $day = null;
+    if ($date !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) === 1) {
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date, bakery_time_clock_zone());
+        $errors = DateTimeImmutable::getLastErrors();
+        $bad = !$parsed instanceof DateTimeImmutable
+            || (is_array($errors) && (($errors['warning_count'] ?? 0) > 0 || ($errors['error_count'] ?? 0) > 0))
+            || $parsed->format('Y-m-d') !== $date;
+        if (!$bad) {
+            $day = $parsed->setTime(12, 0);
+        }
     }
-    $offset = (int)date('N', $ts) - 1;
-    return date('Y-m-d', strtotime('-' . $offset . ' days', $ts));
+    if (!$day instanceof DateTimeImmutable) {
+        $day = bakery_time_clock_pt($now ?? time())->setTime(12, 0);
+    }
+    $offset = (int)$day->format('N') - 1;
+    if ($offset === 0) {
+        return $day->format('Y-m-d');
+    }
+    return $day->modify('-' . $offset . ' days')->format('Y-m-d');
+}
+
+/**
+ * this: the week that contains now.
+ * previous: the week just before that.
+ * range: any older week, shown as its dates.
+ */
+function bakery_time_clock_week_kind(string $monday, ?int $now = null): string
+{
+    $current = bakery_time_clock_week_monday(null, $now);
+    if ($monday === $current) {
+        return 'this';
+    }
+    $currentDay = DateTimeImmutable::createFromFormat('!Y-m-d', $current, bakery_time_clock_zone());
+    if ($currentDay instanceof DateTimeImmutable) {
+        $previous = $currentDay->setTime(12, 0)->modify('-7 days')->format('Y-m-d');
+        if ($monday === $previous) {
+            return 'previous';
+        }
+    }
+    return 'range';
+}
+
+/** @return array{start: string, end: string} */
+function bakery_time_clock_week_range_parts(string $monday): array
+{
+    $start = DateTimeImmutable::createFromFormat('!Y-m-d', $monday, bakery_time_clock_zone());
+    $errors = DateTimeImmutable::getLastErrors();
+    $bad = !$start instanceof DateTimeImmutable
+        || (is_array($errors) && (($errors['warning_count'] ?? 0) > 0 || ($errors['error_count'] ?? 0) > 0))
+        || $start->format('Y-m-d') !== $monday;
+    if ($bad) {
+        return ['start' => $monday, 'end' => $monday];
+    }
+    $start = $start->setTime(12, 0);
+    $end = $start->modify('+6 days');
+    return ['start' => $start->format('n/j'), 'end' => $end->format('n/j')];
+}
+
+/** Heading for the week on screen: This week, Previous week, or the dates. */
+function bakery_time_clock_week_label(string $monday, ?int $now = null): string
+{
+    $parts = bakery_time_clock_week_range_parts($monday);
+    $range = $parts['start'] . ' to ' . $parts['end'];
+    if (function_exists('bakery_t')) {
+        $range = bakery_t('time_clock.week_title', $parts);
+    }
+    $kind = bakery_time_clock_week_kind($monday, $now);
+    if ($kind === 'this' && function_exists('bakery_t')) {
+        return bakery_t('time_clock.this_week');
+    }
+    if ($kind === 'previous' && function_exists('bakery_t')) {
+        return bakery_t('time_clock.prev_week');
+    }
+    return $range;
 }
 
 function bakery_time_clock_minutes(?string $in, ?string $out, ?int $now = null): int
@@ -545,6 +626,131 @@ function bakery_time_clock_flags(array $punch, ?int $now = null): array
     return $flags;
 }
 
+function bakery_time_clock_manager_decided(array $punch): bool
+{
+    $manager = $punch['overridden_by_user_id'] ?? null;
+    return $manager !== null && $manager !== '' && (int)$manager > 0;
+}
+
+/**
+ * Payroll may add these minutes. A manager save counts, and so does the
+ * capped auto-close estimate. A long punch, a stale open punch, or a
+ * next-morning clock-out that a person made themselves does not: the week
+ * says needs review until a manager saves that row. Next-morning punches
+ * are not sorted into real night shifts and mistakes here.
+ */
+function bakery_time_clock_counts_for_payroll(array $punch, ?int $now = null): bool
+{
+    if (bakery_time_clock_manager_decided($punch)) {
+        return true;
+    }
+    $flags = isset($punch['flags']) && is_array($punch['flags'])
+        ? $punch['flags']
+        : bakery_time_clock_flags($punch, $now);
+    if (in_array('long', $flags, true) || in_array('no_out', $flags, true)) {
+        return false;
+    }
+    if (in_array('next_day', $flags, true) && !in_array('auto_closed', $flags, true)) {
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Daily review rows: stale open punches, shifts over 12 hours, and shifts
+ * that end the next morning. A manager save takes a closed row off the list.
+ */
+function bakery_time_clock_review_includes(array $punch, ?int $now = null): bool
+{
+    $flags = isset($punch['flags']) && is_array($punch['flags'])
+        ? $punch['flags']
+        : bakery_time_clock_flags($punch, $now);
+    $outRaw = $punch['clock_out_at'] ?? null;
+    $open = $outRaw === null || $outRaw === '';
+    if ($open) {
+        return in_array('no_out', $flags, true);
+    }
+    if (bakery_time_clock_manager_decided($punch)) {
+        return false;
+    }
+    return in_array('long', $flags, true) || in_array('next_day', $flags, true);
+}
+
+/**
+ * Open problem punches of any age, plus closed problem punches from this
+ * week and the previous week. One query. Does not close anything.
+ *
+ * @return list<array<string, mixed>>
+ */
+function bakery_time_clock_review(PDO $db, ?int $now = null): array
+{
+    if (!bakery_time_clock_ready($db)) {
+        return [];
+    }
+    $now = $now ?? time();
+    $currentMonday = bakery_time_clock_week_monday(null, $now);
+    $current = DateTimeImmutable::createFromFormat('!Y-m-d', $currentMonday, bakery_time_clock_zone());
+    $since = $current instanceof DateTimeImmutable
+        ? $current->setTime(12, 0)->modify('-7 days')->format('Y-m-d') . ' 00:00:00'
+        : $currentMonday . ' 00:00:00';
+    $extra = '';
+    $editorJoin = '';
+    if (bakery_time_clock_overrides_ready($db)) {
+        $extra = ', p.original_clock_in_at, p.original_clock_out_at, p.override_note, p.overridden_by_user_id, p.overridden_at, editor.display_name AS editor_name';
+        $editorJoin = ' LEFT JOIN users editor ON editor.id = p.overridden_by_user_id';
+    }
+    $stmt = $db->prepare(
+        'SELECT p.id, p.user_id, p.clock_in_at, p.clock_out_at, u.display_name, r.slug AS role_slug'
+        . $extra . '
+         FROM time_clock_punches p
+         JOIN users u ON u.id = p.user_id
+         LEFT JOIN roles r ON r.id = u.role_id'
+        . $editorJoin . '
+         WHERE p.clock_out_at IS NULL
+            OR p.clock_in_at >= ?
+            OR p.clock_out_at >= ?
+         ORDER BY (p.clock_out_at IS NULL) DESC, p.clock_in_at ASC, u.display_name ASC'
+    );
+    $stmt->execute([$since, $since]);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    if (!is_array($rows)) {
+        return [];
+    }
+    $listed = [];
+    foreach ($rows as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $row['flags'] = bakery_time_clock_flags($row, $now);
+        if (!bakery_time_clock_review_includes($row, $now)) {
+            continue;
+        }
+        $listed[] = $row;
+    }
+    return $listed;
+}
+
+function bakery_time_clock_review_note(): string
+{
+    return 'Closed from punch review';
+}
+
+function bakery_time_clock_changed_by_label(string $name): string
+{
+    $name = trim($name);
+    if ($name === '') {
+        return '';
+    }
+    if (!function_exists('bakery_t')) {
+        return $name;
+    }
+    $label = bakery_t('time_clock.changed_by', ['name' => $name]);
+    if ($label === 'time_clock.changed_by' || !str_contains($label, $name)) {
+        return $name;
+    }
+    return $label;
+}
+
 function bakery_time_clock_local_input(?string $stamp): string
 {
     if ($stamp === null || $stamp === '') {
@@ -589,15 +795,19 @@ function bakery_time_clock_week(PDO $db, string $monday, ?int $now = null): arra
     }
     $start = $monday . ' 00:00:00';
     $end = date('Y-m-d', strtotime($monday . ' +7 days')) . ' 00:00:00';
-    $extra = bakery_time_clock_overrides_ready($db)
-        ? ', p.original_clock_in_at, p.original_clock_out_at, p.override_note, p.overridden_at'
-        : '';
+    $extra = '';
+    $editorJoin = '';
+    if (bakery_time_clock_overrides_ready($db)) {
+        $extra = ', p.original_clock_in_at, p.original_clock_out_at, p.override_note, p.overridden_at, p.overridden_by_user_id, editor.display_name AS editor_name';
+        $editorJoin = ' LEFT JOIN users editor ON editor.id = p.overridden_by_user_id';
+    }
     $stmt = $db->prepare(
         'SELECT p.id, p.user_id, p.clock_in_at, p.clock_out_at, u.display_name, r.slug AS role_slug'
         . $extra . '
          FROM time_clock_punches p
          JOIN users u ON u.id = p.user_id
-         LEFT JOIN roles r ON r.id = u.role_id
+         LEFT JOIN roles r ON r.id = u.role_id'
+        . $editorJoin . '
          WHERE (p.clock_in_at >= ? AND p.clock_in_at < ?)
             OR (p.clock_out_at IS NULL AND p.clock_in_at < ?)
          ORDER BY u.display_name ASC, p.clock_in_at ASC'
@@ -620,6 +830,8 @@ function bakery_time_clock_week(PDO $db, string $monday, ?int $now = null): arra
                 'role_slug' => (string)($row['role_slug'] ?? ''),
                 'minutes' => 0,
                 'days' => array_fill_keys($days, 0),
+                'days_review' => [],
+                'needs_review' => false,
                 'earlier' => [],
                 'flagged' => [],
                 'other' => [],
@@ -628,15 +840,24 @@ function bakery_time_clock_week(PDO $db, string $monday, ?int $now = null): arra
         $inDay = date('Y-m-d', strtotime((string)$row['clock_in_at']));
         $inThisWeek = $inDay >= $days[0] && $inDay <= $days[6];
         $row['flags'] = bakery_time_clock_flags($row, $now);
-        $row['minutes'] = $inThisWeek
+        $counted = bakery_time_clock_counts_for_payroll($row, $now);
+        $row['minutes'] = ($inThisWeek && $counted)
             ? bakery_time_clock_minutes((string)$row['clock_in_at'], $row['clock_out_at'] !== null ? (string)$row['clock_out_at'] : null, $now)
             : 0;
         if (!$inThisWeek) {
             $people[$userId]['earlier'][] = $row;
+            if (!$counted) {
+                $people[$userId]['needs_review'] = true;
+            }
             continue;
         }
-        $people[$userId]['minutes'] += $row['minutes'];
-        $people[$userId]['days'][$inDay] += $row['minutes'];
+        if ($counted) {
+            $people[$userId]['minutes'] += $row['minutes'];
+            $people[$userId]['days'][$inDay] += $row['minutes'];
+        } else {
+            $people[$userId]['needs_review'] = true;
+            $people[$userId]['days_review'][$inDay] = true;
+        }
         if ($row['flags'] !== []) {
             $people[$userId]['flagged'][] = $row;
         } else {
@@ -715,4 +936,56 @@ function bakery_time_clock_override(PDO $db, int $editorId, string $editorRole, 
         return ['ok' => false, 'error' => 'save_failed'];
     }
     return ['ok' => true];
+}
+
+/**
+ * One-tap close for an open punch on the review list. The out time is the
+ * same estimate as auto-close (last activity plus 15 minutes, otherwise
+ * 8 hours, never past 12 hours or now). The manager is recorded, and the
+ * original open punch is kept. Page reads do not call this.
+ *
+ * @return array{ok: bool, error?: string}
+ */
+function bakery_time_clock_review_close(PDO $db, int $editorId, string $editorRole, int $punchId, ?int $now = null): array
+{
+    if (!in_array($editorRole, ['administrator', 'manager'], true) || $editorId <= 0) {
+        return ['ok' => false, 'error' => 'forbidden'];
+    }
+    if (!bakery_time_clock_overrides_ready($db)) {
+        return ['ok' => false, 'error' => 'not_ready'];
+    }
+    $stmt = $db->prepare(
+        'SELECT id, user_id, clock_in_at, clock_out_at
+         FROM time_clock_punches WHERE id = ? LIMIT 1'
+    );
+    $stmt->execute([$punchId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        return ['ok' => false, 'error' => 'not_found'];
+    }
+    $outRaw = $row['clock_out_at'] ?? null;
+    if ($outRaw !== null && $outRaw !== '') {
+        return ['ok' => false, 'error' => 'not_open'];
+    }
+    $inTs = strtotime((string)$row['clock_in_at']);
+    if ($inTs === false) {
+        return ['ok' => false, 'error' => 'bad_time'];
+    }
+    $now = $now ?? time();
+    if (!bakery_time_clock_punch_is_stale($inTs, $now)) {
+        return ['ok' => false, 'error' => 'not_stale'];
+    }
+    $activity = bakery_time_clock_last_activity_ts($db, (int)$row['user_id'], $inTs);
+    $outTs = bakery_time_clock_autoclose_out_ts($inTs, $activity, $now);
+    $inLocal = bakery_time_clock_pt($inTs)->format('Y-m-d\TH:i');
+    $outLocal = bakery_time_clock_pt($outTs)->format('Y-m-d\TH:i');
+    return bakery_time_clock_override(
+        $db,
+        $editorId,
+        $editorRole,
+        $punchId,
+        $inLocal,
+        $outLocal,
+        bakery_time_clock_review_note()
+    );
 }

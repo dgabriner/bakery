@@ -140,10 +140,22 @@
   margin-bottom: 0.75rem;
 }
 
+.time-clock__week-heading {
+  text-align: center;
+  min-width: 0;
+}
+
 .time-clock__week-nav h2 {
   margin: 0;
   text-align: center;
   font-size: 1.05rem;
+  text-wrap: balance;
+}
+
+.time-clock__week-dates {
+  margin: 0.15rem 0 0;
+  color: var(--sf-text-muted, #5d5349);
+  font-size: 0.85rem;
 }
 
 .time-clock__week-nav a {
@@ -246,6 +258,7 @@
 .time-clock__field input {
   min-height: var(--sf-touch-min, 44px);
   font: inherit;
+  font-size: max(1rem, 1em);
   padding: 0.4rem 0.55rem;
 }
 
@@ -279,4 +292,141 @@
   align-items: center;
   min-height: var(--sf-touch-min, 44px);
   padding: 0 0.35rem;
+}
+
+.time-clock__punch:focus-visible,
+.time-clock__save:focus-visible,
+.time-clock__close:focus-visible,
+.time-clock__field input:focus-visible,
+.time-clock__edit summary:focus-visible,
+.time-clock__week-nav a:focus-visible,
+.time-clock__week-jump a:focus-visible {
+  outline: 3px solid #1f3d2a;
+  outline-offset: 2px;
+}
+
+.time-clock__needs-review {
+  color: #93332b;
+  font-weight: 700;
+}
+
+.time-clock__day--review strong {
+  font-size: 0.62rem;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.time-clock__review {
+  margin-top: 1rem;
+  padding: 1rem;
+  background: var(--sf-surface, #fff);
+  border: 1px solid var(--sf-border, #ead6c9);
+  border-radius: 16px;
+  container: time-clock-review / inline-size;
+}
+
+.time-clock__review h2 {
+  margin: 0 0 0.35rem;
+  font-size: 1.1rem;
+  text-wrap: balance;
+}
+
+.time-clock__review-list {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+}
+
+.time-clock__review-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.85rem 0;
+  border-top: 1px solid var(--sf-border, #ead6c9);
+}
+
+.time-clock__review-row h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.time-clock__review-who {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.time-clock__close-form {
+  margin: 0;
+}
+
+.time-clock__close,
+.time-clock__edit summary {
+  width: 100%;
+  min-height: var(--sf-touch-min, 44px);
+  box-sizing: border-box;
+}
+
+.time-clock__close {
+  border: 0;
+  border-radius: 10px;
+  background: #93332b;
+  color: #fff;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.time-clock__edit summary {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.time-clock__review .time-clock__fix--flag {
+  margin-left: 0;
+  margin-right: 0;
+  background: transparent;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+@container time-clock-review (min-width: 40rem) {
+  .time-clock__review-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(16rem, 0.8fr);
+    gap: 0.75rem 1.5rem;
+    align-items: start;
+  }
+
+  .time-clock__close,
+  .time-clock__edit summary {
+    width: auto;
+    min-width: 11rem;
+  }
+}
+
+@media (min-width: 960px) {
+  .time-clock--manager {
+    max-width: 76rem;
+  }
+
+  .time-clock--manager .time-clock__hero,
+  .time-clock--manager .time-clock__notice,
+  .time-clock--manager .time-clock__card {
+    max-width: 40rem;
+  }
+
+  .time-clock__day {
+    font-size: 0.9rem;
+    padding: 0.55rem 0.2rem;
+  }
+
+  .time-clock__day strong {
+    font-size: 1rem;
+  }
+
+  .time-clock__day--review strong {
+    font-size: 0.85rem;
+  }
 }
