@@ -721,6 +721,17 @@ try {
 echo "\n=== Cron entry is one line and safe to run twice ===\n";
 $schedBody = (string)file_get_contents($root . '/scripts/demand_scheduler.php');
 $assert(strpos($schedBody, "bakery_time_clock_autoclose_stale(\$db, null, \$backfill)") !== false, 'the cron script still closes stale punches');
+$buildAt = strpos($schedBody, 'bakery_demand_overnight_run(');
+$clockAt = strpos($schedBody, 'bakery_time_clock_autoclose_stale(');
+$assert($buildAt !== false && $clockAt !== false && $buildAt < $clockAt, 'the cron script builds orders before it closes stale punches');
+$clockGuard = strpos($schedBody, "if (\$db instanceof PDO && !empty(\$result['ran'])) {");
+$assert($clockGuard !== false && $clockGuard < $clockAt, 'stale punches close only on a run that built, not on a locked or repeat run');
+$clockBlock = substr($schedBody, (int)$clockGuard, 600);
+$assert(strpos($clockBlock, 'try {') !== false && strpos($clockBlock, 'catch (Throwable') !== false && strpos($clockBlock, 'error_log(') !== false, 'a time clock error is caught and logged');
+$refusedLine = bakery_demand_overnight_log_line(['sell_day' => '2026-12-11', 'ran' => false, 'reason' => 'refused'], 'bakerysf');
+$assert(strpos($refusedLine, 'sell_day=2026-12-11 ran=0 reason=refused ') === 0, 'a refused run still writes the sell_day line');
+$failedLine = bakery_demand_overnight_log_line(['sell_day' => '2026-12-11', 'ran' => false, 'reason' => 'failed'], '');
+$assert(strpos($failedLine, 'sell_day=2026-12-11 ran=0 reason=failed ') === 0, 'a failed run still writes the sell_day line');
 $assert(substr_count($schedBody, 'echo ') === 2, 'the cron script has one result echo and one json echo');
 $clearProbeHeartbeat();
 $carryBefore = (int)$db->query('SELECT COUNT(*) FROM route_carry_forwards')->fetchColumn();
@@ -739,7 +750,9 @@ $runCron = static function () use ($php, $script, $cronErr): array {
 $other = null;
 try {
     $other = check_mysql_connection();
-    $gotLock = (string)$other->query("SELECT GET_LOCK('bakery_demand_self_heal', 2)")->fetchColumn();
+    $lockStmt = $other->prepare('SELECT GET_LOCK(?, 2)');
+    $lockStmt->execute([bakery_demand_self_heal_lock_name($other)]);
+    $gotLock = (string)$lockStmt->fetchColumn();
     $assert($gotLock === '1', 'the test holds the overnight lock');
     $lockedRun = $runCron();
     $assert($lockedRun['code'] === 0, 'a locked cron exits 0');
@@ -751,7 +764,7 @@ try {
     $assert(false, 'locked cron scenario threw: ' . $e->getMessage());
 } finally {
     if ($other instanceof PDO) {
-        $other->query("SELECT RELEASE_LOCK('bakery_demand_self_heal')");
+        $other->prepare('SELECT RELEASE_LOCK(?)')->execute([bakery_demand_self_heal_lock_name($other)]);
     }
 }
 $clearProbeHeartbeat();
@@ -767,6 +780,13 @@ $assert(strpos((string)($secondCron['lines'][0] ?? ''), 'ran=0') !== false, 'a t
 $okAfter = (int)$db->query("SELECT COUNT(*) FROM operational_events WHERE event_type = 'cron_run' AND summary = 'Cron demand_scheduler ok'")->fetchColumn();
 $assert($okAfter === $okBefore, 'repeat cron runs do not stamp another success');
 $assert((int)$db->query('SELECT COUNT(*) FROM route_carry_forwards')->fetchColumn() === $carryBefore, 'repeat cron runs do not add a carry copy');
+$refusedLines = [];
+$refusedCode = 0;
+exec($php . ' ' . $script . ' 2>' . escapeshellarg($cronErr), $refusedLines, $refusedCode);
+$assert($refusedCode === 1, 'a run the database guard refuses exits 1');
+$assert(count($refusedLines) === 1, 'a refused run logs one line');
+$assert(preg_match('/^sell_day=\d{4}-\d{2}-\d{2} ran=0 reason=refused /', (string)($refusedLines[0] ?? '')) === 1, 'a refused run is visible to grep "^sell_day=" with reason=refused');
+$assert((int)$db->query('SELECT COUNT(*) FROM route_carry_forwards')->fetchColumn() === $carryBefore, 'a refused run adds no carry copy');
 $clearProbeHeartbeat();
 @unlink($root . '/storage/cron/demand_scheduler_test_err.txt');
 
