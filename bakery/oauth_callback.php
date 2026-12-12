@@ -20,7 +20,7 @@ if (isset($_GET['code'])) {
         echo "Tokens have been securely stored.";
         echo "</div>";
         
-        echo "<p><a href='test_oauth_email.php'>🧪 Test OAuth Email</a> | <a href='orders.php'>📋 Back to Orders</a></p>";
+        echo "<p><a href='oauth_setup.php'>🔐 OAuth Setup</a> | <a href='billing_center.php'>📋 Billing Center</a></p>";
     } else {
         echo "<div style='background: #f8d8d5; color: #6e221b; padding: 15px; border-radius: 5px; margin: 10px 0;'>";
         echo "❌ <strong>ERROR:</strong> Failed to exchange authorization code for tokens.";

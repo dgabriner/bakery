@@ -119,6 +119,16 @@ if ($panel === 'customer' && $customerId > 0) {
         $accountError = $e->getMessage();
     }
 }
+// Portal tips paid through Square in the same period. Read only; never part of an invoice.
+$accountTips = null;
+if ($account !== null) {
+    require_once __DIR__ . '/includes/customer_portal.php';
+    try {
+        $accountTips = bakery_portal_tips_summary($db, $customerId, $acctStart, $acctEnd);
+    } catch (Throwable $e) {
+        error_log('billing_center tips: ' . $e->getMessage());
+    }
+}
 
 $recentExports = bakery_billing_recent_exports($db, 15);
 $tablesReady = bakery_billing_tables_ready($db);
@@ -230,6 +240,9 @@ require_once __DIR__ . '/includes/nav.php';
                     <div class="bc-metric"><strong><?php echo number_format($account['totals']['needs_attention']); ?></strong><span>Need attention</span></div>
                     <?php if ($account['totals']['cod_collected'] > 0): ?>
                     <div class="bc-metric"><strong>$<?php echo number_format($account['totals']['cod_collected'], 2); ?></strong><span>COD recorded at delivery</span></div>
+                    <?php endif; ?>
+                    <?php if ($accountTips !== null && $accountTips['paid_count'] > 0): ?>
+                    <div class="bc-metric"><strong>$<?php echo number_format($accountTips['paid_total'], 2); ?></strong><span><?php echo htmlspecialchars(bakery_t('billing.portal_tips_paid', ['count' => $accountTips['paid_count']])); ?></span></div>
                     <?php endif; ?>
                 </div>
 

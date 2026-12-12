@@ -52,13 +52,19 @@ if (!is_array($payload)) {
 
 try {
     // Type-based routing: invoice events keep their wholesale handler and
-    // semantics; payment/refund/checkout events belong to education purchases.
+    // semantics. Payment and refund events go to portal tips first, which claim
+    // only events matching a recorded tip; everything else belongs to
+    // education purchases, unchanged.
     $eventType = (string)($payload['type'] ?? '');
     if (strpos($eventType, 'invoice.') === 0) {
         $result = bakery_square_handle_webhook($db, $payload);
     } else {
-        require_once __DIR__ . '/includes/sf_baker.php';
-        $result = bakery_sfb_handle_education_webhook($db, $payload);
+        require_once __DIR__ . '/includes/customer_portal.php';
+        $result = bakery_portal_tip_handle_webhook($db, $payload);
+        if ($result === null) {
+            require_once __DIR__ . '/includes/sf_baker.php';
+            $result = bakery_sfb_handle_education_webhook($db, $payload);
+        }
     }
     echo json_encode($result);
 } catch (Throwable $e) {

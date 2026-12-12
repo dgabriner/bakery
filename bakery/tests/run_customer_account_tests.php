@@ -207,6 +207,148 @@ test_assert(
     'tip retry key is that same click'
 );
 
+// Portal tips are recorded, and only the Square webhook settles them (122_square_portal_tips).
+require_once $root . '/includes/square_invoices.php';
+bakery_square_ensure_schema($db);
+if (bakery_portal_tips_ready($db)) {
+    $tipRunId = bin2hex(random_bytes(6));
+    $tipRow = static function (PDO $db, string $key): ?array {
+        $stmt = $db->prepare('SELECT * FROM square_portal_tips WHERE idempotency_key = ?');
+        $stmt->execute([$key]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    };
+    $tipEvent = static function (string $eventId, string $type, array $object): array {
+        return ['event_id' => $eventId, 'type' => $type, 'data' => ['object' => $object]];
+    };
+
+    unset($_SESSION['bakery_portal_tip_links']);
+    $GLOBALS['bakery_square_api_handler'] = static function (string $method, string $path, ?array $body = null) use ($tipRunId): array {
+        if ($method !== 'POST' || $path !== '/v2/online-checkout/payment-links') {
+            throw new RuntimeException('refusing unexpected Square call ' . $method . ' ' . $path);
+        }
+        $hash = md5((string)($body['idempotency_key'] ?? ''));
+        return ['payment_link' => [
+            'id' => 'PL-REC-' . $tipRunId . '-' . substr($hash, 0, 12),
+            'url' => 'https://sandbox.square.link/u/rec-' . $hash,
+            'order_id' => 'ORD-REC-' . $tipRunId . '-' . substr($hash, 0, 12),
+        ]];
+    };
+
+    $wide = [date('Y-m-d', strtotime('-1 day')), date('Y-m-d', strtotime('+1 day'))];
+    $tipsBefore = bakery_portal_tips_summary($db, $customerId, $wide[0], $wide[1]);
+
+    $recClick = 'tiprec' . bin2hex(random_bytes(8));
+    $recKey = 'tip-' . $customerId . '-' . $recClick;
+    $rec = bakery_portal_create_tip_checkout($customer, $recClick, $tipReturn, $db);
+    $recRow = $tipRow($db, $recKey);
+    test_assert(
+        ($rec['recorded'] ?? false) === true
+            && $recRow !== null
+            && $recRow['status'] === 'pending'
+            && (int)$recRow['amount_cents'] === 100
+            && (int)$recRow['customer_id'] === $customerId
+            && $recRow['square_order_id'] === ($rec['order_id'] ?? ''),
+        'a new tip link is recorded as a pending $1 tip with its Square order'
+    );
+
+    unset($_SESSION['bakery_portal_tip_links']);
+    bakery_portal_create_tip_checkout($customer, $recClick, $tipReturn, $db);
+    $countStmt = $db->prepare('SELECT COUNT(*) FROM square_portal_tips WHERE idempotency_key = ?');
+    $countStmt->execute([$recKey]);
+    test_assert((int)$countStmt->fetchColumn() === 1, 'a repeated tip click keeps one tip row');
+
+    $ghost = bakery_portal_create_tip_checkout(
+        ['id' => $customerId + 100000, 'name' => 'Missing tip customer'],
+        'tipghost' . bin2hex(random_bytes(8)),
+        $tipReturn,
+        $db
+    );
+    unset($GLOBALS['bakery_square_api_handler']);
+    test_assert(
+        ($ghost['url'] ?? '') !== '' && ($ghost['recorded'] ?? true) === false,
+        'a tip that cannot be recorded still sends the customer to Square'
+    );
+
+    $payId = 'PAY-REC-' . $tipRunId;
+    $approved = bakery_portal_tip_handle_webhook($db, $tipEvent('evt-tip-appr-' . $tipRunId, 'payment.created', [
+        'payment' => ['id' => $payId, 'order_id' => $rec['order_id'], 'status' => 'APPROVED'],
+    ]));
+    test_assert(
+        is_array($approved) && empty($approved['changed']) && ($approved['status'] ?? '') === 'pending',
+        'an approved tip payment stays pending'
+    );
+
+    $paidEvent = $tipEvent('evt-tip-paid-' . $tipRunId, 'payment.updated', [
+        'payment' => ['id' => $payId, 'order_id' => $rec['order_id'], 'status' => 'COMPLETED'],
+    ]);
+    $paid = bakery_portal_tip_handle_webhook($db, $paidEvent);
+    $paidRow = $tipRow($db, $recKey);
+    test_assert(
+        !empty($paid['changed'])
+            && ($paidRow['status'] ?? '') === 'paid'
+            && ($paidRow['square_payment_id'] ?? '') === $payId
+            && !empty($paidRow['paid_at']),
+        'a completed Square payment marks the tip paid'
+    );
+
+    if (table_exists($db, 'square_webhook_events')) {
+        $dup = bakery_portal_tip_handle_webhook($db, $paidEvent);
+        test_assert(!empty($dup['duplicate']), 'a repeated Square event is a no-op');
+    }
+
+    bakery_portal_tip_handle_webhook($db, $tipEvent('evt-tip-late-' . $tipRunId, 'payment.updated', [
+        'payment' => ['id' => $payId, 'order_id' => $rec['order_id'], 'status' => 'FAILED'],
+    ]));
+    test_assert(($tipRow($db, $recKey)['status'] ?? '') === 'paid', 'a late failed event does not undo a paid tip');
+
+    $tipsPaid = bakery_portal_tips_summary($db, $customerId, $wide[0], $wide[1]);
+    test_assert(
+        is_array($tipsBefore) && is_array($tipsPaid)
+            && $tipsPaid['paid_count'] === $tipsBefore['paid_count'] + 1
+            && abs($tipsPaid['paid_total'] - $tipsBefore['paid_total'] - 1.0) < 0.001,
+        'Billing Center counts the paid tip for that customer'
+    );
+
+    bakery_portal_tip_handle_webhook($db, $tipEvent('evt-tip-refp-' . $tipRunId, 'refund.created', [
+        'refund' => ['id' => 'REF-' . $tipRunId, 'payment_id' => $payId, 'status' => 'PENDING'],
+    ]));
+    test_assert(($tipRow($db, $recKey)['status'] ?? '') === 'paid', 'a pending refund leaves the tip paid');
+
+    $refunded = bakery_portal_tip_handle_webhook($db, $tipEvent('evt-tip-refd-' . $tipRunId, 'refund.updated', [
+        'refund' => ['id' => 'REF-' . $tipRunId, 'payment_id' => $payId, 'status' => 'COMPLETED'],
+    ]));
+    test_assert(
+        !empty($refunded['changed']) && ($tipRow($db, $recKey)['status'] ?? '') === 'refunded',
+        'a completed refund marks the tip refunded'
+    );
+    $tipsAfterRefund = bakery_portal_tips_summary($db, $customerId, $wide[0], $wide[1]);
+    test_assert(
+        is_array($tipsAfterRefund) && $tipsAfterRefund['paid_count'] === $tipsBefore['paid_count'],
+        'a refunded tip drops out of tips paid'
+    );
+
+    $notTipEventId = 'evt-not-tip-' . $tipRunId;
+    $notTip = bakery_portal_tip_handle_webhook($db, $tipEvent($notTipEventId, 'payment.updated', [
+        'payment' => ['id' => 'PAY-NOT-TIP-' . $tipRunId, 'order_id' => 'ORD-NOT-TIP-' . $tipRunId, 'status' => 'COMPLETED'],
+    ]));
+    test_assert($notTip === null, 'a payment that is not a tip is left for education purchases');
+    if (table_exists($db, 'square_webhook_events')) {
+        $seen = $db->prepare('SELECT COUNT(*) FROM square_webhook_events WHERE event_id = ?');
+        $seen->execute([$notTipEventId]);
+        test_assert((int)$seen->fetchColumn() === 0, 'an event tips do not claim is not marked as seen');
+    }
+
+    $hook = (string)file_get_contents($root . '/square_webhook.php');
+    $tipAt = strpos($hook, 'bakery_portal_tip_handle_webhook(');
+    $eduAt = strpos($hook, 'bakery_sfb_handle_education_webhook(');
+    test_assert($tipAt !== false && $eduAt !== false && $tipAt < $eduAt, 'the webhook offers payment events to tips before education');
+
+    $db->prepare('DELETE FROM square_portal_tips WHERE idempotency_key = ?')->execute([$recKey]);
+} else {
+    echo "SKIP  square_portal_tips is not installed (migration 122)\n";
+}
+
 $portalPage = (string)file_get_contents($root . '/customer_portal.php');
 $tipPage = (string)file_get_contents($root . '/customer_portal_tip.php');
 test_assert(strpos($portalPage, 'data-checkout-once') !== false, 'tip form locks after the first click');

@@ -7279,6 +7279,8 @@ return [
     'formula_readout.piece_weight' => 'Peso por pieza',
     'formula_readout.starter_not_folded' => 'La masa madre no está completa, así que su harina y su agua no se pliegan.',
 
+    'billing.portal_tips_paid' => 'Propinas pagadas en el portal (:count)',
+
     'ux.stage.demand' => 'Demanda',
     'ux.stage.production' => 'Producción',
     'ux.stage.pack' => 'Empaque',

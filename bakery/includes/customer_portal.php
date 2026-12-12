@@ -1248,11 +1248,14 @@ function bakery_portal_square_checkout_ready(): bool
  * The Square idempotency key is the customer plus that click. It does not
  * include the clock, so a double submit or a retry after a timeout reuses it.
  * A cached URL in the session skips a second Square call for the same click.
+ * With a database, the new link is recorded as a pending tip so the Square
+ * webhook can mark it paid. A failed record never blocks the tip itself.
  *
- * @return array{url:string,idempotency_key:string,reused:bool}
+ * @return array{url:string,idempotency_key:string,reused:bool,order_id?:string,recorded?:bool}
  */
-function bakery_portal_create_tip_checkout(array $customer, string $clientKey, string $returnUrl): array
+function bakery_portal_create_tip_checkout(array $customer, string $clientKey, string $returnUrl, ?PDO $db = null): array
 {
+    $amountCents = 100;
     $customerId = (int)($customer['id'] ?? 0);
     $clientKey = bakery_portal_tip_client_key($clientKey);
     if ($customerId <= 0 || $clientKey === '') {
@@ -1278,7 +1281,7 @@ function bakery_portal_create_tip_checkout(array $customer, string $clientKey, s
         'idempotency_key' => $idempotencyKey,
         'quick_pay' => [
             'name' => 'Tip. Sour Flour Bakery',
-            'price_money' => ['amount' => 100, 'currency' => 'USD'],
+            'price_money' => ['amount' => $amountCents, 'currency' => 'USD'],
             'location_id' => defined('SQUARE_LOCATION_ID') ? SQUARE_LOCATION_ID : '',
         ],
         'checkout_options' => [
@@ -1294,9 +1297,186 @@ function bakery_portal_create_tip_checkout(array $customer, string $clientKey, s
         $_SESSION['bakery_portal_tip_links'][$idempotencyKey] = $url;
     }
 
+    $orderId = (string)($result['payment_link']['order_id'] ?? '');
+    $linkId = (string)($result['payment_link']['id'] ?? '');
+    $recorded = false;
+    if ($db instanceof PDO) {
+        try {
+            $recorded = bakery_portal_tip_record_link($db, $customerId, $idempotencyKey, $amountCents, $linkId, $orderId);
+        } catch (Throwable $e) {
+            error_log('Square tip record error: ' . $e->getMessage());
+        }
+    }
+
     return [
         'url' => $url,
         'idempotency_key' => $idempotencyKey,
         'reused' => false,
+        'order_id' => $orderId,
+        'recorded' => $recorded,
+    ];
+}
+
+/** Tips are recorded only once migration 122_square_portal_tips has reached this host. */
+function bakery_portal_tips_ready(PDO $db): bool
+{
+    return table_exists($db, 'square_portal_tips');
+}
+
+/**
+ * Remember one tip link as pending. Safe to repeat for the same click: the
+ * idempotency key is unique, and a repeat only fills Square ids still missing.
+ */
+function bakery_portal_tip_record_link(PDO $db, int $customerId, string $idempotencyKey, int $amountCents, string $linkId, string $orderId): bool
+{
+    if ($customerId <= 0 || $idempotencyKey === '' || $amountCents <= 0 || !bakery_portal_tips_ready($db)) {
+        return false;
+    }
+    $stmt = $db->prepare(
+        'INSERT INTO square_portal_tips
+            (customer_id, idempotency_key, amount_cents, currency, status, square_payment_link_id, square_order_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+            square_payment_link_id = COALESCE(square_payment_link_id, VALUES(square_payment_link_id)),
+            square_order_id = COALESCE(square_order_id, VALUES(square_order_id))'
+    );
+    $stmt->execute([
+        $customerId,
+        $idempotencyKey,
+        $amountCents,
+        'USD',
+        'pending',
+        $linkId !== '' ? $linkId : null,
+        $orderId !== '' ? $orderId : null,
+    ]);
+    return true;
+}
+
+/**
+ * Square payment and refund events for portal tips.
+ *
+ * Returns null when the event is not about a recorded tip, so the webhook can
+ * hand it to the education handler unchanged. Status only moves forward:
+ * pending, failed or canceled can become paid; paid can become refunded.
+ *
+ * @return array<string, mixed>|null
+ */
+function bakery_portal_tip_handle_webhook(PDO $db, array $payload): ?array
+{
+    if (!bakery_portal_tips_ready($db)) {
+        return null;
+    }
+    $type = (string)($payload['type'] ?? '');
+    $object = $payload['data']['object'] ?? [];
+    if (!is_array($object)) {
+        return null;
+    }
+
+    $next = null;
+    $paymentId = '';
+    if (isset($object['refund']) && is_array($object['refund'])) {
+        // Refund events carry the refunded payment id, recorded when the tip was paid.
+        $paymentId = (string)($object['refund']['payment_id'] ?? '');
+        if ($paymentId === '') {
+            return null;
+        }
+        $find = $db->prepare(
+            'SELECT id, status FROM square_portal_tips
+             WHERE square_payment_id = ?
+             ORDER BY id DESC LIMIT 1'
+        );
+        $find->execute([$paymentId]);
+        $refundStatus = strtoupper((string)($object['refund']['status'] ?? ''));
+        if ($refundStatus === '' || $refundStatus === 'COMPLETED') {
+            $next = 'refunded';
+        }
+    } else {
+        $payment = null;
+        if (isset($object['payment']) && is_array($object['payment'])) {
+            $payment = $object['payment'];
+        } elseif (isset($object['id']) && strpos($type, 'payment.') === 0) {
+            $payment = $object;
+        }
+        if ($payment === null) {
+            return null;
+        }
+        $paymentId = (string)($payment['id'] ?? '');
+        $orderId = (string)($payment['order_id'] ?? ($payment['orderId'] ?? ''));
+        if ($paymentId === '' && $orderId === '') {
+            return null;
+        }
+        $find = $db->prepare(
+            'SELECT id, status FROM square_portal_tips
+             WHERE (square_order_id IS NOT NULL AND square_order_id = ?)
+                OR (square_payment_id IS NOT NULL AND square_payment_id = ?)
+             ORDER BY id DESC LIMIT 1'
+        );
+        $find->execute([$orderId, $paymentId]);
+        $map = ['COMPLETED' => 'paid', 'FAILED' => 'failed', 'CANCELED' => 'canceled', 'VOIDED' => 'canceled'];
+        $next = $map[strtoupper((string)($payment['status'] ?? ''))] ?? null;
+    }
+    $tip = $find->fetch(PDO::FETCH_ASSOC);
+    if (!$tip) {
+        return null;
+    }
+    $tipId = (int)$tip['id'];
+
+    // The event is about a tip from here on. Record it once so a Square retry is a no-op.
+    $eventId = (string)($payload['event_id'] ?? $payload['eventId'] ?? '');
+    if ($eventId !== '' && table_exists($db, 'square_webhook_events')) {
+        try {
+            $db->prepare('INSERT INTO square_webhook_events (event_id, event_type) VALUES (?, ?)')
+                ->execute([$eventId, $type]);
+        } catch (PDOException $e) {
+            return ['ok' => true, 'duplicate' => true, 'event_id' => $eventId, 'tip_id' => $tipId];
+        }
+    }
+
+    $current = (string)$tip['status'];
+    $forward = [
+        'pending' => ['paid', 'failed', 'canceled'],
+        'failed' => ['paid', 'canceled'],
+        'canceled' => ['paid'],
+        'paid' => ['refunded'],
+        'refunded' => [],
+    ];
+    if ($next === null || !in_array($next, $forward[$current] ?? [], true)) {
+        return ['ok' => true, 'tip_id' => $tipId, 'changed' => false, 'status' => $current];
+    }
+
+    $upd = $db->prepare(
+        'UPDATE square_portal_tips
+         SET status = ?,
+             square_payment_id = COALESCE(square_payment_id, ?),
+             paid_at = CASE WHEN ? = ? THEN COALESCE(paid_at, NOW()) ELSE paid_at END
+         WHERE id = ? AND status = ?'
+    );
+    $upd->execute([$next, $paymentId !== '' ? $paymentId : null, $next, 'paid', $tipId, $current]);
+    $changed = $upd->rowCount() > 0;
+    return ['ok' => true, 'tip_id' => $tipId, 'changed' => $changed, 'status' => $changed ? $next : $current];
+}
+
+/**
+ * Paid portal tips for one customer, counted by the day Square marked them
+ * paid. Refunded tips drop out. Null when the table is not on this host yet.
+ *
+ * @return array{paid_count:int,paid_total:float}|null
+ */
+function bakery_portal_tips_summary(PDO $db, int $customerId, string $startDate, string $endDate): ?array
+{
+    if ($customerId <= 0 || !bakery_portal_tips_ready($db)) {
+        return null;
+    }
+    $stmt = $db->prepare(
+        'SELECT COUNT(*) AS tip_count, COALESCE(SUM(amount_cents), 0) AS tip_cents
+         FROM square_portal_tips
+         WHERE customer_id = ? AND status = ?
+           AND paid_at >= ? AND paid_at < DATE_ADD(?, INTERVAL 1 DAY)'
+    );
+    $stmt->execute([$customerId, 'paid', $startDate, $endDate]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    return [
+        'paid_count' => (int)($row['tip_count'] ?? 0),
+        'paid_total' => round(((int)($row['tip_cents'] ?? 0)) / 100, 2),
     ];
 }

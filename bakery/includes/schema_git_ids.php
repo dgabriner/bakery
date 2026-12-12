@@ -124,4 +124,5 @@ return [
     '117_login_audit_actions',
     '120_request_log',
     '121_driver_photo_integrity',
+    '122_square_portal_tips',
 ];

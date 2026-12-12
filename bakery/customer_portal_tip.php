@@ -26,7 +26,8 @@ try {
     $checkout = bakery_portal_create_tip_checkout(
         $customer,
         (string)($_POST['checkout_key'] ?? ''),
-        $returnUrl
+        $returnUrl,
+        $db
     );
     header('Location: ' . $checkout['url']);
     exit;

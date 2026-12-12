@@ -15,7 +15,7 @@ if (GmailOAuth::isAuthorized()) {
     echo "</div>";
     
     echo "<p>";
-    echo "<a href='test_oauth_email.php' style='background: #28a562; color: white; padding: 10px 15px; text-decoration: none; border-radius: 5px; margin-right: 10px;'>🧪 Test Email</a>";
+    echo "<a href='billing_center.php' style='background: #28a562; color: white; padding: 10px 15px; text-decoration: none; border-radius: 5px; margin-right: 10px;'>📋 Billing Center</a>";
     echo "<a href='?clear=1' style='background: #da3b2c; color: white; padding: 10px 15px; text-decoration: none; border-radius: 5px;'>🗑️ Clear & Re-authorize</a>";
     echo "</p>";
 } else {
