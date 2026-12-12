@@ -2,7 +2,8 @@
 /**
  * Personal time clock. Cashiers land here after login. Drivers open it
  * from their route bar and return to the stop they were on.
- * Managers and administrators also see who is in, today's punches, and the week.
+ * Managers and administrators also see who is in, today's punches, the week,
+ * and a punch review for open, long, and next-morning shifts.
  */
 define('ACCESS_ALLOWED', true);
 
@@ -46,9 +47,33 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             );
             $notice = !empty($result['ok']) ? 'override' : (string)($result['error'] ?? 'save_failed');
         }
+    } elseif ($action === 'review_close') {
+        if (!$canSeeBoard) {
+            $notice = 'forbidden';
+        } else {
+            $result = bakery_time_clock_review_close(
+                $db,
+                $userId,
+                $role,
+                (int)($_POST['punch_id'] ?? 0)
+            );
+            $notice = !empty($result['ok']) ? 'review_closed' : (string)($result['error'] ?? 'save_failed');
+        }
+    } elseif ($action === 'review_keep') {
+        if (!$canSeeBoard) {
+            $notice = 'forbidden';
+        } else {
+            $result = bakery_time_clock_review_keep(
+                $db,
+                $userId,
+                $role,
+                (int)($_POST['punch_id'] ?? 0)
+            );
+            $notice = !empty($result['ok']) ? 'review_kept' : (string)($result['error'] ?? 'save_failed');
+        }
     }
-    $usageOutcome = in_array($notice, ['in', 'out', 'override'], true) ? 'finished' : 'errored';
-    $usageAction = in_array($action, ['clock_in', 'clock_out', 'override'], true) ? $action : '';
+    $usageOutcome = in_array($notice, ['in', 'out', 'override', 'review_closed', 'review_kept'], true) ? 'finished' : 'errored';
+    $usageAction = in_array($action, ['clock_in', 'clock_out', 'override', 'review_close', 'review_keep'], true) ? $action : '';
     if ($usageAction !== '') {
         bakery_login_usage_record_current($db, $usageAction, ['status' => $notice], $usageOutcome);
     }
@@ -58,9 +83,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         exit;
     }
     $location = BASE_URL . 'time_clock.php?notice=' . rawurlencode($notice);
-    if ($action === 'override') {
+    if ($action === 'override' || $action === 'review_close' || $action === 'review_keep') {
         $location .= '&week=' . rawurlencode(bakery_time_clock_week_monday((string)($_POST['week'] ?? '')));
-        $location .= '#time-clock-week';
+        $focus = (string)($_POST['focus'] ?? '');
+        $location .= ($action === 'review_close' || $action === 'review_keep' || $focus === 'review') ? '#time-clock-review' : '#time-clock-week';
     }
     header('Location: ' . $location);
     exit;
@@ -79,6 +105,11 @@ $noticeKeys = [
     'future' => 'time_clock.future',
     'note_required' => 'time_clock.note_required',
     'not_found' => 'time_clock.not_found',
+    'review_closed' => 'time_clock.review_closed',
+    'not_open' => 'time_clock.review_not_open',
+    'not_stale' => 'time_clock.review_not_stale',
+    'review_kept' => 'time_clock.notice_override',
+    'overlap' => 'time_clock.review_overlap',
 ];
 $noticeKey = $noticeKeys[$notice] ?? '';
 
@@ -91,6 +122,7 @@ $openSplit = bakery_time_clock_split_open($canSeeBoard && $ready ? bakery_time_c
 $whoIsIn = $openSplit['now'];
 $whoEarlier = $openSplit['earlier'];
 $todayPunches = $canSeeBoard && $ready ? bakery_time_clock_punches_for_day($db, date('Y-m-d')) : [];
+$reviewRows = $canSeeBoard && $ready ? bakery_time_clock_review($db) : [];
 
 $page_title = bakery_t('page.time_clock');
 require_once __DIR__ . '/includes/header.php';
@@ -122,12 +154,15 @@ $flagKey = static function (string $flag): string {
             return 'time_clock.flag_no_out';
     }
 };
-$renderFix = static function (array $punch) use ($h, $weekMonday, $overridesReady, $flagKey): void {
+$renderFix = static function (array $punch, string $anchor = 'week') use ($h, $weekMonday, $overridesReady, $flagKey): void {
+    $compact = $anchor === 'review';
+    $foldForm = $anchor === 'week';
     $flags = is_array($punch['flags'] ?? null) ? $punch['flags'] : [];
     $inValue = bakery_time_clock_local_input((string)($punch['clock_in_at'] ?? ''));
     $outValue = bakery_time_clock_local_input(isset($punch['clock_out_at']) && $punch['clock_out_at'] !== null && $punch['clock_out_at'] !== '' ? (string)$punch['clock_out_at'] : null);
     ?>
     <article class="time-clock__fix<?php echo $flags ? ' time-clock__fix--flag' : ''; ?>">
+      <?php if (!$compact): ?>
       <p class="time-clock__fix-when">
         <?php echo $h(bakery_time_clock_format_time((string)$punch['clock_in_at'])); ?>
         <?php echo bakery_locale_range_word(); ?>
@@ -156,12 +191,21 @@ $renderFix = static function (array $punch) use ($h, $weekMonday, $overridesRead
           <p class="time-clock__was"><?php echo $h((string)$punch['override_note']); ?></p>
         <?php endif; ?>
       <?php endif; ?>
+      <?php if (!empty($punch['editor_name'])): ?>
+        <p class="time-clock__was"><?php echo $h(bakery_time_clock_changed_by_label((string)$punch['editor_name'])); ?></p>
+      <?php endif; ?>
+      <?php endif; ?>
+      <?php if ($foldForm && $overridesReady): ?>
+        <details class="time-clock__edit">
+          <summary><?php echo $h(bakery_t('time_clock.review_edit')); ?></summary>
+      <?php endif; ?>
       <?php if ($overridesReady): ?>
-        <form method="post" action="<?php echo $h(BASE_URL . 'time_clock.php'); ?>">
+        <form method="post" action="<?php echo $h(BASE_URL . 'time_clock.php'); ?>"<?php echo $anchor === 'review' ? ' aria-labelledby="time-clock-review-' . (int)$punch['id'] . '"' : ''; ?>>
           <?php echo bakery_csrf_field(); ?>
           <input type="hidden" name="action" value="override">
           <input type="hidden" name="punch_id" value="<?php echo (int)$punch['id']; ?>">
           <input type="hidden" name="week" value="<?php echo $h($weekMonday); ?>">
+          <input type="hidden" name="focus" value="<?php echo $h($anchor); ?>">
           <label class="time-clock__field"><?php echo $h(bakery_t('time_clock.col_in')); ?>
             <input type="datetime-local" name="clock_in" required value="<?php echo $h($inValue); ?>">
           </label>
@@ -169,10 +213,13 @@ $renderFix = static function (array $punch) use ($h, $weekMonday, $overridesRead
             <input type="datetime-local" name="clock_out" value="<?php echo $h($outValue); ?>"<?php echo $punch['clock_out_at'] ? ' required' : ''; ?>>
           </label>
           <label class="time-clock__field"><?php echo $h(bakery_t('time_clock.override_note')); ?>
-            <input name="note" required maxlength="255" value="">
+            <input name="note" required maxlength="255" value="" enterkeyhint="done">
           </label>
           <button class="time-clock__save" type="submit"><?php echo $h(bakery_t('time_clock.override_save')); ?></button>
         </form>
+        <?php if ($foldForm): ?>
+        </details>
+        <?php endif; ?>
       <?php else: ?>
         <p class="time-clock__was"><?php echo $h(bakery_t('time_clock.not_ready')); ?></p>
       <?php endif; ?>
@@ -182,7 +229,7 @@ $renderFix = static function (array $punch) use ($h, $weekMonday, $overridesRead
 ?>
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/time_clock.css'); ?>">
 
-<main class="time-clock">
+<main class="time-clock<?php echo $canSeeBoard ? ' time-clock--manager' : ''; ?>">
   <header class="time-clock__hero">
     <p class="time-clock__eyebrow"><?php echo $h(bakery_navigation_role_label($role)); ?></p>
     <h1><?php echo $h(bakery_t('time_clock.title')); ?></h1>
@@ -213,8 +260,82 @@ $renderFix = static function (array $punch) use ($h, $weekMonday, $overridesRead
   <?php endif; ?>
 
   <?php if ($canSeeBoard): ?>
+    <?php if ($ready): ?>
+    <section class="time-clock__review" id="time-clock-review" aria-labelledby="time-clock-review-title">
+      <h2 id="time-clock-review-title"><?php echo $h(bakery_t('time_clock.review_title')); ?></h2>
+      <p class="time-clock__earlier"><?php echo $h(bakery_t('time_clock.review_help')); ?></p>
+      <?php if (!$reviewRows): ?>
+        <p class="time-clock__empty"><?php echo $h(bakery_t('time_clock.review_empty')); ?></p>
+      <?php else: ?>
+        <ul class="time-clock__review-list">
+          <?php foreach ($reviewRows as $punch): ?>
+            <?php
+              $reviewOpen = empty($punch['clock_out_at']);
+              $reviewFlags = is_array($punch['flags'] ?? null) ? $punch['flags'] : [];
+            ?>
+            <li class="time-clock__review-row">
+              <div class="time-clock__review-who">
+                <h3 id="time-clock-review-<?php echo (int)$punch['id']; ?>"><?php echo $h((string)$punch['display_name']); ?></h3>
+                <span class="time-clock__role"><?php echo $h(bakery_navigation_role_label((string)($punch['role_slug'] ?? ''))); ?></span>
+                <p class="time-clock__fix-when">
+                  <?php echo $h(bakery_time_clock_format_time((string)$punch['clock_in_at'])); ?>
+                  <?php echo bakery_locale_range_word(); ?>
+                  <?php echo $h($reviewOpen ? bakery_t('time_clock.still_in') : bakery_time_clock_format_time((string)$punch['clock_out_at'])); ?>
+                </p>
+                <?php if ($reviewFlags): ?>
+                  <ul class="time-clock__flags">
+                    <?php foreach ($reviewFlags as $flag): ?>
+                      <li><?php echo $h(bakery_t($flagKey((string)$flag))); ?></li>
+                    <?php endforeach; ?>
+                  </ul>
+                <?php endif; ?>
+                <?php if (!bakery_time_clock_counts_for_payroll($punch)): ?>
+                  <p class="time-clock__needs-review"><?php echo $h(bakery_t('time_clock.needs_review')); ?></p>
+                <?php endif; ?>
+              </div>
+              <div class="time-clock__review-actions">
+                <?php
+                  $reviewIn = strtotime((string)($punch['clock_in_at'] ?? ''));
+                  $reviewCanClose = $reviewOpen && $reviewIn !== false && bakery_time_clock_punch_is_stale($reviewIn, time());
+                ?>
+                <?php if ($reviewCanClose && $overridesReady): ?>
+                  <form class="time-clock__close-form" method="post" action="<?php echo $h(BASE_URL . 'time_clock.php'); ?>" aria-labelledby="time-clock-review-<?php echo (int)$punch['id']; ?>">
+                    <?php echo bakery_csrf_field(); ?>
+                    <input type="hidden" name="action" value="review_close">
+                    <input type="hidden" name="punch_id" value="<?php echo (int)$punch['id']; ?>">
+                    <input type="hidden" name="week" value="<?php echo $h($weekMonday); ?>">
+                    <button class="time-clock__close" type="submit"><?php echo $h(bakery_t('time_clock.review_close')); ?></button>
+                  </form>
+                <?php endif; ?>
+                <?php if (!$reviewOpen && $overridesReady): ?>
+                  <form class="time-clock__close-form" method="post" action="<?php echo $h(BASE_URL . 'time_clock.php'); ?>" aria-labelledby="time-clock-review-<?php echo (int)$punch['id']; ?>">
+                    <?php echo bakery_csrf_field(); ?>
+                    <input type="hidden" name="action" value="review_keep">
+                    <input type="hidden" name="punch_id" value="<?php echo (int)$punch['id']; ?>">
+                    <input type="hidden" name="week" value="<?php echo $h($weekMonday); ?>">
+                    <button class="time-clock__close" type="submit"><?php echo $h(bakery_t('time_clock.review_keep')); ?></button>
+                  </form>
+                <?php endif; ?>
+                <?php if ($overridesReady): ?>
+                  <details class="time-clock__edit">
+                    <summary><?php echo $h(bakery_t('time_clock.review_edit')); ?></summary>
+                    <?php $renderFix($punch, 'review'); ?>
+                  </details>
+                <?php else: ?>
+                  <p class="time-clock__was"><?php echo $h(bakery_t('time_clock.not_ready')); ?></p>
+                <?php endif; ?>
+              </div>
+            </li>
+          <?php endforeach; ?>
+        </ul>
+      <?php endif; ?>
+    </section>
+    <?php endif; ?>
+
     <section class="time-clock__board" id="time-clock-board">
-      <p class="time-clock__week-jump"><a href="#time-clock-week"><?php echo $h(bakery_t('time_clock.this_week')); ?></a></p>
+      <?php if (is_array($week)): ?>
+      <p class="time-clock__week-jump"><a href="#time-clock-week"><?php echo $h(bakery_time_clock_week_label((string)$week['monday'])); ?></a></p>
+      <?php endif; ?>
       <?php if ($whoIsIn): ?>
       <h2><?php echo $h(bakery_t('time_clock.who_in')); ?></h2>
         <ul class="time-clock__people">
@@ -283,13 +404,19 @@ $renderFix = static function (array $punch) use ($h, $weekMonday, $overridesRead
       <?php
         $prevMonday = date('Y-m-d', strtotime($week['monday'] . ' -7 days'));
         $nextMonday = date('Y-m-d', strtotime($week['monday'] . ' +7 days'));
-        $showNext = $nextMonday <= bakery_time_clock_week_monday(date('Y-m-d'));
-        $weekEnd = $week['days'][6];
+        $showNext = $nextMonday <= bakery_time_clock_week_monday(null);
+        $weekKind = bakery_time_clock_week_kind((string)$week['monday']);
+        $weekRange = bakery_time_clock_week_range_parts((string)$week['monday']);
       ?>
       <section class="time-clock__week" id="time-clock-week">
         <div class="time-clock__week-nav">
           <a href="<?php echo $h(BASE_URL . 'time_clock.php?week=' . rawurlencode($prevMonday) . '#time-clock-week'); ?>"><?php echo $h(bakery_t('time_clock.prev_week')); ?></a>
-          <h2><?php echo $h(bakery_t('time_clock.week_title', ['start' => date('n/j', strtotime($week['monday'])), 'end' => date('n/j', strtotime($weekEnd))])); ?></h2>
+          <div class="time-clock__week-heading">
+            <h2><?php echo $h(bakery_time_clock_week_label((string)$week['monday'])); ?></h2>
+            <?php if ($weekKind !== 'range'): ?>
+              <p class="time-clock__week-dates"><?php echo $h(bakery_t('time_clock.week_title', ['start' => $weekRange['start'], 'end' => $weekRange['end']])); ?></p>
+            <?php endif; ?>
+          </div>
           <?php if ($showNext): ?>
             <a href="<?php echo $h(BASE_URL . 'time_clock.php?week=' . rawurlencode($nextMonday) . '#time-clock-week'); ?>"><?php echo $h(bakery_t('time_clock.next_week')); ?></a>
           <?php else: ?>
@@ -304,14 +431,32 @@ $renderFix = static function (array $punch) use ($h, $weekMonday, $overridesRead
             <header class="time-clock__person-head">
               <strong><?php echo $h((string)$person['display_name']); ?></strong>
               <span class="time-clock__role"><?php echo $h(bakery_navigation_role_label((string)$person['role_slug'])); ?></span>
-              <span><?php echo $h(bakery_t('time_clock.week_total', ['time' => bakery_time_clock_format_duration((int)$person['minutes'])])); ?></span>
+              <?php if (!empty($person['needs_review']) && (int)$person['minutes'] === 0): ?>
+                <span class="time-clock__needs-review"><?php echo $h(bakery_t('time_clock.needs_review')); ?></span>
+              <?php else: ?>
+                <span><?php echo $h(bakery_t('time_clock.week_total', ['time' => bakery_time_clock_format_duration((int)$person['minutes'])])); ?></span>
+                <?php if (!empty($person['needs_review'])): ?>
+                  <span class="time-clock__needs-review"><?php echo $h(bakery_t('time_clock.needs_review')); ?></span>
+                <?php endif; ?>
+              <?php endif; ?>
             </header>
             <div class="time-clock__days">
               <?php foreach ($week['days'] as $day): ?>
-                <?php $dayMinutes = (int)($person['days'][$day] ?? 0); ?>
-                <div class="time-clock__day<?php echo $dayMinutes > 12 * 60 ? ' time-clock__day--flag' : ''; ?>">
+                <?php
+                  $dayMinutes = (int)($person['days'][$day] ?? 0);
+                  $dayReview = !empty($person['days_review'][$day]);
+                ?>
+                <div class="time-clock__day<?php echo ($dayMinutes > 12 * 60 || $dayReview) ? ' time-clock__day--flag' : ''; ?><?php echo $dayReview ? ' time-clock__day--review' : ''; ?>">
                   <span><?php echo $h(bakery_t($dayShort[(string)date('N', strtotime($day . ' 12:00:00'))])); ?></span>
-                  <strong><?php echo $dayMinutes > 0 ? $h(bakery_time_clock_format_duration($dayMinutes)) : '-'; ?></strong>
+                  <strong><?php
+                    if ($dayReview && $dayMinutes === 0) {
+                        echo $h(bakery_t('time_clock.needs_review'));
+                    } elseif ($dayMinutes > 0) {
+                        echo $h(bakery_time_clock_format_duration($dayMinutes));
+                    } else {
+                        echo '-';
+                    }
+                  ?></strong>
                 </div>
               <?php endforeach; ?>
             </div>
@@ -326,7 +471,7 @@ $renderFix = static function (array $punch) use ($h, $weekMonday, $overridesRead
               <details class="time-clock__other">
                 <summary><?php echo $h(bakery_t('time_clock.other_punches')); ?></summary>
                 <?php foreach ($person['other'] as $punch): ?>
-                  <?php $renderFix($punch); ?>
+                  <?php $renderFix($punch, 'card'); ?>
                 <?php endforeach; ?>
               </details>
             <?php endif; ?>

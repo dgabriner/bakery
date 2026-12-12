@@ -709,6 +709,124 @@ try {
     }
 }
 
+echo "\n=== Standing route save keeps the row when the driver is rejected ===\n";
+require_once $root . '/includes/driver_assignment_actions.php';
+require_once $root . '/includes/route_load.php';
+$limitCustomer = 'Limit ' . substr(bin2hex(random_bytes(4)), 0, 8);
+$db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute([$limitCustomer]);
+$limitCustomerId = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id) VALUES (1, 1, ?)')->execute([$limitCustomerId]);
+$db->prepare('UPDATE drivers SET archived = 1 WHERE id = 2')->execute();
+$archivedRejected = false;
+try {
+    bakery_driver_assignment_action_save_standing_route($db, [
+        'customer_id' => $limitCustomerId,
+        'day_of_week' => 1,
+        'driver_id' => 2,
+    ]);
+} catch (Throwable $e) {
+    $archivedRejected = true;
+}
+assert_true($archivedRejected, 'an archived driver is rejected');
+$kept = $db->prepare('SELECT driver_id, day_of_week FROM standing_routes WHERE customer_id = ? AND day_of_week = 1');
+$kept->execute([$limitCustomerId]);
+$keptRow = $kept->fetch(PDO::FETCH_ASSOC);
+assert_eq(1, (int)($keptRow['driver_id'] ?? 0), 'an archived driver leaves the standing route untouched');
+$invalidRejected = false;
+try {
+    bakery_driver_assignment_action_save_standing_route($db, [
+        'customer_id' => $limitCustomerId,
+        'day_of_week' => 1,
+        'driver_id' => 999999,
+    ]);
+} catch (Throwable $e) {
+    $invalidRejected = true;
+}
+assert_true($invalidRejected, 'an unknown driver is rejected');
+$kept->execute([$limitCustomerId]);
+assert_eq(1, (int)$kept->fetchColumn(), 'an unknown driver leaves the standing route untouched');
+$db->prepare('UPDATE drivers SET archived = 0 WHERE id = 2')->execute();
+bakery_driver_assignment_action_save_standing_route($db, [
+    'customer_id' => $limitCustomerId,
+    'day_of_week' => 1,
+    'driver_id' => 2,
+]);
+$kept->execute([$limitCustomerId]);
+assert_eq(2, (int)$kept->fetchColumn(), 'a valid driver still replaces the standing route');
+
+echo "\n=== Sunday standing save clears legacy day 0 ===\n";
+$sundayDate = '2026-12-13';
+assert_eq(7, (int)date('N', strtotime($sundayDate)), '2026-12-13 is a Sunday');
+$legacyName = 'Legacy Sunday ' . substr(bin2hex(random_bytes(3)), 0, 6);
+$datedName = 'Dated Sunday ' . substr(bin2hex(random_bytes(3)), 0, 6);
+$db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute([$legacyName]);
+$legacyId = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute([$datedName]);
+$datedId = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id) VALUES (0, 1, ?)')->execute([$legacyId]);
+$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 0)")->execute([$datedId, $sundayDate]);
+$sundayOrderId = (int)$db->lastInsertId();
+$db->prepare(
+    "INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+     VALUES (?, 1, ?, 1, 'pending')"
+)->execute([$sundayOrderId, $sundayDate]);
+$sundaySaved = bakery_driver_assignment_action_save_as_standing_route($db, ['delivery_date' => $sundayDate]);
+assert_true(!empty($sundaySaved['success']), 'Sunday standing save succeeds');
+$legacyLeft = $db->prepare('SELECT COUNT(*) FROM standing_routes WHERE customer_id = ? AND day_of_week = 0');
+$legacyLeft->execute([$legacyId]);
+assert_eq(0, (int)$legacyLeft->fetchColumn(), 'legacy Sunday 0 is removed when the day is saved');
+$sundayRow = $db->prepare('SELECT day_of_week, driver_id FROM standing_routes WHERE customer_id = ?');
+$sundayRow->execute([$datedId]);
+$sundayStored = $sundayRow->fetch(PDO::FETCH_ASSOC);
+assert_eq(7, (int)($sundayStored['day_of_week'] ?? 0), 'the saved Sunday route is stored as day 7');
+assert_eq(1, (int)($sundayStored['driver_id'] ?? 0), 'the saved Sunday route keeps its driver');
+$actionsSrc = (string)file_get_contents($root . '/includes/driver_assignment_actions.php');
+assert_true(preg_match("/date\\('N'[^\\n;]*===\\s*7/", $actionsSrc) !== 1, 'Sunday is not compared with a string === 7');
+$overviewSrc = (string)file_get_contents($root . '/customer_overview.php');
+assert_true(strpos($overviewSrc, "0 => 'Sun'") === false, 'Customer Overview no longer keys Sunday as 0');
+assert_true(strpos($overviewSrc, 'bakery_customer_overview_day_labels') !== false, 'Customer Overview uses the Sunday-7 labels');
+
+echo "\n=== Over the stop limit still saves ===\n";
+if (bakery_route_load_ready($db)) {
+    $db->prepare('UPDATE route_load_settings SET max_stops = 15 WHERE id = 1')->execute();
+}
+$limitDate = '2099-11-02';
+$limitOrderIds = [];
+for ($i = 0; $i < 16; $i++) {
+    $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute(['Stop Limit ' . $i . ' ' . $limitCustomerId]);
+    $cid = (int)$db->lastInsertId();
+    $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 0)")->execute([$cid, $limitDate]);
+    $limitOrderIds[] = (int)$db->lastInsertId();
+}
+$limitAssignments = [];
+foreach ($limitOrderIds as $index => $orderId) {
+    $limitAssignments[] = ['daily_order_id' => $orderId, 'route_order' => $index + 1];
+}
+$limitSaved = bakery_driver_assignment_action_assign_orders($db, [
+    'driver_id' => 1,
+    'delivery_date' => $limitDate,
+    'mode' => 'replace',
+    'assignments' => json_encode($limitAssignments),
+]);
+$driverOneName = (string)$db->query('SELECT name FROM drivers WHERE id = 1')->fetchColumn();
+assert_true(!empty($limitSaved['success']), 'a route over the stop limit still saves');
+assert_eq($driverOneName . ': 16 stops, limit 15', bakery_driver_stop_limit_warning($db, 1, $limitDate), 'the saved route reads over the limit without refusing');
+$savedStops = $db->prepare("SELECT COUNT(*) FROM daily_order_assignments WHERE driver_id = 1 AND delivery_date = ? AND delivery_status <> 'cancelled'");
+$savedStops->execute([$limitDate]);
+assert_eq(16, (int)$savedStops->fetchColumn(), 'all 16 stops remain assigned');
+
+$suggestInput = [];
+foreach ($limitOrderIds as $index => $orderId) {
+    $suggestInput[] = [
+        'daily_order_id' => $orderId,
+        'deliver_by' => $index === 7 ? '07:00:00' : null,
+        'name' => $index === 7 ? 'Capp' : ('Stop ' . $index),
+    ];
+}
+$suggested = bakery_route_suggest_deliver_by_order($suggestInput);
+assert_eq($limitOrderIds[7], (int)$suggested[0]['daily_order_id'], 'a 7:00 deliver-by stop moves ahead of the earlier stops');
+assert_eq($limitOrderIds[0], (int)$suggested[1]['daily_order_id'], 'the stop that was first stays next when it has no deadline');
+
 echo "\n=== Summary ===\n";
 echo "Passed: {$GLOBALS['TEST_PASS']}\n";
 echo "Failed: {$GLOBALS['TEST_FAIL']}\n";

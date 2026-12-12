@@ -8541,3 +8541,171 @@ button.bakery-nav__more-link {
     margin: 12px 0 0;
     padding: 0;
 }
+
+/* End-of-route sweep. In the page flow so it is not behind the bottom nav. */
+.driver-sweep-entry {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0 0 12px;
+}
+
+.driver-sweep-banner,
+.driver-sweep-launch,
+.driver-sweep-choice,
+.driver-sweep-reason,
+.driver-sweep-back,
+.driver-sweep-choice--missed {
+    min-height: 48px;
+    padding: 12px 16px;
+    border-radius: 14px;
+    font: inherit;
+    font-size: 1.05rem;
+    font-weight: 800;
+    line-height: 1.2;
+    text-align: center;
+    touch-action: manipulation;
+}
+
+.driver-sweep-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    border: 0;
+    background: #ffe08a;
+    color: #3d2a12;
+}
+
+.driver-sweep-banner strong {
+    font-size: 1.35rem;
+}
+
+.driver-sweep-launch {
+    width: 100%;
+    border: 0;
+    background: #14685a;
+    color: #fff;
+}
+
+.driver-sweep {
+    position: fixed;
+    inset: 0;
+    z-index: 11000;
+    display: flex;
+    flex-direction: column;
+    background: #f7f3ee;
+    color: #1d1a17;
+    overflow: auto;
+    padding: 12px 12px calc(16px + env(safe-area-inset-bottom));
+}
+
+.driver-sweep[hidden] {
+    display: none !important;
+}
+
+.driver-sweep-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.driver-sweep-back {
+    flex: 0 0 auto;
+    min-width: 48px;
+    border: 0;
+    background: #fff;
+    color: #1d1a17;
+}
+
+.driver-sweep-bar h2 {
+    margin: 0;
+    font-size: 1.2rem;
+    line-height: 1.25;
+}
+
+.driver-sweep-stop {
+    margin: 0 0 12px;
+    padding: 12px;
+    border-radius: 16px;
+    background: #fff;
+}
+
+.driver-sweep-stop h3 {
+    margin: 0 0 4px;
+    font-size: 1.15rem;
+}
+
+.driver-sweep-pieces {
+    margin: 0 0 10px;
+    color: #5c534c;
+}
+
+.driver-sweep-actions,
+.driver-sweep-reasons {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.driver-sweep-choice--delivered {
+    border: 0;
+    background: #14685a;
+    color: #fff;
+}
+
+.driver-sweep-choice--missed,
+.driver-sweep-reason {
+    border: 2px solid #8a3b2a;
+    background: #fff;
+    color: #6d2e20;
+}
+
+.driver-sweep-prompt {
+    margin: 12px 0 8px;
+    font-weight: 700;
+}
+
+.driver-sweep-note {
+    display: block;
+    margin-top: 8px;
+}
+
+.driver-sweep-note span {
+    display: block;
+    margin-bottom: 6px;
+    font-weight: 700;
+}
+
+.driver-sweep-note textarea {
+    width: 100%;
+    min-height: 48px;
+    padding: 12px;
+    border: 1px solid #c9bfb4;
+    border-radius: 12px;
+    font: inherit;
+    font-size: 16px;
+    font-weight: 500;
+}
+
+.driver-sweep-error {
+    margin: 8px 0 0;
+    color: #8a2a22;
+    font-weight: 700;
+}
+
+.driver-sweep-done {
+    margin: 12px 0;
+    font-size: 1.1rem;
+    font-weight: 800;
+}
+
+body.driver-sweep-open {
+    overflow: hidden;
+}
+
+body.driver-sweep-open .local-env-banner {
+    visibility: hidden;
+}

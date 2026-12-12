@@ -2,6 +2,7 @@
 /**
  * Route-order survey helpers (kind = route_order).
  * Tap-in-sequence ordering of dated movable stops; Save applies route_order.
+ * A tapped order is the person's order. It is not rearranged by deliver-by time.
  * Pure helpers are unit-tested without bakerysf_test.
  */
 if (!defined('ACCESS_ALLOWED')) {

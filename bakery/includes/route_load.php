@@ -1122,3 +1122,339 @@ function bakery_route_load_visit_times(array $photos, ?array $closeRow): array
     $service = bakery_route_load_minutes_between($arrival, $close);
     return ['arrival' => $arrival, 'close' => $close, 'service' => $service];
 }
+
+/**
+ * Minutes from midnight for a deliver-by clock, or null when the stop has none.
+ * Empty values are not a deadline. A real clock, including midnight, is.
+ */
+function bakery_route_deliver_by_minutes($value): ?int
+{
+    $raw = trim((string)$value);
+    if ($raw === '') {
+        return null;
+    }
+    if (preg_match('/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/', $raw, $match) !== 1) {
+        return null;
+    }
+    $hour = (int)$match[1];
+    $minute = (int)$match[2];
+    if ($hour > 23 || $minute > 59) {
+        return null;
+    }
+    return ($hour * 60) + $minute;
+}
+
+/**
+ * Suggested stop order. Stops with a deliver-by time come first, earliest
+ * deadline first. Ties keep the current order. Stops with no deadline stay
+ * in today's order after those.
+ *
+ * This does not write. A route a person already arranged by hand (a drag,
+ * the edit list, or a tapped survey order) is left alone until they ask
+ * for a suggestion and then save it.
+ *
+ * @param list<array<string, mixed>> $stops
+ * @return list<array<string, mixed>>
+ */
+function bakery_route_suggest_deliver_by_order(array $stops): array
+{
+    $timed = [];
+    $rest = [];
+    foreach ($stops as $index => $stop) {
+        if (!is_array($stop)) {
+            continue;
+        }
+        $minutes = bakery_route_deliver_by_minutes($stop['deliver_by'] ?? null);
+        if ($minutes === null) {
+            $rest[] = $stop;
+            continue;
+        }
+        $timed[] = ['stop' => $stop, 'minutes' => $minutes, 'index' => $index];
+    }
+    usort($timed, static function (array $a, array $b): int {
+        if ($a['minutes'] !== $b['minutes']) {
+            return $a['minutes'] <=> $b['minutes'];
+        }
+        return $a['index'] <=> $b['index'];
+    });
+    $ordered = [];
+    foreach ($timed as $row) {
+        $ordered[] = $row['stop'];
+    }
+    foreach ($rest as $stop) {
+        $ordered[] = $stop;
+    }
+    return $ordered;
+}
+
+/**
+ * "Marcos: 26 stops, limit 15" when the count is over the setting.
+ * Exactly the limit is not a warning. Null means do not show one.
+ */
+function bakery_route_stop_limit_line(string $name, int $stops, int $limit): ?string
+{
+    if ($limit < 1 || $stops <= $limit) {
+        return null;
+    }
+    return bakery_route_load_text(
+        'route_load.stop_limit',
+        [
+            'name' => $name,
+            'stops' => (string)$stops,
+            'limit' => (string)$limit,
+        ],
+        ':name: :stops stops, limit :limit'
+    );
+}
+
+function bakery_driver_dated_stop_count(PDO $db, int $driverId, string $deliveryDate): int
+{
+    if ($driverId <= 0 || !function_exists('table_exists') || !table_exists($db, 'daily_order_assignments')) {
+        return 0;
+    }
+    $stmt = $db->prepare(
+        "SELECT COUNT(*) FROM daily_order_assignments
+         WHERE driver_id = ? AND delivery_date = ? AND COALESCE(delivery_status, 'pending') <> 'cancelled'"
+    );
+    $stmt->execute([$driverId, $deliveryDate]);
+    return (int)$stmt->fetchColumn();
+}
+
+function bakery_driver_stop_limit_warning(PDO $db, int $driverId, string $deliveryDate): ?string
+{
+    if ($driverId <= 0) {
+        return null;
+    }
+    $name = '';
+    if (function_exists('bakery_get_driver_by_id')) {
+        $driver = bakery_get_driver_by_id($db, $driverId);
+        if (is_array($driver)) {
+            $name = (string)($driver['name'] ?? '');
+        }
+    }
+    if ($name === '') {
+        $name = 'Driver';
+    }
+    $limit = (int)(bakery_route_load_settings($db)['max_stops'] ?? 15);
+    return bakery_route_stop_limit_line(
+        $name,
+        bakery_driver_dated_stop_count($db, $driverId, $deliveryDate),
+        $limit
+    );
+}
+
+/**
+ * @return list<string>
+ */
+function bakery_route_date_stop_limit_warnings(PDO $db, string $deliveryDate): array
+{
+    if (!function_exists('table_exists') || !table_exists($db, 'daily_order_assignments') || !table_exists($db, 'drivers')) {
+        return [];
+    }
+    $limit = (int)(bakery_route_load_settings($db)['max_stops'] ?? 15);
+    $stmt = $db->prepare(
+        "SELECT d.name AS driver_name, COUNT(*) AS stops
+         FROM daily_order_assignments doa
+         JOIN drivers d ON d.id = doa.driver_id
+         WHERE doa.delivery_date = ? AND COALESCE(doa.delivery_status, 'pending') <> 'cancelled'
+         GROUP BY doa.driver_id, d.name
+         HAVING COUNT(*) > ?"
+    );
+    $stmt->execute([$deliveryDate, $limit]);
+    $lines = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $line = bakery_route_stop_limit_line((string)$row['driver_name'], (int)$row['stops'], $limit);
+        if ($line !== null) {
+            $lines[] = $line;
+        }
+    }
+    return $lines;
+}
+
+/**
+ * Customer Overview weekday columns. Sunday is 7, the same key stored routes use.
+ *
+ * @return array<int, string>
+ */
+function bakery_customer_overview_day_labels(): array
+{
+    return [
+        1 => 'Mon',
+        2 => 'Tue',
+        3 => 'Wed',
+        4 => 'Thu',
+        5 => 'Fri',
+        6 => 'Sat',
+        7 => 'Sun',
+    ];
+}
+
+/**
+ * Fold one standing-route row onto the overview grid.
+ * Legacy Sunday 0 and stored Sunday 7 share key 7. A 7 replaces a 0.
+ * `added` is false when this row is a second copy of a day already counted.
+ *
+ * @param array<int, array<string, mixed>> $days
+ * @param array<string, mixed> $info
+ * @return array{days: array<int, array<string, mixed>>, added: bool}
+ */
+function bakery_customer_overview_store_day(array $days, $rawDay, array $info): array
+{
+    $raw = (int)$rawDay;
+    $key = function_exists('bakery_normalize_standing_day')
+        ? bakery_normalize_standing_day($raw)
+        : ($raw === 0 ? 7 : $raw);
+    $already = isset($days[$key]);
+    if (!$already || $raw === 7) {
+        $days[$key] = $info;
+    }
+    return ['days' => $days, 'added' => !$already];
+}
+
+/**
+ * Latest app use for each driver, from the login row and the session's last
+ * seen time. No new tracking. More than two days, or no visit, is stale.
+ *
+ * @return array<int, array{last_used_at:?string, label:string, stale:bool}>
+ */
+function bakery_driver_last_app_use(PDO $db, ?int $now = null): array
+{
+    $now = $now ?? time();
+    $stamps = [];
+    $usersReady = function_exists('table_exists') && table_exists($db, 'users')
+        && function_exists('column_exists') && column_exists($db, 'users', 'driver_id');
+    if ($usersReady && column_exists($db, 'users', 'last_login_at')) {
+        $rows = $db->query(
+            'SELECT driver_id, MAX(last_login_at) AS last_at
+             FROM users
+             WHERE driver_id IS NOT NULL AND driver_id > 0 AND last_login_at IS NOT NULL
+             GROUP BY driver_id'
+        )->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            $stamps[(int)$row['driver_id']][] = (string)$row['last_at'];
+        }
+    }
+    if ($usersReady && table_exists($db, 'login_audit')) {
+        $seen = column_exists($db, 'login_audit', 'last_seen_at')
+            ? 'COALESCE(la.last_seen_at, la.login_at)'
+            : 'la.login_at';
+        $auditStmt = $db->prepare(
+            "SELECT u.driver_id, MAX($seen) AS last_at
+             FROM login_audit la
+             INNER JOIN users u ON u.id = la.user_id
+             WHERE la.outcome = 'success'
+               AND la.login_at >= ?
+               AND u.driver_id IS NOT NULL AND u.driver_id > 0
+             GROUP BY u.driver_id"
+        );
+        $auditStmt->execute([date('Y-m-d H:i:s', $now - (90 * 86400))]);
+        $rows = $auditStmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            if ($row['last_at'] !== null && $row['last_at'] !== '') {
+                $stamps[(int)$row['driver_id']][] = (string)$row['last_at'];
+            }
+        }
+    }
+
+    $out = [];
+    if (function_exists('bakery_get_drivers') && function_exists('table_exists') && table_exists($db, 'drivers')) {
+        foreach (bakery_get_drivers($db, true) as $driver) {
+            $id = (int)$driver['id'];
+            $out[$id] = bakery_driver_app_use_summary($stamps[$id] ?? [], $now);
+        }
+    }
+    foreach ($stamps as $id => $list) {
+        if (!isset($out[$id])) {
+            $out[$id] = bakery_driver_app_use_summary($list, $now);
+        }
+    }
+    return $out;
+}
+
+/**
+ * @param list<string> $stamps
+ * @return array{last_used_at:?string, label:string, stale:bool}
+ */
+function bakery_driver_app_use_summary(array $stamps, int $now): array
+{
+    $bestTs = null;
+    foreach ($stamps as $stamp) {
+        $ts = strtotime((string)$stamp);
+        if ($ts === false) {
+            continue;
+        }
+        if ($bestTs === null || $ts > $bestTs) {
+            $bestTs = $ts;
+        }
+    }
+    $twoDays = 2 * 24 * 60 * 60;
+    $stale = $bestTs === null || ($now - $bestTs) > $twoDays;
+    return [
+        'last_used_at' => $bestTs === null ? null : date('Y-m-d H:i:s', $bestTs),
+        'label' => $bestTs === null ? '' : date('F j, Y', $bestTs),
+        'stale' => $stale,
+    ];
+}
+
+function bakery_driver_last_used_text(array $activity): string
+{
+    $date = trim((string)($activity['label'] ?? ''));
+    if ($date === '') {
+        return bakery_route_load_text(
+            'driver_assignment.last_used_never',
+            [],
+            'Last used the app: never'
+        );
+    }
+    $text = bakery_route_load_text(
+        'driver_assignment.last_used',
+        ['date' => $date],
+        'Last used the app: :date'
+    );
+    if (!empty($activity['stale'])) {
+        $text .= '. ' . bakery_route_load_text(
+            'driver_assignment.last_used_stale',
+            [],
+            'More than 2 days ago'
+        );
+    }
+    return $text;
+}
+
+function bakery_driver_last_used_html(array $activity): string
+{
+    $class = 'driver-last-used' . (!empty($activity['stale']) ? ' is-stale' : '');
+    return '<span class="' . $class . '">' . bakery_route_load_h(bakery_driver_last_used_text($activity)) . '</span>';
+}
+
+function bakery_driver_choice_label(string $name, array $activity): string
+{
+    $note = bakery_driver_last_used_text($activity);
+    if ($note === '') {
+        return $name;
+    }
+    return $name . ' — ' . $note;
+}
+
+/**
+ * @return list<array{id:int, name:string, text:string, stale:bool}>
+ */
+function bakery_driver_last_used_rows(PDO $db, ?int $now = null): array
+{
+    if (!function_exists('bakery_get_drivers')) {
+        return [];
+    }
+    $use = bakery_driver_last_app_use($db, $now);
+    $rows = [];
+    foreach (bakery_get_drivers($db) as $driver) {
+        $id = (int)$driver['id'];
+        $activity = $use[$id] ?? ['label' => '', 'stale' => true, 'last_used_at' => null];
+        $rows[] = [
+            'id' => $id,
+            'name' => (string)$driver['name'],
+            'text' => bakery_driver_last_used_text($activity),
+            'stale' => !empty($activity['stale']),
+        ];
+    }
+    return $rows;
+}

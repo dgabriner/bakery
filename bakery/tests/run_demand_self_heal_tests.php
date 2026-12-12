@@ -372,12 +372,17 @@ try {
     $db->prepare('DELETE FROM daily_orders WHERE customer_id = ? AND order_date = ?')->execute([$emptyId, $sellDay]);
     $assert($orderCount($db, $emptyId, $sellDay) === 0, 'lock setup removes only the healed order');
     $other = check_mysql_connection();
-    $other->query("SELECT GET_LOCK('bakery_demand_self_heal', 1)")->fetchColumn();
+    $lockName = bakery_demand_self_heal_lock_name($other);
+    $assert(
+        $lockName === 'bakery_demand_self_heal:' . (string)$db->query('SELECT DATABASE()')->fetchColumn(),
+        'the build lock is named for this database, so Staging and Live on one host do not block each other'
+    );
+    $other->prepare('SELECT GET_LOCK(?, 1)')->execute([$lockName]);
     $session('manager');
     $locked = bakery_demand_self_heal_if_stale($db, $afterWindow);
     $assert((string)($locked['reason'] ?? '') === 'locked', 'a concurrent call does not start a second build');
     $assert($orderCount($db, $emptyId, $sellDay) === 0, 'the locked call creates zero orders');
-    $other->query("SELECT RELEASE_LOCK('bakery_demand_self_heal')");
+    $other->prepare('SELECT RELEASE_LOCK(?)')->execute([$lockName]);
     $unlocked = bakery_demand_self_heal_if_stale($db, $afterWindow);
     $assert(($unlocked['ran'] ?? false) === true, 'the build runs after the lock is released');
     $assert($orderCount($db, $emptyId, $sellDay) === 1, 'the released call creates one order');
@@ -458,7 +463,7 @@ try {
 } finally {
     try {
         if (isset($other) && $other instanceof PDO) {
-            $other->query("SELECT RELEASE_LOCK('bakery_demand_self_heal')");
+            $other->prepare('SELECT RELEASE_LOCK(?)')->execute([bakery_demand_self_heal_lock_name($other)]);
         }
     } catch (Throwable $e) {
         fwrite(STDERR, 'lock release: ' . $e->getMessage() . "\n");

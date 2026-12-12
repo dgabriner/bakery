@@ -532,8 +532,10 @@ function bakery_agent_work_map_core(): array
                 'tests/run_agent_work_map_tests.php',
                 'tests/run_ox_controller_tests.php',
                 'tests/run_i18n_tests.php',
+                'tests/run_lang_catalog_tests.php',
                 'tests/run_characterization.php',
                 'tests/run_client_cache_tests.php',
+                'tests/run_repo_hygiene_tests.php',
             ],
             'invariants' => [
                 'Chat is not the system of record',
@@ -670,6 +672,8 @@ function bakery_agent_work_map_core(): array
                 'complete_delivery.php',
                 'database/schema/096_delivery_line_estimated.sql',
                 'driver_assignment.php',
+                'includes/driver_assignment_actions.php',
+                'customer_overview.php',
                 'css/driver.css',
                 'css/driver_assignment.css',
                 'includes/driver_assignments.php',
@@ -683,6 +687,7 @@ function bakery_agent_work_map_core(): array
                 'includes/route_load.php',
                 'includes/pan_carry.php',
                 'database/schema/112_route_load_and_carry.sql',
+                'database/schema/125_carry_only_real_misses.sql',
                 'scripts/demand_scheduler.php',
                 'daily_run.php',
                 'includes/daily_run.php',
@@ -721,6 +726,7 @@ function bakery_agent_work_map_core(): array
             'files' => [
                 'daily_orders.php',
                 'includes/demand_review.php',
+                'includes/order_goods.php',
                 'includes/demand_confirmation.php',
                 'includes/daily_order_generation.php',
                 'includes/daily_order_skip.php',
@@ -860,6 +866,7 @@ function bakery_agent_work_map_core(): array
             'files' => [
                 'manager.php',
                 'includes/manager_phone.php',
+                'includes/operating_today.php',
                 'css/manager_phone.css',
                 'docs/MANAGER_MODE_DEEP_DIVE.md',
                 'tests/run_manager_phone_tests.php',
@@ -1402,6 +1409,7 @@ function bakery_agent_work_map_core(): array
                 'includes/navigation_catalog.php',
                 'today.php',
                 'includes/today_list.php',
+                'includes/operating_today.php',
                 'index.php',
             ],
             'tests' => [
@@ -1448,9 +1456,11 @@ function bakery_agent_work_map_core(): array
                 'tests/run_surface_hygiene_tests.php',
                 'tests/run_navigation_tests.php',
                 'tests/run_i18n_tests.php',
+                'tests/run_lang_catalog_tests.php',
                 'tests/run_integrity_tests.php',
                 'tests/run_release_promotion_tests.php',
                 'tests/run_invoice_send_tests.php',
+                'tests/run_repo_hygiene_tests.php',
             ],
             'invariants' => [
                 'Legacy invoice redirects stay redirect-only',
@@ -1575,6 +1585,7 @@ function bakery_agent_work_map_for_files(array $paths): array
     }
     if ($langTouched) {
         $tests[] = 'tests/run_i18n_tests.php';
+        $tests[] = 'tests/run_lang_catalog_tests.php';
         $invariants[] = 'i18n in lang/en.php and lang/es.php';
     }
     return [

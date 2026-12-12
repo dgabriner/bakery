@@ -59,12 +59,22 @@ ob_start();
 bakery_error_boundary_render('0904-ABC123');
 $html = (string)ob_get_clean();
 $assert(strpos($html, '0904-ABC123') !== false && strpos($html, $root) === false, 'generic page shows the error id and no path');
+$assert(strpos($html, 'Something went wrong') !== false && strpos($html, 'Algo salió mal') !== false, 'generic page says what happened in English and Spanish');
+$assert(strpos($html, 'SQLSTATE') === false && strpos($html, 'Stack trace') === false, 'generic page has no database text or stack trace');
 $_SERVER['SCRIPT_NAME'] = '/bakery/daily_run_api.php';
 ob_start();
 bakery_error_boundary_render('0904-DEF456');
 $json = json_decode((string)ob_get_clean(), true);
 $_SERVER['SCRIPT_NAME'] = '';
 $assert(is_array($json) && ($json['success'] ?? null) === false && ($json['error'] ?? '') === 'internal' && ($json['error_id'] ?? '') === '0904-DEF456', '*_api.php gets {success:false,error:internal,error_id}');
+$assert(($json['message'] ?? '') === 'Something went wrong' && strpos((string)($json['message'] ?? ''), 'SQLSTATE') === false, 'JSON APIs get the short sentence and no database text');
+$_SERVER['SCRIPT_NAME'] = '/bakery/customer_portal.php';
+$_SERVER['HTTP_ACCEPT'] = 'text/html';
+ob_start();
+bakery_error_boundary_render('0904-POR123');
+$portalHtml = (string)ob_get_clean();
+$_SERVER['SCRIPT_NAME'] = '';
+$assert(strpos($portalHtml, 'Something went wrong') !== false && strpos($portalHtml, '0904-POR123') !== false && strpos($portalHtml, $root) === false, 'a portal page gets the same generic error and reference');
 
 // ---- a failure after the page started is visible, not a white screen -------------------
 $mid = bakery_error_boundary_midpage_html('1208-AB12CD', 'Something went wrong.');

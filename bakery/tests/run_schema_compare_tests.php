@@ -41,6 +41,93 @@ function schema_compare_fixture(array $columns, array $indexes = [], array $migr
     ];
 }
 
+/** @return list<string> */
+function schema_compare_sql_statements(string $sql): array
+{
+    $sql = preg_replace('#/\*.*?\*/#s', '', $sql);
+    $sql = preg_replace('/^\s*--.*$/m', '', (string)$sql);
+    $sql = (string)$sql;
+    $statements = [];
+    $current = '';
+    $inString = false;
+    $quote = '';
+    $len = strlen($sql);
+    for ($i = 0; $i < $len; $i++) {
+        $ch = $sql[$i];
+        if ($inString) {
+            $current .= $ch;
+            if ($ch === $quote && ($i === 0 || $sql[$i - 1] !== '\\')) {
+                $inString = false;
+            }
+            continue;
+        }
+        if ($ch === "'" || $ch === '"') {
+            $inString = true;
+            $quote = $ch;
+            $current .= $ch;
+            continue;
+        }
+        if ($ch === ';') {
+            $statement = trim($current);
+            if ($statement !== '') {
+                $statements[] = $statement;
+            }
+            $current = '';
+            continue;
+        }
+        $current .= $ch;
+    }
+    $tail = trim($current);
+    if ($tail !== '') {
+        $statements[] = $tail;
+    }
+    return $statements;
+}
+
+/**
+ * MariaDB-only DDL that MySQL 8 rejects. CREATE TABLE IF NOT EXISTS is allowed.
+ *
+ * @return list<string>
+ */
+function schema_compare_mariadb_only_ddl(string $sql): array
+{
+    $hits = [];
+    foreach (schema_compare_sql_statements($sql) as $statement) {
+        $s = strtolower($statement);
+        if (preg_match('/\balter\s+table\b/', $s) && preg_match('/\bif\s+(not\s+)?exists\b/', $s)) {
+            $hits[] = 'IF EXISTS or IF NOT EXISTS inside ALTER TABLE';
+        }
+        if (preg_match('/\bcreate\s+(unique\s+)?(index|key)\s+if\s+not\s+exists\b/', $s)) {
+            $hits[] = 'CREATE INDEX IF NOT EXISTS';
+        }
+        if (preg_match('/\bdrop\s+(index|key)\s+if\s+exists\b/', $s)) {
+            $hits[] = 'DROP INDEX IF EXISTS';
+        }
+        if (preg_match('/\bcreate\s+or\s+replace\s+table\b/', $s)) {
+            $hits[] = 'CREATE OR REPLACE TABLE';
+        }
+        if (preg_match('/\b(create|drop)\s+sequence\b/', $s)) {
+            $hits[] = 'SEQUENCE';
+        }
+        if (preg_match('/\bengine\s*=\s*aria\b/', $s)) {
+            $hits[] = 'ENGINE=Aria';
+        }
+        if (preg_match('/\bpage_(checksum|compressed)\b/', $s)) {
+            $hits[] = 'PAGE_CHECKSUM or PAGE_COMPRESSED';
+        }
+        if (preg_match('/\bsystem\s+versioning\b/', $s)) {
+            $hits[] = 'SYSTEM VERSIONING';
+        }
+        if (preg_match('/\balter\s+ignore\s+table\b/', $s)) {
+            $hits[] = 'ALTER IGNORE TABLE';
+        }
+        if (preg_match('/\binet6\b/', $s)) {
+            $hits[] = 'INET6';
+        }
+    }
+    return array_values(array_unique($hits));
+}
+
 $baseColumns = ['customers.id' => 'int|NO|auto_increment', 'customers.name' => 'varchar(255)|NO|'];
 $baseIndexes = ['customers.PRIMARY' => '1:id'];
 $staging = schema_compare_fixture($baseColumns, $baseIndexes, ['049_done']);
@@ -361,8 +448,77 @@ $assert($shippedGitIds === bakery_schema_migration_ids_from_dir(), 'shipped git 
 $assert(!in_array('114_user_112_role_probe', $shippedGitIds, true), '114_user_112_role_probe is not a git schema file');
 $assert(!in_array('115_user_112_sales_role', $shippedGitIds, true), '115_user_112_sales_role is not a git schema file');
 $assert(bakery_schema_live_only_ledger_numbers() === [114, 115], '114 and 115 are Live-only ledger numbers');
-$assert(bakery_schema_next_migration_number() === 123, 'next unused schema number is 123');
-$assert(bakery_schema_next_migration_id('demo_feature') === '123_demo_feature', 'next id is 123_ plus slug');
+$schemaIds = bakery_schema_migration_ids_from_dir();
+$assert(count($schemaIds) === count(array_unique($schemaIds)), 'schema file ids are unique');
+$schemaNumbers = [];
+foreach ($schemaIds as $schemaId) {
+    $schemaNumbers[] = (int)substr($schemaId, 0, 3);
+}
+$highestSchemaNumber = max($schemaNumbers);
+$reservedNext = [93 => true, 94 => true, 95 => true, 96 => true, 114 => true, 115 => true];
+$expectedNext = $highestSchemaNumber + 1;
+while (isset($reservedNext[$expectedNext])) {
+    $expectedNext++;
+}
+$uses116 = false;
+foreach ($schemaIds as $schemaId) {
+    if (strncmp($schemaId, '116_', 4) === 0) {
+        $uses116 = true;
+        break;
+    }
+}
+$assert($uses116, '116 is a real schema file, not an empty reservation');
+$assert($highestSchemaNumber >= 116, '116 is the floor: the highest schema file is at least 116');
+$assert($expectedNext >= 116, 'the next schema number stays at or above the 116 floor');
+$assert(!in_array($expectedNext, [62, 114, 115], true), 'the next schema number is never 062, 114, or 115');
+$assert(
+    bakery_schema_next_migration_number() === $expectedNext,
+    'next schema number is one past the highest file, skipping reserved numbers'
+);
+$assert(
+    bakery_schema_next_migration_id('demo_feature') === sprintf('%03d_demo_feature', $expectedNext),
+    'next schema id is that number plus the slug'
+);
+
+$mariadbOnlyHits = [];
+foreach (glob($root . '/database/schema/[0-9][0-9][0-9]_*.sql') ?: [] as $migrationPath) {
+    $migrationFile = basename($migrationPath);
+    $migrationNumber = (int)substr($migrationFile, 0, 3);
+    if ($migrationNumber < 121) {
+        continue;
+    }
+    foreach (schema_compare_mariadb_only_ddl((string)file_get_contents($migrationPath)) as $hit) {
+        $mariadbOnlyHits[] = $migrationFile . ': ' . $hit;
+    }
+}
+$assert(
+    $mariadbOnlyHits === [],
+    'schema files 121+ have no MariaDB-only DDL (' . implode('; ', $mariadbOnlyHits) . ')'
+);
+$assert(
+    schema_compare_mariadb_only_ddl("ALTER TABLE driver_photos ADD COLUMN sha256 CHAR(64) NULL;\n") === [],
+    'a plain ALTER TABLE ADD COLUMN is MySQL-safe'
+);
+$assert(
+    schema_compare_mariadb_only_ddl("ALTER TABLE driver_photos ADD COLUMN IF NOT EXISTS sha256 CHAR(64) NULL;\n") !== [],
+    'ALTER TABLE ADD COLUMN IF NOT EXISTS is rejected'
+);
+$assert(
+    schema_compare_mariadb_only_ddl("ALTER TABLE driver_photos DROP COLUMN IF EXISTS sha256;\n") !== [],
+    'ALTER TABLE DROP COLUMN IF EXISTS is rejected'
+);
+$assert(
+    schema_compare_mariadb_only_ddl("CREATE INDEX IF NOT EXISTS idx_driver_photos_sha256 ON driver_photos (sha256);\n") !== [],
+    'CREATE INDEX IF NOT EXISTS is rejected'
+);
+$assert(
+    schema_compare_mariadb_only_ddl("CREATE TABLE IF NOT EXISTS square_portal_tips (id INT NOT NULL PRIMARY KEY);\n") === [],
+    'CREATE TABLE IF NOT EXISTS stays allowed'
+);
+$assert(
+    schema_compare_mariadb_only_ddl((string)file_get_contents($root . '/database/schema/121_driver_photo_integrity.sql')) === [],
+    '121 stays a plain ALTER; the comment that names IF NOT EXISTS is not a hit'
+);
 $assert(bakery_schema_next_migration_number(['092_time_clock_overrides']) === 97, '093 through 096 stay reserved');
 $assert(bakery_schema_next_migration_number(['113_sales_role']) === 116, '114 and 115 stay reserved after 113');
 $assert(bakery_schema_files_reusing_live_ledger() === [], 'schema files do not reuse Live-only ledger numbers 114 and 115');

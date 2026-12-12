@@ -7,6 +7,8 @@ if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . '/route_load.php';
+
 function bakery_driver_assignment_action_assign_orders(PDO $db, array $input, ?array $user = null): array
 {
     $driverId = (int)($input['driver_id'] ?? 0);
@@ -57,22 +59,22 @@ function bakery_driver_assignment_action_get_optimized_route(PDO $db, array $inp
             c.deliver_after,
             COALESCE(c.delivery_time, 20) as delivery_time,
             c.latitude,
-            c.longitude
+            c.longitude,
+            doa.route_order
         FROM daily_orders do
         JOIN customers c ON do.customer_id = c.id
         " . bakery_sfb_ops_origin_clause('c', $db) . "
+        JOIN daily_order_assignments doa ON doa.daily_order_id = do.id
+            AND doa.delivery_date = do.order_date
         WHERE do.order_date = ?
-        AND do.id IN (
-            SELECT daily_order_id 
-            FROM daily_order_assignments 
-            WHERE driver_id = ? AND delivery_date = ?
-        )
-        ORDER BY c.name
+          AND doa.driver_id = ?
+          AND doa.delivery_date = ?
+        ORDER BY doa.route_order, do.id
     ");
     $stmt->execute([$deliveryDate, $driverId, $deliveryDate]);
-    $orders = $stmt->fetchAll();
+    $orders = bakery_route_suggest_deliver_by_order($stmt->fetchAll());
 
-    return ['success' => true, 'orders' => $orders];
+    return ['success' => true, 'orders' => $orders, 'suggested' => true];
 }
 
 function bakery_driver_assignment_action_update_delivery_time(PDO $db, array $input, ?array $user = null): array
@@ -139,7 +141,7 @@ function bakery_driver_assignment_action_transfer_assignments(PDO $db, array $in
 function bakery_driver_assignment_action_save_as_standing_route(PDO $db, array $input, ?array $user = null): array
 {
     $deliveryDate = $input['delivery_date'];
-    $dayOfWeek = date('N', strtotime($deliveryDate));
+    $dayOfWeek = (int) date('N', strtotime((string)$deliveryDate));
     $stmt = $db->prepare(" 
         SELECT doa.driver_id, do.customer_id, doa.route_order
         FROM daily_order_assignments doa
@@ -296,10 +298,6 @@ function bakery_driver_assignment_action_save_standing_route(PDO $db, array $inp
         throw new Exception('Invalid day of week');
     }
 
-    $dayClause = $dayOfWeek === 7 ? 'IN (0, 7)' : '= ?';
-    $stmt = $db->prepare("DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week $dayClause");
-    $stmt->execute($dayOfWeek === 7 ? [$customerId] : [$customerId, $dayOfWeek]);
-
     if ($driverId > 0) {
         $driverRow = bakery_get_driver_by_id($db, $driverId);
         if (!$driverRow) {
@@ -308,12 +306,29 @@ function bakery_driver_assignment_action_save_standing_route(PDO $db, array $inp
         if ((int)($driverRow['archived'] ?? 0) === 1) {
             throw new Exception('Cannot assign an archived driver to a standing route');
         }
-        if ($dayOfWeek === 7) {
-            $db->prepare('DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week = 0')
-                ->execute([$customerId]);
+    }
+
+    $dayClause = $dayOfWeek === 7 ? 'IN (0, 7)' : '= ?';
+    $dayParams = $dayOfWeek === 7 ? [$customerId] : [$customerId, $dayOfWeek];
+    $own = !$db->inTransaction();
+    if ($own) {
+        $db->beginTransaction();
+    }
+    try {
+        $stmt = $db->prepare("DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week $dayClause");
+        $stmt->execute($dayParams);
+        if ($driverId > 0) {
+            $stmt = $db->prepare('INSERT INTO standing_routes (driver_id, customer_id, day_of_week) VALUES (?, ?, ?)');
+            $stmt->execute([$driverId, $customerId, $dayOfWeek]);
         }
-        $stmt = $db->prepare('INSERT INTO standing_routes (driver_id, customer_id, day_of_week) VALUES (?, ?, ?)');
-        $stmt->execute([$driverId, $customerId, $dayOfWeek]);
+        if ($own) {
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($own && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
     }
 
     return ['success' => true];
@@ -413,6 +428,18 @@ function bakery_driver_assignment_dispatch(PDO $db, array $input, ?array $user =
             return bakery_driver_assignment_action_add_customer_to_route($db, $input, $user);
         case 'remove_daily_order':
             return bakery_driver_assignment_action_remove_daily_order($db, $input, $user);
+        case 'driver_last_used':
+            bakery_require_role(['administrator', 'manager']);
+            return [
+                'success' => true,
+                'drivers' => bakery_driver_last_used_rows($db),
+                'max_stops' => (int)bakery_route_load_settings($db)['max_stops'],
+                'stop_limit' => bakery_route_load_text(
+                    'route_load.stop_limit',
+                    ['name' => '__NAME__', 'stops' => '__STOPS__', 'limit' => '__LIMIT__'],
+                    '__NAME__: __STOPS__ stops, limit __LIMIT__'
+                ),
+            ];
         default:
             throw new Exception('Invalid action');
     }

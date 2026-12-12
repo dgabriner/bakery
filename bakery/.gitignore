@@ -89,6 +89,7 @@ storage/deploy/*/
 Thumbs.db
 .idea/
 .vscode/
+.claude/
 *.swp
 *~
 
@@ -122,7 +123,11 @@ probe_smoke_*.php
 *_fixed.php
 *_optimized.php
 *_working.php
-*Copy*.php
+# Windows duplicate names ("standing_routes - Copy.php", "fooCopy.php").
+# Do not use *Copy*.php: on a case-insensitive checkout it also hides
+# tests/run_education_copy_parity_tests.php.
+* - Copy*.php
+*Copy.php
 debug*.php
 simple-debug.php
 simple_performance_test.php

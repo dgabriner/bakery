@@ -612,6 +612,38 @@ function bakery_admin_craft_preview_clear(): void
     unset($_SESSION['admin_craft_preview']);
 }
 
+/** Words for the control that ends an admin driver view. Language files may replace these. */
+function bakery_admin_leave_driver_view_label(): string
+{
+    $english = 'Leave driver view';
+    $spanish = 'Salir de la vista de conductor';
+    if (function_exists('bakery_t')) {
+        $text = bakery_t('nav.leave_driver_view');
+        if ($text !== 'nav.leave_driver_view') {
+            return $text;
+        }
+    }
+    if (function_exists('bakery_locale') && bakery_locale() === 'es') {
+        return $spanish;
+    }
+    return $english;
+}
+
+/**
+ * Drop the driver preview and the remembered driver so the header
+ * stops saying who is being driven. Does not change the admin's role.
+ */
+function bakery_admin_craft_preview_release_driver_view(): void
+{
+    bakery_admin_craft_preview_clear();
+    unset($_SESSION['bakery_staff_driver_mode']);
+    if (function_exists('bakery_set_selected_driver')) {
+        bakery_set_selected_driver(0);
+        return;
+    }
+    unset($_SESSION['selected_driver_id'], $_SESSION['selected_driver_name']);
+}
+
 /**
  * @return list<array{id:int,name:string}>
  */
@@ -684,7 +716,7 @@ function bakery_admin_craft_preview_consume_post(): void
     if (!isset($_POST['admin_craft_preview'])) {
         return;
     }
-    if (!bakery_admin_craft_preview_allowed(function_exists('bakery_current_user') ? bakery_current_user() : null)) {
+    if (!bakery_admin_workspace_mode_is_admin()) {
         return;
     }
     if (function_exists('bakery_require_csrf')) {
@@ -692,9 +724,12 @@ function bakery_admin_craft_preview_consume_post(): void
     }
     $action = (string)$_POST['admin_craft_preview'];
     if ($action === 'exit') {
-        bakery_admin_craft_preview_clear();
+        bakery_admin_craft_preview_release_driver_view();
         $mode = bakery_admin_workspace_mode();
         bakery_admin_craft_preview_redirect(bakery_admin_workspace_mode_home($mode));
+    }
+    if (!bakery_admin_craft_preview_allowed(function_exists('bakery_current_user') ? bakery_current_user() : null)) {
+        return;
     }
     if ($action === 'baker') {
         bakery_admin_craft_preview_set('baker');
@@ -742,7 +777,8 @@ function bakery_admin_craft_preview_date(string $raw): string
 
 /**
  * True when a craft preview is on and this script may stay open.
- * Redirects and exits when the preview is on and the script is outside it.
+ * A driver or baker view stays on its own pages. Any other page clears it
+ * and continues as the administrator, instead of sending every page back.
  */
 function bakery_admin_craft_preview_enforce(string $script): bool
 {
@@ -756,17 +792,12 @@ function bakery_admin_craft_preview_enforce(string $script): bool
         if (in_array($script, $allowed, true)) {
             return true;
         }
-        $date = bakery_admin_craft_preview_date((string)($_GET['date'] ?? ''));
-        bakery_admin_craft_preview_redirect('baker_day.php?date=' . rawurlencode($date));
+        bakery_admin_craft_preview_clear();
+        return false;
     }
     if (in_array($script, bakery_admin_craft_preview_driver_scripts(), true)) {
         return true;
     }
-    $driverId = function_exists('bakery_get_selected_driver_id') ? bakery_get_selected_driver_id() : (int)($_SESSION['selected_driver_id'] ?? 0);
-    $date = bakery_admin_craft_preview_date((string)($_GET['date'] ?? ''));
-    $target = 'driver.php?date=' . rawurlencode($date);
-    if ($driverId > 0) {
-        $target .= '&driver_id=' . $driverId;
-    }
-    bakery_admin_craft_preview_redirect($target);
+    bakery_admin_craft_preview_release_driver_view();
+    return false;
 }

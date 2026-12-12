@@ -82,8 +82,7 @@ manager_phone_assert($noCommitNoItems['why'] === 'ux.manager.why_clear', 'the cl
 $commitsOff = $ladder(['plan_commits_ready' => false, 'productionSummary' => ['remaining' => 0, 'planned_products' => 5]]);
 manager_phone_assert($commitsOff['key'] !== 'release', 'commits not enabled never asks for a release');
 $savedDraft = $ladder(['productionSummary' => ['remaining' => 0, 'planned_products' => 5]]);
-manager_phone_assert($savedDraft['key'] === 'release', 'saved plan items without a commit still ask for a release');
-manager_phone_assert(strpos($savedDraft['href'], 'production_center.php?date=2099-08-07') !== false, 'release action opens Production Center for that date');
+manager_phone_assert($savedDraft['key'] !== 'release' && in_array('release', $savedDraft['skipped'], true), 'saved plan items without a commit are not a red alarm');
 
 $bakeRecorded = $ladder(['plan_committed' => true, 'recording' => $recorded]);
 manager_phone_assert($bakeRecorded['key'] === 'bake', 'recorded production with units left gives bake');
@@ -118,7 +117,7 @@ manager_phone_assert($beforeRoutes['tone'] === 'neutral', 'unassigned before any
 manager_phone_assert(strpos($beforeRoutes['href'], 'view=routes') !== false && strpos($beforeRoutes['href'], 'date=2099-08-07') !== false, 'quiet unassigned opens Routes');
 manager_phone_assert($beforeRoutes['why'] === 'ux.manager.why_unassigned', 'quiet unassigned keeps its why line');
 $beforeRoutesRelease = $ladder(['unassigned' => 40, 'assignments_exist' => false, 'productionSummary' => ['remaining' => 0, 'planned_products' => 5]]);
-manager_phone_assert($beforeRoutesRelease['key'] === 'release', 'a real kitchen step still comes before quiet unassigned');
+manager_phone_assert($beforeRoutesRelease['key'] === 'unassigned' && $beforeRoutesRelease['tone'] === 'neutral', 'an unrecorded plan release does not outrank stops with no driver');
 $allRecordedClear = $ladder([
     'plan_committed' => true,
     'productionSummary' => ['remaining' => 0],
@@ -135,8 +134,7 @@ manager_phone_assert(
     'in progress with skipped steps is neutral, never green'
 );
 $driftNext = $ladder(['plan_committed' => true, 'plan_drift' => 3, 'productionSummary' => ['remaining' => 0]]);
-manager_phone_assert($driftNext['key'] === 'drift' && (int)$driftNext['count'] === 3, 'post-release demand change points back to the plan');
-manager_phone_assert(strpos($driftNext['href'], 'production_center.php?date=2099-08-07') !== false, 'drift action keeps the selected date');
+manager_phone_assert($driftNext['key'] !== 'drift' && in_array('drift', $driftNext['skipped'], true), 'post-release demand change is not a red alarm');
 $noOrdersNext = $ladder(['dailyOrders' => 0, 'productionSummary' => ['remaining' => 0]]);
 manager_phone_assert($noOrdersNext['key'] === 'no_orders', 'a date with no dated orders and no commit asks for orders');
 manager_phone_assert(
@@ -180,8 +178,7 @@ foreach ($kitchenCases as $caseName => $over) {
     }
 }
 $kitchenRelease = bakery_manager_phone_kitchen_action(array_replace($ladderBase, ['productionSummary' => ['remaining' => 4, 'planned_products' => 2]]));
-manager_phone_assert($kitchenRelease['key'] === 'release', 'a saved draft without a commit opens Production Center from Kitchen');
-manager_phone_assert(strpos($kitchenRelease['href'], 'production_center.php?date=2099-08-07') !== false, 'kitchen release keeps the date');
+manager_phone_assert($kitchenRelease['key'] === 'review', 'Kitchen does not ask to commit a plan the floor does not record');
 $kitchenQuiet = bakery_manager_phone_kitchen_action($ladderBase);
 manager_phone_assert($kitchenQuiet['key'] === 'review', 'Kitchen does not ask for release, bake or pack when nothing is recorded');
 manager_phone_assert($kitchenQuiet['skipped'] === ['release', 'bake', 'pack'], 'Kitchen knows which steps it skipped');
@@ -232,23 +229,26 @@ manager_phone_assert(bakery_manager_phone_metric_cell($cellStages, 'load', 'driv
 
 // Missed score uses the Missed tab buckets and is quiet before any assignment exists.
 $buckets = ['failed' => [['x']], 'pending' => [['p'], ['q']], 'unassigned' => [['u'], ['v'], ['w']]];
-manager_phone_assert(bakery_manager_phone_missed_score($buckets, false, true)['count'] === 4, 'missed score is failed plus unassigned while the run is out');
-manager_phone_assert(bakery_manager_phone_missed_score($buckets, true, true)['count'] === 6, 'missed score adds pending once the run is finished');
+manager_phone_assert(bakery_manager_phone_missed_score($buckets, false, true)['count'] === 1, 'missed score is the failed stop while other stops are still out');
+manager_phone_assert(bakery_manager_phone_missed_score($buckets, true, true)['count'] === 3, 'missed score adds pending once the run is finished');
 $quiet = bakery_manager_phone_missed_score(['failed' => [], 'pending' => [], 'unassigned' => [['u'], ['v']]], false, false);
-manager_phone_assert($quiet['count'] === 2 && $quiet['loud'] === false, 'unassigned before any assignment counts but is not loud');
+manager_phone_assert($quiet['count'] === 0 && $quiet['loud'] === false, 'stops with no driver are not the missed count');
+$flagged = bakery_manager_phone_missed_score(['failed' => [], 'pending' => [['missed' => true], ['missed' => false]]], false, true);
+manager_phone_assert($flagged['count'] === 1 && $flagged['loud'] === true, 'a finished route counts its leftover stop while other routes are still out');
 manager_phone_assert(
     bakery_manager_phone_stop_counts([3 => [['delivery_status' => 'pending'], ['delivery_status' => 'in_transit']], 4 => [['delivery_status' => 'failed']]])
         === ['assigned' => 3, 'pending' => 1, 'in_transit' => 1, 'delivered' => 0, 'failed' => 1],
     'stop counts come from the phone rows'
 );
+$floorUntracked = bakery_operating_floor_untracked_types();
 manager_phone_assert(
     bakery_manager_phone_untracked_exception_types(['production' => 'not_recorded', 'pack' => 'recorded', 'loads' => 'not_recorded'])
-        === ['production_fg_shortfall', 'load_incomplete', 'route_unreconciled'],
-    'untracked exception types follow the ledger flags'
+        === array_merge(['production_fg_shortfall'], $floorUntracked),
+    'untracked exception types follow the floor, plus production when it was not recorded'
 );
 manager_phone_assert(
-    bakery_manager_phone_untracked_exception_types(['production' => 'recorded', 'loads' => 'unavailable']) === [],
-    'recorded or unavailable steps are not grouped as untracked'
+    bakery_manager_phone_untracked_exception_types(['production' => 'recorded', 'loads' => 'unavailable']) === $floorUntracked,
+    'recorded production stays off the untracked list; unused floor steps stay on it'
 );
 
 // P7: an uncommitted date is no longer a loud chip; Kitchen says it bakes from orders.
@@ -349,6 +349,18 @@ manager_phone_assert(
     bakery_manager_phone_run_finished(['date' => '2026-08-20', 'today' => '2026-08-20', 'inTransit' => 1, 'delivered' => 4, 'failed' => 0]) === false,
     'in-transit today is not leftover missed'
 );
+manager_phone_assert(
+    bakery_manager_phone_run_finished(['date' => '2026-08-20', 'today' => '2026-08-20', 'pending' => 8, 'inTransit' => 0, 'delivered' => 4, 'failed' => 0]) === false,
+    'pending stops today are still open, not missed'
+);
+manager_phone_assert(bakery_operating_classify_stop('pending', false, false) === 'open', 'a pending stop on a live route is open');
+manager_phone_assert(bakery_operating_classify_stop('pending', true, false) === 'missed', 'a pending stop on a finished route is missed');
+manager_phone_assert(bakery_operating_classify_stop('pending', false, true) === 'missed', 'a pending stop after the day is over is missed');
+manager_phone_assert(bakery_operating_classify_stop('failed', false, false) === 'missed', 'a failed stop is missed while the route is still out');
+manager_phone_assert(bakery_operating_classify_stop('delivered', false, false) === 'delivered', 'a delivered stop is delivered');
+manager_phone_assert(bakery_operating_route_is_finished(['pending', 'delivered'], false) === false, 'pending stops mean the route is not finished');
+manager_phone_assert(bakery_operating_route_is_finished(['pending'], true) === true, 'a reconciled route is finished even with a leftover stop');
+manager_phone_assert(bakery_operating_route_is_finished(['delivered', 'failed'], false) === true, 'a route with an outcome on every stop is finished');
 manager_phone_assert(
     count(bakery_manager_phone_short_products([
         ['remaining_quantity' => 0, 'product_name' => 'Covered'],

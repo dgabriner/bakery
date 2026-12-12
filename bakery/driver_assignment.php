@@ -100,6 +100,22 @@ $activeCustomers = [];
 $productsForStanding = [];
 $assignedCustomerIdsToday = [];
 $pageExceptions = [];
+$driverAppUse = [];
+$routeMaxStops = 15;
+$standingLimitLines = [];
+$stopLimitPattern = bakery_route_load_text(
+    'route_load.stop_limit',
+    ['name' => '__NAME__', 'stops' => '__STOPS__', 'limit' => '__LIMIT__'],
+    '__NAME__: __STOPS__ stops, limit __LIMIT__'
+);
+$suggestHeading = bakery_route_load_text('driver_assignment.suggest_heading', [], 'Suggested stop order');
+$suggestHelp = bakery_route_load_text(
+    'driver_assignment.suggest_help',
+    [],
+    'Stops that must be delivered by a time come first, earliest first. The other stops stay in today\'s order. Drag a stop if you want a different order, then save.'
+);
+$suggestNoTime = bakery_route_load_text('driver_assignment.suggest_no_time', [], 'No deliver-by time');
+$suggestBy = bakery_route_load_text('driver_assignment.suggest_by', ['time' => '__TIME__'], 'Deliver by __TIME__');
 $routedZeroCount = 0;
 $routedZeroHref = '';
 $driverColors = [
@@ -283,6 +299,15 @@ try {
     } catch (Throwable $routedZeroError) {
         error_log('driver_assignment routed zero count: ' . $routedZeroError->getMessage());
     }
+    $driverAppUse = bakery_driver_last_app_use($db);
+    $routeMaxStops = (int)bakery_route_load_settings($db)['max_stops'];
+    foreach ($standingRoutesByDriver as $limitDriverId => $limitRoutes) {
+        $limitName = (string)($driversById[(int)$limitDriverId]['name'] ?? '');
+        $limitLine = bakery_route_stop_limit_line($limitName, count($limitRoutes), $routeMaxStops);
+        if ($limitLine !== null) {
+            $standingLimitLines[] = $limitLine;
+        }
+    }
 } catch (Throwable $e) {
     $pageLoadError = bakery_error_message_for_user($e);
     error_log('driver_assignment.php load failed: ' . $e->getMessage());
@@ -340,6 +365,13 @@ try {
                 <span class="order-count">Daily order records: <?= count($dailyOrders) ?></span>
             </div>
         </div>
+        <?php if ($standingLimitLines !== []): ?>
+            <div class="route-stop-limit-banner" role="status">
+                <?php foreach ($standingLimitLines as $standingLimitLine): ?>
+                    <p class="route-stop-limit"><?= htmlspecialchars($standingLimitLine) ?></p>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
         <div class="date-controls">
             <?php echo bakery_build_from_standing_button($selectedDate, 'btn btn-primary'); ?>
             <a href="?<?php echo htmlspecialchars(http_build_query(bakery_ops_workflow_query(['date' => date('Y-m-d', strtotime($selectedDate . ' -1 day'))]))); ?>" class="btn btn-outline">← Previous Day</a>
@@ -452,10 +484,20 @@ try {
                 ?>
                 <div class="driver-section" data-driver-id="<?= $driver['id'] ?>">
                     <div class="driver-header">
-                        <h3><?= htmlspecialchars($driver['name']) ?></h3>
+                        <div class="driver-heading">
+                            <h3><?= htmlspecialchars($driver['name']) ?></h3>
+                            <?= bakery_driver_last_used_html($driverAppUse[(int)$driver['id']] ?? ['label' => '', 'stale' => true]) ?>
+                            <?php
+                            $datedStopCount = count($driverOrders['orders']);
+                            $datedLimitLine = bakery_route_stop_limit_line((string)$driver['name'], $datedStopCount, $routeMaxStops);
+                            if ($datedLimitLine !== null):
+                            ?>
+                                <p class="route-stop-limit" role="status"><?= htmlspecialchars($datedLimitLine) ?></p>
+                            <?php endif; ?>
+                        </div>
                         <div class="driver-controls">
                             <?php if ($missingRouteCount > 0): ?>
-                                <button class="btn btn-sm btn-warning restore-missing-stops" data-confirm="<?= htmlspecialchars($restoreConfirm, ENT_QUOTES) ?>" onclick="assignFromStandingRoutes(<?= (int)$driver['id'] ?>, this)">
+                                <button class="btn btn-sm btn-warning restore-missing-stops" data-confirm="<?= htmlspecialchars($restoreConfirm, ENT_QUOTES) ?>" data-add-count="<?= (int)$missingRouteCount ?>" onclick="assignFromStandingRoutes(<?= (int)$driver['id'] ?>, this)">
                                     <?= htmlspecialchars($restoreLabel) ?>
                                 </button>
                             <?php endif; ?>
@@ -464,7 +506,7 @@ try {
                                     <option value="">Move all to…</option>
                                     <?php foreach ($drivers as $otherDriver): ?>
                                         <?php if ((int)$otherDriver['id'] !== (int)$driver['id']): ?>
-                                            <option value="<?= (int)$otherDriver['id'] ?>"><?= htmlspecialchars($otherDriver['name']) ?></option>
+                                            <option value="<?= (int)$otherDriver['id'] ?>"><?= htmlspecialchars(bakery_driver_choice_label((string)$otherDriver['name'], $driverAppUse[(int)$otherDriver['id']] ?? ['label' => '', 'stale' => true])) ?></option>
                                         <?php endif; ?>
                                     <?php endforeach; ?>
                                 </select>
@@ -577,7 +619,7 @@ try {
                                                         <option value="">Move to…</option>
                                                         <?php foreach ($drivers as $otherDriver): ?>
                                                             <?php if ((int)$otherDriver['id'] !== (int)$driver['id']): ?>
-                                                                <option value="<?= (int)$otherDriver['id'] ?>"><?= htmlspecialchars($otherDriver['name']) ?></option>
+                                                                <option value="<?= (int)$otherDriver['id'] ?>"><?= htmlspecialchars(bakery_driver_choice_label((string)$otherDriver['name'], $driverAppUse[(int)$otherDriver['id']] ?? ['label' => '', 'stale' => true])) ?></option>
                                                             <?php endif; ?>
                                                         <?php endforeach; ?>
                                                     </select>
@@ -619,7 +661,7 @@ try {
                         <select id="bulk-driver-select" class="driver-select">
                             <option value="">Assign selected to…</option>
                             <?php foreach ($drivers as $driver): ?>
-                                <option value="<?= $driver['id'] ?>"><?= htmlspecialchars($driver['name']) ?></option>
+                                <option value="<?= $driver['id'] ?>"><?= htmlspecialchars(bakery_driver_choice_label((string)$driver['name'], $driverAppUse[(int)$driver['id']] ?? ['label' => '', 'stale' => true])) ?></option>
                             <?php endforeach; ?>
                         </select>
                         <button type="button" class="btn btn-primary" onclick="assignSelectedToDriver()">
@@ -685,7 +727,7 @@ try {
  <option value="0">-</option>
                                                 <?php foreach ($drivers as $driver): ?>
                                                     <option value="<?= (int)$driver['id'] ?>"<?= $selectedDriverId === (int)$driver['id'] ? ' selected' : '' ?>>
-                                                        <?= htmlspecialchars($driver['name']) ?>
+                                                        <?= htmlspecialchars(bakery_driver_choice_label((string)$driver['name'], $driverAppUse[(int)$driver['id']] ?? ['label' => '', 'stale' => true])) ?>
                                                     </option>
                                                 <?php endforeach; ?>
                                             </select>
@@ -743,7 +785,7 @@ try {
                 <span>Driver</span>
                 <select id="add-customer-driver-select" class="driver-select">
                     <?php foreach ($drivers as $driver): ?>
-                        <option value="<?= (int)$driver['id'] ?>"><?= htmlspecialchars($driver['name']) ?></option>
+                        <option value="<?= (int)$driver['id'] ?>"><?= htmlspecialchars(bakery_driver_choice_label((string)$driver['name'], $driverAppUse[(int)$driver['id']] ?? ['label' => '', 'stale' => true])) ?></option>
                     <?php endforeach; ?>
                 </select>
             </label>
@@ -846,7 +888,13 @@ window.__DRIVER_ASSIGNMENT__ = {
     unassignConfirm: <?php echo bakery_json_for_html(bakery_t('driver_assignment.unassign_confirm'), '""'); ?>,
     emptyOrderWarning: <?php echo bakery_json_for_html(bakery_t('driver_assignment.empty_order_warning', ['customer' => '']), '""'); ?>,
     restoreStanding: <?php echo bakery_json_for_html(bakery_t('driver_assignment.restore_standing'), '""'); ?>,
-    addWithoutRestore: <?php echo bakery_json_for_html(bakery_t('driver_assignment.add_without_restore'), '""'); ?>
+    addWithoutRestore: <?php echo bakery_json_for_html(bakery_t('driver_assignment.add_without_restore'), '""'); ?>,
+    maxStops: <?php echo (int)$routeMaxStops; ?>,
+    stopLimitPattern: <?php echo bakery_json_for_html($stopLimitPattern, '""'); ?>,
+    suggestHeading: <?php echo bakery_json_for_html($suggestHeading, '""'); ?>,
+    suggestHelp: <?php echo bakery_json_for_html($suggestHelp, '""'); ?>,
+    suggestNoTime: <?php echo bakery_json_for_html($suggestNoTime, '""'); ?>,
+    suggestBy: <?php echo bakery_json_for_html($suggestBy, '""'); ?>
 };
 </script>
 <script src="<?php echo bakery_asset_href('includes/driver_assignment.js'); ?>" defer></script>

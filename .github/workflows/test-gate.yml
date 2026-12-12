@@ -4,10 +4,9 @@ name: Bakery test gate
 # Never deploys. Never SFTP. Never touches Staging or Live.
 
 on:
+  # No paths filter on pull requests: a required `gate` check must report on
+  # every PR, or a PR that only touches root files would wait on it forever.
   pull_request:
-    paths:
-      - 'bakery/**'
-      - '.github/workflows/test-gate.yml'
   push:
     branches: [main]
     paths:
@@ -94,12 +93,78 @@ jobs:
       - name: Provision bakerysf_test
         run: php scripts/setup_local_db.php --reset --force-reset --database=bakerysf_test
 
-      - name: PR gate (mapped suites vs origin/main)
-        if: github.event_name == 'pull_request'
-        run: |
-          git fetch origin main --depth=1 || true
-          bash scripts/run_test_gate.sh --changed-since=origin/main --no-reset --report=json
-
-      - name: Main gate (full suite)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - name: Full gate
         run: bash scripts/run_test_gate.sh --no-reset --report=json
+
+  mysql:
+    name: mysql
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_NAME: bakerysf_test
+      DB_USER: root
+      DB_PASS: root
+      APP_ENV: local
+      USE_PROD_DB: 'false'
+      LOCAL_ADMIN_CODE: '9741'
+      SFB_AGENT_ADMIN_CODE: '9099'
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: bakerysf_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, mbstring, json
+          coverage: none
+
+      - name: Wait for MySQL 8
+        run: |
+          for i in $(seq 1 30); do
+            if php -r '$m=@new PDO("mysql:host=127.0.0.1;port=3306","root","root"); exit($m?0:1);'; then
+              echo "MySQL ready"; exit 0
+            fi
+            sleep 2
+          done
+          echo "MySQL did not become ready"; exit 1
+
+      - name: Write bakery/.env for the migration apply
+        run: |
+          cat > .env <<'EOF'
+          APP_ENV=local
+          USE_PROD_DB=false
+          DB_HOST=127.0.0.1
+          DB_PORT=3306
+          DB_NAME=bakerysf_test
+          DB_USER=root
+          DB_PASS=root
+          LOCAL_ADMIN_EMAIL=danny@sourflour.org
+          LOCAL_ADMIN_NAME=Danny
+          LOCAL_ADMIN_CODE=9741
+          SFB_AGENT_ADMIN_CODE=9099
+          TWILIO_VALIDATE_WEBHOOK=1
+          EOF
+          sed -i 's/^[[:space:]]\+//' .env
+
+      - name: Apply every migration on MySQL 8
+        run: |
+          php scripts/setup_local_db.php --reset --force-reset --database=bakerysf_test
+          php scripts/run_migrations.php --database=bakerysf_test
+          echo "MySQL 8 accepted the schema and migrations."

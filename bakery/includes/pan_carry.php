@@ -2,29 +2,45 @@
 /**
  * Missed pan dulce carry-forward.
  *
- * At close of day, and again from scripts/demand_scheduler.php, a routed stop
- * that is still open or arrived-not-closed and has a pan dulce order is added
- * to the next service day. Same driver, same stop position, label
- * "Pendiente de ayer". The next service day is bakery_survey_next_sell_date_from_db,
- * so a Sunday miss rolls to Monday.
+ * At close of day, and again from the overnight build, a routed pan dulce
+ * stop can be added to the next service day. Same driver, same stop position,
+ * label "Pendiente de ayer". The next service day is
+ * bakery_survey_next_sell_date_from_db, so a Sunday miss rolls to Monday.
+ *
+ * route_load_settings.carry_only_real_misses chooses the rule. It defaults to 1.
+ *
+ * 1: copy a stop only when the driver marked it not delivered
+ * (delivery_status failed), or a manager stored a request with
+ * bakery_pan_carry_manager_request. Stops nobody closed are not copied.
+ * A not-delivered stop is also not copied when its Exception Desk case
+ * (delivery_recovery_cases) says the customer asked us not to come
+ * (failure_reason customer_request), or a manager already settled it
+ * (workflow_state resolved or closed, or a credit requested or issued).
+ * bakery_pan_carry_unrecorded_report lists all of those stops for the daily
+ * list. A manager request that was never placed expires once its target
+ * date has passed.
+ *
+ * 0: the previous rule. An open stop is copied when that driver recorded at
+ * least one outcome that day. A not-delivered stop is not copied, unless a
+ * manager requested it.
  *
  * One order per store per day. An existing positive delivery is left alone.
  * A zeroed or removed dated order is restored from that store's standing order
  * for that weekday only.
  *
  * Exclusions, chosen without store names:
- * - delivered, failed, or cancelled assignments
+ * - delivered or cancelled assignments
  * - a customer_delivery_skips row, or assignment notes that start a line with
  *   "Skipped:" (the existing no-entregar marker from bakery_skip_delivery_stop)
  * - a dated_route_removals row for the source date
  * - a $0 special-order stop: an open special order with quantity, and no
  *   positive-priced Pan Dulce line. Tacolicious Valencia, Bar 49, and Marcellas
  *   match this when they ride the route as special-only $0 stops.
- * - a driver-day with nothing recorded: no delivered or failed stop and no
- *   confirmed delivery for that driver and date. An open stop there means the
- *   route was not closed out in the app, not that the store was missed.
- * - a stop that was itself placed by a carry (outcome "carried"). A second miss
- *   goes to the manager instead of rolling forward again.
+ * - under the previous rule, a driver-day with nothing recorded: no delivered
+ *   or failed stop and no confirmed delivery for that driver and date
+ * - a stop that was itself placed by a carry (outcome "carried"), unless a
+ *   manager requested it. A second miss goes to the report instead of rolling
+ *   forward again.
  *
  * The overnight window never places a stop on a date that has already passed.
  *
@@ -46,19 +62,50 @@ function bakery_pan_carry_ready(PDO $db): bool
     return function_exists('table_exists') && table_exists($db, 'route_carry_forwards');
 }
 
+/**
+ * True when a copy is made only for a not-delivered stop or a manager request.
+ * Missing column means the new rule. The owner turns the previous rule back
+ * on by setting route_load_settings.carry_only_real_misses to 0.
+ */
+function bakery_pan_carry_only_real_misses(PDO $db): bool
+{
+    if (!function_exists('column_exists') || !column_exists($db, 'route_load_settings', 'carry_only_real_misses')) {
+        return true;
+    }
+    try {
+        $value = $db->query('SELECT carry_only_real_misses FROM route_load_settings WHERE id = 1 LIMIT 1')->fetchColumn();
+    } catch (Throwable $e) {
+        return true;
+    }
+    if ($value === false || $value === null) {
+        return true;
+    }
+    return (int)$value === 1;
+}
+
+/**
+ * @param array<string, mixed>|null $existing
+ */
+function bakery_pan_carry_manager_requested_row(?array $existing): bool
+{
+    return is_array($existing)
+        && (string)($existing['outcome'] ?? '') === 'requested'
+        && (string)($existing['status'] ?? '') === 'active';
+}
+
 function bakery_pan_carry_next_service_date(PDO $db, string $sourceDate): string
 {
     return bakery_survey_next_sell_date_from_db($db, $sourceDate);
 }
 
 /**
- * Carry every missed pan dulce stop from one closed or past service day.
+ * Carry missed pan dulce stops from one closed or past service day.
  *
- * @return array{carried:int,deduped:int,restored:int,skipped:int}
+ * @return array{carried:int,deduped:int,restored:int,skipped:int,reported:int}
  */
 function bakery_pan_carry_forward_day(PDO $db, string $sourceDate, ?string $today = null): array
 {
-    $counts = ['carried' => 0, 'deduped' => 0, 'restored' => 0, 'skipped' => 0];
+    $counts = ['carried' => 0, 'deduped' => 0, 'restored' => 0, 'skipped' => 0, 'reported' => 0];
     if (!bakery_pan_carry_ready($db) || !table_exists($db, 'daily_order_assignments')) {
         return $counts;
     }
@@ -68,24 +115,35 @@ function bakery_pan_carry_forward_day(PDO $db, string $sourceDate, ?string $toda
     if ($today !== null && $targetDate < bakery_survey_validate_ymd($today)) {
         return $counts;
     }
-    $recordedDrivers = bakery_pan_carry_recorded_drivers($db, $sourceDate);
+    $onlyReal = bakery_pan_carry_only_real_misses($db);
+    $recordedDrivers = $onlyReal ? [] : bakery_pan_carry_recorded_drivers($db, $sourceDate);
     foreach (bakery_pan_carry_source_stops($db, $sourceDate) as $stop) {
         $existing = bakery_pan_carry_find($db, $sourceDate, (int)$stop['customer_id']);
-        if ($existing) {
+        $requested = bakery_pan_carry_manager_requested_row($existing);
+        if ($existing && !$requested) {
             $counts['skipped']++;
             continue;
         }
-        if (!isset($recordedDrivers[(int)$stop['driver_id']])) {
+        if (bakery_pan_carry_was_carried_in($db, (int)$stop['customer_id'], $sourceDate) && !$requested) {
             $counts['skipped']++;
             continue;
         }
-        if (bakery_pan_carry_was_carried_in($db, (int)$stop['customer_id'], $sourceDate)) {
+        if ($onlyReal) {
+            $copy = bakery_pan_carry_real_miss_will_copy($db, $stop, $requested);
+        } elseif (!$requested && !isset($recordedDrivers[(int)$stop['driver_id']])) {
+            $counts['skipped']++;
+            continue;
+        } else {
+            $copy = $requested
+                ? bakery_pan_carry_real_miss_will_copy($db, $stop, true)
+                : bakery_pan_carry_stop_is_eligible($db, $stop);
+        }
+        if (!$copy) {
             $counts['skipped']++;
             continue;
         }
-        if (!bakery_pan_carry_stop_is_eligible($db, $stop)) {
-            $counts['skipped']++;
-            continue;
+        if ($requested) {
+            $stop['carry_request_id'] = (int)$existing['id'];
         }
         $result = bakery_pan_carry_place($db, $stop, $targetDate);
         $outcome = (string)($result['outcome'] ?? 'skipped');
@@ -100,18 +158,20 @@ function bakery_pan_carry_forward_day(PDO $db, string $sourceDate, ?string $toda
             $counts['skipped']++;
         }
     }
+    $counts['reported'] = count(bakery_pan_carry_unrecorded_report($db, $sourceDate));
     return $counts;
 }
 
 /**
  * Overnight window. Dates before $today only, so an open morning route is not carried.
  *
- * @return array<string, array{carried:int,deduped:int,restored:int,skipped:int}>
+ * @return array<string, array{carried:int,deduped:int,restored:int,skipped:int,reported:int}>
  */
 function bakery_pan_carry_forward_recent(PDO $db, string $today, int $days = 7): array
 {
     $today = bakery_survey_validate_ymd($today);
     $days = max(1, min(14, $days));
+    bakery_pan_carry_expire_requests($db, $today);
     $cursor = new DateTimeImmutable($today);
     $out = [];
     for ($i = 1; $i <= $days; $i++) {
@@ -119,6 +179,36 @@ function bakery_pan_carry_forward_recent(PDO $db, string $today, int $days = 7):
         $out[$source] = bakery_pan_carry_forward_day($db, $source, $today);
     }
     return $out;
+}
+
+/**
+ * A manager request whose target day has passed was never placed. Mark it
+ * expired so it does not stay "requested" forever. The stop is not copied.
+ */
+function bakery_pan_carry_expire_requests(PDO $db, string $today): int
+{
+    if (!bakery_pan_carry_ready($db)) {
+        return 0;
+    }
+    $today = bakery_survey_validate_ymd($today);
+    $stmt = $db->prepare(
+        "SELECT id FROM route_carry_forwards
+         WHERE outcome = 'requested' AND status = 'active' AND target_date < ?"
+    );
+    $stmt->execute([$today]);
+    $expire = $db->prepare(
+        "UPDATE route_carry_forwards SET outcome = 'expired'
+         WHERE id = ? AND outcome = 'requested' AND status = 'active'"
+    );
+    $count = 0;
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $id) {
+        $expire->execute([(int)$id]);
+        if ($expire->rowCount() === 1) {
+            bakery_pan_carry_audit($db, (int)$id, 'expire', 'outcome', 'requested', 'expired');
+            $count++;
+        }
+    }
+    return $count;
 }
 
 /**
@@ -192,6 +282,86 @@ function bakery_pan_carry_source_stops(PDO $db, string $sourceDate): array
 }
 
 /**
+ * A copy under the real-miss rule: the driver marked the stop not delivered,
+ * or a manager requested it. Delivered, cancelled, skipped, removed, loaf-only,
+ * and $0 special stops stay put.
+ *
+ * @param array<string, mixed> $stop
+ */
+function bakery_pan_carry_real_miss_will_copy(PDO $db, array $stop, bool $requested): bool
+{
+    $status = (string)($stop['delivery_status'] ?? '');
+    if (in_array($status, ['delivered', 'cancelled'], true)) {
+        return false;
+    }
+    if ($status !== 'failed' && !$requested) {
+        return false;
+    }
+    // A manager request is its own decision. Without one, the Exception Desk
+    // case can hold a not-delivered stop back.
+    if (!$requested && bakery_pan_carry_recovery_hold($db, (int)($stop['assignment_id'] ?? 0)) !== '') {
+        return false;
+    }
+    $notes = (string)($stop['notes'] ?? '');
+    if (preg_match('/(^|\n)\s*Skipped:/', $notes) === 1) {
+        return false;
+    }
+    $customerId = (int)($stop['customer_id'] ?? 0);
+    $sourceDate = (string)($stop['source_date'] ?? '');
+    if (bakery_pan_carry_customer_skipped($db, $customerId, $sourceDate)) {
+        return false;
+    }
+    if (bakery_pan_carry_route_removed($db, $customerId, $sourceDate)) {
+        return false;
+    }
+    $pan = bakery_pan_carry_pan_counts($db, (int)($stop['daily_order_id'] ?? 0));
+    if ($pan['pan_qty'] <= 0) {
+        return false;
+    }
+    if (bakery_pan_carry_is_zero_special($db, (int)$stop['daily_order_id'], $pan)) {
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Why the Exception Desk holds a not-delivered stop back from the next day.
+ * customer_request: the driver's case says the customer asked us not to come.
+ * case_resolved: a manager resolved or closed the case, or asked for or
+ * issued a credit. Empty: no case, or a case still open, so the stop copies.
+ * Values match includes/delivery_recovery.php.
+ */
+function bakery_pan_carry_recovery_hold(PDO $db, int $assignmentId): string
+{
+    if ($assignmentId <= 0 || !table_exists($db, 'delivery_recovery_cases')) {
+        return '';
+    }
+    $stmt = $db->prepare(
+        'SELECT failure_reason, workflow_state, billing_handoff
+         FROM delivery_recovery_cases
+         WHERE failed_assignment_id = ? OR active_assignment_id = ?
+         ORDER BY id DESC
+         LIMIT 1'
+    );
+    $stmt->execute([$assignmentId, $assignmentId]);
+    $case = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$case) {
+        return '';
+    }
+    if ((string)$case['failure_reason'] === 'customer_request') {
+        return 'customer_request';
+    }
+    if (in_array((string)$case['workflow_state'], ['resolved', 'closed'], true)
+        || in_array((string)$case['billing_handoff'], ['credit_requested', 'credit_issued'], true)) {
+        return 'case_resolved';
+    }
+    return '';
+}
+
+/**
+ * Open pan dulce stops the previous rule would copy. Planning still reads this.
+ * The copy decision for the new rule is bakery_pan_carry_real_miss_will_copy.
+ *
  * @param array<string, mixed> $stop
  */
 function bakery_pan_carry_stop_is_eligible(PDO $db, array $stop): bool
@@ -302,6 +472,14 @@ function bakery_pan_carry_is_zero_special(PDO $db, int $dailyOrderId, array $pan
 function bakery_pan_carry_place(PDO $db, array $stop, string $targetDate): array
 {
     $customerId = (int)$stop['customer_id'];
+    $requestId = (int)($stop['carry_request_id'] ?? 0);
+    $already = bakery_pan_carry_find($db, (string)$stop['source_date'], $customerId);
+    if ($already && (int)$already['id'] !== $requestId) {
+        return ['outcome' => 'deduped', 'carry_id' => (int)$already['id']];
+    }
+    if ($already && $requestId > 0 && (string)$already['outcome'] !== 'requested') {
+        return ['outcome' => 'deduped', 'carry_id' => (int)$already['id']];
+    }
     $driverId = (int)$stop['driver_id'];
     $routeOrder = max(1, (int)($stop['route_order'] ?? 1));
     $sourceDate = (string)$stop['source_date'];
@@ -311,13 +489,16 @@ function bakery_pan_carry_place(PDO $db, array $stop, string $targetDate): array
     $targetPan = $targetOrderId > 0 ? bakery_pan_carry_pan_counts($db, $targetOrderId) : ['pan_qty' => 0, 'priced_pan_qty' => 0];
     $restored = false;
     if ($targetOrderId > 0 && (int)$targetPan['pan_qty'] > 0) {
-        $carryId = bakery_pan_carry_insert($db, $stop, $targetDate, $targetOrderId, null, 'deduped', false);
-        bakery_pan_carry_audit($db, $carryId, 'dedupe', 'target_date', null, $targetDate);
+        $saved = bakery_pan_carry_insert($db, $stop, $targetDate, $targetOrderId, null, 'deduped', false);
+        $carryId = (int)$saved['id'];
+        if (empty($saved['duplicate'])) {
+            bakery_pan_carry_audit($db, $carryId, 'dedupe', 'target_date', null, $targetDate);
+        }
         return ['outcome' => 'deduped', 'carry_id' => $carryId];
     }
     if ($targetOrderId > 0 && bakery_pan_carry_target_blocked($db, $customerId, $targetDate, $targetOrderId)) {
-        $carryId = bakery_pan_carry_insert($db, $stop, $targetDate, $targetOrderId, null, 'skipped', false);
-        return ['outcome' => 'skipped', 'carry_id' => $carryId];
+        $saved = bakery_pan_carry_insert($db, $stop, $targetDate, $targetOrderId, null, 'skipped', false);
+        return ['outcome' => 'skipped', 'carry_id' => (int)$saved['id']];
     }
     if (bakery_pan_carry_standing_qty($db, $customerId, $targetDate) > 0) {
         bakery_driver_restore_standing_for_dated_order($db, $customerId, $targetDate, $targetOrderId);
@@ -335,9 +516,18 @@ function bakery_pan_carry_place(PDO $db, array $stop, string $targetDate): array
     if ($restored || bakery_pan_carry_route_removed($db, $customerId, $targetDate)) {
         bakery_dated_route_removal_clear($db, $targetDate, $customerId);
     }
-    $assignmentId = bakery_pan_carry_ensure_assignment($db, $targetOrderId, $driverId, $targetDate, $routeOrder);
+    $createdAssignment = false;
+    $assignmentId = bakery_pan_carry_ensure_assignment($db, $targetOrderId, $driverId, $targetDate, $routeOrder, $createdAssignment);
     $outcome = $restored ? 'restored' : 'carried';
-    $carryId = bakery_pan_carry_insert($db, $stop, $targetDate, $targetOrderId, $assignmentId, $outcome, $restored);
+    $saved = bakery_pan_carry_insert($db, $stop, $targetDate, $targetOrderId, $assignmentId, $outcome, $restored);
+    $carryId = (int)$saved['id'];
+    if (!empty($saved['duplicate'])) {
+        if ($createdAssignment) {
+            $db->prepare('DELETE FROM daily_order_assignments WHERE id = ? AND delivery_status = \'pending\'')
+                ->execute([$assignmentId]);
+        }
+        return ['outcome' => 'deduped', 'carry_id' => $carryId];
+    }
     bakery_pan_carry_audit($db, $carryId, 'carry', 'target_date', $sourceDate, $targetDate);
     if ($restored) {
         bakery_pan_carry_audit($db, $carryId, 'restore', 'standing', '0', 'standing');
@@ -414,8 +604,10 @@ function bakery_pan_carry_ensure_assignment(
     int $dailyOrderId,
     int $driverId,
     string $date,
-    int $routeOrder
+    int $routeOrder,
+    ?bool &$created = null
 ): int {
+    $created = false;
     $existing = $db->prepare(
         'SELECT id, driver_id FROM daily_order_assignments WHERE daily_order_id = ? AND delivery_date = ? ORDER BY id LIMIT 1'
     );
@@ -425,6 +617,7 @@ function bakery_pan_carry_ensure_assignment(
         $db->prepare('UPDATE daily_orders SET driver_id = ? WHERE id = ?')->execute([(int)$row['driver_id'], $dailyOrderId]);
         return (int)$row['id'];
     }
+    $created = true;
     $routeOrder = bakery_pan_carry_claim_route_order($db, $driverId, $date, $routeOrder);
     $hasNotes = function_exists('column_exists') && column_exists($db, 'daily_order_assignments', 'notes');
     if ($hasNotes) {
@@ -472,6 +665,7 @@ function bakery_pan_carry_claim_route_order(PDO $db, int $driverId, string $date
 
 /**
  * @param array<string, mixed> $stop
+ * @return array{id:int,duplicate:bool}
  */
 function bakery_pan_carry_insert(
     PDO $db,
@@ -481,26 +675,66 @@ function bakery_pan_carry_insert(
     ?int $targetAssignmentId,
     string $outcome,
     bool $restored
-): int {
-    $stmt = $db->prepare(
-        'INSERT INTO route_carry_forwards (
-            source_date, source_assignment_id, customer_id, driver_id, route_order,
-            target_date, target_daily_order_id, target_assignment_id, outcome, status, restored_standing
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, \'active\', ?)'
-    );
-    $stmt->execute([
-        (string)$stop['source_date'],
-        (int)($stop['assignment_id'] ?? 0) ?: null,
-        (int)$stop['customer_id'],
-        (int)$stop['driver_id'],
-        max(1, (int)($stop['route_order'] ?? 1)),
-        $targetDate,
-        $targetOrderId ?: null,
-        $targetAssignmentId ?: null,
-        substr($outcome, 0, 32),
-        $restored ? 1 : 0,
-    ]);
-    return (int)$db->lastInsertId();
+): array {
+    $requestId = (int)($stop['carry_request_id'] ?? 0);
+    $sourceAssignmentId = (int)($stop['assignment_id'] ?? 0) ?: null;
+    $customerId = (int)$stop['customer_id'];
+    $driverId = (int)$stop['driver_id'];
+    $routeOrder = max(1, (int)($stop['route_order'] ?? 1));
+    $outcome = substr($outcome, 0, 32);
+    if ($requestId > 0) {
+        $updated = $db->prepare(
+            'UPDATE route_carry_forwards
+             SET source_assignment_id = ?, driver_id = ?, route_order = ?,
+                 target_date = ?, target_daily_order_id = ?, target_assignment_id = ?,
+                 outcome = ?, restored_standing = ?
+             WHERE id = ? AND outcome = \'requested\' AND status = \'active\''
+        );
+        $updated->execute([
+            $sourceAssignmentId,
+            $driverId,
+            $routeOrder,
+            $targetDate,
+            $targetOrderId ?: null,
+            $targetAssignmentId ?: null,
+            $outcome,
+            $restored ? 1 : 0,
+            $requestId,
+        ]);
+        if ($updated->rowCount() === 1) {
+            return ['id' => $requestId, 'duplicate' => false];
+        }
+    }
+    try {
+        $stmt = $db->prepare(
+            'INSERT INTO route_carry_forwards (
+                source_date, source_assignment_id, customer_id, driver_id, route_order,
+                target_date, target_daily_order_id, target_assignment_id, outcome, status, restored_standing
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, \'active\', ?)'
+        );
+        $stmt->execute([
+            (string)$stop['source_date'],
+            $sourceAssignmentId,
+            $customerId,
+            $driverId,
+            $routeOrder,
+            $targetDate,
+            $targetOrderId ?: null,
+            $targetAssignmentId ?: null,
+            $outcome,
+            $restored ? 1 : 0,
+        ]);
+        return ['id' => (int)$db->lastInsertId(), 'duplicate' => false];
+    } catch (PDOException $e) {
+        if ((string)($e->errorInfo[0] ?? '') !== '23000') {
+            throw $e;
+        }
+        $found = bakery_pan_carry_find($db, (string)$stop['source_date'], $customerId);
+        if (!$found) {
+            throw $e;
+        }
+        return ['id' => (int)$found['id'], 'duplicate' => true];
+    }
 }
 
 /**
@@ -517,6 +751,115 @@ function bakery_pan_carry_find(PDO $db, string $sourceDate, int $customerId): ?a
     $stmt->execute([$sourceDate, $customerId]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     return $row ?: null;
+}
+
+/**
+ * Remember that a manager chose to carry this stop. The next carry run copies it.
+ * A stop already copied, or one a manager removed, is left as it is.
+ */
+function bakery_pan_carry_manager_request(PDO $db, int $assignmentId, ?int $userId = null): bool
+{
+    bakery_pan_carry_assert_manager();
+    if ($assignmentId <= 0 || !bakery_pan_carry_ready($db)) {
+        return false;
+    }
+    $stmt = $db->prepare(
+        'SELECT doa.id, doa.driver_id, doa.delivery_date, doa.route_order, doa.delivery_status,
+                do.customer_id
+         FROM daily_order_assignments doa
+         JOIN daily_orders do ON do.id = doa.daily_order_id
+         WHERE doa.id = ?
+         LIMIT 1'
+    );
+    $stmt->execute([$assignmentId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$row) {
+        return false;
+    }
+    if (in_array((string)$row['delivery_status'], ['delivered', 'cancelled'], true)) {
+        return false;
+    }
+    $sourceDate = (string)$row['delivery_date'];
+    $customerId = (int)$row['customer_id'];
+    $existing = bakery_pan_carry_find($db, $sourceDate, $customerId);
+    if ($existing) {
+        return bakery_pan_carry_manager_requested_row($existing);
+    }
+    $targetDate = bakery_pan_carry_next_service_date($db, $sourceDate);
+    $saved = bakery_pan_carry_insert($db, [
+        'source_date' => $sourceDate,
+        'assignment_id' => (int)$row['id'],
+        'customer_id' => $customerId,
+        'driver_id' => (int)$row['driver_id'],
+        'route_order' => (int)$row['route_order'],
+    ], $targetDate, null, null, 'requested', false);
+    if (!empty($saved['duplicate'])) {
+        $again = bakery_pan_carry_find($db, $sourceDate, $customerId);
+        return bakery_pan_carry_manager_requested_row($again);
+    }
+    bakery_pan_carry_audit(
+        $db,
+        (int)$saved['id'],
+        'request',
+        'requested_by',
+        null,
+        $userId !== null && $userId > 0 ? (string)$userId : null
+    );
+    return true;
+}
+
+/**
+ * Stops that were not copied and need a person to look: stops nobody closed
+ * (reason unrecorded), and not-delivered stops the Exception Desk held back
+ * (reason customer_request or case_resolved). Empty when the previous carry
+ * rule is on, because that rule copies open stops instead of listing them.
+ *
+ * @return list<array{customer_id:int,customer_name:string,driver_id:int,assignment_id:int,source_date:string,pieces:int,delivery_status:string,reason:string}>
+ */
+function bakery_pan_carry_unrecorded_report(PDO $db, string $sourceDate): array
+{
+    if (!bakery_pan_carry_only_real_misses($db) || !bakery_pan_carry_ready($db)) {
+        return [];
+    }
+    if (!table_exists($db, 'daily_order_assignments')) {
+        return [];
+    }
+    $sourceDate = bakery_survey_validate_ymd($sourceDate);
+    $rows = [];
+    foreach (bakery_pan_carry_source_stops($db, $sourceDate) as $stop) {
+        $customerId = (int)$stop['customer_id'];
+        $existing = bakery_pan_carry_find($db, $sourceDate, $customerId);
+        if (bakery_pan_carry_manager_requested_row($existing)) {
+            continue;
+        }
+        if ($existing && (string)($existing['outcome'] ?? '') !== 'requested') {
+            continue;
+        }
+        if ((string)($stop['delivery_status'] ?? '') === 'failed') {
+            $reason = bakery_pan_carry_recovery_hold($db, (int)($stop['assignment_id'] ?? 0));
+            // Passing true skips the case check, so this asks only whether the
+            // stop would copy if the case did not hold it back.
+            if ($reason === '' || !bakery_pan_carry_real_miss_will_copy($db, $stop, true)) {
+                continue;
+            }
+        } elseif (bakery_pan_carry_stop_is_eligible($db, $stop)) {
+            $reason = 'unrecorded';
+        } else {
+            continue;
+        }
+        $pan = bakery_pan_carry_pan_counts($db, (int)$stop['daily_order_id']);
+        $rows[] = [
+            'customer_id' => $customerId,
+            'customer_name' => (string)($stop['customer_name'] ?? ''),
+            'driver_id' => (int)$stop['driver_id'],
+            'assignment_id' => (int)($stop['assignment_id'] ?? 0),
+            'source_date' => $sourceDate,
+            'pieces' => (int)$pan['pan_qty'],
+            'delivery_status' => (string)($stop['delivery_status'] ?? ''),
+            'reason' => $reason,
+        ];
+    }
+    return $rows;
 }
 
 /**

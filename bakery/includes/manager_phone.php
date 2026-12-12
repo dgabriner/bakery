@@ -17,6 +17,7 @@ require_once __DIR__ . '/route_manager_cash.php';
 require_once __DIR__ . '/cod_turnins.php';
 require_once __DIR__ . '/payment_terms.php';
 require_once __DIR__ . '/production_cadence.php';
+require_once __DIR__ . '/operating_today.php';
 
 function bakery_manager_is_phone_workspace(): bool
 {
@@ -86,10 +87,11 @@ function bakery_manager_phone_run_finished(array $ctx): bool
     if ($date !== '' && $date < $today) {
         return true;
     }
+    $pending = (int)($ctx['pending'] ?? 0);
     $inTransit = (int)($ctx['inTransit'] ?? 0);
     $delivered = (int)($ctx['delivered'] ?? 0);
     $failed = (int)($ctx['failed'] ?? 0);
-    return $inTransit === 0 && ($delivered + $failed) > 0;
+    return $pending === 0 && $inTransit === 0 && ($delivered + $failed) > 0;
 }
 
 /**
@@ -151,26 +153,7 @@ function bakery_manager_phone_cell_known(?array $cell): bool
  */
 function bakery_manager_phone_recording(PDO $db, string $date): array
 {
-    $checks = [
-        'production' => ['inventory_movements', "SELECT 1 FROM inventory_movements WHERE delivery_date = ? AND movement_type = 'production' LIMIT 1"],
-        'pack' => ['pack_progress', 'SELECT 1 FROM pack_progress WHERE pack_date = ? LIMIT 1'],
-        'loads' => ['driver_loads', 'SELECT 1 FROM driver_loads WHERE delivery_date = ? LIMIT 1'],
-    ];
-    $out = [];
-    foreach ($checks as $key => [$table, $sql]) {
-        $out[$key] = 'unavailable';
-        try {
-            if (!function_exists('table_exists') || !table_exists($db, $table)) {
-                continue;
-            }
-            $stmt = $db->prepare($sql);
-            $stmt->execute([$date]);
-            $out[$key] = $stmt->fetchColumn() !== false ? 'recorded' : 'not_recorded';
-        } catch (Throwable $e) {
-            error_log('manager phone recording ' . $key . ': ' . $e->getMessage());
-        }
-    }
-    return $out;
+    return bakery_operating_recording($db, $date);
 }
 
 /**
@@ -222,9 +205,8 @@ function bakery_manager_phone_untracked_exception_types(array $recording): array
     if (($recording['production'] ?? '') === 'not_recorded') {
         $types[] = 'production_fg_shortfall';
     }
-    if (($recording['loads'] ?? '') === 'not_recorded') {
-        $types[] = 'load_incomplete';
-        $types[] = 'route_unreconciled';
+    foreach (bakery_operating_floor_untracked_types() as $type) {
+        $types[] = $type;
     }
     return $types;
 }
@@ -252,10 +234,9 @@ function bakery_manager_phone_stop_counts(array $driverStops): array
 }
 
 /**
- * Missed score, built from the same buckets the Missed tab lists:
- * failed + unassigned, plus pending once the run is finished.
- * It is loud only for failed stops, unassigned stops once any assignment
- * exists, and leftover pending stops after the run.
+ * Missed score: failed stops, plus pending stops once the route is finished
+ * or the day is over. Stops with no driver are a separate count.
+ * A pending row counts early when it is flagged missed (its own route finished).
  *
  * @param array{failed?:list<mixed>,pending?:list<mixed>,unassigned?:list<mixed>} $missed
  * @return array{count:int,loud:bool}
@@ -263,11 +244,16 @@ function bakery_manager_phone_stop_counts(array $driverStops): array
 function bakery_manager_phone_missed_score(array $missed, bool $runFinished, bool $assignmentsExist): array
 {
     $failed = count($missed['failed'] ?? []);
-    $unassigned = count($missed['unassigned'] ?? []);
-    $pending = $runFinished ? count($missed['pending'] ?? []) : 0;
+    $pending = 0;
+    foreach ($missed['pending'] ?? [] as $row) {
+        if ($runFinished || (is_array($row) && !empty($row['missed']))) {
+            $pending++;
+        }
+    }
+    $count = $failed + $pending;
     return [
-        'count' => $failed + $unassigned + $pending,
-        'loud' => $failed > 0 || $pending > 0 || ($assignmentsExist && $unassigned > 0),
+        'count' => $count,
+        'loud' => $count > 0,
     ];
 }
 
@@ -332,12 +318,27 @@ function bakery_manager_phone_build(PDO $db, array $base): array
         error_log('manager phone tomorrow: ' . $e->getMessage());
     }
     $ctx['dateDisplay'] = bakery_manager_phone_date_label($date);
+    if (!is_array($ctx['operating'] ?? null)) {
+        try {
+            $ctx['operating'] = bakery_operating_today($db, $date);
+        } catch (Throwable $e) {
+            error_log('manager phone operating today: ' . $e->getMessage());
+            $ctx['operating'] = null;
+        }
+    }
+    $ctx = bakery_manager_phone_apply_operating($ctx);
     $ctx['run_finished'] = bakery_manager_phone_run_finished($ctx);
-    $ctx['missed_score'] = bakery_manager_phone_missed_score(
-        $ctx['missed'],
-        $ctx['run_finished'],
-        !empty($ctx['assignments_exist'])
-    );
+    $operatingStops = is_array($ctx['operating']['stops'] ?? null) ? $ctx['operating']['stops'] : null;
+    if (is_array($operatingStops) && !empty($ctx['operating']['available'])) {
+        $missedCount = (int)($operatingStops['missed'] ?? 0);
+        $ctx['missed_score'] = ['count' => $missedCount, 'loud' => $missedCount > 0];
+    } else {
+        $ctx['missed_score'] = bakery_manager_phone_missed_score(
+            $ctx['missed'],
+            $ctx['run_finished'],
+            !empty($ctx['assignments_exist'])
+        );
+    }
     $ctx['plan_committed'] = $ctx['plan_committed'] ?? null;
     $ctx['plan_drift'] = (int)($ctx['plan_drift'] ?? 0);
     $ctx['plan_commits_ready'] = $ctx['plan_commits_ready'] ?? null;
@@ -379,6 +380,45 @@ function bakery_manager_phone_build(PDO $db, array $base): array
  * @param array<string,mixed> $ctx
  * @return array<string,mixed>
  */
+/**
+ * The shared operating-day counts replace the phone's own stop totals so
+ * Manager, the Dashboard, and Daily Brief show one number per fact.
+ *
+ * @param array<string,mixed> $ctx
+ * @return array<string,mixed>
+ */
+function bakery_manager_phone_apply_operating(array $ctx): array
+{
+    $summary = $ctx['operating'] ?? null;
+    if (!is_array($summary) || empty($summary['available'])) {
+        return $ctx;
+    }
+    $stops = is_array($summary['stops'] ?? null) ? $summary['stops'] : [];
+    $ctx['unassigned'] = (int)($summary['unassigned_stops'] ?? 0);
+    $ctx['assignedStops'] = (int)($stops['total'] ?? 0);
+    $ctx['delivered'] = (int)($stops['delivered'] ?? 0);
+    $ctx['failed'] = (int)($stops['failed'] ?? 0);
+    $ctx['pending'] = (int)($stops['open'] ?? 0);
+    $ctx['inTransit'] = 0;
+    $ctx['assignments_exist'] = (int)($stops['total'] ?? 0) > 0;
+    $finished = is_array($summary['route_finished'] ?? null) ? $summary['route_finished'] : [];
+    $dayOver = !empty($summary['day_over']);
+    $pendingRows = [];
+    foreach ($ctx['missed']['pending'] ?? [] as $row) {
+        if (!is_array($row)) {
+            $pendingRows[] = $row;
+            continue;
+        }
+        $driverId = (int)($row['driver_id'] ?? 0);
+        $row['missed'] = $dayOver || !empty($finished[$driverId]);
+        $pendingRows[] = $row;
+    }
+    if (is_array($ctx['missed'] ?? null)) {
+        $ctx['missed']['pending'] = $pendingRows;
+    }
+    return $ctx;
+}
+
 function bakery_manager_phone_apply_stop_counts(PDO $db, array $ctx): array
 {
     $stopsAvailable = function_exists('table_exists')
@@ -458,7 +498,6 @@ function bakery_manager_phone_next_action(array $ctx, ?array $only = null): arra
     if ($allow('unassigned') && $unassigned > 0 && $assignmentsExist) {
         return $step('unassigned', bakery_manager_phone_href($date, 'routes'), 'attention', $unassigned, 'ux.manager.why_unassigned');
     }
-    $center = (defined('BASE_URL') ? BASE_URL : '') . 'production_center.php?date=' . rawurlencode($date);
     $planUncommitted = array_key_exists('plan_committed', $ctx) && $ctx['plan_committed'] === false;
     $dailyOrders = array_key_exists('dailyOrders', $ctx) && $ctx['dailyOrders'] !== null ? (int)$ctx['dailyOrders'] : null;
     // No dated orders yet: releasing a plan would commit nothing to bake. Orders come first.
@@ -469,15 +508,12 @@ function bakery_manager_phone_next_action(array $ctx, ?array $only = null): arra
         return $step('no_orders', $ordersHref, 'attention', 0);
     }
     if ($allow('release') && $planUncommitted) {
-        $savedItems = (int)($ctx['productionSummary']['planned_products'] ?? 0);
-        if (!empty($ctx['plan_commits_ready']) && $savedItems > 0) {
-            return $step('release', $center, 'attention', 0);
-        }
+        // Committing a plan is not a step the floor records.
         $skipped[] = 'release';
     }
     $drift = (int)($ctx['plan_drift'] ?? 0);
     if ($allow('drift') && $drift > 0) {
-        return $step('drift', $center, 'attention', $drift);
+        $skipped[] = 'drift';
     }
     if ($allow('bake') && $remaining > 0) {
         if (($recording['production'] ?? 'not_recorded') === 'recorded') {
@@ -1651,6 +1687,11 @@ function bakery_manager_phone_render(array $ctx): void
     <?php endif; ?>
   </header>
   <?php if (!empty($ctx['show_tabs'])) { echo bakery_manager_phone_tabs_html($ctx); } ?>
+  <?php
+    if (is_array($ctx['operating'] ?? null)) {
+        echo bakery_operating_today_summary_html($ctx['operating'], is_array($ctx['operating_quiet'] ?? null) ? $ctx['operating_quiet'] : []);
+    }
+  ?>
 
   <?php if (!empty($ctx['error'])): ?>
     <div class="sf-alert sf-alert--warning" role="alert"><?php echo $h($ctx['error']); ?></div>
@@ -1762,7 +1803,12 @@ function bakery_manager_phone_card_next(array $ctx, array $v): void
       $nextCount = (int)($action['count'] ?? 0);
       $nextCountKey = 'manager_phone.next_count_' . (string)($action['key'] ?? '');
       // In progress carries its count in the why line, so it is not printed twice.
-      $nextCountText = $nextCount > 0 && $action['key'] !== 'in_progress' && function_exists('bakery_t') ? bakery_t($nextCountKey, ['count' => number_format($nextCount)]) : '';
+      // Stops with no driver use the same sentence as the other screens.
+      if ($nextCount > 0 && ($action['key'] ?? '') === 'unassigned') {
+          $nextCountText = bakery_operating_stops_no_driver_text($nextCount);
+      } else {
+          $nextCountText = $nextCount > 0 && $action['key'] !== 'in_progress' && function_exists('bakery_t') ? bakery_t($nextCountKey, ['count' => number_format($nextCount)]) : '';
+      }
       if ($nextCountText !== '' && $nextCountText !== $nextCountKey):
     ?>
       <p><?php echo $h($nextCountText); ?></p>
@@ -1905,7 +1951,15 @@ function bakery_manager_phone_routes_vars(array $ctx): array
     $date = (string)$ctx['date'];
     $h = 'bakery_manager_phone_h';
     $plan = $ctx['routePlan'] ?? [];
-    $unassignedCount = (int)($plan['unassigned_count'] ?? $ctx['unassigned'] ?? 0);
+    $operating = is_array($ctx['operating'] ?? null) ? $ctx['operating'] : null;
+    if (is_array($operating) && !empty($operating['available'])) {
+        $unassignedCount = (int)($operating['unassigned_stops'] ?? 0);
+        $plan['unassigned_by_zone'] = is_array($operating['unassigned_by_zone'] ?? null)
+            ? $operating['unassigned_by_zone']
+            : [];
+    } else {
+        $unassignedCount = (int)($plan['unassigned_count'] ?? $ctx['unassigned'] ?? 0);
+    }
     $driverStops = $ctx['driver_stops'] ?? [];
     $restoreByDriver = $ctx['routeRestoreByDriver'] ?? [];
     if ($restoreByDriver === [] && ($ctx['db'] ?? null) instanceof PDO && function_exists('bakery_route_missing_standing_by_driver')) {
@@ -1929,8 +1983,8 @@ function bakery_manager_phone_card_unassigned(array $ctx, array $v): void
     ['date' => $date, 'h' => $h, 'plan' => $plan, 'unassignedCount' => $unassignedCount] = $v;
     ?>
   <?php if ($unassignedCount > 0): ?>
-    <section class="manager-phone__panel manager-phone__panel--loud">
-      <h2><?php echo htmlspecialchars(bakery_t('manager_phone.unassigned_count', ['count' => $unassignedCount]), ENT_QUOTES, 'UTF-8'); ?></h2>
+    <section class="manager-phone__panel<?php echo !empty($ctx['assignments_exist']) ? ' manager-phone__panel--loud' : ''; ?>">
+      <h2><?php echo htmlspecialchars(bakery_operating_stops_no_driver_text($unassignedCount), ENT_QUOTES, 'UTF-8'); ?></h2>
       <?php foreach ($plan['unassigned_by_zone'] ?? [] as $zone => $stops): ?>
         <?php
           $shown = array_slice($stops, 0, 8);
@@ -2410,9 +2464,9 @@ function bakery_manager_phone_card_kitchen_head(array $ctx, array $v): void
       <?php if ($planCommit === null): ?>
         <span class="manager-phone__chip"><?php bakery_te('ux.manager.plan_from_orders'); ?></span>
       <?php else: ?>
-        <span class="manager-phone__chip<?php echo $driftCount > 0 ? ' manager-phone__chip--loud' : ''; ?>"><?php echo $h($committedAtLabel); ?></span>
+        <span class="manager-phone__chip"><?php echo $h($committedAtLabel); ?></span>
         <?php if ($driftCount > 0): ?>
-          <span class="manager-phone__chip manager-phone__chip--loud"><?php echo $h(bakery_t('manager_phone.plan_drift_count', ['count' => $driftCount])); ?></span>
+          <span class="manager-phone__chip"><?php echo $h(bakery_t('ux.manager.untracked_group', ['n' => 1])); ?> · <?php echo $h(bakery_t('manager_phone.plan_drift_count', ['count' => $driftCount])); ?></span>
         <?php endif; ?>
       <?php endif; ?>
     </div>
@@ -2593,14 +2647,43 @@ function bakery_manager_phone_missed_vars(array $ctx): array
     $missed = $ctx['missed'] ?? ['failed' => [], 'pending' => [], 'unassigned' => []];
     $db = $ctx['db'] ?? null;
     $runFinished = !empty($ctx['run_finished']);
-    $pendingKey = $runFinished ? 'manager_phone.bucket_pending' : 'manager_phone.bucket_still_out';
+    $stillOut = [];
+    $notRecorded = [];
+    foreach ($missed['pending'] ?? [] as $row) {
+        $isMissed = $runFinished || (is_array($row) && !empty($row['missed']));
+        if ($isMissed) {
+            $notRecorded[] = $row;
+        } else {
+            $stillOut[] = $row;
+        }
+    }
+    $operating = is_array($ctx['operating'] ?? null) ? $ctx['operating'] : null;
+    if (is_array($operating) && !empty($operating['available'])) {
+        $unassignedCount = (int)($operating['unassigned_stops'] ?? 0);
+        $unassignedRows = [];
+        foreach ($operating['unassigned_by_zone'] ?? [] as $zone => $stops) {
+            foreach ($stops as $stop) {
+                if (!is_array($stop)) {
+                    continue;
+                }
+                $stop['zone'] = (string)$zone;
+                $unassignedRows[] = $stop;
+            }
+        }
+    } else {
+        $unassignedRows = is_array($missed['unassigned'] ?? null) ? $missed['unassigned'] : [];
+        $unassignedCount = count($unassignedRows);
+    }
     return [
         'date' => $date,
         'h' => $h,
         'missed' => $missed,
         'db' => $db,
         'runFinished' => $runFinished,
-        'pendingKey' => $pendingKey,
+        'stillOut' => $stillOut,
+        'notRecorded' => $notRecorded,
+        'unassignedRows' => $unassignedRows,
+        'unassignedCount' => $unassignedCount,
     ];
 }
 
@@ -2623,7 +2706,7 @@ function bakery_manager_phone_card_exception_desk(array $ctx, array $v): void
 /** Card `missed_buckets` (missed tab). See the Card registry. */
 function bakery_manager_phone_card_missed_buckets(array $ctx, array $v): void
 {
-    ['date' => $date, 'h' => $h, 'missed' => $missed, 'runFinished' => $runFinished, 'pendingKey' => $pendingKey] = $v;
+    ['date' => $date, 'h' => $h, 'missed' => $missed, 'stillOut' => $stillOut, 'notRecorded' => $notRecorded, 'unassignedRows' => $unassignedRows, 'unassignedCount' => $unassignedCount] = $v;
     ?>
   <section class="manager-phone__panel<?php echo $missed['failed'] ? ' manager-phone__panel--loud' : ''; ?>">
     <h2><?php echo htmlspecialchars(bakery_t('manager_phone.bucket_failed', ['count' => count($missed['failed'])]), ENT_QUOTES, 'UTF-8'); ?></h2>
@@ -2645,33 +2728,54 @@ function bakery_manager_phone_card_missed_buckets(array $ctx, array $v): void
     <?php endif; ?>
   </section>
 
-  <section class="manager-phone__panel<?php echo $runFinished && $missed['pending'] ? ' manager-phone__panel--loud' : ''; ?>">
-    <h2><?php echo htmlspecialchars(bakery_t($pendingKey, ['count' => count($missed['pending'])]), ENT_QUOTES, 'UTF-8'); ?></h2>
-    <?php if (!$missed['pending']): ?>
-      <p><?php bakery_te('manager_phone.none'); ?></p>
-    <?php else: ?>
-      <ul class="manager-phone__list">
-        <?php foreach ($missed['pending'] as $row): ?>
-          <?php $routeHref = bakery_manager_phone_missed_route_href($date, (int)($row['driver_id'] ?? 0)); ?>
-          <li>
-            <strong><?php echo $h($row['customer_name']); ?></strong>
-            <small><?php echo $h((string)$row['driver_name']); ?></small>
-            <?php if ($routeHref !== ''): ?>
-              <a href="<?php echo $h($routeHref); ?>"><?php bakery_te('manager_phone.open_route'); ?></a>
-            <?php endif; ?>
-          </li>
-        <?php endforeach; ?>
-      </ul>
-    <?php endif; ?>
-  </section>
-
+  <?php if ($stillOut !== []): ?>
   <section class="manager-phone__panel">
-    <h2><?php echo htmlspecialchars(bakery_t('manager_phone.bucket_unassigned', ['count' => count($missed['unassigned'])]), ENT_QUOTES, 'UTF-8'); ?></h2>
-    <?php if (!$missed['unassigned']): ?>
+    <h2><?php echo htmlspecialchars(bakery_t('manager_phone.bucket_still_out', ['count' => count($stillOut)]), ENT_QUOTES, 'UTF-8'); ?></h2>
+    <ul class="manager-phone__list">
+      <?php foreach ($stillOut as $row): ?>
+        <?php $routeHref = bakery_manager_phone_missed_route_href($date, (int)($row['driver_id'] ?? 0)); ?>
+        <li>
+          <strong><?php echo $h($row['customer_name']); ?></strong>
+          <small><?php echo $h((string)$row['driver_name']); ?></small>
+          <?php if ($routeHref !== ''): ?>
+            <a href="<?php echo $h($routeHref); ?>"><?php bakery_te('manager_phone.open_route'); ?></a>
+          <?php endif; ?>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+  </section>
+  <?php endif; ?>
+
+  <?php if ($notRecorded !== []): ?>
+  <section class="manager-phone__panel manager-phone__panel--loud">
+    <h2><?php echo htmlspecialchars(bakery_t('manager_phone.bucket_pending', ['count' => count($notRecorded)]), ENT_QUOTES, 'UTF-8'); ?></h2>
+    <ul class="manager-phone__list">
+      <?php foreach ($notRecorded as $row): ?>
+        <?php $routeHref = bakery_manager_phone_missed_route_href($date, (int)($row['driver_id'] ?? 0)); ?>
+        <li>
+          <strong><?php echo $h($row['customer_name']); ?></strong>
+          <small><?php echo $h((string)$row['driver_name']); ?></small>
+          <?php if ($routeHref !== ''): ?>
+            <a href="<?php echo $h($routeHref); ?>"><?php bakery_te('manager_phone.open_route'); ?></a>
+          <?php endif; ?>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+  </section>
+  <?php elseif ($stillOut === []): ?>
+  <section class="manager-phone__panel">
+    <h2><?php echo htmlspecialchars(bakery_t('manager_phone.bucket_still_out', ['count' => 0]), ENT_QUOTES, 'UTF-8'); ?></h2>
+    <p><?php bakery_te('manager_phone.none'); ?></p>
+  </section>
+  <?php endif; ?>
+
+  <section class="manager-phone__panel<?php echo $unassignedCount > 0 && !empty($ctx['assignments_exist']) ? ' manager-phone__panel--loud' : ''; ?>">
+    <h2><?php echo htmlspecialchars(bakery_operating_stops_no_driver_text($unassignedCount), ENT_QUOTES, 'UTF-8'); ?></h2>
+    <?php if (!$unassignedRows): ?>
       <p><?php bakery_te('manager_phone.none'); ?></p>
     <?php else: ?>
       <ul class="manager-phone__list">
-        <?php foreach ($missed['unassigned'] as $row): ?>
+        <?php foreach ($unassignedRows as $row): ?>
           <li>
             <strong><?php echo $h((string)($row['customer_name'] ?? '')); ?></strong>
             <small><?php echo $h((string)($row['zone'] ?? '')); ?></small>

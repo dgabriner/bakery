@@ -894,6 +894,53 @@ function bakery_planning_load_orders(PDO $db, string $from, string $to, int $cus
     return $out;
 }
 
+/**
+ * The assignment rows Manager counts for one date: every row on that date, skipped
+ * stops and carry-forward targets included. This read is Manager's list, unchanged.
+ *
+ * @return array<int,list<array<string,mixed>>>
+ */
+function bakery_planning_load_manager_stops(PDO $db, string $date): array
+{
+    if (!function_exists('bakery_manager_phone_driver_stops')) {
+        require_once __DIR__ . '/manager_phone.php';
+    }
+    return bakery_manager_phone_driver_stops($db, $date);
+}
+
+/**
+ * One driver's route from Manager's rows, counted the way Manager counts it: every row is a
+ * stop, skipped and carried ones included. Pieces and closed come from those same rows, so
+ * the three numbers on a driver card describe one set of stops. Pieces are the order's
+ * non-credit pieces from L6 ($pcsByOrder); closed is delivered or confirmed, never a skipped row.
+ *
+ * @param array<int,list<array<string,mixed>>> $stopsByDriver
+ * @param array<int,int> $pcsByOrder
+ * @return array<int,array{stops:int,pcs:int,closed:int}>
+ */
+function bakery_planning_manager_route_load(array $stopsByDriver, array $pcsByOrder): array
+{
+    $out = [];
+    foreach ($stopsByDriver as $driverId => $stops) {
+        $load = ['stops' => 0, 'pcs' => 0, 'closed' => 0];
+        foreach ($stops as $stop) {
+            if (!is_array($stop)) {
+                continue;
+            }
+            $load['stops']++;
+            $load['pcs'] += (int)($pcsByOrder[(int)($stop['daily_order_id'] ?? 0)] ?? 0);
+            // A skipped row was not delivered on this route, even when another driver confirmed the order.
+            if ((string)($stop['delivery_status'] ?? '') !== 'cancelled' && bakery_planning_order_closed($stop)) {
+                $load['closed']++;
+            }
+        }
+        if ($load['stops'] > 0) {
+            $out[(int)$driverId] = $load;
+        }
+    }
+    return $out;
+}
+
 /** L7: non-credit lines for a date range. */
 function bakery_planning_load_lines(PDO $db, string $from, string $to, int $customerId = 0, bool $withNames = false): array
 {
@@ -3954,6 +4001,28 @@ function bakery_planning_build(PDO $db, array $req, ?string $today = null): arra
 
     $zoneSummary = $view === 'zones' ? bakery_planning_zone_summary($m) : null;
 
+    // Today and tomorrow read Manager's assignment rows. Two queries, today lens only.
+    // Pieces per order come from L6, which already holds both dates; no query per row.
+    $routeStops = [];
+    if ($lens === 'today') {
+        foreach ([$D, bakery_planning_add_days($D, 1)] as $routeDate) {
+            $pcsByOrder = [];
+            foreach ($orders as $o) {
+                if ((string)$o['order_date'] === $routeDate) {
+                    $pcsByOrder[(int)$o['id']] = (int)$o['pcs'];
+                }
+            }
+            try {
+                $routeStops[$routeDate] = bakery_planning_manager_route_load(
+                    bakery_planning_load_manager_stops($db, $routeDate),
+                    $pcsByOrder
+                );
+            } catch (Throwable $e) {
+                error_log('planning console route stops: ' . $e->getMessage());
+            }
+        }
+    }
+
     // Row filters after compute.
     $zoneFilter = (string)($req['zone'] ?? '');
     $known = array_column($zones, 'name');
@@ -4057,6 +4126,7 @@ function bakery_planning_build(PDO $db, array $req, ?string $today = null): arra
         'zone_summary' => $zoneSummary,
         'max_stops' => $maxStops,
         'carry_today' => bakery_planning_schema($db)['has_carry'] && in_array($today, $win['strip_dates'], true),
+        'route_stops' => $routeStops,
     ];
 }
 
@@ -6130,9 +6200,10 @@ function bakery_planning_today_closed(array $m, string $y): array
  * order is a stop, and a cell with no order is standing with no order yet (a forecast on a
  * date not built, "missing" on a built one), so the two are never one number. On a past
  * date a cell with no order was no delivery, so it is left out. Finish times come from the
- * footer; closed counts the orders on that date.
+ * footer; closed counts the orders on that date. When Manager's rows are loaded (today lens,
+ * D and D+1), stops, pcs and closed all come from those rows; cap_stops keeps the grid count.
  *
- * @return array<int,array{stops:int,pcs:int,standing_stops:int,standing_pcs:int,closed:int,footer_stops:int,finish:?string,over_time:bool}>
+ * @return array<int,array{stops:int,pcs:int,standing_stops:int,standing_pcs:int,closed:int,cap_stops:int,footer_stops:int,finish:?string,over_time:bool}>
  */
 function bakery_planning_today_driver_load(array $m, string $d): array
 {
@@ -6168,6 +6239,35 @@ function bakery_planning_today_driver_load(array $m, string $d): array
             $rows[$did]['standing_pcs'] += (int)($cell['eff_qty'] ?? 0);
         }
     }
+    // The 15-stop cap and the own-max ceiling keep counting live stops only (skipped and
+    // carried stops stay out). Whether skipped stops should count there is the owner's call.
+    foreach ($rows as $did => &$r) {
+        $r['cap_stops'] = $r['stops'];
+    }
+    unset($r);
+    // Manager's rows replace stops, pieces and closed together, so one card reads one set of
+    // stops. Standing with no order stays apart.
+    $managed = $m['route_stops'][$d] ?? null;
+    if (is_array($managed)) {
+        foreach ($rows as $did => &$r) {
+            $load = $managed[(int)$did] ?? null;
+            $r['stops'] = (int)($load['stops'] ?? 0);
+            $r['pcs'] = (int)($load['pcs'] ?? 0);
+            $r['closed'] = (int)($load['closed'] ?? 0);
+        }
+        unset($r);
+        foreach ($managed as $did => $load) {
+            $did = (int)$did;
+            if ((int)($load['stops'] ?? 0) <= 0 || isset($rows[$did])) {
+                continue;
+            }
+            $rows[$did] = $blank;
+            $rows[$did]['cap_stops'] = 0;
+            $rows[$did]['stops'] = (int)$load['stops'];
+            $rows[$did]['pcs'] = (int)($load['pcs'] ?? 0);
+            $rows[$did]['closed'] = (int)($load['closed'] ?? 0);
+        }
+    }
     foreach ($rows as $did => $r) {
         if ($r['stops'] === 0 && $r['standing_stops'] === 0) {
             unset($rows[$did]);
@@ -6189,7 +6289,8 @@ function bakery_planning_today_drivers(array $m, string $d, array $own): array
     $out = [];
     foreach (bakery_planning_today_driver_load($m, $d) as $did => $r) {
         $max = isset($own[$did]) ? (int)$own[$did]['max'] : null;
-        $total = $r['stops'] + $r['standing_stops'];
+        // Ceilings compare live stops only, as before Manager's count was shown.
+        $total = $r['cap_stops'] + $r['standing_stops'];
         $above = $max !== null && $total > $max;
         $overCap = $cap > 0 && $did > 0 && $d >= $today && $total > $cap;
         $closed = $d <= $today ? $r['closed'] : null;
@@ -6367,6 +6468,12 @@ function bakery_planning_today_ready(array $m, string $t): array
     return $out;
 }
 
+/** Words already on the screen: a multi-day bake's sum is a cycle total, not one night. */
+function bakery_planning_cycle_label(): string
+{
+    return bakery_t('baker_day.cycle_label') . ' · ' . bakery_t('planning_console.kitchen_col_total');
+}
+
 /**
  * Section 4: the bake runs whose bake date is D. Pieces split by basis per line, so on the
  * books, standing forecast and empty-order standing pieces are never one number.
@@ -6413,6 +6520,31 @@ function bakery_planning_today_bake(array $m, string $D): array
                 }
             }
         }
+        $familyOf = static function (int $pid) use ($meta): string {
+            return (string)($meta[$pid]['family'] ?? BAKERY_PRODUCTION_CADENCE_DAILY);
+        };
+        $days = [];
+        foreach ($run['covers'] as $d) {
+            $dated = 0;
+            $forecast = 0;
+            $shell = 0;
+            foreach (($demand[$d]['by_customer'] ?? []) as $c) {
+                $fam = 0;
+                foreach ($c['products'] as $pid => $q) {
+                    if ($familyOf((int)$pid) === $family) {
+                        $fam += (int)$q;
+                    }
+                }
+                if ($c['basis'] === 'dated') {
+                    $dated += $fam;
+                } elseif ($c['basis'] === 'shell') {
+                    $shell += $fam;
+                } else {
+                    $forecast += $fam;
+                }
+            }
+            $days[(string)$d] = ['dated' => $dated, 'forecast' => $forecast, 'shell' => $shell];
+        }
         $runs[] = [
             'bake_date' => (string)$run['bake_date'],
             'family' => $family,
@@ -6425,6 +6557,7 @@ function bakery_planning_today_bake(array $m, string $D): array
             'forecast_pcs' => max(0, (int)$run['forecast_pcs'] - (int)$run['shell_pcs']),
             'shell_pcs' => (int)$run['shell_pcs'],
             'unrouted_pcs' => (int)$run['unrouted_pcs'],
+            'days' => $days,
             'lines' => array_values(array_filter($lines, static function ($l) {
                 return $l['dated'] + $l['forecast'] + $l['shell'] > 0;
             })),
@@ -6967,6 +7100,10 @@ function bakery_planning_today_render_bake(array $m, array $b): string
             $html .= '<article class="' . $classes . '"><h3 class="pc-today-card__head">' . $h(bakery_t($family))
                 . (!empty($run['holiday_bake']) ? ' <span class="pc-flag pc-flag--info">' . $h(bakery_t('planning_console.holiday_bake')) . '</span>' : '') . '</h3>';
             // Pieces by basis: on the books, standing forecast, empty orders. Never summed.
+            $multi = count($run['covers']) > 1;
+            if ($multi) {
+                $html .= '<p class="pc-muted">' . $h(bakery_planning_cycle_label()) . '</p>';
+            }
             $parts = [];
             if ((int)$run['dated_pcs'] > 0) {
                 $parts[] = [(int)$run['dated_pcs'], $run['basis'] === 'past' ? 'past' : 'committed', false];
@@ -6986,6 +7123,21 @@ function bakery_planning_today_render_bake(array $m, array $b): string
             }
             $covers = implode(', ', array_map('bakery_planning_date_label', $run['covers']));
             $html .= '<p class="pc-muted">' . $h(bakery_t('planning_console.today_bake_covers', ['dates' => $covers])) . '</p>';
+            if ($multi) {
+                $html .= '<ul class="pc-kitchen-days">';
+                foreach ($run['covers'] as $d) {
+                    $d = (string)$d;
+                    $day = $run['days'][$d] ?? ['dated' => 0, 'forecast' => 0, 'shell' => 0];
+                    // A night with only empty-order pieces shows the chip alone, not "0 pieces" first.
+                    $night = bakery_planning_kitchen_pair((int)$day['dated'], (int)$day['forecast'], true, (int)$day['shell'] > 0);
+                    if ((int)$day['shell'] > 0) {
+                        $night .= ($night !== '' ? ' ' : '') . bakery_planning_today_chip('shell') . ' ' . $h(bakery_planning_n('pieces', (int)$day['shell']));
+                    }
+                    $html .= '<li class="pc-kitchen-day"><div class="pc-kitchen-day__line"><span class="pc-kitchen-day__name">'
+                        . $h(bakery_planning_date_label($d)) . '</span> <span class="pc-kitchen-day__n">' . $night . '</span></div></li>';
+                }
+                $html .= '</ul>';
+            }
             if ((int)$run['unrouted_pcs'] > 0) {
                 $html .= '<p><span class="pc-flag pc-flag--warn">' . $h(bakery_t('planning_console.today_bake_unrouted', ['pieces' => bakery_planning_n('pieces', (int)$run['unrouted_pcs'])])) . '</span></p>';
             }
@@ -9568,7 +9720,11 @@ function bakery_planning_kitchen_render_run(array $m, array $run): string
     $html .= '</div>';
 
     // First line: the number that matters, with where it comes from. Two numbers when both sides exist.
+    // A run that covers more than one delivery day is a cycle total. Each night is listed below.
     $html .= '<div class="pc-kitchen-run__total">';
+    if (count($run['covers']) > 1) {
+        $html .= '<p class="pc-muted">' . $h(bakery_planning_cycle_label()) . '</p>';
+    }
     if ($book > 0 && $fc > 0) {
         $html .= '<p><span class="pc-big">' . $h(bakery_planning_n('pieces', $book)) . '</span> ' . bakery_planning_kitchen_chip($bookBasis) . '</p>'
             . '<p><span class="pc-big pc-approx">' . $h(bakery_planning_kitchen_approx($fc, true)) . '</span> ' . bakery_planning_kitchen_chip('forecast') . '</p>';

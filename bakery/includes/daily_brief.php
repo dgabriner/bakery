@@ -11,6 +11,7 @@ if (!defined('ACCESS_ALLOWED')) {
 require_once __DIR__ . '/dashboard_command_center.php';
 require_once __DIR__ . '/demand_review.php';
 require_once __DIR__ . '/operational_exceptions.php';
+require_once __DIR__ . '/operating_today.php';
 
 /** Minimum absolute unit change to surface in the brief. */
 define('BAKERY_BRIEF_MIN_UNIT_DELTA', 3);
@@ -66,11 +67,18 @@ function bakery_daily_brief_build(PDO $db, string $date, array $options = []): a
     $mode = bakery_daily_brief_resolve_mode($commandCenter, $date, $today, $dailyRun);
     $runStatus = bakery_daily_brief_run_status($commandCenter, $dailyRun);
 
+    $operating = bakery_operating_today($db, $date);
+    if (!empty($operating['available'])) {
+        $scaleDelivered = (int)($operating['stops']['delivered'] ?? 0);
+    }
     $scale = bakery_daily_brief_scale($commandCenter, $demandReview);
+    if (isset($scaleDelivered)) {
+        $scale['delivered_stops'] = $scaleDelivered;
+    }
     $importantChanges = bakery_daily_brief_important_changes($db, $date, $demandReview);
     $production = bakery_daily_brief_production($db, $date, $commandCenter);
     $customerNotes = bakery_daily_brief_customer_notes($db, $date);
-    $drivers = bakery_daily_brief_drivers($db, $date, $commandCenter);
+    $drivers = bakery_daily_brief_drivers($db, $date, $commandCenter, $operating);
     $ingredientAlerts = bakery_daily_brief_ingredient_alerts($db, $date);
     $handoff = $mode === 'handoff'
         ? bakery_daily_brief_handoff($commandCenter, $production, $drivers, $db, $date, $dailyRun)
@@ -88,6 +96,9 @@ function bakery_daily_brief_build(PDO $db, string $date, array $options = []): a
     }
 
     $exceptions = bakery_ops_enrich_exceptions($commandCenter['exceptions'], $date);
+    $alarmSplit = bakery_operating_split_alarms($db, $exceptions, $operating);
+    $exceptions = $alarmSplit['red'];
+    $operatingQuiet = $alarmSplit['quiet'];
     $hasDataErrors = $demandError !== null
         || !empty($commandCenter['section_errors'])
         || !empty($commandCenter['has_blocking_error']);
@@ -108,6 +119,8 @@ function bakery_daily_brief_build(PDO $db, string $date, array $options = []): a
         'production' => $production,
         'customer_notes' => $customerNotes,
         'drivers' => $drivers,
+        'operating' => $operating,
+        'operating_quiet' => $operatingQuiet,
         'ingredient_alerts' => $ingredientAlerts,
         'handoff' => $handoff,
         'exceptions' => $exceptions,
@@ -749,15 +762,20 @@ function bakery_daily_brief_customer_notes(PDO $db, string $date): array
     return array_slice($notes, 0, 15);
 }
 
-function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter): array
+function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter, ?array $operating = null): array
 {
     $base = defined('BASE_URL') ? BASE_URL : '';
     $links = $commandCenter['links'];
     $drivers = [];
-    $unassigned = bakery_daily_brief_metric_value(
-        bakery_daily_brief_stage_by_key($commandCenter, 'delivery') ?? [],
-        'unassigned'
-    );
+    if ($operating === null) {
+        $operating = bakery_operating_today($db, $date);
+    }
+    $unassigned = !empty($operating['available'])
+        ? (int)$operating['unassigned_stops']
+        : bakery_daily_brief_metric_value(
+            bakery_daily_brief_stage_by_key($commandCenter, 'delivery') ?? [],
+            'unassigned'
+        );
 
     if (!table_exists($db, 'daily_order_assignments') || !table_exists($db, 'drivers')) {
         return [
@@ -775,9 +793,9 @@ function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter)
             SELECT d.id AS driver_id, d.name AS driver_name,
                    COUNT(DISTINCT doa.id) AS stop_count,
                    COALESCE(SUM(doi.quantity), 0) AS units,
-                   SUM(CASE WHEN doa.delivery_status = 'delivered' THEN 1 ELSE 0 END) AS delivered_stops,
-                   SUM(CASE WHEN doa.delivery_status = 'failed' THEN 1 ELSE 0 END) AS failed_stops,
-                   SUM(CASE WHEN doa.delivery_status IN ('pending','in_transit') THEN 1 ELSE 0 END) AS open_stops
+                   COUNT(DISTINCT CASE WHEN doa.delivery_status = 'delivered' THEN doa.id END) AS delivered_stops,
+                   COUNT(DISTINCT CASE WHEN doa.delivery_status = 'failed' THEN doa.id END) AS failed_stops,
+                   COUNT(DISTINCT CASE WHEN doa.delivery_status IN ('pending','in_transit') THEN doa.id END) AS open_stops
             FROM daily_order_assignments doa
             JOIN drivers d ON d.id = doa.driver_id
             JOIN daily_orders do ON do.id = doa.daily_order_id
@@ -789,6 +807,12 @@ function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter)
         ");
         $stmt->execute([$date, $date]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $operatingByDriver = [];
+        if (!empty($operating['available'])) {
+            foreach ($operating['by_driver'] ?? [] as $candidate) {
+                $operatingByDriver[(int)($candidate['driver_id'] ?? 0)] = $candidate;
+            }
+        }
 
         $loadedByDriver = [];
         if (!empty($commandCenter['inventory_ready']) && table_exists($db, 'driver_loads')) {
@@ -823,20 +847,22 @@ function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter)
             }
 
             $issues = [];
-            if ((int)$row['failed_stops'] > 0) {
-                $issues[] = (int)$row['failed_stops'] . ' failed';
-            }
-            if ($loadStatus === 'not_loaded' || $loadStatus === 'partial') {
-                $issues[] = 'load incomplete';
+            $opDriver = $operatingByDriver[$driverId] ?? null;
+            $stopCount = $opDriver ? (int)$opDriver['total'] : (int)$row['stop_count'];
+            $deliveredStops = $opDriver ? (int)$opDriver['delivered'] : (int)$row['delivered_stops'];
+            $openStops = $opDriver ? (int)$opDriver['open'] : (int)$row['open_stops'];
+            $failedStops = $opDriver ? (int)$opDriver['failed'] : (int)$row['failed_stops'];
+            if ($failedStops > 0) {
+                $issues[] = $failedStops . ' failed';
             }
 
             $drivers[] = [
                 'driver_id' => $driverId,
                 'driver_name' => (string)$row['driver_name'],
-                'stop_count' => (int)$row['stop_count'],
+                'stop_count' => $stopCount,
                 'units' => $units,
-                'delivered_stops' => (int)$row['delivered_stops'],
-                'open_stops' => (int)$row['open_stops'],
+                'delivered_stops' => $deliveredStops,
+                'open_stops' => $openStops,
                 'load_status' => $loadStatus,
                 'issues' => $issues,
             ];
@@ -846,9 +872,6 @@ function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter)
     }
 
     $summary = count($drivers) . ' driver' . (count($drivers) === 1 ? '' : 's');
-    if ($unassigned !== null && $unassigned > 0) {
-        $summary .= ' · ' . $unassigned . ' unassigned order' . ($unassigned === 1 ? '' : 's');
-    }
 
     return [
         'routes' => $drivers,

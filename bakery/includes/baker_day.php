@@ -13,6 +13,77 @@ require_once __DIR__ . '/formula_structure.php';
 require_once __DIR__ . '/staff_driver_profile.php';
 require_once __DIR__ . '/pack_list.php';
 
+function bakery_baker_day_zone(): DateTimeZone
+{
+    return new DateTimeZone('America/Los_Angeles');
+}
+
+/**
+ * Delivery date the bake sheet opens on. The sheet is keyed on the delivery
+ * day, not the weekday the dough was mixed. Friday evening opens Saturday,
+ * the first delivery of Friday's bake. Saturday opens Sunday. Sunday opens
+ * Monday. The same calendar day names the same delivery at any hour.
+ *
+ * @return array{today:string, delivery_date:string, weekday:int, day_name:string}
+ */
+function bakery_baker_day_open_delivery(?string $clock = null): array
+{
+    $zone = bakery_baker_day_zone();
+    $clock = $clock === null ? '' : trim($clock);
+    if ($clock === '') {
+        $now = new DateTimeImmutable('now', $zone);
+    } else {
+        $now = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $clock, $zone);
+        if (!$now instanceof DateTimeImmutable) {
+            $now = DateTimeImmutable::createFromFormat('!Y-m-d', $clock, $zone);
+            if ($now instanceof DateTimeImmutable) {
+                $now = $now->setTime(12, 0);
+            }
+        }
+        if (!$now instanceof DateTimeImmutable) {
+            throw new InvalidArgumentException('Clock must be Y-m-d or Y-m-d H:i:s');
+        }
+    }
+    $delivery = $now->setTime(12, 0)->modify('+1 day');
+    $weekday = (int)$delivery->format('N');
+    $names = function_exists('bakery_day_names') ? bakery_day_names() : [];
+    $dayName = (string)($names[$weekday] ?? $delivery->format('l'));
+
+    return [
+        'today' => $now->format('Y-m-d'),
+        'delivery_date' => $delivery->format('Y-m-d'),
+        'weekday' => $weekday,
+        'day_name' => $dayName,
+    ];
+}
+
+function bakery_baker_day_delivery_day_name(string $deliveryDate): string
+{
+    $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $deliveryDate, bakery_baker_day_zone());
+    if (!$parsed instanceof DateTimeImmutable || $parsed->format('Y-m-d') !== $deliveryDate) {
+        return '';
+    }
+    $weekday = (int)$parsed->format('N');
+    $names = function_exists('bakery_day_names') ? bakery_day_names() : [];
+
+    return (string)($names[$weekday] ?? $parsed->format('l'));
+}
+
+function bakery_baker_day_tomorrow_bake_label(?string $clock = null): string
+{
+    $open = bakery_baker_day_open_delivery($clock);
+    $namedKey = 'baker_day.next_bake_named';
+    $named = function_exists('bakery_t')
+        ? bakery_t($namedKey, ['day' => $open['day_name']])
+        : $namedKey;
+    if ($named !== $namedKey) {
+        return $named;
+    }
+    $prefix = function_exists('bakery_t') ? bakery_t('baker_day.next_bake_day') : 'Tomorrow bake';
+
+    return $prefix . ': ' . $open['day_name'];
+}
+
 /**
  * @param array<int,int> $quantities product_id => pieces
  * @return array<int,int>

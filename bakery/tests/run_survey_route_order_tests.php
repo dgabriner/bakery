@@ -66,6 +66,24 @@ $assert(bakery_sms_segment_count($sms) <= 3, 'route-order SMS stays within 3 seg
 
 $assert(in_array('route_order', ['route_order'], true), 'kind name reserved');
 
+$hand = bakery_survey_route_order_plan([], [
+    ['id' => 2, 'daily_order_id' => 20, 'delivery_status' => 'pending', 'name' => 'Late', 'deliver_by' => '06:00:00'],
+    ['id' => 4, 'daily_order_id' => 40, 'delivery_status' => 'pending', 'name' => 'Capp', 'deliver_by' => '07:00:00'],
+], [40, 20]);
+$assert((int)$hand[0]['daily_order_id'] === 40 && (int)$hand[1]['daily_order_id'] === 20, 'a tapped order is not rearranged by deliver-by time');
+
+require_once $root . '/includes/route_load.php';
+$capp = bakery_route_suggest_deliver_by_order([
+    ['name' => 'Alpha', 'deliver_by' => null],
+    ['name' => 'Bravo', 'deliver_by' => ''],
+    ['name' => 'Capp', 'deliver_by' => '07:00:00'],
+    ['name' => 'Delta', 'deliver_by' => null],
+    ['name' => 'Early', 'deliver_by' => '06:15'],
+    ['name' => 'Same', 'deliver_by' => '07:00'],
+    ['name' => 'Later', 'deliver_by' => '09:30:00'],
+]);
+$assert(array_column($capp, 'name') === ['Early', 'Capp', 'Same', 'Later', 'Alpha', 'Bravo', 'Delta'], 'Capp-style deliver-by stops come first and the rest keep today\'s order');
+
 // Page / wiring contracts (source).
 $surveysPhp = (string)file_get_contents($root . '/includes/surveys.php');
 $surveyPhp = (string)file_get_contents($root . '/survey.php');

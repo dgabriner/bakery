@@ -13,13 +13,51 @@ const driverAssignmentConfig = {
 };
 
 // Global variables
-let currentDriverId = null;
+var currentDriverId = null;
 let currentAssignments = [];
 let map = null;
 let directionsService = null;
 let directionsRenderer = null;
 let geocoder = null;
 let markers = [];
+
+function assignmentDriverName(driverId) {
+    const info = (driverAssignmentConfig.driversById || {})[String(driverId)]
+        || (driverAssignmentConfig.driversById || {})[driverId]
+        || {};
+    if (info.name) {
+        return info.name;
+    }
+    const heading = document.querySelector('.driver-section[data-driver-id="' + driverId + '"] h3');
+    return heading ? heading.textContent.trim() : 'Driver';
+}
+
+function assignmentStopCount(driverId) {
+    const list = document.querySelector('.route-order-list[data-driver-id="' + driverId + '"]');
+    if (!list) {
+        return 0;
+    }
+    return list.querySelectorAll('.order-item').length;
+}
+
+function assignmentStopLimitLine(name, stops) {
+    const cfg = window.__DRIVER_ASSIGNMENT__ || {};
+    const limit = parseInt(cfg.maxStops, 10) || 15;
+    if (!(stops > limit)) {
+        return '';
+    }
+    return String(cfg.stopLimitPattern || '__NAME__: __STOPS__ stops, limit __LIMIT__')
+        .replace('__NAME__', name)
+        .replace('__STOPS__', String(stops))
+        .replace('__LIMIT__', String(limit));
+}
+
+function warnAssignmentStopLimit(name, stops) {
+    const line = assignmentStopLimitLine(name, stops);
+    if (line) {
+        window.alert(line);
+    }
+}
 
 const bakeryAddress = '484 5th Street, San Francisco, CA';
 const routeStartMinutes = (6 * 60) + 40;
@@ -262,6 +300,8 @@ function saveAsStandingRoute() {
 
 // Assign specific driver from standing routes
 function assignFromStandingRoutes(driverId, button) {
+    var add = parseInt(button && button.getAttribute ? button.getAttribute('data-add-count') : '0', 10);
+    warnAssignmentStopLimit(assignmentDriverName(driverId), assignmentStopCount(driverId) + (add || 0));
     var message = button && button.getAttribute ? button.getAttribute('data-confirm') : '';
     if (!message) {
         message = (window.__DRIVER_ASSIGNMENT__ && window.__DRIVER_ASSIGNMENT__.restoreConfirm)
@@ -381,6 +421,12 @@ function routeLocationForOrder(order) {
         };
     }
     return order.address;
+}
+
+function escapeRouteHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+        return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch];
+    });
 }
 
 function optimizeConstraintAwareRoute(orders) {
@@ -563,8 +609,8 @@ function displayConstraintAwareRoute(result, customerOrder, orders, routeWithTim
                 <div class="drag-handle">⋮⋮</div>
                 <div class="stop-number">${idx + 1}</div>
                 <div class="stop-content">
-                    <strong>${customer.customer_name}</strong><br>
-                    <small>${customer.address}</small><br>
+                    <strong>${escapeRouteHtml(customer.customer_name)}</strong><br>
+                    <small>${escapeRouteHtml(customer.address)}</small><br>
                     🕐 Arrival: ${arrival}<br>
                     ${constraintStatus}
                 </div>
@@ -867,8 +913,17 @@ function transferAssignments(dailyOrderIds, fromDriverId, toDriverId, options = 
         return Promise.reject(new Error('no_orders'));
     }
 
-    const confirmMessage = options.confirmMessage
-        || ('Move ' + orderIds.length + ' stop' + (orderIds.length === 1 ? '' : 's') + ' to the selected driver?');
+    const limitLine = assignmentStopLimitLine(
+        assignmentDriverName(toDriverId),
+        assignmentStopCount(toDriverId) + orderIds.length
+    );
+    if (limitLine && options.skipConfirm === true) {
+        window.alert(limitLine);
+    }
+    const confirmMessage = limitLine && options.skipConfirm !== true
+        ? limitLine + '\n\n' + (options.confirmMessage || ('Move ' + orderIds.length + ' stop' + (orderIds.length === 1 ? '' : 's') + ' to the selected driver?'))
+        : (options.confirmMessage
+            || ('Move ' + orderIds.length + ' stop' + (orderIds.length === 1 ? '' : 's') + ' to the selected driver?'));
     if (options.skipConfirm !== true && !confirm(confirmMessage)) {
         return Promise.reject(new Error('cancelled'));
     }
@@ -1042,7 +1097,22 @@ function saveAssignments(assignments = null, mode = 'replace') {
     if (assignments.length === 0 && !confirm('Clear every movable stop from this driver\'s route for this date?')) {
         return;
     }
-    
+
+    let projectedStops = assignments.length;
+    if (saveMode === 'append') {
+        projectedStops = assignmentStopCount(driverId);
+        assignments.forEach(row => {
+            const id = String(row.daily_order_id);
+            const existing = document.querySelector('.route-order-list[data-driver-id="' + driverId + '"] .order-item[data-order-id="' + id + '"]');
+            if (!existing) {
+                projectedStops += 1;
+            }
+        });
+    } else if (saveMode === 'reorder') {
+        projectedStops = Math.max(assignmentStopCount(driverId), assignments.length);
+    }
+    warnAssignmentStopLimit(assignmentDriverName(driverId), projectedStops);
+
     fetch('driver_assignment.php', {
         method: 'POST',
         headers: {
@@ -1204,6 +1274,7 @@ function submitAddCustomerToRoute(extra) {
         alert('Choose a driver');
         return;
     }
+    warnAssignmentStopLimit(assignmentDriverName(driverId), assignmentStopCount(driverId) + 1);
 
     const assignedDriverId = parseInt(
         driverAssignmentConfig.assignedCustomerIdsToday[String(customerId)]

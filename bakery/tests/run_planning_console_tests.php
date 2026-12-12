@@ -1187,6 +1187,14 @@ $runM = [
 $runs = bakery_planning_kitchen_runs($runM, '2026-12-04', '2026-12-04');
 assert_eq(2, count($runs), 'Friday bakes one daily run and one Sour Flour run');
 assert_true($runs[0]['family'] === 'daily' && $runs[0]['covers'] === ['2026-12-05', '2026-12-06', '2026-12-07'] && $runs[0]['pcs'] === 14, 'the Friday daily run covers Saturday to Monday, carries out');
+$routeLoad = bakery_planning_manager_route_load([
+    4 => [
+        ['daily_order_id' => 1, 'delivery_status' => 'delivered'],
+        ['daily_order_id' => 2, 'delivery_status' => 'cancelled', 'delivery_confirmed_at' => '2026-12-04 10:00:00'],
+        ['daily_order_id' => 3, 'delivery_status' => 'pending'],
+    ],
+], [1 => 5, 2 => 7, 3 => 4]);
+assert_eq([4 => ['stops' => 3, 'pcs' => 16, 'closed' => 1]], $routeLoad, 'Manager\'s rows give stops, pieces and closed from one set; a skipped row is a stop, never closed');
 assert_true($runs[1]['family'] === 'sour_flour' && $runs[1]['covers'] === ['2026-12-05', '2026-12-06'] && $runs[1]['pcs'] === 3, 'the Friday Sour Flour run covers Saturday and Sunday, its own products only');
 assert_true($runs[0]['basis'] === 'committed' && $runs[0]['groups'][0]['line'] === 'Pan Dulce', 'runs carry their basis and pieces by line');
 assert_true(bakery_planning_kitchen_runs($runM, '2026-12-05', '2026-12-05') === [], 'no run bakes on a Saturday');
@@ -1367,6 +1375,7 @@ $tdBake = $tdModel['bake'];
 assert_eq(1, count($tdBake['runs']), 'today: Wednesday bakes one daily run');
 $tdRun = $tdBake['runs'][0];
 assert_eq(['daily', ['2026-12-03']], [$tdRun['family'], $tdRun['covers']], 'today: the Wednesday run covers Thursday');
+assert_eq(['2026-12-03' => ['dated' => 11, 'forecast' => 0, 'shell' => 6]], $tdRun['days'], 'today: a one-night bake keeps that night\'s pieces');
 assert_eq([11, 0, 6, 3], [$tdRun['dated_pcs'], $tdRun['forecast_pcs'], $tdRun['shell_pcs'], $tdRun['unrouted_pcs']], 'today: dated, forecast and empty-order pieces stay apart; unrouted named');
 assert_eq([['line' => 'Pan Dulce', 'dated' => 11, 'forecast' => 0, 'shell' => 6]], $tdRun['lines'], 'today: pieces by line keep their basis');
 assert_eq(['2026-12-03'], bakery_production_cadence_cover_dates(BAKERY_PRODUCTION_CADENCE_DAILY, $tdToday), 'today: the carry note reads the daily run\'s cover dates');
@@ -1421,6 +1430,30 @@ assert_true(strpos($tdHtml, 'pc-meter--nr') !== false && strpos($tdHtml, '0%') =
 assert_true(strpos($tdHtml, '$0') === false, 'today: no $0 anywhere');
 assert_true(strpos($tdHtml, '$51') !== false && strpos($tdHtml, '$6+') !== false, 'today: stored confirmed and ordered money are shown');
 assert_true(strpos($tdHtml, bakery_planning_h(bakery_planning_n('pieces', 17))) === false, 'today: committed and empty-order pieces are never blended (11 + 6)');
+assert_true(strpos($tdHtml, bakery_planning_h(bakery_planning_cycle_label())) === false, 'today: a one-night bake is not labeled a cycle total');
+$friBake = bakery_planning_today_bake($runM, '2026-12-04');
+$friDaily = null;
+foreach ($friBake['runs'] as $friRun) {
+    if ($friRun['family'] === 'daily') {
+        $friDaily = $friRun;
+    }
+}
+assert_eq(
+    ['2026-12-05' => 10, '2026-12-06' => 0, '2026-12-07' => 4],
+    [
+        '2026-12-05' => (int)$friDaily['days']['2026-12-05']['dated'],
+        '2026-12-06' => (int)$friDaily['days']['2026-12-06']['dated'],
+        '2026-12-07' => (int)$friDaily['days']['2026-12-07']['dated'],
+    ],
+    'today: a Friday cycle lists Saturday, Sunday and Monday apart'
+);
+$friHtml = bakery_planning_today_render_bake($runM, $friBake);
+assert_true(strpos($friHtml, bakery_planning_h(bakery_planning_cycle_label())) !== false, 'today: a multi-day bake names the sum as the cycle total');
+assert_true(strpos($friHtml, bakery_planning_h(bakery_planning_date_label('2026-12-05'))) !== false
+    && strpos($friHtml, bakery_planning_h(bakery_planning_n('pieces', 10))) !== false
+    && strpos($friHtml, bakery_planning_h(bakery_planning_n('pieces', 4))) !== false, 'today: each covered night shows its own pieces');
+assert_true(strpos($friHtml, bakery_planning_h(bakery_planning_n('pieces', 14))) !== false, 'today: the cycle total is the sum of those nights');
+assert_true(strpos($friHtml, bakery_planning_h(bakery_planning_n('pieces', 17))) === false, 'today: a cycle does not blend a night with another basis');
 assert_true(strpos($tdHtml, 'pc-basis--forecast') !== false && strpos($tdHtml, 'pc-basis--committed') !== false && strpos($tdHtml, 'pc-basis--past') !== false, 'today: numbers carry their basis chip');
 assert_true(strpos($tdHtml, '<span class="pc-approx">≈</span>' . bakery_planning_h(bakery_planning_n('pieces', 20))) !== false, 'today: forecast pieces carry the approx mark');
 assert_true(strpos($tdHtml, bakery_planning_h(bakery_t('planning_console.over_own_max', ['max' => '1']))) !== false, 'today: above own max is shown');
@@ -3033,6 +3066,55 @@ $fRel = static function (array $pm): array {
     return $out;
 };
 assert_eq($fRel($fNear), $fRel($fFar), 'plan: reliability and likely extras do not change with a future D');
+
+echo "\n=== B13 route count matches Manager ===\n";
+$routeDriver = $mkDriver('PC Route Agree');
+$otherDriver = $mkDriver('PC Route Other');
+$routeDate = $T;
+for ($ri = 1; $ri <= 3; $ri++) {
+    $mkAssign($mkDatedOrder($mkCustomer('PC Test Route ' . $ri), $routeDate, [[$P1, 5, 1.0]]), $routeDriver, $routeDate, $ri === 1 ? 'delivered' : 'pending');
+}
+$skipCids = [];
+for ($ri = 1; $ri <= 2; $ri++) {
+    $skipCids[] = $skipCid = $mkCustomer('PC Test Route Skip ' . $ri);
+    $mkAssign($mkDatedOrder($skipCid, $routeDate, [[$P1, 5, 1.0]]), $routeDriver, $routeDate, 'cancelled');
+}
+$movedCid = $mkCustomer('PC Test Route Moved');
+$movedOid = $mkDatedOrder($movedCid, $routeDate, [[$P1, 5, 1.0]]);
+$mkAssign($movedOid, $routeDriver, $routeDate, 'cancelled');
+$mkAssign($movedOid, $otherDriver, $routeDate, 'pending');
+// A carried stop: Manager lists its assignment row, so the Console counts it too.
+$carriedCid = $mkCustomer('PC Test Route Carried');
+$carriedOid = $mkDatedOrder($carriedCid, $routeDate, [[$P1, 5, 1.0]]);
+$carriedAid = $mkAssign($carriedOid, $routeDriver, $routeDate, 'pending');
+if ($hasCarry) {
+    $db->prepare("INSERT INTO route_carry_forwards (source_date, customer_id, driver_id, target_date, target_daily_order_id, target_assignment_id, outcome, status)
+                  VALUES (?, ?, ?, ?, ?, ?, 'carried', 'active')")
+        ->execute([bakery_planning_add_days($routeDate, -1), $carriedCid, $routeDriver, $routeDate, $carriedOid, $carriedAid]);
+}
+$routeReq = bakery_planning_parse_request(['date' => $routeDate, 'lens' => 'today'], $routeDate);
+$routeModel = bakery_planning_build($db, $routeReq, $routeDate);
+$mgrStops = bakery_planning_load_manager_stops($db, $routeDate);
+$mgrN = count($mgrStops[$routeDriver] ?? []);
+$consoleRow = null;
+foreach (bakery_planning_today_road($routeModel, $routeDate)['drivers'] as $routeDriverRow) {
+    if ((int)$routeDriverRow['driver_id'] === $routeDriver) {
+        $consoleRow = $routeDriverRow;
+    }
+}
+assert_eq(7, $mgrN, 'fixture route is 3 active stops, 2 skipped stops, 1 skipped row kept after a move and 1 carried stop');
+assert_eq($mgrN, (int)($consoleRow['stops'] ?? -1), 'today: that route counts the same stops as Manager, the carried stop included');
+assert_eq([35, 1], [(int)($consoleRow['pcs'] ?? -1), (int)($consoleRow['closed'] ?? -1)], 'today: pieces and closed come from the same 7 stops (7 x 5 pieces, 1 delivered)');
+$routeLoadRow = bakery_planning_today_driver_load($routeModel, $routeDate)[$routeDriver] ?? [];
+assert_eq($hasCarry ? 3 : 4, (int)($routeLoadRow['cap_stops'] ?? -1), 'the stop cap still counts live stops only: skipped and carried stops stay out');
+foreach ($skipCids as $skipCid) {
+    $skipCell = $routeModel['core']['rows_all'][$skipCid]['cells'][$routeDate] ?? [];
+    assert_true(($skipCell['driver_id'] ?? null) === null, 'the grid gives an order whose only assignment is skipped no driver');
+}
+$movedCell = $routeModel['core']['rows_all'][$movedCid]['cells'][$routeDate] ?? [];
+assert_eq($otherDriver, (int)($movedCell['driver_id'] ?? 0), 'the grid shows the live driver when a skipped row is still on the old route');
+$routeHtml = bakery_planning_today_render_road($routeModel, bakery_planning_today_road($routeModel, $routeDate));
+assert_true(strpos($routeHtml, bakery_planning_h(bakery_planning_n('stops', $mgrN))) !== false, 'the route card shows Manager\'s stop count');
 
 echo "\n=== cleanup ===\n";
 $db->exec('SET SESSION TRANSACTION READ WRITE');

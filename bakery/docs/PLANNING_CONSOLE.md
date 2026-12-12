@@ -108,6 +108,8 @@ This rule is shared by Plan, Kitchen and Today. It applies per customer per deli
 
 Route-only stops (a standing route with no standing pieces) forecast 0.
 
+A bake that covers more than one delivery day lists each night's pieces, then labels the sum as the cycle total. Compare one night with Baker Day for that same delivery date. On the books, standing forecast and empty-order pieces stay separate numbers.
+
 **Where Production differs.** `bakery_planning_kitchen_runs` splits pieces by family through each product's line. It never calls `bakery_production_bake_list`, `bakery_operating_demand_*` or `bakery_demand_review_build`, because they can run DDL on GET. Daily Production can differ for two named reasons:
 - it also counts carried copies;
 - it fills 187 Pan Dulce pieces for route-only stops with no order (`demand_review.php`). On clean weeks that fill was about six times what those stops actually ordered.
@@ -193,7 +195,7 @@ Weekday is ISO everywhere: `date('N')` in PHP, `WEEKDAY(d)+1` in SQL, and standi
 | `empty` | base `empty_daily` (an order with no billable line) | hollow grey |
 | `matches` | otherwise | green tint, only when date >= today |
 
-Driver resolution is dated beats standing: a non-cancelled assignment wins; with no order the standing route driver is used; an order with no assignment has no driver and shows the standing driver as a ghost chip (`ghost_standing`).
+Driver resolution is dated beats standing: a non-cancelled assignment wins; with no order the standing route driver is used; an order with no live assignment (none at all, or only skipped ones) has no driver and shows the standing driver as a ghost chip (`ghost_standing`).
 
 **Outcome overlay** (date < today and an assignment exists): delivered or confirmed is solid; failed is red; otherwise `bakery_route_stop_visit_state` decides from the status and that day's photos (arrival from before photos, proof of delivery from After or Receipt photos). `arrived_not_closed` keeps its own class. Pending, in transit and rescheduled become `not_recorded`. A past `matches` cell renders with `pc-cell--past` plus its outcome class and is never green; `data-state` stays `matches` so the filters still work.
 
@@ -207,9 +209,11 @@ The console resolves the driver per customer and date itself instead of calling 
 - **A removal beats the standing fallback.** A customer taken off the route for a date is `removed_open` (when the order still holds pieces), not quietly put back on the standing driver.
 - **A dated order with no assignment is unrouted.** The standing driver shows as a ghost chip, not as the driver of record.
 
+**Today's driver cards count Manager's stops.** On the Today lens, for D and D+1 only, each driver card's stops, pieces and closed come from one set: the rows `bakery_manager_phone_driver_stops` returns (through `bakery_planning_load_manager_stops`). Every assignment row on that date is a stop, as on Manager: a skipped stop, a skipped row left on the old driver after a move, and a carry-forward target all count. A moved order therefore shows on both drivers' cards, as on Manager. Pieces are each row's order's non-credit pieces from L6; closed is delivered or confirmed and never a skipped row. Nothing else changes: the grid, footers, strip, insights, the usual-driver mix and the own-max ceiling still use the live assignment above. The 15-stop cap and "above own max" flags on those cards still compare live stops only (`cap_stops`); whether skipped stops should count there is an owner decision.
+
 ## 5. Data-trust rules
 
-- **Carry exclusion.** Orders that are active carry-forward targets (`route_carry_forwards` with outcome carried or restored) never enter pieces, ordered value, stops, close-out, typical, the usual-driver mix or any rule count. They show as their own `carry` state and in the strip's carry chip, and they are never editable.
+- **Carry exclusion.** Orders that are active carry-forward targets (`route_carry_forwards` with outcome carried or restored) never enter pieces, ordered value, stops, close-out, typical, the usual-driver mix or any rule count. The one exception is the Today driver cards, which count them as Manager does (section 4). They show as their own `carry` state and in the strip's carry chip, and they are never editable.
 - **Under-recorded days.** A past date is under-recorded when non-carry orders with pieces are fewer than 0.8 times today's active standing customers for that weekday (`bakery_planning_is_under_recorded`). Measured on the Live mirror for D = 2026-12-01: clean dates score at least about 0.82; the 29 Oct to 16 Nov gap scores 0.00 to 0.74. Fri 30 Oct scores 1.08 (its 5,271 pieces equal the Friday standing book), which is harmless. Under-recorded days are hatched in the strip and the sparkline and left out of the typical baseline.
 - **Typical** is the median of up to 8 recent clean dates for that weekday in D-84 .. D-1. With fewer than 3 the strip says "too few clean days" and shows no number.
 - **Not recorded is never 0.** A missing column comes back as NULL and renders as `route_health.not_recorded`. Hatched sparkline weeks are null and drawn full height with `pc-spark__na`, never as a 0 bar. A past strip day with 0 stops shows "not recorded", never "0 of 0", and confirmed $ appears only when it is above 0.
@@ -247,7 +251,7 @@ Success is `res.ok && json.success === true`; the drawer is then fetched again, 
 
 ## 8. Insight rules and thresholds
 
-Thresholds live in `bakery_planning_thresholds()`. Every count leaves out carry targets and cancelled assignments. The rail groups items as Act (high, open by default), Review (medium) and For the owner (info).
+Thresholds live in `bakery_planning_thresholds()`. Every rule count leaves out carry targets and cancelled assignments (the Today driver cards are not a rule count; they follow Manager, section 4). The rail groups items as Act (high, open by default), Review (medium) and For the owner (info).
 
 | Id | Rule | Threshold | Severity | Action or links |
 |---|---|---|---|---|

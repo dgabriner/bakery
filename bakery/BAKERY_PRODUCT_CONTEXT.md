@@ -6,10 +6,10 @@ the code during two product/workflow audits (Aug 2026). When this document and t
 disagree, the code wins — fix the doc.
 
 **Stack reality:** flat PHP server-rendered pages (page scripts + `includes/`), vanilla
-JS/CSS, MariaDB. No framework. Deploy target DreamHost. Migrations in `database/schema/`
-(001–049; note some schema files are placeholders and the real columns are added by
-`scripts/run_migrations.php`; additive migrations continue through 068 under the same
-`NNN_slug.sql` convention). Tests are custom scripts under `tests/`.
+JS/CSS. Staging and Live run MySQL. Local development and CI run MariaDB. No framework.
+Deploy target DreamHost. Migrations in `database/schema/` use `NNN_slug.sql`. The next
+id comes from `scripts/next_schema_migration.php`. 116 is the floor, not a reservation.
+Do not reuse 062, 114, or 115. Tests are custom scripts under `tests/`.
 
 ---
 
@@ -61,9 +61,9 @@ Server-side role enforcement lives in `includes/auth.php`; menu in
 | **Driver / Driver Assistant** | Mobile-first: next stop, compact remaining-stop map (live location + numbered pins) with next-leg, next-three, and full-day views, driving distance/time, delivery-window context, next-three horizon, remembered scope, and zoom controls; then navigate, photo → pieces/credits → COD → invoice preview → confirm. Remaining stops can be reordered on My Route (`Go next` or compact Adjust). A Driver Assistant works the paired driver's route (default or dated pairing), so both update the same stops and delivery records. Driver code login creates a rolling trusted-phone credential that can rebuild a lost PHP session; explicit logout or deactivation revokes access. Sees My Route + Call HQ only. The reference implementation for role UX — study it before building other role flows. |
 | **Customer (portal)** | See/edit upcoming deliveries and standing order, pause weeks, view invoices/statements/photos, report issues. Login: 4-digit code or staff-generated QR. |
 
-Defaults: baker/driver/manager UIs lean Spanish, admin English; i18n is complete —
-`lang/en.php` and `lang/es.php` sit at exact key parity (3,052/3,052, verified 2026-08-23),
-with no raw-key references left in any scanned surface. If you add user-facing strings, add
+Defaults: baker/driver/manager UIs lean Spanish, admin English. `lang/en.php` and
+`lang/es.php` use the same keys. `tests/run_lang_catalog_tests.php` rejects a duplicate
+key and a key that exists in only one language. If you add user-facing strings, add
 `lang/en.php` AND `lang/es.php` keys in the same change — Spanish must be a genuine
 translation, never an English copy.
 

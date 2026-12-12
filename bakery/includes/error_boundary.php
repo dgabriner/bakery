@@ -21,6 +21,39 @@ function bakery_error_boundary_is_local(): bool
     return defined('IS_LOCAL') && IS_LOCAL;
 }
 
+/**
+ * Short sentence shown to people. English and Spanish both stay on the
+ * crash page. A language-file key may replace the sentence for the active
+ * language once it exists.
+ *
+ * @return array{en:string,es:string}
+ */
+function bakery_error_public_phrases(): array
+{
+    $english = 'Something went wrong';
+    $spanish = 'Algo salió mal';
+    if (function_exists('bakery_t')) {
+        $text = bakery_t('error.something_went_wrong');
+        if ($text !== 'error.something_went_wrong') {
+            if (function_exists('bakery_locale') && bakery_locale() === 'es') {
+                $spanish = $text;
+            } else {
+                $english = $text;
+            }
+        }
+    }
+    return ['en' => $english, 'es' => $spanish];
+}
+
+function bakery_error_public_message(): string
+{
+    $phrases = bakery_error_public_phrases();
+    if (function_exists('bakery_locale') && bakery_locale() === 'es') {
+        return $phrases['es'];
+    }
+    return $phrases['en'];
+}
+
 function bakery_error_id(): string
 {
     return date('md') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
@@ -64,8 +97,7 @@ function bakery_error_message_for_user(Throwable $e, string $context = ''): stri
     if (bakery_error_boundary_is_local()) {
         return $e->getMessage() . ' [error_id ' . $id . ']';
     }
-    $generic = function_exists('bakery_t') ? bakery_t('error.internal') : 'Something went wrong. Please try again; if it keeps happening tell the office.';
-    return $generic . ' (' . $id . ')';
+    return bakery_error_public_message() . ' (' . $id . ')';
 }
 
 function bakery_error_message_looks_technical(string $message): bool
@@ -85,7 +117,8 @@ function bakery_error_boundary_wants_json(): bool
 
 function bakery_error_boundary_render(string $errorId): void
 {
-    $generic = function_exists('bakery_t') ? bakery_t('error.internal') : 'Something went wrong. Please try again; if it keeps happening tell the office.';
+    $phrases = bakery_error_public_phrases();
+    $generic = $phrases['en'] . ' / ' . $phrases['es'];
     $wantsJson = bakery_error_boundary_wants_json();
     if (headers_sent() && !$wantsJson) {
         // Mid-page fatal: the HTML is already half out. A bare marker left
@@ -103,15 +136,23 @@ function bakery_error_boundary_render(string $errorId): void
         if (!headers_sent()) {
             header('Content-Type: application/json');
         }
-        echo json_encode(['success' => false, 'ok' => false, 'error' => 'internal', 'error_id' => $errorId, 'message' => $generic]);
+        echo json_encode([
+            'success' => false,
+            'ok' => false,
+            'error' => 'internal',
+            'error_id' => $errorId,
+            'message' => bakery_error_public_message(),
+        ]);
         return;
     }
     header('Content-Type: text/html; charset=utf-8');
-    $safe = htmlspecialchars($generic, ENT_QUOTES, 'UTF-8');
+    $safeEn = htmlspecialchars($phrases['en'], ENT_QUOTES, 'UTF-8');
+    $safeEs = htmlspecialchars($phrases['es'], ENT_QUOTES, 'UTF-8');
     echo "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Sour Flour OS</title>"
-        . '<style>body{font-family:system-ui,sans-serif;margin:0;padding:48px 20px;background:#f7f4e4;color:#36231a}main{max-width:32rem;margin:0 auto;background:#fff;border-radius:16px;padding:28px}h1{font-size:1.25rem;margin:0 0 12px}p{line-height:1.5}code{font-size:.95rem;background:#f3ecd4;padding:2px 6px;border-radius:6px}a{color:#714b37;font-weight:600;min-height:44px;display:inline-flex;align-items:center}</style></head><body><main>'
-        . '<h1>' . $safe . '</h1>'
-        . '<p>Error ID / ID de error: <code>' . htmlspecialchars($errorId, ENT_QUOTES, 'UTF-8') . '</code></p>'
+        . '<style>body{font-family:system-ui,sans-serif;margin:0;padding:48px 20px;background:#f7f4e4;color:#36231a}main{max-width:32rem;margin:0 auto;background:#fff;border-radius:16px;padding:28px}h1{font-size:1.25rem;margin:0 0 8px}p{line-height:1.5}code{font-size:.95rem;background:#f3ecd4;padding:2px 6px;border-radius:6px}a{color:#714b37;font-weight:600;min-height:44px;display:inline-flex;align-items:center}</style></head><body><main>'
+        . '<h1>' . $safeEn . '</h1>'
+        . '<p>' . $safeEs . '</p>'
+        . '<p>Reference / Referencia: <code>' . htmlspecialchars($errorId, ENT_QUOTES, 'UTF-8') . '</code></p>'
         . '<p><a href="javascript:history.back()">&larr; Back / Volver</a></p>'
         . '</main></body></html>';
 }

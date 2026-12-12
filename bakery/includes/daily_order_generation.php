@@ -1377,10 +1377,28 @@ function bakery_demand_self_heal_result(bool $ran, string $reason, string $sellD
     ];
 }
 
+/**
+ * GET_LOCK names are server-wide. Staging and Live can share one MySQL host,
+ * so the name carries the connected database and one never blocks the other.
+ */
+function bakery_demand_self_heal_lock_name(PDO $db): string
+{
+    $name = '';
+    try {
+        $name = (string)$db->query('SELECT DATABASE()')->fetchColumn();
+    } catch (Throwable $e) {
+        error_log('demand self heal lock name: ' . $e->getMessage());
+    }
+    // MySQL caps a lock name at 64 characters.
+    return substr('bakery_demand_self_heal:' . $name, 0, 64);
+}
+
 function bakery_demand_self_heal_acquire(PDO $db): bool
 {
     try {
-        $got = $db->query("SELECT GET_LOCK('bakery_demand_self_heal', 2)")->fetchColumn();
+        $stmt = $db->prepare('SELECT GET_LOCK(?, 2)');
+        $stmt->execute([bakery_demand_self_heal_lock_name($db)]);
+        $got = $stmt->fetchColumn();
     } catch (Throwable $e) {
         error_log('demand self heal lock: ' . $e->getMessage());
         return false;
@@ -1391,41 +1409,92 @@ function bakery_demand_self_heal_acquire(PDO $db): bool
 function bakery_demand_self_heal_release(PDO $db): void
 {
     try {
-        $db->query("SELECT RELEASE_LOCK('bakery_demand_self_heal')");
+        $db->prepare('SELECT RELEASE_LOCK(?)')->execute([bakery_demand_self_heal_lock_name($db)]);
     } catch (Throwable $e) {
         error_log('demand self heal unlock: ' . $e->getMessage());
     }
 }
 
+function bakery_demand_overnight_failure_recorded(): bool
+{
+    return !empty($GLOBALS['bakery_demand_overnight_failure_recorded']);
+}
+
 /**
- * Same horizon fill as scripts/demand_scheduler.php, for one sell day.
+ * One line for the cron log. A second run the same sell day says ran=0.
+ */
+function bakery_demand_overnight_log_line(array $result, string $dbName): string
+{
+    $reason = (string)($result['reason'] ?? '');
+    if ($reason === '' && !empty($result['ran'])) {
+        $reason = 'ok';
+    }
+    return sprintf(
+        "sell_day=%s ran=%d reason=%s orders=%d carried=%d reported=%d restored=%d time_clock_closed=%d time_clock_reported=%d db=%s\n",
+        (string)($result['sell_day'] ?? ''),
+        !empty($result['ran']) ? 1 : 0,
+        $reason,
+        (int)($result['orders_created'] ?? 0),
+        (int)($result['carried'] ?? 0),
+        (int)($result['reported'] ?? 0),
+        (int)($result['restored'] ?? 0),
+        (int)($result['time_clock_closed'] ?? 0),
+        (int)($result['time_clock_reported'] ?? 0),
+        $dbName
+    );
+}
+
+/**
+ * @param array<string, mixed> $options
+ * @return array{ok:bool,ran:bool,reason:string,source:string,sell_day:string,orders_created:int,carried:int,reported:int,restored:int,time_clock_closed:int,time_clock_reported:int}
+ */
+function bakery_demand_overnight_blank(string $sellDay, string $source, array $options): array
+{
+    return [
+        'ok' => true,
+        'ran' => false,
+        'reason' => '',
+        'source' => $source,
+        'sell_day' => $sellDay,
+        'orders_created' => 0,
+        'carried' => 0,
+        'reported' => 0,
+        'restored' => 0,
+        'time_clock_closed' => (int)($options['time_clock_closed'] ?? 0),
+        'time_clock_reported' => (int)($options['time_clock_reported'] ?? 0),
+    ];
+}
+
+/**
+ * Shared overnight build for the cron script and the page self-heal.
  * Fills customers with no dated order. Does not overwrite dated edits,
  * one-time skips, or closed days. A second call on a sell day that already
  * has a successful demand_scheduler cron_run is a no-op.
  *
  * pan_carry.php requires this file, so it is loaded only when a build runs.
  *
- * @return array{ok:bool,ran:bool,reason:string,source:string,sell_day:string,orders_created:int}
+ * @param array{source?:string,time_clock_closed?:int,time_clock_reported?:int,time_clock_backfill?:bool} $options
+ * @return array{ok:bool,ran:bool,reason:string,source:string,sell_day:string,orders_created:int,carried:int,reported:int,restored:int,time_clock_closed:int,time_clock_reported:int}
  */
-function bakery_demand_self_heal_if_stale(PDO $db, ?DateTimeImmutable $now = null): array
+function bakery_demand_overnight_run(PDO $db, ?DateTimeImmutable $now = null, array $options = []): array
 {
+    $GLOBALS['bakery_demand_overnight_failure_recorded'] = false;
     $now = $now ?? bakery_cron_now();
     $sellDay = bakery_demand_self_heal_sell_day($now);
-    if (!bakery_demand_self_heal_window_open($now)) {
-        return bakery_demand_self_heal_result(false, 'before_window', $sellDay);
-    }
-    // POST and the nightly script are the writers. Backfill stays off so a
-    // page heal cannot rewrite a punch older than 7 days.
-    bakery_time_clock_autoclose_stale($db, $now->getTimestamp(), false);
+    $source = (string)($options['source'] ?? 'cron') === 'self_heal' ? 'self_heal' : 'cron';
+    $blank = bakery_demand_overnight_blank($sellDay, $source, $options);
     if (bakery_demand_self_heal_recorded($db, $sellDay)) {
-        return bakery_demand_self_heal_result(false, 'already_built', $sellDay);
+        $blank['reason'] = 'already_built';
+        return $blank;
     }
     if (!bakery_demand_self_heal_acquire($db)) {
-        return bakery_demand_self_heal_result(false, 'locked', $sellDay);
+        $blank['reason'] = 'locked';
+        return $blank;
     }
     try {
         if (bakery_demand_self_heal_recorded($db, $sellDay)) {
-            return bakery_demand_self_heal_result(false, 'already_built', $sellDay);
+            $blank['reason'] = 'already_built';
+            return $blank;
         }
         require_once __DIR__ . '/pan_carry.php';
         $result = bakery_ensure_daily_orders_horizon($db, $sellDay, [
@@ -1433,7 +1502,7 @@ function bakery_demand_self_heal_if_stale(PDO $db, ?DateTimeImmutable $now = nul
             'assign_routes' => true,
             'skip_if_closed' => true,
         ]);
-        $carry = ['carried' => 0, 'deduped' => 0, 'restored' => 0, 'skipped' => 0];
+        $carry = ['carried' => 0, 'deduped' => 0, 'restored' => 0, 'skipped' => 0, 'reported' => 0];
         foreach (bakery_pan_carry_forward_recent($db, $sellDay) as $dayCounts) {
             if (!is_array($dayCounts)) {
                 continue;
@@ -1445,30 +1514,76 @@ function bakery_demand_self_heal_if_stale(PDO $db, ?DateTimeImmutable $now = nul
         $routeStats = bakery_route_load_rebuild($db);
         $ordersCreated = (int)($result['orders_created'] ?? 0);
         bakery_cron_record_run($db, 'demand_scheduler', 'ok', [
-            'source' => 'self_heal',
+            'source' => $source,
             'from_date' => $result['from_date'] ?? null,
             'through_date' => $result['through_date'] ?? null,
             'ran_count' => (int)($result['ran_count'] ?? 0),
             'orders_created' => $ordersCreated,
             'carried' => (int)$carry['carried'],
+            'reported' => (int)$carry['reported'],
             'restored' => (int)$carry['restored'],
             'route_service_stats' => (int)($routeStats['service'] ?? 0),
             'route_drive_stats' => (int)($routeStats['drive'] ?? 0),
+            'time_clock_closed' => (int)($options['time_clock_closed'] ?? 0),
+            'time_clock_reported' => (int)($options['time_clock_reported'] ?? 0),
+            'time_clock_backfill' => !empty($options['time_clock_backfill']),
         ], $now);
-        return bakery_demand_self_heal_result(true, '', $sellDay, $ordersCreated);
+        $blank['ran'] = true;
+        $blank['orders_created'] = $ordersCreated;
+        $blank['carried'] = (int)$carry['carried'];
+        $blank['reported'] = (int)$carry['reported'];
+        $blank['restored'] = (int)$carry['restored'];
+        return $blank;
     } catch (Throwable $e) {
+        $GLOBALS['bakery_demand_overnight_failure_recorded'] = true;
         try {
             bakery_cron_record_run($db, 'demand_scheduler', 'failed', [
-                'source' => 'self_heal',
+                'source' => $source,
                 'error' => substr($e->getMessage(), 0, 200),
             ], $now);
         } catch (Throwable $inner) {
-            error_log('demand self heal failed stamp: ' . $inner->getMessage());
+            error_log('demand overnight failed stamp: ' . $inner->getMessage());
         }
         throw $e;
     } finally {
         bakery_demand_self_heal_release($db);
     }
+}
+
+/**
+ * Same build as scripts/demand_scheduler.php, after 3:00 AM Pacific.
+ * Fills customers with no dated order. Does not overwrite dated edits,
+ * one-time skips, or closed days. A second call on a sell day that already
+ * has a successful demand_scheduler cron_run is a no-op.
+ *
+ * @return array{ok:bool,ran:bool,reason:string,source:string,sell_day:string,orders_created:int}
+ */
+function bakery_demand_self_heal_if_stale(PDO $db, ?DateTimeImmutable $now = null): array
+{
+    $now = $now ?? bakery_cron_now();
+    $sellDay = bakery_demand_self_heal_sell_day($now);
+    if (!bakery_demand_self_heal_window_open($now)) {
+        return bakery_demand_self_heal_result(false, 'before_window', $sellDay);
+    }
+    $result = bakery_demand_overnight_run($db, $now, [
+        'source' => 'self_heal',
+    ]);
+    // Stale punches close after the build, only on a run that built, so a
+    // time clock error cannot stop the orders. Backfill stays off so a page
+    // heal cannot rewrite a punch older than 7 days.
+    if (!empty($result['ran'])) {
+        try {
+            bakery_time_clock_autoclose_stale($db, $now->getTimestamp(), false);
+        } catch (Throwable $e) {
+            error_log('demand self heal time clock: ' . $e->getMessage());
+        }
+    }
+    return bakery_demand_self_heal_result(
+        (bool)$result['ran'],
+        (string)$result['reason'],
+        (string)$result['sell_day'],
+        (int)$result['orders_created']
+    );
 }
 
 /**
