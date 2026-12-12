@@ -7389,4 +7389,19 @@ return [
     'ux.manager.card_baker_activity' => 'Baker app activity',
     'ux.manager.card_workflow_audit' => 'Recent workflow audit',
 
+    // Grok blast 2026-12-11 (#191 staff shell, #195 route rules, #196 bake numbers)
+    'nav.leave_driver_view' => 'Leave driver view',
+    'error.something_went_wrong' => 'Something went wrong',
+    'route_load.stop_limit' => ':name: :stops stops, limit :limit',
+    'driver_assignment.last_used' => 'Last used the app: :date',
+    'driver_assignment.last_used_never' => 'Last used the app: never',
+    'driver_assignment.last_used_stale' => 'More than 2 days ago',
+    'driver_assignment.suggest_heading' => 'Suggested stop order',
+    'driver_assignment.suggest_help' => 'Stops that must be delivered by a time come first, earliest first. The other stops stay in today\'s order. Drag a stop if you want a different order, then save.',
+    'driver_assignment.suggest_no_time' => 'No deliver-by time',
+    'driver_assignment.suggest_by' => 'Deliver by :time',
+    'bake.missing_formula_one' => '1 piece of :product has no formula',
+    'bake.missing_formula_many' => ':count pieces of :product have no formula',
+    'baker_day.next_bake_named' => 'Tomorrow bake: :day',
+
 ];

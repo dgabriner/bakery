@@ -7390,4 +7390,19 @@ return [
     'ux.manager.card_baker_activity' => 'Actividad de panaderos en la app',
     'ux.manager.card_workflow_audit' => 'Auditoría reciente del flujo',
 
+    // Grok blast 2026-12-11 (#191 staff shell, #195 route rules, #196 bake numbers)
+    'nav.leave_driver_view' => 'Salir de la vista de conductor',
+    'error.something_went_wrong' => 'Algo salió mal',
+    'route_load.stop_limit' => ':name: :stops paradas, límite :limit',
+    'driver_assignment.last_used' => 'Último uso de la app: :date',
+    'driver_assignment.last_used_never' => 'Último uso de la app: nunca',
+    'driver_assignment.last_used_stale' => 'Hace más de 2 días',
+    'driver_assignment.suggest_heading' => 'Orden sugerido',
+    'driver_assignment.suggest_help' => 'Las paradas con hora límite van primero, la más temprana primero. Las demás se quedan en el orden de hoy. Arrastra una parada si quieres otro orden y luego guarda.',
+    'driver_assignment.suggest_no_time' => 'Sin hora límite',
+    'driver_assignment.suggest_by' => 'Entregar antes de :time',
+    'bake.missing_formula_one' => '1 pieza de :product no tiene fórmula',
+    'bake.missing_formula_many' => ':count piezas de :product no tienen fórmula',
+    'baker_day.next_bake_named' => 'Horneado de mañana: :day',
+
 ];
