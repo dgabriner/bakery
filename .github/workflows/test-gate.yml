@@ -4,10 +4,9 @@ name: Bakery test gate
 # Never deploys. Never SFTP. Never touches Staging or Live.
 
 on:
+  # No paths filter on pull requests: a required `gate` check must report on
+  # every PR, or a PR that only touches root files would wait on it forever.
   pull_request:
-    paths:
-      - 'bakery/**'
-      - '.github/workflows/test-gate.yml'
   push:
     branches: [main]
     paths:

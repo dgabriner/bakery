@@ -60,3 +60,4 @@ Grok integrates: merge, Homebase, and the one Staging push. Codex takes a writte
 - High for test reruns and small edits.
 - One chat per loop.
 - Stay under 200K context.
+- Secrets stay out of context: `.env*` files are read-denied by config; never paste credentials, dumps, or customer data into any provider.
