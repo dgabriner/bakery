@@ -14,6 +14,7 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/sfb_origin.php';
+require_once __DIR__ . '/order_goods.php';
 
 /**
  * One read of Manager used to build the same dated demand four or more times.
@@ -25,6 +26,12 @@ function &bakery_demand_review_memo_state(): array
         'enabled' => false,
         'reviews' => [],
         'lines' => [],
+        'tally' => [
+            'review_builds' => 0,
+            'review_hits' => 0,
+            'line_builds' => 0,
+            'line_hits' => 0,
+        ],
     ];
     return $state;
 }
@@ -54,6 +61,29 @@ function bakery_demand_review_memo_enabled(): bool
 {
     $state = &bakery_demand_review_memo_state();
     return !empty($state['enabled']);
+}
+
+/** @return array{review_builds:int, review_hits:int, line_builds:int, line_hits:int} */
+function bakery_demand_review_tally(): array
+{
+    $state = &bakery_demand_review_memo_state();
+    $tally = is_array($state['tally'] ?? null) ? $state['tally'] : [];
+
+    return [
+        'review_builds' => (int)($tally['review_builds'] ?? 0),
+        'review_hits' => (int)($tally['review_hits'] ?? 0),
+        'line_builds' => (int)($tally['line_builds'] ?? 0),
+        'line_hits' => (int)($tally['line_hits'] ?? 0),
+    ];
+}
+
+function bakery_demand_review_tally_hit(string $bucket): void
+{
+    $state = &bakery_demand_review_memo_state();
+    if (!isset($state['tally']) || !is_array($state['tally'])) {
+        $state['tally'] = [];
+    }
+    $state['tally'][$bucket] = (int)($state['tally'][$bucket] ?? 0) + 1;
 }
 
 function bakery_demand_review_memo_key(string $date, array $filters): string
@@ -95,9 +125,11 @@ function bakery_demand_review_build(PDO $db, $date, array $filters = []) {
         $memoKey = bakery_demand_review_memo_key((string)$date, $filters);
         $memo = &bakery_demand_review_memo_state();
         if (isset($memo['reviews'][$memoKey])) {
+            bakery_demand_review_tally_hit('review_hits');
             return $memo['reviews'][$memoKey];
         }
     }
+    bakery_demand_review_tally_hit('review_builds');
 
     $driverId = isset($filters['driver_id']) ? (int)$filters['driver_id'] : 0;
     $zoneFilter = isset($filters['zone']) ? trim((string)$filters['zone']) : '';
@@ -170,7 +202,10 @@ function bakery_demand_review_build(PDO $db, $date, array $filters = []) {
     $standingStmt->execute($standingParams);
     $standingRows = $standingStmt->fetchAll(PDO::FETCH_ASSOC);
 
-    // Dated daily orders + items for this date.
+    // Dated daily orders + items for this date. Credit lines stay off the
+    // piece join; the order header (and its money) still comes through.
+    $goodsDoi = bakery_order_goods_only_sql($db, 'doi');
+    $goodsDoi2 = bakery_order_goods_only_sql($db, 'doi2');
     $dailySql = "
         SELECT do.id AS daily_order_id, do.customer_id, do.status, do.total_amount,
                {$fillBlockSelect},
@@ -188,7 +223,7 @@ function bakery_demand_review_build(PDO $db, $date, array $filters = []) {
         JOIN customers c ON c.id = do.customer_id
         " . bakery_sfb_ops_origin_clause('c', $db) . "
         {$zoneJoin}
-        LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id
+        LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id{$goodsDoi}
         LEFT JOIN products p ON p.id = doi.product_id
         LEFT JOIN drivers order_driver ON order_driver.id = do.driver_id
         LEFT JOIN (
@@ -238,7 +273,7 @@ function bakery_demand_review_build(PDO $db, $date, array $filters = []) {
         $dailySql .= ' AND (
             EXISTS (
                 SELECT 1 FROM daily_order_items doi2
-                WHERE doi2.daily_order_id = do.id AND doi2.product_id = ?
+                WHERE doi2.daily_order_id = do.id AND doi2.product_id = ?' . $goodsDoi2 . '
             )
             OR EXISTS (
                 SELECT 1 FROM standing_orders so2
@@ -983,9 +1018,11 @@ function bakery_operating_demand_lines(PDO $db, string $date, array $filters = [
         $memoKey = bakery_demand_review_memo_key($date, $filters);
         $memo = &bakery_demand_review_memo_state();
         if (isset($memo['lines'][$memoKey])) {
+            bakery_demand_review_tally_hit('line_hits');
             return $memo['lines'][$memoKey];
         }
     }
+    bakery_demand_review_tally_hit('line_builds');
 
     if ($review === null) {
         $review = bakery_demand_review_build($db, $date, $filters);
@@ -2042,9 +2079,9 @@ function bakery_demand_visit_attach_history(PDO $db, array &$byId, array $custom
                      ORDER BY doa.route_order, doa.id LIMIT 1),
                     (SELECT d.name FROM drivers d WHERE d.id = do.driver_id LIMIT 1)
                 ) AS driver_name,
-                (SELECT COALESCE(SUM(doi.quantity), 0) FROM daily_order_items doi WHERE doi.daily_order_id = do.id) AS ordered_units,
+                (SELECT COALESCE(SUM(doi.quantity), 0) FROM daily_order_items doi WHERE doi.daily_order_id = do.id" . bakery_order_goods_only_sql($db, 'doi') . ") AS ordered_units,
                 (SELECT COALESCE(SUM(COALESCE(doi.delivered_quantity, doi.quantity)), 0)
-                 FROM daily_order_items doi WHERE doi.daily_order_id = do.id) AS delivered_units
+                 FROM daily_order_items doi WHERE doi.daily_order_id = do.id" . bakery_order_goods_only_sql($db, 'doi') . ") AS delivered_units
          FROM daily_orders do
          WHERE do.customer_id IN ({$placeholders})
            AND do.order_date < ?
@@ -2486,11 +2523,23 @@ function bakery_demand_copy_prior_quantities_to_dated(PDO $db, int $customerId, 
     $priorItems = bakery_customer_daily_items($db, (int)$prior['id']);
     $deliveredStmt = $db->prepare(
         'SELECT product_id, delivered_quantity FROM daily_order_items WHERE daily_order_id = ?'
+        . bakery_order_goods_only_sql($db)
     );
     $deliveredStmt->execute([(int)$prior['id']]);
     $deliveredByProduct = [];
     foreach ($deliveredStmt->fetchAll(PDO::FETCH_ASSOC) as $drow) {
         $deliveredByProduct[(int)$drow['product_id']] = $drow['delivered_quantity'];
+    }
+
+    $creditProductIds = [];
+    if (function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_store_credit')) {
+        $creditStmt = $db->prepare(
+            'SELECT product_id FROM daily_order_items WHERE daily_order_id = ? AND is_store_credit = 1'
+        );
+        $creditStmt->execute([(int)$prior['id']]);
+        foreach ($creditStmt->fetchAll(PDO::FETCH_COLUMN) as $creditProductId) {
+            $creditProductIds[(int)$creditProductId] = true;
+        }
     }
 
     $copied = 0;
@@ -2500,7 +2549,13 @@ function bakery_demand_copy_prior_quantities_to_dated(PDO $db, int $customerId, 
     $dailyOrderId = bakery_customer_ensure_daily_order($db, $customer, $date);
 
     foreach ($priorItems as $line) {
+        if (!bakery_order_line_is_goods($line)) {
+            continue;
+        }
         $pid = (int)$line['product_id'];
+        if (isset($creditProductIds[$pid])) {
+            continue;
+        }
         $deliveredRaw = $deliveredByProduct[$pid] ?? null;
         if ($deliveredRaw !== null && $deliveredRaw !== '') {
             $qty = (int)$deliveredRaw;

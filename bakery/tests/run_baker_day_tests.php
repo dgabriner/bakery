@@ -17,6 +17,8 @@ $db = require __DIR__ . '/harness.php';
 
 require_once $root . '/includes/i18n.php';
 require_once $root . '/includes/baker_day.php';
+require_once $root . '/includes/ingredient_requirements.php';
+require_once $root . '/includes/production_cadence.php';
 require_once $root . '/includes/admin_workspace_mode.php';
 
 $_SESSION['user_id'] = 1;
@@ -28,6 +30,67 @@ assert_true(bakery_admin_craft_preview_allowed(['role_slug' => 'administrator', 
 assert_true(!bakery_admin_craft_preview_allowed(['role_slug' => 'administrator', 'display_name' => 'Pat']), 'another administrator does not get the preview');
 assert_true(!bakery_admin_craft_preview_allowed(['role_slug' => 'baker', 'display_name' => 'Danny']), 'a baker named Danny does not get the preview');
 assert_true(!bakery_admin_craft_preview_allowed(null), 'signed out does not get the preview');
+
+$fridayEvening = bakery_baker_day_open_delivery('2026-12-11 18:43:00');
+$fridayMorning = bakery_baker_day_open_delivery('2026-12-11 08:05:00');
+assert_eq('2026-12-11', $fridayEvening['today'], 'Friday evening is still Friday in the bakery clock');
+assert_eq('2026-12-12', $fridayEvening['delivery_date'], 'Friday evening opens Saturday, the first delivery of Friday\'s bake');
+assert_eq('Saturday', $fridayEvening['day_name'], 'the open sheet is named Saturday, not Friday');
+assert_eq($fridayMorning['delivery_date'], $fridayEvening['delivery_date'], 'Friday morning and Friday evening name the same delivery day');
+assert_eq('Tomorrow bake: Saturday', bakery_baker_day_tomorrow_bake_label('2026-12-11 18:43:00'), 'Tomorrow bake names Saturday on Friday evening');
+assert_true(strpos(bakery_baker_day_tomorrow_bake_label('2026-12-11 23:59:00'), 'Friday') === false, 'late Friday does not label the bake Friday');
+
+$saturdayNight = bakery_baker_day_open_delivery('2026-12-12 23:10:00');
+$sundayEvening = bakery_baker_day_open_delivery('2026-12-13 19:00:00');
+$mondayMorning = bakery_baker_day_open_delivery('2026-12-14 06:30:00');
+assert_eq('2026-12-13', $saturdayNight['delivery_date'], 'Saturday night opens Sunday');
+assert_eq('Sunday', $saturdayNight['day_name'], 'Saturday night names Sunday');
+assert_eq('2026-12-14', $sundayEvening['delivery_date'], 'Sunday evening opens Monday');
+assert_eq('Monday', $sundayEvening['day_name'], 'Sunday evening names Monday, the last day of Friday\'s bake');
+assert_eq('2026-12-15', $mondayMorning['delivery_date'], 'Monday morning opens Tuesday');
+assert_eq('Tuesday', bakery_baker_day_delivery_day_name('2026-12-15'), 'Tuesday is named from the delivery date');
+
+$coverNames = [
+    bakery_baker_day_delivery_day_name('2026-12-12'),
+    bakery_baker_day_delivery_day_name('2026-12-13'),
+    bakery_baker_day_delivery_day_name('2026-12-14'),
+];
+assert_eq(['Saturday', 'Sunday', 'Monday'], $coverNames, 'Friday\'s Saturday-to-Monday deliveries keep their own day names');
+$saturdayBake = bakery_production_cadence_bake_date_for_delivery(BAKERY_PRODUCTION_CADENCE_DAILY, '2026-12-12');
+assert_eq('2026-12-11', $saturdayBake, 'Saturday pan dulce is baked on Friday');
+assert_true(
+    bakery_baker_day_delivery_day_name('2026-12-12') !== bakery_baker_day_delivery_day_name((string)$saturdayBake),
+    'the sheet names the delivery day, not the Friday bake'
+);
+
+$notices = bakery_ingredient_missing_formula_notices([
+    [
+        'ingredients' => [],
+        'formula' => ['total_percentage' => 0],
+        'products' => [
+            ['product_id' => 9, 'product_name' => 'Budín', 'planned_quantity' => 40],
+            ['product_id' => 10, 'product_name' => 'Picon', 'planned_quantity' => 0],
+        ],
+    ],
+    [
+        'ingredients' => [['name' => 'Flour']],
+        'formula' => ['total_percentage' => 165],
+        'products' => [
+            ['product_id' => 1, 'product_name' => 'Country', 'planned_quantity' => 12],
+        ],
+    ],
+]);
+assert_eq(1, count($notices), 'only pieces with no formula are listed');
+assert_eq(40, $notices[0]['pieces'], 'the notice keeps the piece count');
+assert_eq('Budín', $notices[0]['product_name'], 'the notice names the product');
+assert_eq('40 pieces of Budín have no formula', bakery_ingredient_missing_formula_text(40, 'Budín'), 'a missing formula names the pieces and the product');
+assert_eq('1 piece of Puerco has no formula', bakery_ingredient_missing_formula_text(1, 'Puerco'), 'one piece uses the singular sentence');
+
+foreach (['baker_day.php', 'baker_mix.php', 'pack_list.php'] as $memoPage) {
+    $memoSource = (string)file_get_contents($root . '/' . $memoPage);
+    assert_true(strpos($memoSource, 'bakery_demand_review_memo_enable()') !== false, $memoPage . ' turns the demand memo on');
+    assert_true(strpos($memoSource, "'GET', 'HEAD'") !== false, $memoPage . ' turns the memo on for reads only');
+}
 
 $scaled = bakery_baker_day_scale_quantities([1 => 10, 2 => 4, 3 => 2], 2.0, 1.0, 16.0);
 assert_eq([1 => 20, 2 => 8, 3 => 4], $scaled, 'doubling a batch doubles each shape');

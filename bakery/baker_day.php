@@ -8,6 +8,7 @@ define('ACCESS_ALLOWED', true);
 require_once 'includes/config.php';
 require_once 'includes/database.php';
 require_once 'includes/baker_day.php';
+require_once 'includes/ingredient_requirements.php';
 require_once 'includes/kitchen_segments.php';
 require_once 'includes/admin_workspace_mode.php';
 require_once 'includes/login_usage.php';
@@ -22,8 +23,10 @@ if (!$isBaker && !$isDanny) {
     echo function_exists('bakery_t') ? bakery_t('baker_day.forbidden') : "Forbidden\n";
     exit;
 }
+$openDelivery = bakery_baker_day_open_delivery();
+$homeDate = $openDelivery['delivery_date'];
 if ($isBaker && bakery_baker_classic_nav() && in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true)) {
-    $classicDate = bakery_staff_selected_date($_GET['date'] ?? null, bakery_baker_home_delivery_date());
+    $classicDate = bakery_staff_selected_date($_GET['date'] ?? null, $homeDate);
     header('Location: ' . BASE_URL . 'production.php?date=' . rawurlencode($classicDate));
     exit;
 }
@@ -41,7 +44,7 @@ $packView = (string)($_GET['pack'] ?? $_POST['pack'] ?? 'product');
 if (!in_array($packView, ['product', 'driver', 'customer'], true)) {
     $packView = 'product';
 }
-$selectedDate = bakery_staff_selected_date($_GET['date'] ?? ($_POST['date'] ?? null), bakery_baker_home_delivery_date());
+$selectedDate = bakery_staff_selected_date($_GET['date'] ?? ($_POST['date'] ?? null), $homeDate);
 $noticeCode = (string)($_GET['notice'] ?? '');
 $noticeUnits = max(0, (int)($_GET['units'] ?? 0));
 $error = '';
@@ -272,6 +275,10 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
     }
 }
 
+$bakerDayMethod = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if (in_array($bakerDayMethod, ['GET', 'HEAD'], true)) {
+    bakery_demand_review_memo_enable();
+}
 $view = bakery_baker_day_view($db, $selectedDate, $bakerLineIds, $useDraftOverlay);
 $batches = $view['batches'];
 $status = $view['status'];
@@ -285,11 +292,16 @@ $packProgress = $view['pack_progress'];
 $bakeListMeta = $view['bake_list'];
 $inventoryReady = function_exists('bakery_inventory_ready') && bakery_inventory_ready($db);
 
-$prevDate = date('Y-m-d', strtotime($selectedDate . ' -1 day'));
-$nextDate = date('Y-m-d', strtotime($selectedDate . ' +1 day'));
-$homeDate = bakery_baker_home_delivery_date();
-$dayNames = bakery_day_names();
-$selectedDayName = $dayNames[bakery_standing_day_from_date($selectedDate)] ?? date('l', strtotime($selectedDate));
+$selectedDt = DateTimeImmutable::createFromFormat('!Y-m-d', $selectedDate, bakery_baker_day_zone());
+if (!$selectedDt instanceof DateTimeImmutable) {
+    $selectedDt = new DateTimeImmutable($homeDate, bakery_baker_day_zone());
+    $selectedDate = $selectedDt->format('Y-m-d');
+}
+$prevDate = $selectedDt->modify('-1 day')->format('Y-m-d');
+$nextDate = $selectedDt->modify('+1 day')->format('Y-m-d');
+$selectedDayName = bakery_baker_day_delivery_day_name($selectedDate);
+$tomorrowBakeLabel = bakery_baker_day_tomorrow_bake_label();
+$missingFormulas = bakery_ingredient_missing_formula_notices($batches);
 
 $bdHref = static function (string $date, string $targetStage, ?string $targetPack = null) use ($packView): string {
     $q = ['date' => $date, 'stage' => $targetStage];
@@ -343,7 +355,7 @@ require_once 'includes/nav.php';
             </div>
             <?php if ($selectedDate !== $homeDate): ?>
                 <a class="bd-home-pill" href="<?php echo htmlspecialchars($bdHref($homeDate, $stage), ENT_QUOTES, 'UTF-8'); ?>">
-                    <?php bakery_te('baker_day.next_bake_day'); ?>
+                    <?php echo htmlspecialchars($tomorrowBakeLabel, ENT_QUOTES, 'UTF-8'); ?>
                 </a>
             <?php endif; ?>
         </div>
@@ -359,8 +371,22 @@ require_once 'includes/nav.php';
                 <input id="baker-day-date" type="date" name="date" value="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>" onchange="this.form.submit()">
             </label>
             <a class="bd-date__step" href="<?php echo htmlspecialchars($bdHref($nextDate, $stage), ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php bakery_te('ux.daily_orders.next_day'); ?>">&rarr;</a>
-            <strong class="bd-date__human"><?php echo htmlspecialchars($selectedDayName . ', ' . date('M j', strtotime($selectedDate)), ENT_QUOTES, 'UTF-8'); ?></strong>
+            <strong class="bd-date__human"><?php
+                $sheetWhen = $selectedDate === $homeDate
+                    ? $tomorrowBakeLabel
+                    : $selectedDayName;
+                echo htmlspecialchars($sheetWhen . ', ' . $selectedDt->format('M j'), ENT_QUOTES, 'UTF-8');
+            ?></strong>
         </form>
+        <?php if ($missingFormulas !== []): ?>
+            <div class="bd-alert" role="status">
+                <ul class="bd-missing-formula" style="margin:0;padding-left:1.2rem">
+                    <?php foreach ($missingFormulas as $notice): ?>
+                        <li><?php echo htmlspecialchars(bakery_ingredient_missing_formula_text((int)$notice['pieces'], (string)$notice['product_name']), ENT_QUOTES, 'UTF-8'); ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            </div>
+        <?php endif; ?>
 
         <?php if (count($cycle['days'] ?? []) > 1): ?>
             <nav class="bd-cycle" aria-label="<?php bakery_te('baker_day.cycle_aria'); ?>">

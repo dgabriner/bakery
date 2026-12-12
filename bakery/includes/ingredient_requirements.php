@@ -12,6 +12,7 @@ if (!defined('ACCESS_ALLOWED')) {
 
 require_once __DIR__ . '/ingredient_units.php';
 require_once __DIR__ . '/formula_structure.php';
+require_once __DIR__ . '/order_goods.php';
 
 /**
  * Supported quantity sources for the planner. Never switch silently in the UI.
@@ -107,7 +108,8 @@ function bakery_ingredient_requirements_has_daily_orders(PDO $db, string $date):
         'SELECT 1
          FROM daily_order_items doi
          JOIN daily_orders do ON doi.daily_order_id = do.id
-         WHERE do.order_date = ? AND doi.quantity > 0
+         WHERE do.order_date = ? AND doi.quantity > 0'
+        . bakery_order_goods_only_sql($db, 'doi') . '
          LIMIT 1'
     );
     $stmt->execute([$date]);
@@ -309,6 +311,7 @@ function bakery_ingredient_requirements_load_products(PDO $db, string $date, str
         ? 'LEFT JOIN production_plan_items plan
                ON plan.product_id = p.id AND plan.delivery_date = ?'
         : '';
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
 
     $sql = "
         SELECT p.id AS product_id,
@@ -335,7 +338,7 @@ function bakery_ingredient_requirements_load_products(PDO $db, string $date, str
             SELECT doi.product_id, SUM(doi.quantity) AS quantity
             FROM daily_order_items doi
             JOIN daily_orders do ON do.id = doi.daily_order_id
-            WHERE do.order_date = ?
+            WHERE do.order_date = ?{$goodsSql}
             GROUP BY doi.product_id
         ) actual ON actual.product_id = p.id
         {$planJoin}
@@ -653,6 +656,65 @@ function bakery_ingredient_requirements_enrich_stock(array $ingredients, array $
 }
 
 /**
+ * Products on a mix sheet whose dough has no formula, so the pull cannot use them.
+ *
+ * @param list<array<string, mixed>> $batches
+ * @return list<array{product_id:int, product_name:string, pieces:int}>
+ */
+function bakery_ingredient_missing_formula_notices(array $batches): array
+{
+    $notices = [];
+    foreach ($batches as $batch) {
+        if (!is_array($batch)) {
+            continue;
+        }
+        $hasFormula = !empty($batch['ingredients'])
+            && (float)($batch['formula']['total_percentage'] ?? 0) > 0;
+        if ($hasFormula) {
+            continue;
+        }
+        $products = $batch['products'] ?? [];
+        if (!is_array($products)) {
+            continue;
+        }
+        foreach ($products as $product) {
+            if (!is_array($product)) {
+                continue;
+            }
+            $pieces = (int)($product['planned_quantity'] ?? $product['quantity'] ?? 0);
+            if ($pieces <= 0) {
+                continue;
+            }
+            $notices[] = [
+                'product_id' => (int)($product['product_id'] ?? 0),
+                'product_name' => (string)($product['product_name'] ?? ''),
+                'pieces' => $pieces,
+            ];
+        }
+    }
+    return $notices;
+}
+
+function bakery_ingredient_missing_formula_text(int $pieces, string $productName): string
+{
+    $key = $pieces === 1 ? 'bake.missing_formula_one' : 'bake.missing_formula_many';
+    $text = function_exists('bakery_t')
+        ? bakery_t($key, [
+            'count' => (string)$pieces,
+            'product' => $productName,
+        ])
+        : $key;
+    if ($text !== $key) {
+        return $text;
+    }
+    if ($pieces === 1) {
+        return '1 piece of ' . $productName . ' has no formula';
+    }
+
+    return $pieces . ' pieces of ' . $productName . ' have no formula';
+}
+
+/**
  * Explode product finished units through baker's-% formulas into ingredient grams.
  *
  * Yield model (matches production.php):
@@ -688,6 +750,7 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
     $totalUnits = 0;
     $totalDough = 0.0;
     $productsIncluded = 0;
+    $missingFormulas = [];
 
     foreach ($products as $product) {
         $productId = (int)$product['product_id'];
@@ -730,6 +793,11 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
                 'dough_type_name' => null,
                 'severity' => 'error',
             ];
+            $missingFormulas[] = [
+                'product_id' => $productId,
+                'product_name' => $productName,
+                'pieces' => $qty,
+            ];
             $productionRows[] = $rowBase;
             continue;
         }
@@ -760,6 +828,11 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
                 'dough_type_id' => $doughTypeId,
                 'dough_type_name' => $doughTypeName,
                 'severity' => 'error',
+            ];
+            $missingFormulas[] = [
+                'product_id' => $productId,
+                'product_name' => $productName,
+                'pieces' => $qty,
             ];
             $productionRows[] = $rowBase;
             continue;
@@ -1058,6 +1131,7 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
         'dough_types' => $doughTypes,
         'production_rows' => $productionRows,
         'exceptions' => $exceptions,
+        'missing_formulas' => $missingFormulas,
         'totals' => [
             'products' => $productsIncluded,
             'units' => $totalUnits,
@@ -1146,6 +1220,7 @@ function bakery_ingredient_requirements_build(PDO $db, string $date, string $sou
         'dough_types' => [],
         'production_rows' => [],
         'exceptions' => [],
+        'missing_formulas' => [],
         'totals' => [
             'products' => 0,
             'units' => 0,
@@ -1248,6 +1323,7 @@ function bakery_ingredient_requirements_build(PDO $db, string $date, string $sou
     $result['dough_types'] = $exploded['dough_types'];
     $result['production_rows'] = $exploded['production_rows'];
     $result['exceptions'] = $exploded['exceptions'];
+    $result['missing_formulas'] = $exploded['missing_formulas'] ?? [];
     $result['totals'] = $exploded['totals'];
     $result['purchase_suggestions'] = $purchaseSuggestions;
     $result['on_hand_trustworthy'] = $inventoryReady && $trustworthyCount > 0;

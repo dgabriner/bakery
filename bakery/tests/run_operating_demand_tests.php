@@ -433,5 +433,131 @@ try {
     $lifeCleanup();
 }
 
+$assert(bakery_order_line_is_goods(['quantity' => 10, 'is_store_credit' => 0]) === true, 'a normal line is goods');
+$assert(bakery_order_line_is_goods(['quantity' => 4]) === true, 'a line with no credit flag is goods');
+$assert(bakery_order_line_is_goods(['quantity' => 143, 'is_store_credit' => 1]) === false, 'a door-credit line is not goods');
+$assert(bakery_order_line_is_goods(['is_store_credit' => '1']) === false, 'a credit flag stored as text is not goods');
+$goodsSql = bakery_order_goods_only_sql($db, 'doi');
+$assert(strpos($goodsSql, 'doi.is_store_credit') !== false && strpos($goodsSql, 'COALESCE') !== false, 'goods SQL keeps credit lines out of a doi query');
+$assert(bakery_order_goods_only_sql($db) !== '' && strpos(bakery_order_goods_only_sql($db), 'doi.') === false, 'goods SQL without an alias names the column alone');
+
+$creditDate = '2099-06-04';
+$creditCustomerId = 0;
+$creditOrderId = 0;
+try {
+    $goodsProductId = (int)$db->query('SELECT id FROM products WHERE name <> \'Store credit\' ORDER BY id LIMIT 1')->fetchColumn();
+    $assert($goodsProductId > 0, 'a real product exists for the credit check');
+    bakery_demand_review_memo_disable();
+    $piecesBeforeOrder = (int)(bakery_operating_demand_by_product($db, $creditDate)['by_product'][$goodsProductId] ?? 0);
+    $creditProductId = (int)$db->query("SELECT id FROM products WHERE name = 'Store credit' LIMIT 1")->fetchColumn();
+    if ($creditProductId <= 0) {
+        $db->prepare("INSERT INTO products (name, price, description) VALUES ('Store credit', 0.00, ?)")
+            ->execute(['Negative line for credits taken back at the door']);
+        $creditProductId = (int)$db->lastInsertId();
+    }
+    $db->prepare("INSERT INTO customers (name, address, is_active, sfb_origin) VALUES ('Door Credit Cafe', '9 Credit Lane', 1, 'human')")
+        ->execute();
+    $creditCustomerId = (int)$db->lastInsertId();
+    $headerDollars = 25.00;
+    $db->prepare('INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, ?, ?)')
+        ->execute([$creditCustomerId, $creditDate, 'pending', $headerDollars]);
+    $creditOrderId = (int)$db->lastInsertId();
+    $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_store_credit) VALUES (?, ?, ?, ?, ?, 0)')
+        ->execute([$creditOrderId, $goodsProductId, 10, 4.00, 40.00]);
+    $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_store_credit) VALUES (?, ?, ?, ?, ?, 1)')
+        ->execute([$creditOrderId, $creditProductId, 143, 4.00, -15.00]);
+
+    $rawPieces = (int)$db->query('SELECT COALESCE(SUM(quantity), 0) FROM daily_order_items WHERE daily_order_id = ' . $creditOrderId)->fetchColumn();
+    $rawDollars = round((float)$db->query('SELECT COALESCE(SUM(line_total), 0) FROM daily_order_items WHERE daily_order_id = ' . $creditOrderId)->fetchColumn(), 2);
+    $headerBefore = round((float)$db->query('SELECT total_amount FROM daily_orders WHERE id = ' . $creditOrderId)->fetchColumn(), 2);
+    $assert($rawPieces === 153, 'before the goods filter the order sums 10 pieces plus 143 credits (got ' . $rawPieces . ')');
+    $assert($rawDollars === 25.00, 'line dollars are 40 minus 15');
+    $assert($headerBefore === $headerDollars, 'header dollars start at 25.00');
+
+    bakery_demand_review_memo_disable();
+    $demand = bakery_operating_demand_by_product($db, $creditDate);
+    $goodsPieces = (int)($demand['by_product'][$goodsProductId] ?? 0);
+    $creditPieces = (int)($demand['by_product'][$creditProductId] ?? 0);
+    $assert($goodsPieces === $piecesBeforeOrder + 10, 'operating demand keeps the 10 goods pieces and drops the 143 credits (got ' . $goodsPieces . ', before ' . $piecesBeforeOrder . ')');
+    $assert($creditPieces === 0, 'store credit does not become a product to bake');
+
+    $loaded = bakery_ingredient_requirements_load_products($db, $creditDate, 'demand');
+    $ingredientPieces = null;
+    foreach ($loaded['products'] as $row) {
+        if ((int)$row['product_id'] === $creditProductId) {
+            $ingredientPieces = (int)$row['demand_quantity'];
+        }
+    }
+    $assert($ingredientPieces === null || $ingredientPieces === 0, 'the ingredient pull does not take flour for store credit');
+
+    $headerAfter = round((float)$db->query('SELECT total_amount FROM daily_orders WHERE id = ' . $creditOrderId)->fetchColumn(), 2);
+    $lineDollarsAfter = round((float)$db->query('SELECT COALESCE(SUM(line_total), 0) FROM daily_order_items WHERE daily_order_id = ' . $creditOrderId)->fetchColumn(), 2);
+    $assert($headerAfter === $headerBefore && $lineDollarsAfter === $rawDollars, 'reading demand does not change header or line dollars');
+
+    require_once $root . '/includes/product_inventory.php';
+    $driverId = (int)$db->query('SELECT id FROM drivers ORDER BY id LIMIT 1')->fetchColumn();
+    if ($driverId > 0 && bakery_inventory_ready($db)) {
+        $db->prepare(
+            "INSERT INTO daily_order_assignments
+             (daily_order_id, driver_id, delivery_date, route_order, scheduled_delivery_time, delivery_status)
+             VALUES (?, ?, ?, 1, '08:00:00', 'pending')"
+        )->execute([$creditOrderId, $driverId, $creditDate]);
+        $progress = bakery_inventory_load_progress($db, $creditDate);
+        $required = 0;
+        foreach ($progress['incomplete'] as $row) {
+            if ((int)$row['driver_id'] === $driverId) {
+                $required = (int)$row['required'];
+            }
+        }
+        $assert($required === 10, 'driver load need is the 10 goods pieces, not 153 (got ' . $required . ')');
+    }
+
+    $questionCount = static function (PDO $db): int {
+        $row = $db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_ASSOC);
+        return (int)($row['Value'] ?? 0);
+    };
+    bakery_demand_review_memo_disable();
+    $tallyOffStart = bakery_demand_review_tally();
+    $questionsOffStart = $questionCount($db);
+    $offPieces = null;
+    for ($i = 0; $i < 7; $i++) {
+        $offPieces = (int)(bakery_operating_demand_by_product($db, $creditDate)['by_product'][$goodsProductId] ?? 0);
+    }
+    $tallyOff = bakery_demand_review_tally();
+    $questionsOff = $questionCount($db) - $questionsOffStart;
+    $buildsOff = (int)$tallyOff['review_builds'] - (int)$tallyOffStart['review_builds'];
+
+    bakery_demand_review_memo_enable();
+    $tallyOnStart = bakery_demand_review_tally();
+    $questionsOnStart = $questionCount($db);
+    $onPieces = null;
+    for ($i = 0; $i < 7; $i++) {
+        $onPieces = (int)(bakery_operating_demand_by_product($db, $creditDate)['by_product'][$goodsProductId] ?? 0);
+    }
+    $tallyOn = bakery_demand_review_tally();
+    $questionsOn = $questionCount($db) - $questionsOnStart;
+    $buildsOn = (int)$tallyOn['review_builds'] - (int)$tallyOnStart['review_builds'];
+    $assert($buildsOff === 7, 'without the memo the same day is built 7 times (got ' . $buildsOff . ')');
+    $assert($buildsOn === 1, 'with the memo the same day is built once (got ' . $buildsOn . ')');
+    $assert($questionsOn < $questionsOff, 'the memo cuts statements (' . $questionsOn . ' vs ' . $questionsOff . ')');
+    $assert($onPieces === $offPieces, 'the memo returns the same piece count');
+    echo 'Demand builds ' . $buildsOff . ' -> ' . $buildsOn . '; statements ' . $questionsOff . ' -> ' . $questionsOn . "\n";
+} catch (Throwable $e) {
+    echo 'FAIL  door credit: ' . $e->getMessage() . "\n";
+    $fail++;
+} finally {
+    bakery_demand_review_memo_disable();
+    if ($creditOrderId > 0) {
+        if (table_exists($db, 'daily_order_assignments')) {
+            $db->prepare('DELETE FROM daily_order_assignments WHERE daily_order_id = ?')->execute([$creditOrderId]);
+        }
+        $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id = ?')->execute([$creditOrderId]);
+        $db->prepare('DELETE FROM daily_orders WHERE id = ?')->execute([$creditOrderId]);
+    }
+    if ($creditCustomerId > 0) {
+        $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$creditCustomerId]);
+    }
+}
+
 echo $fail === 0 ? "\n$pass passed, 0 failed\n" : "\n$pass passed, $fail failed\n";
 exit($fail > 0 ? 1 : 0);
