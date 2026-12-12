@@ -1,4 +1,116 @@
+function bakeryRouteMaxStops() {
+    var raw = document.documentElement.getAttribute('data-max-stops') || '';
+    var n = parseInt(raw, 10);
+    return n > 0 ? n : 15;
+}
+
+function bakeryStandingStopCount(driverId, dayOfWeek) {
+    var n = 0;
+    document.querySelectorAll('.day-cell[data-driver-id="' + driverId + '"][data-day="' + dayOfWeek + '"] .assigned-customer').forEach(function () {
+        n += 1;
+    });
+    document.querySelectorAll('.sr-driver-select[data-day="' + dayOfWeek + '"]').forEach(function (sel) {
+        if (String(sel.value) === String(driverId)) n += 1;
+    });
+    return n;
+}
+
+function bakeryDriverDisplayName(driverId) {
+    var named = document.querySelector('.sr-driver-select option[value="' + driverId + '"]');
+    if (named) {
+        var stored = named.getAttribute('data-driver-name');
+        if (stored) return stored;
+        var raw = named.textContent.trim();
+        var cut = raw.indexOf(' — ');
+        if (raw && cut !== 0) return cut === -1 ? raw : raw.slice(0, cut);
+    }
+    var cell = document.querySelector('.day-cell[data-driver-id="' + driverId + '"]');
+    if (cell && cell.parentElement) {
+        var label = cell.parentElement.querySelector('.driver-label');
+        if (label) {
+            var clone = label.cloneNode(true);
+            clone.querySelectorAll('.driver-last-used').forEach(function (node) { node.remove(); });
+            var text = clone.textContent.replace(/\s+/g, ' ').trim();
+            if (text && text !== 'Driver') return text;
+        }
+    }
+    return 'Driver';
+}
+
+function bakeryWarnStandingStopLimit(driverId, dayOfWeek, customerId) {
+    if (!driverId || String(driverId) === '0') return;
+    var count = bakeryStandingStopCount(driverId, dayOfWeek);
+    var already = false;
+    if (customerId) {
+        already = !!document.querySelector('.day-cell[data-driver-id="' + driverId + '"][data-day="' + dayOfWeek + '"] .assigned-customer[data-customer-id="' + customerId + '"]');
+        if (!already) {
+            document.querySelectorAll('.sr-driver-select[data-customer-id="' + customerId + '"][data-day="' + dayOfWeek + '"]').forEach(function (sel) {
+                if (String(sel.value) === String(driverId)) already = true;
+            });
+        }
+    }
+    var next = already ? count : count + 1;
+    var limit = bakeryRouteMaxStops();
+    if (next <= limit) return;
+    window.alert(bakeryDriverDisplayName(driverId) + ': ' + next + ' stops, limit ' + limit);
+}
+
+function bakeryPaintDriverLastUsed(drivers) {
+    if (!document.getElementById('driver-last-used-style')) {
+        var style = document.createElement('style');
+        style.id = 'driver-last-used-style';
+        style.textContent = '.driver-last-used{display:block;font-size:16px;font-weight:400;line-height:1.3;color:#334155}.driver-last-used.is-stale{color:#9a3412;font-weight:700}.sr-driver-select{font-size:16px;min-height:44px}';
+        document.head.appendChild(style);
+    }
+    (drivers || []).forEach(function (driver) {
+        if (!driver || !driver.text) return;
+        document.querySelectorAll('.day-cell[data-driver-id="' + driver.id + '"]').forEach(function (cell) {
+            var label = cell.parentElement && cell.parentElement.querySelector('.driver-label');
+            if (!label || label.querySelector('.driver-last-used')) return;
+            var span = document.createElement('span');
+            span.className = 'driver-last-used' + (driver.stale ? ' is-stale' : '');
+            span.textContent = driver.text;
+            label.appendChild(span);
+        });
+        document.querySelectorAll('.sr-driver-select option[value="' + driver.id + '"]').forEach(function (option) {
+            if (option.getAttribute('data-last-used') === '1') return;
+            if (!option.getAttribute('data-driver-name')) {
+                option.setAttribute('data-driver-name', option.textContent.trim());
+            }
+            option.setAttribute('data-last-used', '1');
+            if (option.textContent.indexOf(driver.text) === -1) {
+                option.textContent = option.textContent.trim() + ' — ' + driver.text;
+            }
+        });
+        document.querySelectorAll('.driver-icon-option[data-driver-id="' + driver.id + '"]').forEach(function (icon) {
+            if (icon.querySelector('.driver-last-used')) return;
+            var note = document.createElement('span');
+            note.className = 'driver-last-used' + (driver.stale ? ' is-stale' : '');
+            note.textContent = driver.text;
+            icon.appendChild(note);
+        });
+    });
+}
+
+function bakeryLoadDriverLastUsed() {
+    var body = 'action=driver_last_used';
+    fetch('driver_assignment.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body
+    }).then(function (response) {
+        return response.json();
+    }).then(function (data) {
+        if (data && data.success && data.drivers) {
+            bakeryPaintDriverLastUsed(data.drivers);
+        }
+    }).catch(function () {
+        // The assignment screen still shows the date when this read is unavailable.
+    });
+}
+
 document.addEventListener('DOMContentLoaded', function() {
+    bakeryLoadDriverLastUsed();
     const storeBoard = document.getElementById('sr-store-board');
     if (storeBoard) {
         initStoreAnalysis(storeBoard);
@@ -300,6 +412,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     
     async function saveDriverAssignment(driverId, dayOfWeek) {
+        bakeryWarnStandingStopLimit(driverId, dayOfWeek, currentCustomerId);
         // Store the current filter state before reload
         if (filteredDay) {
             localStorage.setItem('preserveFilterDay', filteredDay);
@@ -486,6 +599,7 @@ document.addEventListener('DOMContentLoaded', function() {
             
             const driverId = this.getAttribute('data-driver-id');
             const dayOfWeek = this.getAttribute('data-day');
+            bakeryWarnStandingStopLimit(driverId, dayOfWeek, draggedCustomer.id);
             
             // Store the current filter state before reload
             if (filteredDay) {
@@ -634,6 +748,7 @@ function initStoreAnalysis(board) {
     board.addEventListener('change', async function (e) {
         const select = e.target.closest('.sr-driver-select');
         if (!select) return;
+        bakeryWarnStandingStopLimit(select.value, select.getAttribute('data-day'), select.getAttribute('data-customer-id'));
         try {
             await postStanding(
                 'action=save_route&driver_id=' + encodeURIComponent(select.value) +

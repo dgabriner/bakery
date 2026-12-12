@@ -13,13 +13,51 @@ const driverAssignmentConfig = {
 };
 
 // Global variables
-let currentDriverId = null;
+var currentDriverId = null;
 let currentAssignments = [];
 let map = null;
 let directionsService = null;
 let directionsRenderer = null;
 let geocoder = null;
 let markers = [];
+
+function assignmentDriverName(driverId) {
+    const info = (driverAssignmentConfig.driversById || {})[String(driverId)]
+        || (driverAssignmentConfig.driversById || {})[driverId]
+        || {};
+    if (info.name) {
+        return info.name;
+    }
+    const heading = document.querySelector('.driver-section[data-driver-id="' + driverId + '"] h3');
+    return heading ? heading.textContent.trim() : 'Driver';
+}
+
+function assignmentStopCount(driverId) {
+    const list = document.querySelector('.route-order-list[data-driver-id="' + driverId + '"]');
+    if (!list) {
+        return 0;
+    }
+    return list.querySelectorAll('.order-item').length;
+}
+
+function assignmentStopLimitLine(name, stops) {
+    const cfg = window.__DRIVER_ASSIGNMENT__ || {};
+    const limit = parseInt(cfg.maxStops, 10) || 15;
+    if (!(stops > limit)) {
+        return '';
+    }
+    return String(cfg.stopLimitPattern || '__NAME__: __STOPS__ stops, limit __LIMIT__')
+        .replace('__NAME__', name)
+        .replace('__STOPS__', String(stops))
+        .replace('__LIMIT__', String(limit));
+}
+
+function warnAssignmentStopLimit(name, stops) {
+    const line = assignmentStopLimitLine(name, stops);
+    if (line) {
+        window.alert(line);
+    }
+}
 
 const bakeryAddress = '484 5th Street, San Francisco, CA';
 const routeStartMinutes = (6 * 60) + 40;
@@ -262,6 +300,8 @@ function saveAsStandingRoute() {
 
 // Assign specific driver from standing routes
 function assignFromStandingRoutes(driverId, button) {
+    var add = parseInt(button && button.getAttribute ? button.getAttribute('data-add-count') : '0', 10);
+    warnAssignmentStopLimit(assignmentDriverName(driverId), assignmentStopCount(driverId) + (add || 0));
     var message = button && button.getAttribute ? button.getAttribute('data-confirm') : '';
     if (!message) {
         message = (window.__DRIVER_ASSIGNMENT__ && window.__DRIVER_ASSIGNMENT__.restoreConfirm)
@@ -383,83 +423,55 @@ function routeLocationForOrder(order) {
     return order.address;
 }
 
+function escapeRouteHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+        return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch];
+    });
+}
+
+function renderSuggestedStopOrder(orders) {
+    const cfg = window.__DRIVER_ASSIGNMENT__ || {};
+    const heading = cfg.suggestHeading || 'Suggested stop order';
+    const help = cfg.suggestHelp || '';
+    const noTime = cfg.suggestNoTime || 'No deliver-by time';
+    const byPattern = cfg.suggestBy || 'Deliver by __TIME__';
+    let routeList = "<div class='route-stops'><h4>" + escapeRouteHtml(heading) + "</h4><p>"
+        + escapeRouteHtml(help) + "</p><div class='draggable-route-list'>";
+    orders.forEach((customer, idx) => {
+        const raw = String(customer.deliver_by || '');
+        const when = raw
+            ? byPattern.replace('__TIME__', raw.substring(0, 5))
+            : noTime;
+        routeList += `
+            <div class="route-stop-item" draggable="true" data-index="${idx}" data-order-id="${customer.daily_order_id}">
+                <div class="drag-handle">⋮⋮</div>
+                <div class="stop-number">${idx + 1}</div>
+                <div class="stop-content">
+                    <strong>${escapeRouteHtml(customer.customer_name)}</strong><br>
+                    <small>${escapeRouteHtml(customer.address)}</small><br>
+                    ${escapeRouteHtml(when)}
+                </div>
+            </div>`;
+    });
+    routeList += '</div></div>';
+    document.getElementById('route-info').innerHTML = routeList;
+    setupDragAndDrop();
+    currentAssignments = orders.map((order, idx) => ({
+        daily_order_id: order.daily_order_id,
+        driver_id: currentDriverId,
+        route_order: idx + 1,
+        scheduled_delivery_time: null
+    }));
+}
+
 function optimizeConstraintAwareRoute(orders) {
     if (!orders || orders.length === 0) {
         alert('No orders to optimize.');
         return;
     }
-    // Validate addresses
-    const invalidAddresses = orders.filter(o =>
-        !hasValidRouteCoordinates(o) && (!o.address || o.address.trim().length < 10)
-    );
-    if (invalidAddresses.length > 0) {
-        document.getElementById('route-info').innerHTML = `<div class="alert alert-danger">❌ Invalid addresses detected:<br><small>${invalidAddresses.map(o => o.customer_name + ': ' + o.address).join('<br>')}</small></div>`;
-        return;
-    }
-    // Prepare waypoints
-    const waypoints = orders.map(order => ({ location: routeLocationForOrder(order), stopover: true }));
-    if (waypoints.length > 25) {
-        document.getElementById('route-info').innerHTML = `<div class="alert alert-danger">❌ Too many stops (${waypoints.length}) for route optimization. Please reduce to 25 or fewer.</div>`;
-        return;
-    }
-    const request = {
-        origin: '484 5th Street, San Francisco, CA',
-        destination: '484 5th Street, San Francisco, CA',
-        waypoints: waypoints,
-        optimizeWaypoints: true,
-        travelMode: google.maps.TravelMode.DRIVING
-    };
-    directionsService.route(request, (result, status) => {
-        if (status === 'OK') {
-            fixConstraintViolations(result, orders);
-        } else {
-            document.getElementById('route-info').innerHTML = `<div class="alert alert-danger">❌ Route optimization failed: ${status}</div>`;
-        }
-    });
-}
-
-// Fix constraint violations iteratively
-function fixConstraintViolations(result, orders) {
-    // Google's optimized order
-    const waypointOrder = result.routes[0].waypoint_order;
-    let customerOrder = waypointOrder.map(index => orders[index]);
-    let currentRoute = { customerOrder: customerOrder, result: result };
-    iterativeConstraintFix(currentRoute, orders);
-}
-
-// Iterative constraint fixing (async)
-function iterativeConstraintFix(currentRoute, orders) {
-    const maxIterations = 50;
-    let iteration = 0;
-    let lastMovedCustomer = null;
-    function processIteration() {
-        iteration++;
-        const routeWithTimes = calculateArrivalTimesForRoute(currentRoute.result, currentRoute.customerOrder);
-        const violations = findConstraintViolationsInRoute(routeWithTimes);
-        if (violations.length === 0 || iteration >= maxIterations) {
-            // Done! Display final route
-            displayConstraintAwareRoute(currentRoute.result, currentRoute.customerOrder, orders, routeWithTimes, violations);
-            return;
-        }
-        // Find largest violation that can be moved earlier
-        const fixable = violations.filter(v => {
-            const idx = currentRoute.customerOrder.findIndex(c => c.daily_order_id === v.customer.daily_order_id);
-            return idx > 0;
-        });
-        if (fixable.length === 0) {
-            displayConstraintAwareRoute(currentRoute.result, currentRoute.customerOrder, orders, routeWithTimes, violations);
-            return;
-        }
-        // Move the largest violation earlier
-        const largest = fixable.reduce((a, b) => a.violationMinutes > b.violationMinutes ? a : b);
-        moveCustomerOneStepEarlier(currentRoute.customerOrder, largest.customer, orders).then(({ newOrder }) => {
-            getRouteForOrder(newOrder, orders).then(newRoute => {
-                currentRoute = newRoute || currentRoute;
-                processIteration();
-            });
-        });
-    }
-    processIteration();
+    // The server already put deliver-by stops first. Dragging here is a hand
+    // order and is what gets saved. Do not send the list through Google.
+    renderSuggestedStopOrder(orders);
 }
 
 // Calculate arrival times for each stop
@@ -474,43 +486,6 @@ function calculateArrivalTimesForRoute(result, customerOrder) {
         const deliveryTime = customer.delivery_time || 20;
         currentTime = new Date(currentTime.getTime() + (deliveryTime * 60 * 1000));
         return { customer, arrivalTime, leg, routeIndex: idx };
-    });
-}
-
-// Find constraint violations
-function findConstraintViolationsInRoute(routeWithTimes) {
-    const violations = [];
-    routeWithTimes.forEach(stop => {
-        const customer = stop.customer;
-        const arrivalTime = stop.arrivalTime;
-        if (customer.deliver_by) {
-            const deadline = new Date();
-            const [h, m] = customer.deliver_by.split(':');
-            deadline.setHours(parseInt(h), parseInt(m), 0, 0);
-            if (arrivalTime > deadline) {
-                violations.push({
-                    type: 'late',
-                    customer: customer,
-                    arrivalTime: arrivalTime,
-                    deadline: deadline,
-                    routeIndex: stop.routeIndex,
-                    violationMinutes: Math.ceil((arrivalTime - deadline) / (1000 * 60))
-                });
-            }
-        }
-    });
-    return violations;
-}
-
-// Move customer one step earlier
-function moveCustomerOneStepEarlier(customerOrder, targetCustomer, orders) {
-    return new Promise(resolve => {
-        const idx = customerOrder.findIndex(c => c.daily_order_id === targetCustomer.daily_order_id);
-        if (idx <= 0) return resolve({ newOrder: customerOrder });
-        const newOrder = [...customerOrder];
-        const [moved] = newOrder.splice(idx, 1);
-        newOrder.splice(idx - 1, 0, moved);
-        resolve({ newOrder });
     });
 }
 
@@ -533,62 +508,6 @@ function getRouteForOrder(customerOrder, orders) {
             }
         });
     });
-}
-
-// Display the constraint-aware route and violations
-function displayConstraintAwareRoute(result, customerOrder, orders, routeWithTimes, violations) {
-    directionsRenderer.setDirections(result);
-    let routeList = `<div class='route-stops'><h4>Constraint-Aware Route Order</h4><div class='draggable-route-list'>`;
-    routeWithTimes.forEach((stop, idx) => {
-        const customer = stop.customer;
-        const arrival = window.bakeryLocaleTime ? window.bakeryLocaleTime(stop.arrivalTime) : stop.arrivalTime.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-        let constraintStatus = '';
-        if (customer.deliver_by) {
-            const deadline = new Date();
-            const [h, m] = customer.deliver_by.split(':');
-            deadline.setHours(parseInt(h), parseInt(m), 0, 0);
-            if (stop.arrivalTime > deadline) {
-                const delay = Math.ceil((stop.arrivalTime - deadline) / (1000 * 60));
-                const deadlineLabel = window.bakeryLocaleTime ? window.bakeryLocaleTime(deadline) : deadline.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-                constraintStatus = `<span style='color:red'>❌ Late by ${delay} min (Deadline: ${deadlineLabel})</span>`;
-            } else {
-                const buffer = Math.floor((deadline - stop.arrivalTime) / (1000 * 60));
-                constraintStatus = `<span style='color:green'>✅ On time (${buffer} min buffer)</span>`;
-            }
-        } else {
-            constraintStatus = '<span style="color:gray">No delivery time constraint</span>';
-        }
-        routeList += `
-            <div class="route-stop-item" draggable="true" data-index="${idx}" data-order-id="${customer.daily_order_id}">
-                <div class="drag-handle">⋮⋮</div>
-                <div class="stop-number">${idx + 1}</div>
-                <div class="stop-content">
-                    <strong>${customer.customer_name}</strong><br>
-                    <small>${customer.address}</small><br>
-                    🕐 Arrival: ${arrival}<br>
-                    ${constraintStatus}
-                </div>
-            </div>
-        `;
-    });
-    routeList += '</div></div>';
-    if (violations.length > 0) {
-        routeList += `<div class='alert alert-warning'>⚠️ Some stops are late due to constraints. Consider starting earlier or splitting the route.</div>`;
-    } else {
-        routeList += `<div class='alert alert-success'>🎉 All delivery time constraints satisfied!</div>`;
-    }
-    document.getElementById('route-info').innerHTML = routeList;
-    
-    // Setup drag and drop functionality
-    setupDragAndDrop();
-    
-    // Prepare assignments for saving
-    currentAssignments = customerOrder.map((order, idx) => ({
-        daily_order_id: order.daily_order_id,
-        driver_id: currentDriverId,
-        route_order: idx + 1,
-        scheduled_delivery_time: routeWithTimes[idx].arrivalTime.toTimeString().substring(0, 5)
-    }));
 }
 
 // Setup drag and drop functionality for route reordering
@@ -867,8 +786,17 @@ function transferAssignments(dailyOrderIds, fromDriverId, toDriverId, options = 
         return Promise.reject(new Error('no_orders'));
     }
 
-    const confirmMessage = options.confirmMessage
-        || ('Move ' + orderIds.length + ' stop' + (orderIds.length === 1 ? '' : 's') + ' to the selected driver?');
+    const limitLine = assignmentStopLimitLine(
+        assignmentDriverName(toDriverId),
+        assignmentStopCount(toDriverId) + orderIds.length
+    );
+    if (limitLine && options.skipConfirm === true) {
+        window.alert(limitLine);
+    }
+    const confirmMessage = limitLine && options.skipConfirm !== true
+        ? limitLine + '\n\n' + (options.confirmMessage || ('Move ' + orderIds.length + ' stop' + (orderIds.length === 1 ? '' : 's') + ' to the selected driver?'))
+        : (options.confirmMessage
+            || ('Move ' + orderIds.length + ' stop' + (orderIds.length === 1 ? '' : 's') + ' to the selected driver?'));
     if (options.skipConfirm !== true && !confirm(confirmMessage)) {
         return Promise.reject(new Error('cancelled'));
     }
@@ -1042,7 +970,22 @@ function saveAssignments(assignments = null, mode = 'replace') {
     if (assignments.length === 0 && !confirm('Clear every movable stop from this driver\'s route for this date?')) {
         return;
     }
-    
+
+    let projectedStops = assignments.length;
+    if (saveMode === 'append') {
+        projectedStops = assignmentStopCount(driverId);
+        assignments.forEach(row => {
+            const id = String(row.daily_order_id);
+            const existing = document.querySelector('.route-order-list[data-driver-id="' + driverId + '"] .order-item[data-order-id="' + id + '"]');
+            if (!existing) {
+                projectedStops += 1;
+            }
+        });
+    } else if (saveMode === 'reorder') {
+        projectedStops = Math.max(assignmentStopCount(driverId), assignments.length);
+    }
+    warnAssignmentStopLimit(assignmentDriverName(driverId), projectedStops);
+
     fetch('driver_assignment.php', {
         method: 'POST',
         headers: {
@@ -1204,6 +1147,7 @@ function submitAddCustomerToRoute(extra) {
         alert('Choose a driver');
         return;
     }
+    warnAssignmentStopLimit(assignmentDriverName(driverId), assignmentStopCount(driverId) + 1);
 
     const assignedDriverId = parseInt(
         driverAssignmentConfig.assignedCustomerIdsToday[String(customerId)]
