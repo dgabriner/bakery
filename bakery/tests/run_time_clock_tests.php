@@ -231,6 +231,9 @@ tc_assert(($byUser[$cashierId]['days'][$monday] ?? 0) === 480, 'an 8 hour day co
 tc_assert(($byUser[$cashierId]['minutes'] ?? 0) === 480, 'weekly total adds that day');
 tc_assert(($byUser[$cashierId]['other'] ?? []) !== [], 'a normal day stays out of the flag list');
 tc_assert(($byUser[$managerId]['flagged'][0]['flags'] ?? []) === ['long'], 'a 13 hour punch is flagged as long');
+tc_assert((int)($byUser[$managerId]['minutes'] ?? -1) === 0, 'a 13 hour punch is not added to the payroll total');
+tc_assert(!empty($byUser[$managerId]['needs_review']), 'a 13 hour punch needs review');
+tc_assert(!empty($byUser[$managerId]['days_review'][$monday]), 'the 13 hour day is marked needs review');
 tc_assert(($byUser[$driverId]['minutes'] ?? 0) === 0, 'an open punch from before the week is not added to this week');
 tc_assert(($byUser[$driverId]['earlier'][0]['flags'][0] ?? '') === 'no_out', 'an old open punch is flagged as missing a clock out');
 $overnightIn = date('Y-m-d H:i:s', strtotime($monday . ' +1 day 20:00:00'));
@@ -492,12 +495,30 @@ $quietId = $insertOpen($autoOther, '2026-11-16 22:00:00');
 bakery_time_clock_autoclose_stale($db, strtotime('2026-11-17 02:00:00'), false);
 $overnight = $loadPunch($quietId);
 tc_assert(($overnight['clock_out_at'] ?? null) === null, 'a 10 PM punch is still open at 2 AM: midnight does not close a night shift');
+$tooSoon = bakery_time_clock_review_close($db, $managerId, 'manager', $quietId, strtotime('2026-11-17 02:00:00'));
+tc_assert(($tooSoon['error'] ?? '') === 'not_stale', 'review close will not end a night shift that is only a few hours old');
+tc_assert(($loadPunch($quietId)['clock_out_at'] ?? null) === null, 'the refused close leaves the night shift open');
 bakery_time_clock_autoclose_stale($db, strtotime('2026-11-17 08:00:00'), false);
 $overnight = $loadPunch($quietId);
 tc_assert(($overnight['clock_out_at'] ?? null) === null, 'a night shift open 10 hours is not stale yet');
 bakery_time_clock_autoclose_stale($db, strtotime('2026-11-17 13:00:00'), false);
 $quiet = $loadPunch($quietId);
 tc_assert(($quiet['clock_out_at'] ?? '') === '2026-11-17 06:00:00', 'with no activity the punch closes at clock-in plus 8 hours');
+$quietFlags = bakery_time_clock_flags($quiet, strtotime('2026-11-17 13:00:00'));
+tc_assert($quietFlags === ['next_day', 'auto_closed'], 'a 10 PM auto-close that lands at 6 AM is the estimate, still next morning');
+$quietWeek = bakery_time_clock_week($db, '2026-11-16', strtotime('2026-11-17 13:00:00'));
+$quietPerson = null;
+foreach ($quietWeek['people'] as $person) {
+    if ((int)$person['user_id'] === $autoOther) {
+        $quietPerson = $person;
+    }
+}
+tc_assert(is_array($quietPerson) && (int)$quietPerson['minutes'] === 480, 'the auto-close estimate of 8 hours stays in the payroll total');
+tc_assert(empty($quietPerson['needs_review']), 'the capped auto-close is not held out of payroll');
+$quietReviewIds = array_map(static function ($row) {
+    return (int)($row['id'] ?? 0);
+}, bakery_time_clock_review($db, strtotime('2026-11-17 13:00:00')));
+tc_assert(in_array($quietId, $quietReviewIds, true), 'the review still lists the 6 AM auto-close so a manager can replace the estimate');
 tc_assert(bakery_time_clock_autoclose_out_ts(1000, 1000 + 13 * 3600, 1000 + 15 * 3600) === 1000 + 12 * 3600, 'late activity is capped at clock in plus 12 hours');
 tc_assert(bakery_time_clock_autoclose_out_ts(1000, null, 1000 + 6 * 3600) === 1000 + 6 * 3600, 'a clock out is never later than now');
 
@@ -593,6 +614,190 @@ tc_assert(($tcEn['time_clock.system_note'] ?? '') === 'system', 'English system 
 tc_assert(($tcEs['time_clock.system_note'] ?? '') === 'sistema', 'Spanish system note');
 tc_assert(strpos((string)file_get_contents($root . '/lang/en.php'), "\u{2013}") === false, 'English copy has no en dash');
 tc_assert(strpos((string)file_get_contents($root . '/lang/es.php'), "\u{2014}") === false, 'Spanish copy has no em dash');
+
+echo "\n=== Week label on the Pacific boundary ===\n";
+
+$zoneBefore = date_default_timezone_get();
+date_default_timezone_set('UTC');
+$_SESSION['locale'] = 'en';
+if (function_exists('bakery_locale')) {
+    bakery_locale(true);
+}
+$sundayNight = (new DateTimeImmutable('2026-12-13 23:30:00', new DateTimeZone('America/Los_Angeles')))->getTimestamp();
+tc_assert(date('Y-m-d', $sundayNight) === '2026-12-14', 'that instant is already Monday on a UTC server clock');
+tc_assert(bakery_time_clock_week_monday(null, $sundayNight) === '2026-12-07', 'Sunday 11:30 PM Pacific is still the week of Dec 7');
+tc_assert(bakery_time_clock_week_kind('2026-12-07', $sundayNight) === 'this', 'the current Pacific week is this week');
+tc_assert(bakery_time_clock_week_label('2026-12-07', $sundayNight) === 'This week', 'the current week is labelled This week');
+tc_assert(bakery_time_clock_week_kind('2026-11-30', $sundayNight) === 'previous', 'the week just before is previous week');
+tc_assert(bakery_time_clock_week_label('2026-11-30', $sundayNight) === 'Previous week', 'that week is labelled Previous week');
+tc_assert(bakery_time_clock_week_kind('2026-11-23', $sundayNight) === 'range', 'an older week is the date range');
+tc_assert(bakery_time_clock_week_label('2026-11-23', $sundayNight) === '11/23 to 11/29', 'an older week shows its dates');
+$mondayMorning = (new DateTimeImmutable('2026-12-14 00:05:00', new DateTimeZone('America/Los_Angeles')))->getTimestamp();
+tc_assert(bakery_time_clock_week_monday(null, $mondayMorning) === '2026-12-14', 'Monday 12:05 AM Pacific starts the new week');
+tc_assert(bakery_time_clock_week_label('2026-12-14', $mondayMorning) === 'This week', 'the new week is labelled This week');
+tc_assert(bakery_time_clock_week_label('2026-12-07', $mondayMorning) === 'Previous week', 'the week that just ended is labelled Previous week');
+date_default_timezone_set($zoneBefore);
+
+echo "\n=== Live payroll cases ===\n";
+
+$reviewIds = static function (PDO $db, int $now): array {
+    return array_map(static function ($row) {
+        return (int)($row['id'] ?? 0);
+    }, bakery_time_clock_review($db, $now));
+};
+$personInWeek = static function (PDO $db, string $monday, int $userId, int $now): ?array {
+    $week = bakery_time_clock_week($db, $monday, $now);
+    foreach ($week['people'] as $person) {
+        if ((int)$person['user_id'] === $userId) {
+            return $person;
+        }
+    }
+    return null;
+};
+$punchAudit = static function (PDO $db, int $id): array {
+    $stmt = $db->prepare(
+        'SELECT clock_in_at, clock_out_at, original_clock_in_at, original_clock_out_at, override_note, overridden_by_user_id
+         FROM time_clock_punches WHERE id = ?'
+    );
+    $stmt->execute([$id]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? $row : [];
+};
+
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $autoOther]);
+$brendaNow = strtotime('2026-12-11 18:00:00');
+$brendaIn = '2026-09-21 08:15:00';
+$brendaId = $insertOpen($autoUser, $brendaIn);
+$brendaHeld = bakery_time_clock_autoclose_stale($db, $brendaNow, false);
+$brendaHeldIds = array_map(static function ($row) {
+    return (int)($row['id'] ?? 0);
+}, $brendaHeld['reported'] ?? []);
+$brendaOpen = $loadPunch($brendaId);
+tc_assert(($brendaOpen['clock_out_at'] ?? null) === null, 'a shift open since 21 Sep is not auto-closed without backfill');
+tc_assert(in_array($brendaId, $brendaHeldIds, true), 'a shift open since 21 Sep is reported, not closed');
+tc_assert(in_array($brendaId, $reviewIds($db, $brendaNow), true), 'the review lists the shift open since 21 Sep');
+$brendaWeek = $personInWeek($db, '2026-09-21', $autoUser, $brendaNow);
+$openMinutes = bakery_time_clock_minutes($brendaIn, null, $brendaNow);
+tc_assert($openMinutes > 12 * 60, 'counting that open shift through December would be far more than 12 hours');
+tc_assert(is_array($brendaWeek) && (int)$brendaWeek['minutes'] === 0, 'payroll does not count the September punch as weeks of hours');
+tc_assert(!empty($brendaWeek['needs_review']) && !empty($brendaWeek['days_review']['2026-09-21']), 'that Monday says needs review');
+$cashierClose = bakery_time_clock_review_close($db, $cashierId, 'cashier', $brendaId, $brendaNow);
+tc_assert(empty($cashierClose['ok']) && ($cashierClose['error'] ?? '') === 'forbidden', 'a cashier cannot close a shift from the review');
+$brendaClose = bakery_time_clock_review_close($db, $managerId, 'manager', $brendaId, $brendaNow);
+tc_assert(!empty($brendaClose['ok']), 'a manager can close the September shift from the review');
+$brendaSaved = $punchAudit($db, $brendaId);
+tc_assert(($brendaSaved['clock_out_at'] ?? '') === '2026-09-21 16:15:00', 'review close uses clock in plus 8 hours, not now');
+tc_assert(($brendaSaved['original_clock_in_at'] ?? '') === $brendaIn, 'review close keeps the original clock in');
+tc_assert(($brendaSaved['original_clock_out_at'] ?? null) === null, 'review close keeps the original missing clock out');
+tc_assert((int)($brendaSaved['overridden_by_user_id'] ?? 0) === $managerId, 'review close records the manager');
+tc_assert(($brendaSaved['override_note'] ?? '') === bakery_time_clock_review_note(), 'review close records the review note');
+tc_assert(!in_array($brendaId, $reviewIds($db, $brendaNow), true), 'the closed September shift leaves the review');
+$brendaAfter = $personInWeek($db, '2026-09-21', $autoUser, $brendaNow);
+tc_assert(is_array($brendaAfter) && (int)$brendaAfter['minutes'] === 480, 'after the manager close, payroll counts 8 hours');
+$againReviewClose = bakery_time_clock_review_close($db, $managerId, 'manager', $brendaId, $brendaNow);
+tc_assert(($againReviewClose['error'] ?? '') === 'not_open', 'closing an already closed shift is refused');
+
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$autoOther]);
+$saritaNow = strtotime('2026-12-11 10:00:00');
+$saritaIn = '2026-12-10 05:09:00';
+$saritaId = $insertOpen($autoOther, $saritaIn);
+tc_assert(in_array($saritaId, $reviewIds($db, $saritaNow), true), 'the review lists a shift open since yesterday at 5:09 AM');
+$saritaBefore = $personInWeek($db, '2026-12-07', $autoOther, $saritaNow);
+$saritaRaw = bakery_time_clock_minutes($saritaIn, null, $saritaNow);
+tc_assert($saritaRaw > 24 * 60, 'leaving yesterday 5:09 AM open until mid-morning is more than 24 hours');
+tc_assert(is_array($saritaBefore) && (int)$saritaBefore['minutes'] === 0, 'payroll does not count that open shift as a day and a night');
+tc_assert(!empty($saritaBefore['days_review']['2026-12-10']), 'Thursday says needs review while the punch is open');
+$saritaAuto = bakery_time_clock_autoclose_stale($db, $saritaNow, false);
+$saritaAutoIds = array_map(static function ($row) {
+    return (int)($row['id'] ?? 0);
+}, $saritaAuto['closed'] ?? []);
+$saritaSaved = $loadPunch($saritaId);
+tc_assert(in_array($saritaId, $saritaAutoIds, true), 'auto-close does close a shift open since yesterday 5:09 AM');
+tc_assert(($saritaSaved['clock_out_at'] ?? '') === '2026-12-10 13:09:00', 'yesterday 5:09 AM with no activity closes at 1:09 PM, 8 hours');
+tc_assert(($saritaSaved['override_note'] ?? '') === $systemNote, 'that close is the system estimate, not a manager');
+$saritaAfter = $personInWeek($db, '2026-12-07', $autoOther, $saritaNow);
+tc_assert(is_array($saritaAfter) && (int)$saritaAfter['minutes'] === 480, 'after auto-close, payroll counts 8 hours on Thursday');
+tc_assert(empty($saritaAfter['days_review']['2026-12-10']), 'the auto-closed Thursday is no longer held out of payroll');
+tc_assert(!in_array($saritaId, $reviewIds($db, $saritaNow), true), 'a same-day 8 hour auto-close leaves the review');
+
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$autoUser]);
+$rosaNow = strtotime('2026-12-11 10:00:00');
+$db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
+    ->execute([$autoUser, '2026-12-07 06:00:00', '2026-12-08 06:00:00']);
+$rosaLongId = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
+    ->execute([$autoUser, '2026-12-09 22:00:00', '2026-12-10 06:00:00']);
+$rosaNightId = (int)$db->lastInsertId();
+bakery_time_clock_autoclose_stale($db, $rosaNow, false);
+$rosaLong = $loadPunch($rosaLongId);
+$rosaNight = $loadPunch($rosaNightId);
+tc_assert(($rosaLong['clock_out_at'] ?? '') === '2026-12-08 06:00:00', 'auto-close does not change a shift already clocked out at 6 AM');
+tc_assert(($rosaNight['clock_out_at'] ?? '') === '2026-12-10 06:00:00', 'auto-close does not change an 8 hour shift clocked out at 6 AM');
+tc_assert(bakery_time_clock_flags($rosaLong, $rosaNow) === ['long', 'next_day'], 'a Monday 6 AM to Tuesday 6 AM punch is long and next morning');
+tc_assert(bakery_time_clock_flags($rosaNight, $rosaNow) === ['next_day'], 'a 10 PM to 6 AM punch is next morning and not marked long');
+tc_assert(in_array($rosaLongId, $reviewIds($db, $rosaNow), true) && in_array($rosaNightId, $reviewIds($db, $rosaNow), true), 'the review lists both next-morning clock-outs');
+$rosaWeek = $personInWeek($db, '2026-12-07', $autoUser, $rosaNow);
+tc_assert(bakery_time_clock_minutes('2026-12-07 06:00:00', '2026-12-08 06:00:00') === 1440, 'the raw Monday punch is 24 hours');
+tc_assert(is_array($rosaWeek) && (int)$rosaWeek['minutes'] === 0, 'payroll does not total those next-morning punches');
+tc_assert(!empty($rosaWeek['days_review']['2026-12-07']), 'Monday says needs review instead of 24 hours');
+tc_assert((int)($rosaWeek['days']['2026-12-08'] ?? 0) === 0 && empty($rosaWeek['days_review']['2026-12-08']), 'Tuesday does not also show that 24 hours');
+tc_assert(!empty($rosaWeek['days_review']['2026-12-09']), 'the 10 PM to 6 AM shift also waits for a manager');
+$rosaFix = bakery_time_clock_override(
+    $db,
+    $managerId,
+    'manager',
+    $rosaLongId,
+    '2026-12-07T06:00',
+    '2026-12-07T14:00',
+    'Real out was 2 PM'
+);
+tc_assert(!empty($rosaFix['ok']), 'the manager can correct the 24 hour punch from the review');
+$rosaFixed = $punchAudit($db, $rosaLongId);
+tc_assert(($rosaFixed['original_clock_out_at'] ?? '') === '2026-12-08 06:00:00', 'the correction keeps the original 6 AM clock out');
+tc_assert((int)($rosaFixed['overridden_by_user_id'] ?? 0) === $managerId, 'the correction records the manager');
+$rosaMid = $personInWeek($db, '2026-12-07', $autoUser, $rosaNow);
+tc_assert(is_array($rosaMid) && (int)$rosaMid['minutes'] === 480, 'Monday counts 8 hours after the manager saves 2 PM');
+tc_assert(empty($rosaMid['days_review']['2026-12-07']), 'Monday no longer needs review');
+tc_assert(!empty($rosaMid['needs_review']), 'the other next-morning shift still needs review');
+tc_assert(!in_array($rosaLongId, $reviewIds($db, $rosaNow), true), 'the corrected 24 hour punch leaves the review');
+tc_assert(in_array($rosaNightId, $reviewIds($db, $rosaNow), true), 'the 10 PM to 6 AM shift stays until that row is saved');
+$rosaNightFix = bakery_time_clock_override(
+    $db,
+    $managerId,
+    'manager',
+    $rosaNightId,
+    '2026-12-09T22:00',
+    '2026-12-10T06:00',
+    'Night shift'
+);
+tc_assert(!empty($rosaNightFix['ok']), 'the manager can keep the 10 PM to 6 AM times');
+$rosaDone = $personInWeek($db, '2026-12-07', $autoUser, $rosaNow);
+tc_assert(is_array($rosaDone) && (int)$rosaDone['minutes'] === 960, 'after both rows are saved, payroll counts 8 hours plus 8 hours');
+tc_assert(empty($rosaDone['needs_review']), 'a saved next-morning shift is the manager decision and counts');
+tc_assert(!in_array($rosaNightId, $reviewIds($db, $rosaNow), true), 'the saved night shift leaves the review');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $autoOther]);
+
+$clockPage = (string)file_get_contents($root . '/time_clock.php');
+$clockSrc = (string)file_get_contents($root . '/includes/time_clock.php');
+$boardAt = strpos($clockPage, 'if ($canSeeBoard)');
+$punchAt = strpos($clockPage, 'time-clock__punch');
+$reviewAt = strpos($clockPage, 'time_clock.review_title');
+tc_assert($punchAt !== false && $boardAt !== false && $punchAt < $boardAt, 'the punch button stays above the manager review');
+tc_assert($reviewAt !== false && $reviewAt > $boardAt, 'punch review is on the time clock page for managers');
+tc_assert(strpos($clockPage, 'value="review_close"') !== false, 'an open punch can be closed from the review');
+tc_assert(strpos($clockPage, 'time_clock.needs_review') !== false, 'payroll days can say needs review');
+tc_assert(strpos($clockPage, 'bakery_time_clock_week_label') !== false, 'the week heading uses this week, previous week, or the dates');
+tc_assert(strpos($clockPage, 'bakery_time_clock_autoclose_stale') === false, 'opening the time clock still does not auto-close punches');
+$reviewFn = strpos($clockSrc, 'function bakery_time_clock_review(');
+$closeFn = strpos($clockSrc, 'function bakery_time_clock_review_close(');
+$reviewBody = ($reviewFn !== false && $closeFn !== false && $closeFn > $reviewFn)
+    ? substr($clockSrc, $reviewFn, $closeFn - $reviewFn)
+    : '';
+tc_assert($reviewBody !== '' && strpos($reviewBody, 'bakery_time_clock_autoclose_stale') === false, 'building the review list does not auto-close punches');
+$clockCss = (string)file_get_contents($root . '/css/time_clock.css');
+tc_assert(strpos($clockCss, 'time-clock--manager') !== false, 'managers get a wide time clock layout');
+tc_assert(strpos($clockCss, 'font-size: max(1rem, 1em)') !== false, 'time fields stay at least 16px');
+tc_assert(strpos($clockCss, '.time-clock__punch') !== false, 'the punch button styles stay on the page');
 
 echo $failed === 0
     ? "Time clock tests passed ({$passed})\n"
