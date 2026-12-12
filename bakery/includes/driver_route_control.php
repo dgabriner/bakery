@@ -378,9 +378,9 @@ function bakery_driver_route_control_save_quantities(PDO $db, int $dailyOrderId,
                 $customerStmt = $db->prepare('SELECT * FROM customers WHERE id = ? LIMIT 1');
                 $customerStmt->execute([(int)$stop['customer_id']]);
                 $customer = $customerStmt->fetch(PDO::FETCH_ASSOC) ?: [];
-                $productStmt = $db->prepare('SELECT * FROM products WHERE id = ? LIMIT 1');
-                $productStmt->execute([$productId]);
-                $product = $productStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+                $product = function_exists('bakery_customer_product_row')
+                    ? (bakery_customer_product_row($db, $productId) ?: [])
+                    : [];
                 if ($customer && $product) {
                     $unitPrice = (float)bakery_resolve_customer_price($db, $customer, $product);
                 }
@@ -396,7 +396,10 @@ function bakery_driver_route_control_save_quantities(PDO $db, int $dailyOrderId,
                 )->execute([$dailyOrderId, $productId, $quantity, $unitPrice, $lineTotal]);
             }
         } elseif ($existing) {
-            $db->prepare('DELETE FROM daily_order_items WHERE id = ?')->execute([(int)$existing['id']]);
+            // A missing line looks undecided, so the next standing sync copies
+            // standing back. Quantity 0 is the dated decision and must stay.
+            $db->prepare('UPDATE daily_order_items SET quantity = 0, line_total = 0 WHERE id = ?')
+                ->execute([(int)$existing['id']]);
         }
         $updated = bakery_audit_daily_line_lookup($db, $dailyOrderId, $productId);
         bakery_audit_daily_line_diff($db, $existing, $updated);

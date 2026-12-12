@@ -254,6 +254,98 @@ $event->execute([$pendingA]);
 $metadata = json_decode((string)$event->fetchColumn(), true);
 control_assert(true, is_array($metadata) && isset($metadata['before'], $metadata['after']), 'move writes before and after for the office');
 
+echo "Zero quantity stays dated\n";
+if ($hasOrigin) {
+    $insertCustomer->execute(['Control Customer zero', 'Test', 'human']);
+} else {
+    $insertCustomer->execute(['Control Customer zero', 'Test']);
+}
+$zeroCustomer = (int)$db->lastInsertId();
+$customerIds[] = $zeroCustomer;
+$zeroUnit = 1.50;
+$zeroQtyBefore = 4;
+$zeroOrder = $makeOrder($db, $zeroCustomer, $today, $driverA, 'pending', $productId, $zeroQtyBefore);
+$db->prepare('UPDATE daily_order_items SET unit_price = ?, line_total = ? WHERE daily_order_id = ? AND product_id = ?')
+    ->execute([$zeroUnit, round($zeroQtyBefore * $zeroUnit, 2), $zeroOrder, $productId]);
+$beforeMoney = $db->prepare('SELECT quantity, unit_price, line_total FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?');
+$beforeMoney->execute([$zeroOrder, $productId]);
+$beforeRow = $beforeMoney->fetch(PDO::FETCH_ASSOC);
+control_assert(4, (int)$beforeRow['quantity'], 'before the zero edit the dated quantity is 4');
+control_assert(1.50, round((float)$beforeRow['unit_price'], 2), 'before the zero edit the unit price is $1.50');
+control_assert(6.00, round((float)$beforeRow['line_total'], 2), 'before the zero edit the line total is $6.00');
+bakery_driver_route_control_save_quantities($db, $zeroOrder, [$productId => '0']);
+$afterZero = $db->prepare('SELECT id, quantity, unit_price, line_total FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?');
+$afterZero->execute([$zeroOrder, $productId]);
+$zeroRow = $afterZero->fetch(PDO::FETCH_ASSOC);
+control_assert(true, is_array($zeroRow), 'setting the quantity to 0 keeps the dated line');
+control_assert(0, (int)($zeroRow['quantity'] ?? -1), 'the dated quantity is 0');
+control_assert(1.50, round((float)($zeroRow['unit_price'] ?? 0), 2), 'the unit price stays $1.50');
+control_assert(0.00, round((float)($zeroRow['line_total'] ?? -1), 2), 'after the zero edit the line total is $0.00');
+$standingDay = function_exists('bakery_standing_day_from_date') ? bakery_standing_day_from_date($today) : (int)date('N', strtotime($today));
+$db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, 8)')
+    ->execute([$zeroCustomer, $productId, $standingDay]);
+require_once $root . '/includes/daily_order_generation.php';
+bakery_generate_daily_orders_from_standing($db, $today, [
+    'only_customer_id' => $zeroCustomer,
+    'assign_routes' => false,
+    'record_event' => false,
+]);
+$afterSync = $db->prepare('SELECT quantity, unit_price, line_total FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?');
+$afterSync->execute([$zeroOrder, $productId]);
+$syncRow = $afterSync->fetch(PDO::FETCH_ASSOC);
+control_assert(0, (int)($syncRow['quantity'] ?? -1), 'standing sync leaves the dated quantity at 0');
+control_assert(1.50, round((float)($syncRow['unit_price'] ?? 0), 2), 'standing sync leaves the unit price at $1.50');
+control_assert(0.00, round((float)($syncRow['line_total'] ?? -1), 2), 'standing sync leaves the line total at $0.00');
+
+echo "Store Pan Dulce price\n";
+$panRows = $db->query(
+    "SELECT p.id, p.price
+     FROM products p
+     JOIN dough_types dt ON dt.id = p.dough_type_id
+     JOIN product_lines pl ON pl.id = dt.product_line_id
+     WHERE pl.name = 'Pan Dulce' AND p.price > 0
+     ORDER BY p.id
+     LIMIT 2"
+)->fetchAll(PDO::FETCH_ASSOC);
+control_assert(true, count($panRows) >= 1, 'a priced Pan Dulce product exists');
+if (count($panRows) >= 1) {
+    $panId = (int)$panRows[0]['id'];
+    $panCatalog = round((float)$panRows[0]['price'], 2);
+    $storePrice = round($panCatalog + 0.50, 2);
+    $db->prepare('UPDATE customers SET default_pan_dulce_price = ? WHERE id = ?')->execute([$storePrice, $zeroCustomer]);
+    $panOrder = $zeroOrder;
+    if ($panId === $productId) {
+        $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?')->execute([$panOrder, $panId]);
+    }
+    $panBefore = $db->prepare('SELECT COALESCE(SUM(line_total), 0) FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?');
+    $panBefore->execute([$panOrder, $panId]);
+    control_assert(0.00, round((float)$panBefore->fetchColumn(), 2), 'before the new line the Pan Dulce dollars are $0.00');
+    bakery_driver_route_control_save_quantities($db, $panOrder, [$panId => '3']);
+    $panAfter = $db->prepare('SELECT quantity, unit_price, line_total FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?');
+    $panAfter->execute([$panOrder, $panId]);
+    $panLine = $panAfter->fetch(PDO::FETCH_ASSOC);
+    control_assert(3, (int)($panLine['quantity'] ?? 0), 'the new Pan Dulce quantity is 3');
+    control_assert($storePrice, round((float)($panLine['unit_price'] ?? 0), 2), 'the new line uses the store Pan Dulce price');
+    control_assert(round(3 * $storePrice, 2), round((float)($panLine['line_total'] ?? 0), 2), 'the new line total is 3 times the store price');
+    $doughTypeId = (int)$db->query('SELECT dough_type_id FROM products WHERE id = ' . $panId)->fetchColumn();
+    $db->prepare(
+        'INSERT INTO products (name, dough_type_id, price, weight_grams, description) VALUES (?, ?, 4.00, 40, ?)'
+    )->execute(['Control zero store', $doughTypeId, 'store price 0.00 must not win']);
+    $secondId = (int)$db->lastInsertId();
+    $db->prepare('UPDATE customers SET default_pan_dulce_price = 0.00 WHERE id = ?')->execute([$zeroCustomer]);
+    $secondBefore = $db->prepare('SELECT COALESCE(SUM(line_total), 0) FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?');
+    $secondBefore->execute([$panOrder, $secondId]);
+    control_assert(0.00, round((float)$secondBefore->fetchColumn(), 2), 'before the 0.00 store line its dollars are $0.00');
+    bakery_driver_route_control_save_quantities($db, $panOrder, [$secondId => '2']);
+    $secondAfter = $db->prepare('SELECT unit_price, line_total FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?');
+    $secondAfter->execute([$panOrder, $secondId]);
+    $secondLine = $secondAfter->fetch(PDO::FETCH_ASSOC);
+    control_assert(4.00, round((float)($secondLine['unit_price'] ?? 0), 2), 'a store price of 0.00 does not replace the $4.00 catalog price');
+    control_assert(8.00, round((float)($secondLine['line_total'] ?? 0), 2), 'the 0.00-store line total is 2 times $4.00');
+    $db->prepare('DELETE FROM daily_order_items WHERE product_id = ?')->execute([$secondId]);
+    $db->prepare('DELETE FROM products WHERE id = ?')->execute([$secondId]);
+}
+
 } finally {
 foreach ($createdOrders as $orderId) {
     $db->prepare('DELETE FROM daily_order_assignments WHERE daily_order_id = ?')->execute([$orderId]);
@@ -264,6 +356,7 @@ if ($createdOrders !== [] && table_exists($db, 'operational_events')) {
     $db->prepare("DELETE FROM operational_events WHERE event_type IN ('driver_stop_moved', 'driver_stop_quantity_changed', 'delivery_unskipped') AND daily_order_id IN (" . implode(',', array_map('intval', $createdOrders)) . ")")->execute();
 }
 foreach ($customerIds as $customerId) {
+    $db->prepare('DELETE FROM standing_orders WHERE customer_id = ?')->execute([$customerId]);
     $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$customerId]);
 }
 }

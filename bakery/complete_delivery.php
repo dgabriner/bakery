@@ -575,6 +575,25 @@ function bakery_delivery_resolve_line_unit_price(PDO $db, array $order, array $i
 }
 
 /**
+ * A stored $0 on a real line is a price that was written, not a blank.
+ * Confirm must not replace it from today's catalog. NULL is still unset.
+ * A no-charge mark is a deliberate $0 and is handled on its own.
+ */
+function bakery_delivery_keeps_stored_zero(array $item): bool
+{
+    if ((int)($item['quantity'] ?? 0) <= 0) {
+        return false;
+    }
+    if (function_exists('bakery_order_line_is_no_charge') && bakery_order_line_is_no_charge($item)) {
+        return false;
+    }
+    if (!array_key_exists('unit_price', $item) || $item['unit_price'] === null || $item['unit_price'] === '') {
+        return false;
+    }
+    return round((float)$item['unit_price'], 2) <= 0.0;
+}
+
+/**
  * @param float|null $oldPrice
  */
 function bakery_delivery_log_price_repair(
@@ -686,14 +705,21 @@ function bakery_delivery_invoice(PDO $db, int $dailyOrderId): array {
         : 0.0;
     foreach ($items as &$item) {
         $quantity = (int)$item['quantity'];
-        // Older daily orders can have a zero-priced line even though the store
-        // default pan dulce price or catalog rate is configured. Resolve it here
-        // so drivers are not blocked on the invoice step. A line staff marked
-        // no-charge keeps the explicit $0.
+        // A stored $0 on a line with quantity stays $0. Filling it from today's
+        // catalog would replace a price that is already written on the order.
+        // NULL is still unset. A no-charge mark keeps its own $0.
+        // A zero-quantity line can still resolve, so an empty stop is priced
+        // when the driver enters the pieces they delivered.
         $isNoCharge = bakery_order_line_is_no_charge($item);
-        $unitPrice = $isNoCharge
-            ? 0.0
-            : bakery_delivery_resolve_line_unit_price($db, $order, $item);
+        $keepStoredZero = bakery_delivery_keeps_stored_zero($item);
+        if ($isNoCharge || $keepStoredZero) {
+            $unitPrice = 0.0;
+        } else {
+            $unitPrice = bakery_delivery_resolve_line_unit_price($db, $order, $item);
+        }
+        if ($keepStoredZero) {
+            $item['missing_price'] = 1;
+        }
         $lineTotal = round($quantity * $unitPrice, 2);
         $orderedPieces += $quantity;
         $storedOrderTotal += $lineTotal;
@@ -755,6 +781,11 @@ function bakery_delivery_pricing_missing(array $invoice): bool {
         if ((int)$item['quantity'] <= 0 || bakery_order_line_is_no_charge($item)) {
             continue;
         }
+        // A stored $0 is flagged for the manager. It does not ask the driver
+        // to type today's catalog price over it.
+        if (!empty($item['missing_price'])) {
+            continue;
+        }
         $chargeablePieces += (int)$item['quantity'];
         if ((float)$item['unit_price'] <= 0) {
             return true;
@@ -781,12 +812,11 @@ function bakery_delivery_known_fallback_price(PDO $db, array $order): float {
 }
 
 /**
- * Persist valid catalog/store prices for lines whose price was never set.
+ * Persist a catalog or store price for a line whose price was never stored.
  *
- * unit_price defaults to 0.00 and writers store 0 when the catalog price is
- * unknown, so an unmarked 0 is still treated as unset. Lines with is_no_charge
- * keep $0. NULL is also unset (the column allows it; current writers do not
- * insert it).
+ * A stored $0 on a line with quantity stays $0. Confirm does not replace it
+ * from today's catalog; Billing Center flags that line as a pricing issue.
+ * NULL is still unset. Lines with is_no_charge keep $0.
  */
 function bakery_delivery_repair_missing_item_prices(PDO $db, int $dailyOrderId): void {
     $orderStmt = $db->prepare(
@@ -822,7 +852,7 @@ function bakery_delivery_repair_missing_item_prices(PDO $db, int $dailyOrderId):
     );
     $fallback = bakery_delivery_known_fallback_price($db, $order);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $item) {
-        if (bakery_order_line_is_no_charge($item)) {
+        if (bakery_order_line_is_no_charge($item) || bakery_delivery_keeps_stored_zero($item)) {
             continue;
         }
         $fill = bakery_delivery_resolve_missing_price($db, $order, $item);
@@ -927,7 +957,7 @@ function bakery_apply_driver_price(PDO $db, int $dailyOrderId, float $pricePerPi
     foreach ($items as $item) {
         $quantity = (int)$item['quantity'];
         $orderedPieces += $quantity;
-        if (bakery_order_line_is_no_charge($item)) {
+        if (bakery_order_line_is_no_charge($item) || bakery_delivery_keeps_stored_zero($item)) {
             continue;
         }
         $lineTotal = round($quantity * $pricePerPiece, 2);
@@ -1221,6 +1251,72 @@ function bakery_confirm_delivery_replay(PDO $db, int $dailyOrderId, string $clie
 }
 
 /**
+ * @return array{hooked:bool,released:bool,db:?PDO,ids:array<int,int>}
+ */
+function &bakery_delivery_route_refresh_queue(): array
+{
+    static $queue = [
+        'hooked' => false,
+        'released' => false,
+        'db' => null,
+        'ids' => [],
+    ];
+    return $queue;
+}
+
+/**
+ * Hand the confirm response to the driver, then refresh this stop's route
+ * history. Same shape as the request log: the first shutdown pass waits
+ * until anything still printing has registered, then the last pass calls
+ * fastcgi_finish_request() (PHP-FPM) or litespeed_finish_request() and only
+ * then reads the 90-day history. CLI has neither finish function, so the
+ * refresh still runs, after the caller has the return value.
+ */
+function bakery_delivery_defer_route_load_refresh(PDO $db, int $dailyOrderId): void
+{
+    if ($dailyOrderId <= 0 || !function_exists('bakery_route_load_refresh_order')) {
+        return;
+    }
+    $queue = &bakery_delivery_route_refresh_queue();
+    $queue['db'] = $db;
+    $queue['ids'][$dailyOrderId] = $dailyOrderId;
+    if ($queue['hooked']) {
+        return;
+    }
+    $queue['hooked'] = true;
+    register_shutdown_function('bakery_delivery_refresh_route_load_after_response');
+}
+
+function bakery_delivery_refresh_route_load_after_response(): void
+{
+    $queue = &bakery_delivery_route_refresh_queue();
+    if (!$queue['released']) {
+        $queue['released'] = true;
+        register_shutdown_function('bakery_delivery_refresh_route_load_after_response');
+        return;
+    }
+    if (function_exists('fastcgi_finish_request')) {
+        @fastcgi_finish_request();
+    } elseif (function_exists('litespeed_finish_request')) {
+        @litespeed_finish_request();
+    }
+    $db = $queue['db'];
+    if (!$db instanceof PDO) {
+        return;
+    }
+    foreach ($queue['ids'] as $dailyOrderId) {
+        try {
+            if ($db->inTransaction()) {
+                return;
+            }
+            bakery_route_load_refresh_order($db, (int)$dailyOrderId);
+        } catch (Throwable $refreshError) {
+            error_log('route load refresh ' . $dailyOrderId . ': ' . $refreshError->getMessage());
+        }
+    }
+}
+
+/**
  * Confirm a delivery: assignment + order status, line delivered quantities,
  * frozen billable snapshot, and FG credit-return movements in one transaction.
  *
@@ -1439,13 +1535,10 @@ function bakery_confirm_delivery(
         if ($ownTransaction) {
             $db->commit();
         }
-        if (function_exists('bakery_route_load_refresh_order') && !$db->inTransaction()) {
-            try {
-                bakery_route_load_refresh_order($db, $dailyOrderId);
-            } catch (Throwable $refreshError) {
-                error_log('route load refresh ' . $dailyOrderId . ': ' . $refreshError->getMessage());
-            }
-        }
+        // The nightly rebuild covers the same medians, but not until the
+        // overnight job. Refresh this stop after the driver already has the
+        // response so a weak signal is not waiting on 90 days of history.
+        bakery_delivery_defer_route_load_refresh($db, $dailyOrderId);
     } catch (Throwable $e) {
         if ($ownTransaction && $db->inTransaction()) {
             $db->rollBack();

@@ -25,7 +25,6 @@ require_once $root . '/includes/invoice_document.php';
 require_once $root . '/includes/square_invoices.php';
 require_once $root . '/complete_delivery.php';
 
-$GLOBALS['TEST_KNOWN'] = [];
 $GLOBALS['BILLING_MAIL_CALLS'] = 0;
 $GLOBALS['BILLING_SQUARE_CALLS'] = 0;
 
@@ -37,17 +36,6 @@ $GLOBALS['bakery_square_api_handler'] = static function ($method, $path) {
     $GLOBALS['BILLING_SQUARE_CALLS']++;
     throw new RuntimeException('billing regression must not call Square (' . $method . ' ' . $path . ')');
 };
-
-function bill_known(bool $ok, string $message, string $where): void
-{
-    if ($ok) {
-        assert_true(true, $message);
-        return;
-    }
-    echo "SKIP  known failure: $message\n";
-    echo "      where: $where\n";
-    $GLOBALS['TEST_KNOWN'][] = ['message' => $message, 'where' => $where];
-}
 
 function bill_float(float $expected, float $actual, string $message): void
 {
@@ -252,8 +240,22 @@ try {
 
     $insertOrder->execute([$signatureId, '2097-05-08']);
     $freeOrderId = (int)$db->lastInsertId();
-    $insertItem->execute([$freeOrderId, $pricedId, 2, $unit, round(2 * $unit, 2)]);
+    $pricedLineBefore = round(2 * $unit, 2);
+    $insertItem->execute([$freeOrderId, $pricedId, 2, $unit, $pricedLineBefore]);
     $insertItem->execute([$freeOrderId, $freeId, 2, 0, 0]);
+    $beforeHeader = $db->prepare('SELECT total_amount FROM daily_orders WHERE id = ?');
+    $beforeHeader->execute([$freeOrderId]);
+    bill_float(0.0, round((float)$beforeHeader->fetchColumn(), 2), 'before confirm the header total is $0.00');
+    $beforeLines = $db->prepare('SELECT product_id, unit_price, line_total FROM daily_order_items WHERE daily_order_id = ?');
+    $beforeLines->execute([$freeOrderId]);
+    $beforeByProduct = [];
+    foreach ($beforeLines->fetchAll(PDO::FETCH_ASSOC) as $line) {
+        $beforeByProduct[(int)$line['product_id']] = $line;
+    }
+    bill_float($unit, (float)$beforeByProduct[$pricedId]['unit_price'], 'before confirm the priced line is the order price');
+    bill_float($pricedLineBefore, (float)$beforeByProduct[$pricedId]['line_total'], 'before confirm the priced line total is 2 times that price');
+    bill_float(0.0, (float)$beforeByProduct[$freeId]['unit_price'], 'before confirm the $0 line is $0.00');
+    bill_float(0.0, (float)$beforeByProduct[$freeId]['line_total'], 'before confirm the $0 line total is $0.00');
     $freeConfirmed = bakery_confirm_delivery($db, $freeOrderId, 4, 0, []);
     $freeLines = $db->prepare('SELECT product_id, unit_price, line_total, quantity FROM daily_order_items WHERE daily_order_id = ?');
     $freeLines->execute([$freeOrderId]);
@@ -261,29 +263,31 @@ try {
     foreach ($freeLines->fetchAll(PDO::FETCH_ASSOC) as $line) {
         $freeByProduct[(int)$line['product_id']] = $line;
     }
-    $preserved = isset($freeByProduct[$freeId], $freeByProduct[$pricedId])
-        && abs((float)$freeByProduct[$freeId]['unit_price']) < 0.005
-        && abs((float)$freeByProduct[$pricedId]['unit_price'] - $unit) < 0.005
-        && abs((float)$freeConfirmed['total'] - round(2 * $unit, 2)) < 0.005;
-    bill_known(
-        $preserved,
-        'intentional $0 line stays $0 and the invoice total stays the priced lines only (observed total ' . $freeConfirmed['total'] . ', expected ' . round(2 * $unit, 2) . ')',
-        'complete_delivery.php bakery_delivery_repair_missing_item_prices() (called from bakery_confirm_delivery) treats unit_price <= 0 as a missing price and overwrites it with a catalog/store fallback'
-    );
-    if ($preserved) {
-        $freeLoaded = bakery_billing_load_items($db, [$freeOrderId]);
-        $freeQuery = bakery_billing_query_orders($db, [
-            'start_date' => '2097-05-08',
-            'end_date' => '2097-05-08',
-            'customer_id' => $signatureId,
-        ]);
-        $freeEnriched = bakery_billing_enrich_orders($freeQuery, $freeLoaded);
-        $sum = 0.0;
-        foreach ($freeEnriched[0]['items'] as $item) {
-            $sum += (float)$item['line_total'];
+    bill_float(0.0, (float)$freeByProduct[$freeId]['unit_price'], 'after confirm the $0 line is still $0.00');
+    bill_float(0.0, (float)$freeByProduct[$freeId]['line_total'], 'after confirm the $0 line total is still $0.00');
+    bill_float($unit, (float)$freeByProduct[$pricedId]['unit_price'], 'after confirm the priced line is still the order price');
+    bill_float($pricedLineBefore, (float)$freeByProduct[$pricedId]['line_total'], 'after confirm the priced line total is unchanged');
+    bill_float($pricedLineBefore, (float)$freeConfirmed['total'], 'after confirm the invoice total is the priced lines only');
+    $freeLoaded = bakery_billing_load_items($db, [$freeOrderId]);
+    $freeQuery = bakery_billing_query_orders($db, [
+        'start_date' => '2097-05-08',
+        'end_date' => '2097-05-08',
+        'customer_id' => $signatureId,
+    ]);
+    $freeEnriched = bakery_billing_enrich_orders($freeQuery, $freeLoaded);
+    assert_eq('pricing_issue', (string)($freeEnriched[0]['category'] ?? ''), 'a $0 line that is not no-charge is flagged for the manager');
+    $flaggedFree = false;
+    foreach ($freeEnriched[0]['items'] as $item) {
+        if ((int)$item['product_id'] === $freeId) {
+            $flaggedFree = empty($item['has_price']);
         }
-        bill_float(round(2 * $unit, 2), round($sum, 2), 'enriched total includes the intentional $0 line as zero');
     }
+    assert_true($flaggedFree, 'the manager line is marked without a usable price');
+    $sum = 0.0;
+    foreach ($freeEnriched[0]['items'] as $item) {
+        $sum += (float)$item['line_total'];
+    }
+    bill_float($pricedLineBefore, round($sum, 2), 'enriched total includes the $0 line as zero');
 
     echo "Credit line\n";
     $insertOrder->execute([$signatureId, '2097-05-09']);
@@ -478,6 +482,5 @@ try {
     }
 }
 
-$known = count($GLOBALS['TEST_KNOWN']);
-echo "\n{$GLOBALS['TEST_PASS']} passed, {$GLOBALS['TEST_FAIL']} failed, {$known} known\n";
+echo "\n{$GLOBALS['TEST_PASS']} passed, {$GLOBALS['TEST_FAIL']} failed\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);

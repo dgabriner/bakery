@@ -178,8 +178,8 @@ bakery_inventory_save_driver_load($db, $testDate, 1, $loadQty, 'QA load');
 $normalOrderId = $alphaOrderId;
 $reducedOrderId = (int)$orderIds[1];
 
-// A historic zero-priced line should inherit the current catalog price before
-// a driver sees or confirms the invoice.
+// A stored $0 line is not filled from today's catalog. Put the original
+// price back so the rest of this day still bills the order's own price.
 $repairLineStmt = $db->prepare(
     'SELECT doi.id, doi.quantity, doi.unit_price, doi.line_total, p.price AS standard_price
      FROM daily_order_items doi
@@ -190,13 +190,26 @@ $repairLineStmt = $db->prepare(
 $repairLineStmt->execute([$normalOrderId]);
 $repairLine = $repairLineStmt->fetch(PDO::FETCH_ASSOC);
 if ($repairLine) {
+    $originalUnit = round((float)$repairLine['unit_price'], 2);
+    $originalTotal = round((float)$repairLine['line_total'], 2);
     $db->prepare('UPDATE daily_order_items SET unit_price=0, line_total=0 WHERE id=?')->execute([(int)$repairLine['id']]);
     $repairedPreview = bakery_delivery_invoice($db, $normalOrderId);
-    assert_true($repairedPreview['average_price'] > 0, 'zero-priced line preview uses configured standard price');
+    $flagged = false;
+    foreach ($repairedPreview['items'] as $previewItem) {
+        if ((int)$previewItem['id'] === (int)$repairLine['id']) {
+            $flagged = (int)($previewItem['missing_price'] ?? 0) === 1
+                && abs((float)$previewItem['unit_price']) < 0.005;
+        }
+    }
+    assert_true($flagged, 'a stored $0 line stays $0.00 and is flagged missing price');
     bakery_delivery_repair_missing_item_prices($db, $normalOrderId);
-    $savedPriceStmt = $db->prepare('SELECT unit_price FROM daily_order_items WHERE id=?');
+    $savedPriceStmt = $db->prepare('SELECT unit_price, line_total FROM daily_order_items WHERE id=?');
     $savedPriceStmt->execute([(int)$repairLine['id']]);
-    assert_eq(round((float)$repairLine['standard_price'], 2), round((float)$savedPriceStmt->fetchColumn(), 2), 'standard price is saved before delivery confirmation');
+    $savedPrice = $savedPriceStmt->fetch(PDO::FETCH_ASSOC);
+    assert_float_near(0.0, (float)$savedPrice['unit_price'], 'repair does not write today\'s catalog onto a stored $0 line');
+    assert_float_near(0.0, (float)$savedPrice['line_total'], 'repair leaves the stored $0 line total at $0.00');
+    $db->prepare('UPDATE daily_order_items SET unit_price=?, line_total=? WHERE id=?')
+        ->execute([$originalUnit, $originalTotal, (int)$repairLine['id']]);
 }
 
 // Normal delivery — full qty

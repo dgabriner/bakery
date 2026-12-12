@@ -129,6 +129,24 @@ function bakery_pan_dulce_standard_demand_lines(PDO $db, $multiplier = 1.0) {
 }
 
 /**
+ * A customer's Pan Dulce store price counts as set only when it is above zero.
+ * "0.00" is not a price and it is not a no-charge mark.
+ *
+ * @param mixed $raw
+ */
+function bakery_pan_dulce_store_price_amount($raw): ?float
+{
+    if ($raw === null || $raw === '' || !is_numeric($raw)) {
+        return null;
+    }
+    $amount = round((float)$raw, 2);
+    if ($amount <= 0) {
+        return null;
+    }
+    return $amount;
+}
+
+/**
  * Apply standard Pan Dulce quantities to a single dated daily order.
  *
  * @return array{updated:int, products:int, customer_id:int, order_date:string, customer_name:string}
@@ -163,9 +181,20 @@ function bakery_apply_pan_dulce_daily_standard(PDO $db, $orderId, $multiplier = 
         line_total = VALUES(quantity) * VALUES(unit_price)
     ');
 
-    $panDulcePrice = !empty($order['default_pan_dulce_price'])
-        ? (float)$order['default_pan_dulce_price']
-        : null;
+    $noChargeByProduct = [];
+    if (function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_no_charge')) {
+        $flagStmt = $db->prepare(
+            'SELECT product_id, is_no_charge FROM daily_order_items WHERE daily_order_id = ?'
+        );
+        $flagStmt->execute([$orderId]);
+        foreach ($flagStmt->fetchAll(PDO::FETCH_ASSOC) as $flagRow) {
+            $noChargeByProduct[(int)$flagRow['product_id']] = (int)$flagRow['is_no_charge'] === 1;
+        }
+    }
+
+    // "0.00" is an empty store price, not a decision to charge nothing.
+    // Only an explicit no-charge mark writes a $0 line.
+    $panDulcePrice = bakery_pan_dulce_store_price_amount($order['default_pan_dulce_price'] ?? null);
     $multiplier = max(0.1, (float)$multiplier);
     $updated = 0;
 
@@ -176,16 +205,21 @@ function bakery_apply_pan_dulce_daily_standard(PDO $db, $orderId, $multiplier = 
         }
 
         $qty = max(1, (int)round($standard * $multiplier));
-        $priceStmt->execute([(int)$product['id']]);
-        $unitPrice = (float)($priceStmt->fetchColumn() ?: 0);
-        if ($panDulcePrice !== null) {
-            $unitPrice = $panDulcePrice;
+        $productId = (int)$product['id'];
+        if (!empty($noChargeByProduct[$productId])) {
+            $unitPrice = 0.0;
+        } else {
+            $priceStmt->execute([$productId]);
+            $unitPrice = (float)($priceStmt->fetchColumn() ?: 0);
+            if ($panDulcePrice !== null) {
+                $unitPrice = $panDulcePrice;
+            }
         }
 
         $lineTotal = $qty * $unitPrice;
-        $auditBefore = bakery_audit_daily_line_lookup($db, $orderId, (int)$product['id']);
-        $upsert->execute([$orderId, (int)$product['id'], $qty, $unitPrice, $lineTotal]);
-        bakery_audit_daily_line_diff($db, $auditBefore, bakery_audit_daily_line_lookup($db, $orderId, (int)$product['id']));
+        $auditBefore = bakery_audit_daily_line_lookup($db, $orderId, $productId);
+        $upsert->execute([$orderId, $productId, $qty, $unitPrice, $lineTotal]);
+        bakery_audit_daily_line_diff($db, $auditBefore, bakery_audit_daily_line_lookup($db, $orderId, $productId));
         $updated++;
     }
 

@@ -5,8 +5,9 @@
  * every catalog fill.
  *
  * Reproduces the known skip in draft PR #32 (2 x $6.50 + 2 x $0 was billed
- * $17.50). The $0 line has to be marked no-charge: a bare 0 is still "unset"
- * because unit_price defaults to 0.00.
+ * $17.50). A line marked no-charge stays $0. A stored $0 that is not
+ * no-charge also stays $0 and is flagged missing price. NULL is still unset
+ * and can be filled from the catalog.
  *
  * Local bakerysf_test only. No email, SMS, or Square.
  */
@@ -202,7 +203,7 @@ try {
     zpc_float(0.0, (float)$portalComp['unit_price'], 'customer export unit price is 0.00');
     assert_eq(2, (int)$portalComp['quantity'], 'customer export keeps the quantity');
 
-    echo "Unset price still filled\n";
+    echo "Stored \$0 stays \$0; NULL is still filled\n";
     $insertOrder->execute([$customerId, '2097-11-03']);
     $unsetOrderId = (int)$db->lastInsertId();
     $orderIds[] = $unsetOrderId;
@@ -213,7 +214,7 @@ try {
          VALUES (?, ?, 1, NULL, 0)'
     )->execute([$unsetOrderId, $nullId]);
 
-    $unsetLines = $db->prepare('SELECT id, product_id, unit_price FROM daily_order_items WHERE daily_order_id = ?');
+    $unsetLines = $db->prepare('SELECT id, product_id, unit_price, line_total FROM daily_order_items WHERE daily_order_id = ?');
     $unsetLines->execute([$unsetOrderId]);
     $unsetByProduct = [];
     foreach ($unsetLines->fetchAll(PDO::FETCH_ASSOC) as $line) {
@@ -222,22 +223,36 @@ try {
     $unsetLineId = (int)$unsetByProduct[$unsetId]['id'];
     $nullLineId = (int)$unsetByProduct[$nullId]['id'];
     $zeroQtyLineId = (int)$unsetByProduct[$zeroQtyProductId]['id'];
+    zpc_float(0.0, (float)$unsetByProduct[$unsetId]['unit_price'], 'before confirm the stored $0 line is $0.00');
+    zpc_float(0.0, (float)$unsetByProduct[$unsetId]['line_total'], 'before confirm the stored $0 line total is $0.00');
+    zpc_float(0.0, (float)$unsetByProduct[$zeroQtyProductId]['line_total'], 'before confirm the zero-quantity line total is $0.00');
+
+    $unsetPreview = bakery_delivery_invoice($db, $unsetOrderId);
+    $previewById = [];
+    foreach ($unsetPreview['items'] as $previewItem) {
+        $previewById[(int)$previewItem['id']] = $previewItem;
+    }
+    assert_eq(1, (int)($previewById[$unsetLineId]['missing_price'] ?? 0), 'the stored $0 line is flagged missing price');
+    zpc_float(0.0, (float)$previewById[$unsetLineId]['unit_price'], 'the preview does not replace the stored $0 from the catalog');
 
     $unsetConfirmed = bakery_confirm_delivery($db, $unsetOrderId, 3, 0, []);
-    zpc_float(11.50, (float)$unsetConfirmed['total'], 'unset $0 and NULL lines bill at catalog; zero-qty does not');
+    zpc_float(3.00, (float)$unsetConfirmed['total'], 'stored $0 stays out of the total; the NULL line bills at $3.00');
 
     $after = $db->prepare(
-        'SELECT product_id, quantity, unit_price FROM daily_order_items WHERE daily_order_id = ?'
+        'SELECT product_id, quantity, unit_price, line_total FROM daily_order_items WHERE daily_order_id = ?'
     );
     $after->execute([$unsetOrderId]);
     $afterByProduct = [];
     foreach ($after->fetchAll(PDO::FETCH_ASSOC) as $line) {
         $afterByProduct[(int)$line['product_id']] = $line;
     }
-    zpc_float(4.25, (float)$afterByProduct[$unsetId]['unit_price'], 'unmarked $0 is filled from the catalog');
+    zpc_float(0.0, (float)$afterByProduct[$unsetId]['unit_price'], 'after confirm the stored $0 line is still $0.00');
+    zpc_float(0.0, (float)$afterByProduct[$unsetId]['line_total'], 'after confirm the stored $0 line total is still $0.00');
     zpc_float(3.00, (float)$afterByProduct[$nullId]['unit_price'], 'NULL unit price is filled from the catalog');
+    zpc_float(3.00, (float)$afterByProduct[$nullId]['line_total'], 'NULL line total is 1 times $3.00');
     assert_eq(0, (int)$afterByProduct[$zeroQtyProductId]['quantity'], 'zero-quantity line is still on the order');
     zpc_float(0.0, (float)$afterByProduct[$zeroQtyProductId]['unit_price'], 'zero-quantity $0 line is not repriced');
+    zpc_float(0.0, (float)$afterByProduct[$zeroQtyProductId]['line_total'], 'zero-quantity line total stays $0.00');
 
     $logged = $db->prepare(
         "SELECT metadata FROM operational_events
@@ -250,10 +265,7 @@ try {
         assert_true(is_array($meta), 'repair log metadata is JSON');
         $seen[(int)($meta['line_id'] ?? 0)] = $meta;
     }
-    assert_true(isset($seen[$unsetLineId]), 'repair log includes the unmarked $0 line');
-    zpc_float(0.0, (float)$seen[$unsetLineId]['old_price'], 'repair log records the old price');
-    zpc_float(4.25, (float)$seen[$unsetLineId]['new_price'], 'repair log records the catalog price');
-    assert_eq('customer_catalog', (string)$seen[$unsetLineId]['source'], 'repair log names the price source');
+    assert_true(!isset($seen[$unsetLineId]), 'repair log does not reprice the stored $0 line from the catalog');
     assert_true(isset($seen[$nullLineId]), 'repair log includes the NULL price line');
     assert_true($seen[$nullLineId]['old_price'] === null, 'repair log keeps a NULL old price');
     zpc_float(3.00, (float)$seen[$nullLineId]['new_price'], 'NULL line repair log records the new price');
