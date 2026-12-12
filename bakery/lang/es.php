@@ -7405,4 +7405,27 @@ return [
     'bake.missing_formula_many' => ':count piezas de :product no tienen fórmula',
     'baker_day.next_bake_named' => 'Horneado de mañana: :day',
 
+    // Grok blast 2026-12-11 (#198 driver sweep, #199 punch review)
+    'driver.sweep_unrecorded' => 'paradas sin registrar',
+    'driver.sweep_finish' => 'Terminar la ruta',
+    'driver.sweep_delivered' => 'Entregado como estaba planeado',
+    'driver.sweep_not_delivered' => 'No se entregó',
+    'driver.sweep_proof' => 'Esta parada no tiene foto. Elige el motivo y queda registrada como entregada.',
+    'driver.sweep_why' => '¿Por qué no se entregó?',
+    'driver.sweep_note' => '¿Qué pasó?',
+    'driver.sweep_save' => 'Guardar esta parada',
+    'driver.sweep_done' => 'Todas las paradas quedaron registradas.',
+    'driver.sweep_pieces' => 'piezas',
+    'driver.no_photo_reason_other' => 'Otro motivo',
+    'time_clock.needs_review' => 'Hay que revisar',
+    'time_clock.review_title' => 'Revisión de marcas',
+    'time_clock.review_help' => 'Marcas abiertas de otro día, turnos de más de 12 horas y turnos que terminan a la mañana siguiente. Cerrar turno es para una marca abierta más de 14 horas. Usa la última entrega o foto más 15 minutos; si no hay, 8 horas después de la entrada, y nunca más de 12. O corrige la hora. El total de la semana espera a que un gerente guarde esa fila.',
+    'time_clock.review_empty' => 'Nada por revisar.',
+    'time_clock.review_close' => 'Cerrar turno',
+    'time_clock.review_edit' => 'Corregir la hora',
+    'time_clock.review_closed' => 'Turno cerrado. La hora original queda en la marca.',
+    'time_clock.review_not_open' => 'Ese turno ya está cerrado.',
+    'time_clock.review_not_stale' => 'Ese turno sigue abierto con normalidad. Corrige la hora en lugar de cerrarlo.',
+    'time_clock.changed_by' => 'Lo cambió :name',
+
 ];

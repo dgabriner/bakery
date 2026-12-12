@@ -7404,4 +7404,27 @@ return [
     'bake.missing_formula_many' => ':count pieces of :product have no formula',
     'baker_day.next_bake_named' => 'Tomorrow bake: :day',
 
+    // Grok blast 2026-12-11 (#198 driver sweep, #199 punch review)
+    'driver.sweep_unrecorded' => 'stops not recorded',
+    'driver.sweep_finish' => 'Finish route',
+    'driver.sweep_delivered' => 'Delivered as planned',
+    'driver.sweep_not_delivered' => 'Not delivered',
+    'driver.sweep_proof' => 'No photo on this stop. Pick why, then it is recorded as delivered.',
+    'driver.sweep_why' => 'Why was this not delivered?',
+    'driver.sweep_note' => 'What happened?',
+    'driver.sweep_save' => 'Save this stop',
+    'driver.sweep_done' => 'Every stop is recorded.',
+    'driver.sweep_pieces' => 'pieces',
+    'driver.no_photo_reason_other' => 'Another reason',
+    'time_clock.needs_review' => 'Needs review',
+    'time_clock.review_title' => 'Punch review',
+    'time_clock.review_help' => 'Open punches left from another day, shifts over 12 hours, and shifts that end the next morning. Close shift is for a punch open more than 14 hours. It uses the last delivery or photo plus 15 minutes, otherwise 8 hours after clock in, and never more than 12. Or edit the time. The weekly total waits until a manager saves that row.',
+    'time_clock.review_empty' => 'Nothing to review.',
+    'time_clock.review_close' => 'Close shift',
+    'time_clock.review_edit' => 'Edit time',
+    'time_clock.review_closed' => 'Shift closed. The original time stays on the punch.',
+    'time_clock.review_not_open' => 'That shift is already closed.',
+    'time_clock.review_not_stale' => 'That shift is still a normal open shift. Edit the time instead of closing it.',
+    'time_clock.changed_by' => 'Changed by :name',
+
 ];
