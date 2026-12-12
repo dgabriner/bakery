@@ -1,7 +1,7 @@
 <?php
 /**
- * Driver invoice must use store default pan dulce / catalog standard price
- * when order lines were saved at $0 — drivers should not be blocked.
+ * A stored $0 Pan Dulce line stays $0 at confirm and is flagged missing
+ * price. A store price of 0.00 is not set. An explicit no-charge line stays $0.
  */
 if (PHP_SAPI !== 'cli') {
     fwrite(STDERR, "CLI only\n");
@@ -78,30 +78,38 @@ $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_a
 $orderId = (int)$db->lastInsertId();
 $assert($orderId > 0, 'daily order created');
 
-// Zero-priced historical line — the failure mode drivers hit on invoice.
+// Stored $0 with quantity. Confirm must not replace it from today's catalog
+// or from the store price. The manager sees a missing-price flag.
 $db->prepare(
     'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
      VALUES (?, ?, 12, 0, 0)'
 )->execute([$orderId, $productId]);
+$beforeLine = (float)$db->query(
+    "SELECT line_total FROM daily_order_items WHERE daily_order_id = {$orderId} LIMIT 1"
+)->fetchColumn();
+$assert(abs($beforeLine - 0.0) < 0.005, 'before confirm the line total is $0.00');
 
 $preview = bakery_delivery_invoice($db, $orderId);
-$assert(!bakery_delivery_pricing_missing($preview), 'preview does not report pricing_missing');
-$assert(abs((float)$preview['average_price'] - $storePrice) < 0.005, 'preview average uses store default pan dulce price');
-$assert(abs((float)$preview['items'][0]['unit_price'] - $storePrice) < 0.005, 'preview line uses store default pan dulce price');
+$assert(!bakery_delivery_pricing_missing($preview), 'a stored $0 does not block the driver for a typed price');
+$assert((int)($preview['items'][0]['missing_price'] ?? 0) === 1, 'preview flags the stored $0 line as missing price');
+$assert(abs((float)$preview['items'][0]['unit_price'] - 0.0) < 0.005, 'preview line stays $0.00');
+$assert(abs((float)$preview['order_total'] - 0.0) < 0.005, 'preview total stays $0.00');
 
 $summary = bakery_delivery_summary($db, $orderId);
-$assert($summary['pricing_missing'] === false, 'summary pricing_missing is false after repair');
-$assert(abs((float)$summary['average_price'] - $storePrice) < 0.005, 'summary average uses store default');
+$assert($summary['pricing_missing'] === false, 'summary does not ask the driver to type a catalog price');
 
 $saved = (float)$db->query(
     "SELECT unit_price FROM daily_order_items WHERE daily_order_id = {$orderId} LIMIT 1"
 )->fetchColumn();
-$assert(abs($saved - $storePrice) < 0.005, 'repair persists store default onto the line');
+$assert(abs($saved - 0.0) < 0.005, 'repair does not write the store price onto the stored $0 line');
 
-// Confirm without a driver-entered price_per_piece.
-$result = bakery_confirm_delivery($db, $orderId, 12, 0, ['amount_collected' => 12 * $storePrice]);
-$assert(!empty($result['success']), 'confirm succeeds without manual price entry');
-$assert(abs((float)$result['price_per_piece'] - $storePrice) < 0.005, 'confirmed price_per_piece is store default');
+$result = bakery_confirm_delivery($db, $orderId, 12, 0, ['amount_collected' => 0]);
+$assert(!empty($result['success']), 'confirm succeeds and leaves the $0 line');
+$assert(abs((float)$result['total'] - 0.0) < 0.005, 'after confirm the invoice total is still $0.00');
+$afterLine = (float)$db->query(
+    "SELECT line_total FROM daily_order_items WHERE daily_order_id = {$orderId} LIMIT 1"
+)->fetchColumn();
+$assert(abs($afterLine - 0.0) < 0.005, 'after confirm the line total is still $0.00');
 
 // Resolve helper: blank catalog + store default still prices the line.
 $resolved = bakery_resolve_customer_price($db, [
@@ -149,14 +157,71 @@ $db->prepare(
      VALUES (?, ?, 10, 0, 0)'
 )->execute([$stdOrderId, $productId]);
 
+$stdBefore = (float)$db->query(
+    "SELECT line_total FROM daily_order_items WHERE daily_order_id = {$stdOrderId} LIMIT 1"
+)->fetchColumn();
+$assert(abs($stdBefore - 0.0) < 0.005, 'before confirm the standard-store line total is $0.00');
 $stdPreview = bakery_delivery_invoice($db, $stdOrderId);
-$assert(!bakery_delivery_pricing_missing($stdPreview), 'standard store preview is priced from catalog');
-$assert(abs((float)$stdPreview['average_price'] - $catalogPrice) < 0.005, 'standard store uses catalog pan dulce price');
+$assert((int)($stdPreview['items'][0]['missing_price'] ?? 0) === 1, 'standard store $0 line is flagged missing price');
+$assert(abs((float)$stdPreview['items'][0]['unit_price'] - 0.0) < 0.005, 'standard store preview does not use today\'s catalog');
 
 $stdResult = bakery_confirm_delivery($db, $stdOrderId, 10, 0, [
-    'amount_collected' => 10 * $catalogPrice,
+    'amount_collected' => 0,
 ]);
-$assert(!empty($stdResult['success']), 'standard store confirm succeeds without manual price');
+$assert(!empty($stdResult['success']), 'standard store confirm leaves the $0 line');
+$assert(abs((float)$stdResult['total'] - 0.0) < 0.005, 'after confirm the standard-store total is still $0.00');
+$stdAfter = (float)$db->query(
+    "SELECT unit_price FROM daily_order_items WHERE daily_order_id = {$stdOrderId} LIMIT 1"
+)->fetchColumn();
+$assert(abs($stdAfter - 0.0) < 0.005, 'after confirm the standard-store unit price is still $0.00');
+
+require_once $root . '/includes/pan_dulce_standards.php';
+$stamp = 'pdzero' . bin2hex(random_bytes(3));
+$db->prepare(
+    'INSERT INTO customers (name, zone, email, address, phone, is_active, default_pan_dulce_price)
+     VALUES (?, ?, ?, ?, ?, 1, 0.00)'
+)->execute([$stamp, 'North Zone', $stamp . '@example.test', '1 Standard Street', '555-0108']);
+$zeroStoreId = (int)$db->lastInsertId();
+$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, '2099-12-17', 'pending', 0)")
+    ->execute([$zeroStoreId]);
+$zeroStoreOrder = (int)$db->lastInsertId();
+$beforeLines = (int)$db->query(
+    "SELECT COUNT(*) FROM daily_order_items WHERE daily_order_id = {$zeroStoreOrder}"
+)->fetchColumn();
+$assert($beforeLines === 0, 'before the standard apply the order has no line dollars');
+$applied = bakery_apply_pan_dulce_daily_standard($db, $zeroStoreOrder, 1.0);
+$assert((int)$applied['updated'] > 0, 'a 0.00 store price still writes the Pan Dulce standard quantities');
+$catalogLine = $db->prepare(
+    'SELECT doi.quantity, doi.unit_price, doi.line_total, p.price
+     FROM daily_order_items doi
+     JOIN products p ON p.id = doi.product_id
+     WHERE doi.daily_order_id = ? AND doi.product_id = ?'
+);
+$catalogLine->execute([$zeroStoreOrder, $productId]);
+$catalogRow = $catalogLine->fetch(PDO::FETCH_ASSOC);
+$assert(is_array($catalogRow), 'the Pan Dulce product is on the dated order');
+$expectedCatalogTotal = round((int)$catalogRow['quantity'] * $catalogPrice, 2);
+$assert(abs((float)$catalogRow['unit_price'] - $catalogPrice) < 0.005, 'a store price of 0.00 uses the catalog price, not $0.00');
+$assert(abs((float)$catalogRow['line_total'] - $expectedCatalogTotal) < 0.005, 'after apply the line total is quantity times the catalog price');
+
+$markId = (int)$db->query(
+    "SELECT id FROM daily_order_items WHERE daily_order_id = {$zeroStoreOrder} AND product_id = {$productId}"
+)->fetchColumn();
+$db->prepare('UPDATE daily_order_items SET is_no_charge = 1, unit_price = 0, line_total = 0 WHERE id = ?')
+    ->execute([$markId]);
+$markedBefore = (float)$db->query("SELECT line_total FROM daily_order_items WHERE id = {$markId}")->fetchColumn();
+$assert(abs($markedBefore - 0.0) < 0.005, 'before the next apply the no-charge line total is $0.00');
+$db->prepare('UPDATE customers SET default_pan_dulce_price = ? WHERE id = ?')->execute([2.50, $zeroStoreId]);
+bakery_apply_pan_dulce_daily_standard($db, $zeroStoreOrder, 1.0);
+$markedAfter = $db->query(
+    "SELECT quantity, unit_price, line_total, is_no_charge FROM daily_order_items WHERE id = {$markId}"
+)->fetch(PDO::FETCH_ASSOC);
+$assert((int)$markedAfter['is_no_charge'] === 1, 'the no-charge mark stays on the line');
+$assert(abs((float)$markedAfter['unit_price'] - 0.0) < 0.005, 'a no-charge line stays $0.00 when the store price is $2.50');
+$assert(abs((float)$markedAfter['line_total'] - 0.0) < 0.005, 'after apply the no-charge line total is still $0.00');
+$db->prepare('DELETE FROM daily_order_items WHERE daily_order_id = ?')->execute([$zeroStoreOrder]);
+$db->prepare('DELETE FROM daily_orders WHERE id = ?')->execute([$zeroStoreOrder]);
+$db->prepare('DELETE FROM customers WHERE id = ?')->execute([$zeroStoreId]);
 
 echo "\n{$pass} passed, {$fail} failed\n";
 exit($fail > 0 ? 1 : 0);
