@@ -646,60 +646,62 @@
     });
   }
 
-  function deliverByMinutes(value) {
-    var match = String(value || '').trim().match(/^(\d{1,2}):(\d{2})/);
-    if (!match) return null;
-    var hour = parseInt(match[1], 10);
-    var minute = parseInt(match[2], 10);
-    if (hour > 23 || minute > 59) return null;
-    return hour * 60 + minute;
-  }
-
   /**
-   * Same rule as bakery_route_suggest_deliver_by_order: deadlines first,
-   * earliest first, and the rest stay in today's order. Suggest does not
-   * save. The driver accepts before the route changes.
-   */
-  function orderDeliverByFirst(stops) {
-    var timed = [];
-    var rest = [];
-    stops.forEach(function (stop, index) {
-      var minutes = deliverByMinutes(stop && (stop.deliverBy || stop.deliver_by));
-      if (minutes === null) {
-        rest.push(stop);
-      } else {
-        timed.push({ stop: stop, minutes: minutes, index: index });
-      }
-    });
-    timed.sort(function (a, b) {
-      if (a.minutes !== b.minutes) return a.minutes - b.minutes;
-      return a.index - b.index;
-    });
-    return timed.map(function (row) { return row.stop; }).concat(rest);
-  }
-
-  /**
-   * Suggested order for the remaining stops. Deliver-by stops come first.
-   * The list is not written until the driver accepts it.
+   * One optimized Directions request for the remaining stops. The first and
+   * last remaining stops stay fixed when the driver's position is unknown.
+   * Google ignores delivery windows, so moved stops with a deadline are named.
    */
   function suggestOrder() {
     return new Promise(function (resolve, reject) {
-      var remaining = remainingStops(readStops());
-      if (remaining.length < 2) {
+      if (!map || !directionsService || typeof google === 'undefined') {
         reject(new Error('maps_unavailable'));
         return;
       }
-      var ordered = orderDeliverByFirst(remaining);
-      var currentIds = remaining.map(function (stop) { return stop.id; });
-      var moves = 0;
-      ordered.forEach(function (stop, index) {
-        if (currentIds[index] !== stop.id) moves += 1;
-      });
-      resolve({
-        orderIds: ordered.map(function (stop) { return stop.id; }),
-        moves: moves,
-        savedSeconds: null,
-        windowNames: []
+      var remaining = mapped(remainingStops(readStops()));
+      if (remaining.length < 3 || remaining.length > 25) {
+        reject(new Error('maps_unavailable'));
+        return;
+      }
+      var origin = youPos ? { lat: youPos.lat, lng: youPos.lng } : { lat: remaining[0].lat, lng: remaining[0].lng };
+      var fixedFirst = youPos ? null : remaining[0];
+      var last = remaining[remaining.length - 1];
+      var middle = remaining.slice(fixedFirst ? 1 : 0, -1);
+      directionsRequests += 1;
+      directionsService.route({
+        origin: origin,
+        destination: { lat: last.lat, lng: last.lng },
+        waypoints: middle.map(function (stop) { return { location: { lat: stop.lat, lng: stop.lng }, stopover: true }; }),
+        optimizeWaypoints: true,
+        travelMode: google.maps.TravelMode.DRIVING
+      }, function (result, status) {
+        if (status !== 'OK' || !result || !result.routes || !result.routes[0]) {
+          reject(new Error('directions_failed'));
+          return;
+        }
+        var route = result.routes[0];
+        var orderIndex = Array.isArray(route.waypoint_order) ? route.waypoint_order : [];
+        var ordered = (fixedFirst ? [fixedFirst] : [])
+          .concat(orderIndex.map(function (i) { return middle[i]; }))
+          .concat([last]);
+        var optimizedSeconds = (route.legs || []).reduce(function (sum, leg) {
+          return sum + (Number(leg && leg.duration && leg.duration.value) || 0);
+        }, 0);
+        var currentIds = remaining.map(function (stop) { return stop.id; });
+        var moves = 0;
+        var windowNames = [];
+        ordered.forEach(function (stop, index) {
+          if (currentIds[index] === stop.id) return;
+          moves += 1;
+          if (stop.deliverBy && index > currentIds.indexOf(stop.id)) windowNames.push(stop.name);
+        });
+        var unmapped = remainingStops(readStops()).filter(function (stop) { return stop.lat == null || stop.lng == null; });
+        var sameOrigin = viewMode === 'day' && !!pathOrigin === !!youPos;
+        resolve({
+          orderIds: ordered.map(function (stop) { return stop.id; }).concat(unmapped.map(function (stop) { return stop.id; })),
+          moves: moves,
+          savedSeconds: sameOrigin && routeMetrics.totalDuration > 0 ? Math.max(0, routeMetrics.totalDuration - optimizedSeconds) : null,
+          windowNames: windowNames
+        });
       });
     });
   }

@@ -28,7 +28,7 @@ function bakery_driver_assignment_action_assign_orders(PDO $db, array $input, ?a
 
     $result = bakery_driver_assign_orders($db, $driverId, $deliveryDate, $assignments, $mode);
 
-    return bakery_driver_assignment_attach_limit($db, $driverId, $deliveryDate, [
+    return [
         'success' => true,
         'message' => $result['mode'] === 'append'
             ? ($result['stop_count'] > 0
@@ -41,7 +41,7 @@ function bakery_driver_assignment_action_assign_orders(PDO $db, array $input, ?a
                     : 'Route cleared for ' . $result['driver_name'])),
         'mode' => $result['mode'],
         'stop_count' => $result['stop_count'],
-    ]);
+    ];
 }
 
 function bakery_driver_assignment_action_get_optimized_route(PDO $db, array $input, ?array $user = null): array
@@ -130,12 +130,12 @@ function bakery_driver_assignment_action_transfer_assignments(PDO $db, array $in
         $message .= ' (' . count($result['skipped']) . ' skipped)';
     }
 
-    return bakery_driver_assignment_attach_limit($db, $toDriverId, (string)$deliveryDate, [
+    return [
         'success' => true,
         'message' => $message,
         'transferred_count' => $result['transferred_count'],
         'skipped' => $result['skipped'],
-    ]);
+    ];
 }
 
 function bakery_driver_assignment_action_save_as_standing_route(PDO $db, array $input, ?array $user = null): array
@@ -230,13 +230,13 @@ function bakery_driver_assignment_action_sync_driver_route(PDO $db, array $input
     }
 
     if ($missingStops === []) {
-        return bakery_driver_assignment_attach_limit($db, $driverId, (string)$deliveryDate, [
+        return [
             'success' => true,
             'message' => bakery_t('driver_assignment.restore_done_none', [
                 'driver' => (string)$driverRow['name'],
             ]),
             'stores' => [],
-        ]);
+        ];
     }
 
     $assignments = [];
@@ -262,11 +262,11 @@ function bakery_driver_assignment_action_sync_driver_route(PDO $db, array $input
 
     $message = bakery_route_restore_done_message($restoreLabels, (string)$driverRow['name']);
 
-    return bakery_driver_assignment_attach_limit($db, $driverId, (string)$deliveryDate, [
+    return [
         'success' => true,
         'message' => $message,
         'stores' => $restoreLabels,
-    ]);
+    ];
 }
 
 function bakery_driver_assignment_action_create_orders_and_assign(PDO $db, array $input, ?array $user = null): array
@@ -282,7 +282,6 @@ function bakery_driver_assignment_action_create_orders_and_assign(PDO $db, array
         ]),
         'assignments' => $result['assignments'],
         'demand' => $result['demand'],
-        'stop_limit_warnings' => bakery_route_date_stop_limit_warnings($db, (string)$deliveryDate),
     ];
 }
 
@@ -335,16 +334,6 @@ function bakery_driver_assignment_action_save_standing_route(PDO $db, array $inp
     return ['success' => true];
 }
 
-/**
- * @param array<string, mixed> $payload
- * @return array<string, mixed>
- */
-function bakery_driver_assignment_attach_limit(PDO $db, int $driverId, string $deliveryDate, array $payload): array
-{
-    $payload['stop_limit_warning'] = bakery_driver_stop_limit_warning($db, $driverId, $deliveryDate);
-    return $payload;
-}
-
 function bakery_driver_assignment_action_add_customer_to_route(PDO $db, array $input, ?array $user = null): array
 {
     $customerId = (int)$input['customer_id'];
@@ -389,11 +378,11 @@ function bakery_driver_assignment_action_add_customer_to_route(PDO $db, array $i
         ];
     }
 
-    return bakery_driver_assignment_attach_limit($db, $driverId, (string)$deliveryDate, [
+    return [
         'success' => true,
         'message' => $result['message'],
         'daily_order_id' => $result['daily_order_id'],
-    ]);
+    ];
 }
 
 function bakery_driver_assignment_action_remove_daily_order(PDO $db, array $input, ?array $user = null): array
@@ -441,7 +430,16 @@ function bakery_driver_assignment_dispatch(PDO $db, array $input, ?array $user =
             return bakery_driver_assignment_action_remove_daily_order($db, $input, $user);
         case 'driver_last_used':
             bakery_require_role(['administrator', 'manager']);
-            return ['success' => true, 'drivers' => bakery_driver_last_used_rows($db)];
+            return [
+                'success' => true,
+                'drivers' => bakery_driver_last_used_rows($db),
+                'max_stops' => (int)bakery_route_load_settings($db)['max_stops'],
+                'stop_limit' => bakery_route_load_text(
+                    'route_load.stop_limit',
+                    ['name' => '__NAME__', 'stops' => '__STOPS__', 'limit' => '__LIMIT__'],
+                    '__NAME__: __STOPS__ stops, limit __LIMIT__'
+                ),
+            ];
         default:
             throw new Exception('Invalid action');
     }

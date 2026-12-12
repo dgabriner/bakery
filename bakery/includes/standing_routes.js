@@ -1,6 +1,7 @@
+var bakeryStandingStopLimit = { maxStops: 15, pattern: '' };
+
 function bakeryRouteMaxStops() {
-    var raw = document.documentElement.getAttribute('data-max-stops') || '';
-    var n = parseInt(raw, 10);
+    var n = parseInt(bakeryStandingStopLimit.maxStops, 10);
     return n > 0 ? n : 15;
 }
 
@@ -52,7 +53,14 @@ function bakeryWarnStandingStopLimit(driverId, dayOfWeek, customerId) {
     var next = already ? count : count + 1;
     var limit = bakeryRouteMaxStops();
     if (next <= limit) return;
-    window.alert(bakeryDriverDisplayName(driverId) + ': ' + next + ' stops, limit ' + limit);
+    var name = bakeryDriverDisplayName(driverId);
+    var line = bakeryStandingStopLimit.pattern
+        ? String(bakeryStandingStopLimit.pattern)
+            .replace('__NAME__', name)
+            .replace('__STOPS__', String(next))
+            .replace('__LIMIT__', String(limit))
+        : name + ': ' + next + ' stops, limit ' + limit;
+    window.alert(line);
 }
 
 function bakeryPaintDriverLastUsed(drivers) {
@@ -101,6 +109,14 @@ function bakeryLoadDriverLastUsed() {
     }).then(function (response) {
         return response.json();
     }).then(function (data) {
+        if (data && data.success) {
+            if (parseInt(data.max_stops, 10) > 0) {
+                bakeryStandingStopLimit.maxStops = parseInt(data.max_stops, 10);
+            }
+            if (typeof data.stop_limit === 'string' && data.stop_limit.indexOf('__STOPS__') !== -1) {
+                bakeryStandingStopLimit.pattern = data.stop_limit;
+            }
+        }
         if (data && data.success && data.drivers) {
             bakeryPaintDriverLastUsed(data.drivers);
         }

@@ -210,8 +210,7 @@ driver_ux_assert(
     'Suggest order previews and never saves until the driver accepts',
     strpos($routeJs, 'function suggestRouteOrder') !== false
         && strpos($routeJs, 'function acceptSuggestedOrder') !== false
-        && strpos($mapJs, 'function orderDeliverByFirst') !== false
-        && strpos($mapJs, 'orderDeliverByFirst(remaining)') !== false
+        && strpos($mapJs, 'optimizeWaypoints: true') !== false
 );
 
 driver_ux_assert(
