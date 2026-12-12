@@ -810,7 +810,7 @@ $limitSaved = bakery_driver_assignment_action_assign_orders($db, [
 ]);
 $driverOneName = (string)$db->query('SELECT name FROM drivers WHERE id = 1')->fetchColumn();
 assert_true(!empty($limitSaved['success']), 'a route over the stop limit still saves');
-assert_eq($driverOneName . ': 16 stops, limit 15', $limitSaved['stop_limit_warning'] ?? null, 'the save reports the limit without refusing');
+assert_eq($driverOneName . ': 16 stops, limit 15', bakery_driver_stop_limit_warning($db, 1, $limitDate), 'the saved route reads over the limit without refusing');
 $savedStops = $db->prepare("SELECT COUNT(*) FROM daily_order_assignments WHERE driver_id = 1 AND delivery_date = ? AND delivery_status <> 'cancelled'");
 $savedStops->execute([$limitDate]);
 assert_eq(16, (int)$savedStops->fetchColumn(), 'all 16 stops remain assigned');

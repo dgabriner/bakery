@@ -1214,7 +1214,7 @@ function bakery_driver_dated_stop_count(PDO $db, int $driverId, string $delivery
     }
     $stmt = $db->prepare(
         "SELECT COUNT(*) FROM daily_order_assignments
-         WHERE driver_id = ? AND delivery_date = ? AND delivery_status <> 'cancelled'"
+         WHERE driver_id = ? AND delivery_date = ? AND COALESCE(delivery_status, 'pending') <> 'cancelled'"
     );
     $stmt->execute([$driverId, $deliveryDate]);
     return (int)$stmt->fetchColumn();
@@ -1256,7 +1256,7 @@ function bakery_route_date_stop_limit_warnings(PDO $db, string $deliveryDate): a
         "SELECT d.name AS driver_name, COUNT(*) AS stops
          FROM daily_order_assignments doa
          JOIN drivers d ON d.id = doa.driver_id
-         WHERE doa.delivery_date = ? AND doa.delivery_status <> 'cancelled'
+         WHERE doa.delivery_date = ? AND COALESCE(doa.delivery_status, 'pending') <> 'cancelled'
          GROUP BY doa.driver_id, d.name
          HAVING COUNT(*) > ?"
     );
@@ -1338,14 +1338,17 @@ function bakery_driver_last_app_use(PDO $db, ?int $now = null): array
         $seen = column_exists($db, 'login_audit', 'last_seen_at')
             ? 'COALESCE(la.last_seen_at, la.login_at)'
             : 'la.login_at';
-        $rows = $db->query(
+        $auditStmt = $db->prepare(
             "SELECT u.driver_id, MAX($seen) AS last_at
              FROM login_audit la
              INNER JOIN users u ON u.id = la.user_id
              WHERE la.outcome = 'success'
+               AND la.login_at >= ?
                AND u.driver_id IS NOT NULL AND u.driver_id > 0
              GROUP BY u.driver_id"
-        )->fetchAll(PDO::FETCH_ASSOC);
+        );
+        $auditStmt->execute([date('Y-m-d H:i:s', $now - (90 * 86400))]);
+        $rows = $auditStmt->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rows as $row) {
             if ($row['last_at'] !== null && $row['last_at'] !== '') {
                 $stamps[(int)$row['driver_id']][] = (string)$row['last_at'];

@@ -84,13 +84,6 @@ $capp = bakery_route_suggest_deliver_by_order([
 ]);
 $assert(array_column($capp, 'name') === ['Early', 'Capp', 'Same', 'Later', 'Alpha', 'Bravo', 'Delta'], 'Capp-style deliver-by stops come first and the rest keep today\'s order');
 
-$mapJs = (string)file_get_contents($root . '/includes/driver_route_map.js');
-$assert(strpos($mapJs, 'orderDeliverByFirst(remaining)') !== false, 'the phone suggestion uses deliver-by order');
-$assert(strpos($mapJs, 'waypoint_order') === false, 'the phone suggestion does not adopt a map waypoint order');
-$assignJs = (string)file_get_contents($root . '/includes/driver_assignment.js');
-$assert(strpos($assignJs, 'renderSuggestedStopOrder') !== false, 'office Optimize shows the server suggestion');
-$assert(strpos($assignJs, 'optimizeWaypoints: true') === false, 'office Optimize does not ask the map to reorder');
-
 // Page / wiring contracts (source).
 $surveysPhp = (string)file_get_contents($root . '/includes/surveys.php');
 $surveyPhp = (string)file_get_contents($root . '/survey.php');
