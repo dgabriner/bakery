@@ -344,6 +344,44 @@ if (count($panRows) >= 1) {
     control_assert(8.00, round((float)($secondLine['line_total'] ?? 0), 2), 'the 0.00-store line total is 2 times $4.00');
     $db->prepare('DELETE FROM daily_order_items WHERE product_id = ?')->execute([$secondId]);
     $db->prepare('DELETE FROM products WHERE id = ?')->execute([$secondId]);
+
+    echo "Removed line taken at the door\n";
+    // The store dropped the Pan Dulce line in the portal: it is kept as
+    // 0 pieces at $0 (bakery_daily_order_zero_line). At the door the store
+    // takes 6, so the driver enters 6.
+    $db->prepare('UPDATE customers SET default_pan_dulce_price = 2.25 WHERE id = ?')->execute([$zeroCustomer]);
+    $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?')->execute([$panOrder, $panId]);
+    bakery_daily_order_zero_line($db, $panOrder, $panId, null, 6);
+    $removedBefore = $db->prepare('SELECT id, quantity, unit_price, line_total FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?');
+    $removedBefore->execute([$panOrder, $panId]);
+    $removedRow = $removedBefore->fetch(PDO::FETCH_ASSOC);
+    control_assert(0, (int)($removedRow['quantity'] ?? -1), 'before the door edit the removed line is 0 pieces');
+    control_assert(0.00, round((float)($removedRow['unit_price'] ?? -1), 2), 'before the door edit the removed line is $0.00');
+    bakery_driver_route_control_save_quantities($db, $panOrder, [$panId => '6']);
+    $removedBefore->execute([$panOrder, $panId]);
+    $doorRow = $removedBefore->fetch(PDO::FETCH_ASSOC);
+    control_assert(6, (int)($doorRow['quantity'] ?? 0), 'the driver raises the removed line to 6');
+    control_assert(2.25, round((float)($doorRow['unit_price'] ?? 0), 2), 'the removed line is priced at the store Pan Dulce $2.25');
+    control_assert(13.50, round((float)($doorRow['line_total'] ?? 0), 2), '6 x $2.25 = $13.50, not $0.00');
+
+    // A line that already has a real price keeps it (repricing is an owner decision).
+    $db->prepare('UPDATE daily_order_items SET quantity = 0, unit_price = 1.75, line_total = 0 WHERE id = ?')
+        ->execute([(int)$doorRow['id']]);
+    bakery_driver_route_control_save_quantities($db, $panOrder, [$panId => '4']);
+    $removedBefore->execute([$panOrder, $panId]);
+    $keptRow = $removedBefore->fetch(PDO::FETCH_ASSOC);
+    control_assert(1.75, round((float)($keptRow['unit_price'] ?? 0), 2), 'a line priced $1.75 keeps $1.75 when raised');
+    control_assert(7.00, round((float)($keptRow['line_total'] ?? 0), 2), '4 x $1.75 = $7.00');
+
+    if (column_exists($db, 'daily_order_items', 'is_no_charge')) {
+        $db->prepare('UPDATE daily_order_items SET quantity = 0, unit_price = 0, line_total = 0, is_no_charge = 1 WHERE id = ?')
+            ->execute([(int)$keptRow['id']]);
+        bakery_driver_route_control_save_quantities($db, $panOrder, [$panId => '2']);
+        $removedBefore->execute([$panOrder, $panId]);
+        $freeRow = $removedBefore->fetch(PDO::FETCH_ASSOC);
+        control_assert(0.00, round((float)($freeRow['unit_price'] ?? -1), 2), 'a no-charge line stays $0.00 when raised');
+        control_assert(0.00, round((float)($freeRow['line_total'] ?? -1), 2), 'a no-charge line total stays $0.00');
+    }
 }
 
 } finally {

@@ -138,6 +138,40 @@ function bakery_delivery_already_invoiced_message(): string
     return $text;
 }
 
+/** Refusal of a second plain confirm. The JSON error carries code already_delivered. */
+class BakeryDeliveryAlreadyDeliveredException extends RuntimeException
+{
+}
+
+function bakery_delivery_already_delivered_message(): string
+{
+    $fallback = 'This stop is already delivered. Use Edit amounts to correct it.';
+    if (!function_exists('bakery_t')) {
+        return $fallback;
+    }
+    $text = bakery_t('driver.delivery_already_delivered');
+    if ($text === '' || $text === 'driver.delivery_already_delivered') {
+        return $fallback;
+    }
+    return $text;
+}
+
+/**
+ * A plain confirm must not run again on a delivered stop: planned pieces
+ * would replace the real ones, credits would drop to 0 and the credit line
+ * would be written again. Edit amounts (#186) and a retry of a request id the
+ * server already stored do not reach this check. Pass $lock inside a
+ * transaction to hold the order row until commit.
+ */
+function bakery_delivery_assert_not_delivered(PDO $db, int $dailyOrderId, bool $lock = false): void
+{
+    $stmt = $db->prepare('SELECT status FROM daily_orders WHERE id = ?' . ($lock ? ' FOR UPDATE' : ''));
+    $stmt->execute([$dailyOrderId]);
+    if ((string)$stmt->fetchColumn() === 'delivered') {
+        throw new BakeryDeliveryAlreadyDeliveredException(bakery_delivery_already_delivered_message());
+    }
+}
+
 /**
  * An invoiced delivery is the billing record the customer already received.
  * Re-confirming would rewrite its frozen totals and drop it back to
@@ -594,6 +628,57 @@ function bakery_delivery_keeps_stored_zero(array $item): bool
 }
 
 /**
+ * True when every chargeable line on an unconfirmed stop is a stored $0, so
+ * the driver is asked for a price per piece (the existing price prompt)
+ * instead of collecting $0. The typed price fills only those $0 lines; it is
+ * never taken from today's catalog. A stop that also has a priced line is not
+ * prompted: one price per piece would reprice that line. It stays flagged
+ * missing price for the manager.
+ */
+function bakery_delivery_stored_zero_needs_driver_price(array $invoice): bool
+{
+    if (!empty($invoice['order']['delivery_confirmed_at'])) {
+        return false;
+    }
+    $storedZero = false;
+    foreach ($invoice['items'] ?? [] as $item) {
+        if ((int)($item['quantity'] ?? 0) <= 0 || bakery_order_line_is_no_charge($item)) {
+            continue;
+        }
+        if (!empty($item['missing_price'])) {
+            $storedZero = true;
+        } elseif ((float)($item['unit_price'] ?? 0) > 0) {
+            return false;
+        }
+    }
+    return $storedZero;
+}
+
+/**
+ * Price per piece for door credits: the average of the priced chargeable
+ * lines. A $0 line does not lower it. When no line has a price, the order
+ * average is used as before.
+ */
+function bakery_delivery_credit_price_per_piece(array $invoice, float $orderAverage): float
+{
+    $pieces = 0;
+    $dollars = 0.0;
+    foreach ($invoice['items'] ?? [] as $item) {
+        $quantity = (int)($item['quantity'] ?? 0);
+        $unitPrice = round((float)($item['unit_price'] ?? 0), 2);
+        if ($quantity <= 0 || $unitPrice <= 0 || bakery_order_line_is_no_charge($item)) {
+            continue;
+        }
+        $pieces += $quantity;
+        $dollars += $quantity * $unitPrice;
+    }
+    if ($pieces <= 0) {
+        return $orderAverage;
+    }
+    return round($dollars / $pieces, 4);
+}
+
+/**
  * @param float|null $oldPrice
  */
 function bakery_delivery_log_price_repair(
@@ -776,13 +861,18 @@ function bakery_delivery_invoice(PDO $db, int $dailyOrderId): array {
 }
 
 function bakery_delivery_pricing_missing(array $invoice): bool {
+    // A stop whose only chargeable lines are stored $0 asks the driver for a
+    // price, so a cash stop is not collected at $0.
+    if (bakery_delivery_stored_zero_needs_driver_price($invoice)) {
+        return true;
+    }
     $chargeablePieces = 0;
     foreach ($invoice['items'] as $item) {
         if ((int)$item['quantity'] <= 0 || bakery_order_line_is_no_charge($item)) {
             continue;
         }
-        // A stored $0 is flagged for the manager. It does not ask the driver
-        // to type today's catalog price over it.
+        // On a stop with a priced line, a stored $0 is flagged for the
+        // manager. It does not ask the driver to type a price over it.
         if (!empty($item['missing_price'])) {
             continue;
         }
@@ -915,7 +1005,10 @@ function bakery_delivery_enforce_no_charge_prices(PDO $db, int $dailyOrderId, ar
  */
 function bakery_delivery_apply_known_price_if_missing(PDO $db, int $dailyOrderId): ?array {
     $invoice = bakery_delivery_invoice($db, $dailyOrderId);
-    if (!bakery_delivery_pricing_missing($invoice)) {
+    // A stored $0 waits for the driver's typed price. The store or catalog
+    // price on file today is not written over it.
+    if (bakery_delivery_stored_zero_needs_driver_price($invoice)
+        || !bakery_delivery_pricing_missing($invoice)) {
         return null;
     }
     $fallback = bakery_delivery_known_fallback_price($db, $invoice['order']);
@@ -933,7 +1026,11 @@ function bakery_delivery_apply_known_price_if_missing(PDO $db, int $dailyOrderId
     return $summary;
 }
 
-function bakery_apply_driver_price(PDO $db, int $dailyOrderId, float $pricePerPiece): array {
+/**
+ * With $fillStoredZero the typed price goes only on lines without a price
+ * (the stored $0 lines); a line that already has a price keeps it.
+ */
+function bakery_apply_driver_price(PDO $db, int $dailyOrderId, float $pricePerPiece, bool $fillStoredZero = false): array {
     $pricePerPiece = round($pricePerPiece, 2);
     if ($pricePerPiece <= 0) {
         throw new Exception('Enter a price greater than zero');
@@ -957,7 +1054,12 @@ function bakery_apply_driver_price(PDO $db, int $dailyOrderId, float $pricePerPi
     foreach ($items as $item) {
         $quantity = (int)$item['quantity'];
         $orderedPieces += $quantity;
-        if (bakery_order_line_is_no_charge($item) || bakery_delivery_keeps_stored_zero($item)) {
+        if (bakery_order_line_is_no_charge($item)) {
+            continue;
+        }
+        if ($fillStoredZero
+            ? round((float)($item['unit_price'] ?? 0), 2) > 0
+            : bakery_delivery_keeps_stored_zero($item)) {
             continue;
         }
         $lineTotal = round($quantity * $pricePerPiece, 2);
@@ -1295,6 +1397,14 @@ function bakery_delivery_refresh_route_load_after_response(): void
         register_shutdown_function('bakery_delivery_refresh_route_load_after_response');
         return;
     }
+    // Sessions are files, so an open session keeps its lock through the
+    // refresh and the driver's next request waits for it. Release it first.
+    // The request log registered its last pass at bootstrap, before this one,
+    // so it has already read and written $_SESSION. Nothing after this line
+    // writes to the session.
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        @session_write_close();
+    }
     if (function_exists('fastcgi_finish_request')) {
         @fastcgi_finish_request();
     } elseif (function_exists('litespeed_finish_request')) {
@@ -1347,6 +1457,11 @@ function bakery_confirm_delivery(
     }
 
     bakery_delivery_assert_not_invoiced($db, $dailyOrderId);
+    // The driver endpoint sets this unless the request is Edit amounts.
+    $refuseIfDelivered = !empty($options['refuse_if_delivered']);
+    if ($refuseIfDelivered) {
+        bakery_delivery_assert_not_delivered($db, $dailyOrderId);
+    }
 
     $invoice = bakery_delivery_invoice($db, $dailyOrderId);
     if (bakery_delivery_order_is_empty($invoice) && $deliveredPieces <= 0) {
@@ -1363,7 +1478,11 @@ function bakery_confirm_delivery(
 
     $driverPrice = null;
     if ($summary['pricing_missing']) {
-        $known = bakery_delivery_known_fallback_price($db, $invoice['order']);
+        // Stored $0 lines take the driver's typed price, never today's
+        // store or catalog price.
+        $known = bakery_delivery_stored_zero_needs_driver_price($invoice)
+            ? 0.0
+            : bakery_delivery_known_fallback_price($db, $invoice['order']);
         if ($known > 0) {
             // Store / catalog price is on file — do not block the driver.
             $driverPrice = $known;
@@ -1446,6 +1565,11 @@ function bakery_confirm_delivery(
         // Lock the order row so a concurrent billing mark or a replayed
         // confirm cannot interleave with this one.
         bakery_delivery_assert_not_invoiced($db, $dailyOrderId, true);
+        if ($refuseIfDelivered) {
+            // A double tap sends two plain confirms. The second waits on the
+            // row lock above and is refused here once the first has landed.
+            bakery_delivery_assert_not_delivered($db, $dailyOrderId);
+        }
         if (bakery_delivery_order_is_empty($invoice) && $deliveredPieces > 0) {
             $pendingLines = [];
             if (isset($options['line_quantities']) && is_array($options['line_quantities'])) {
@@ -1464,14 +1588,24 @@ function bakery_confirm_delivery(
             'pricing_missing' => bakery_delivery_pricing_missing($invoice),
         ];
 
+        $creditPrice = null;
         if ($summary['pricing_missing']) {
             if ($driverPrice === null || $driverPrice <= 0) {
                 throw new Exception('Enter a price per piece for this customer');
             }
-            $summary = bakery_apply_driver_price($db, $dailyOrderId, (float)$driverPrice);
+            $summary = bakery_apply_driver_price(
+                $db,
+                $dailyOrderId,
+                (float)$driverPrice,
+                bakery_delivery_stored_zero_needs_driver_price($invoice)
+            );
+            $creditPrice = round((float)$driverPrice, 2);
         }
 
         $pricePerPiece = $summary['average_price'];
+        if ($creditPrice === null) {
+            $creditPrice = bakery_delivery_credit_price_per_piece($invoice, (float)$pricePerPiece);
+        }
         $total = round($billablePieces * $pricePerPiece, 2);
 
         $tot = $db->prepare(
@@ -1516,7 +1650,7 @@ function bakery_confirm_delivery(
                 $db,
                 $dailyOrderId,
                 $creditsTakenBack,
-                (float)$pricePerPiece
+                (float)$creditPrice
             );
         }
         bakery_inventory_record_delivery_credit_returns(
@@ -1699,7 +1833,9 @@ try {
                 throw new Exception($sameDay);
             }
 
-            $confirmOptions = [];
+            // Only Edit amounts may confirm a delivered stop again. A retry of
+            // a stored request id is answered from the replay before this.
+            $confirmOptions = ['refuse_if_delivered' => !$editingAmounts];
             if (isset($_POST['price_per_piece'])) {
                 $confirmOptions['price_per_piece'] = $_POST['price_per_piece'];
             }
@@ -1982,9 +2118,13 @@ try {
     if (isset($db) && $db instanceof PDO && $db->inTransaction()) {
         $db->rollBack();
     }
-    echo json_encode([
+    $failure = [
         'success' => false,
         'error' => bakery_error_message_for_user($e)
-    ]);
+    ];
+    if ($e instanceof BakeryDeliveryAlreadyDeliveredException) {
+        $failure['code'] = 'already_delivered';
+    }
+    echo json_encode($failure);
 }
 }

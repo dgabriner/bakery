@@ -343,6 +343,17 @@ function bakery_driver_route_control_move(PDO $db, int $dailyOrderId, int $toDri
     );
 }
 
+/** True when staff marked this dated line no-charge (a deliberate $0). */
+function bakery_driver_route_control_line_is_no_charge(PDO $db, int $lineId): bool
+{
+    if ($lineId <= 0 || !function_exists('column_exists') || !column_exists($db, 'daily_order_items', 'is_no_charge')) {
+        return false;
+    }
+    $stmt = $db->prepare('SELECT is_no_charge FROM daily_order_items WHERE id = ? LIMIT 1');
+    $stmt->execute([$lineId]);
+    return (int)$stmt->fetchColumn() === 1;
+}
+
 /**
  * @param array<int|string,int|string> $quantities
  */
@@ -362,6 +373,7 @@ function bakery_driver_route_control_save_quantities(PDO $db, int $dailyOrderId,
     }
     $before = [];
     $after = [];
+    $customer = null;
     foreach ($quantities as $productId => $raw) {
         $productId = (int)$productId;
         if ($productId <= 0) {
@@ -374,19 +386,32 @@ function bakery_driver_route_control_save_quantities(PDO $db, int $dailyOrderId,
         $after[$productId] = $quantity;
         if ($quantity > 0) {
             $unitPrice = $existing ? (float)$existing['unit_price'] : 0.0;
-            if (!$existing && function_exists('bakery_resolve_customer_price')) {
-                $customerStmt = $db->prepare('SELECT * FROM customers WHERE id = ? LIMIT 1');
-                $customerStmt->execute([(int)$stop['customer_id']]);
-                $customer = $customerStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+            // A line removed in the portal or Daily Orders is kept as 0 pieces
+            // at $0. Its price was never set, so price it like a new line. A
+            // line with a real price keeps it, and a no-charge line stays $0.
+            $priceNotSet = !$existing
+                || (round($unitPrice, 2) <= 0
+                    && !bakery_driver_route_control_line_is_no_charge($db, (int)$existing['id']));
+            $filledPrice = false;
+            if ($priceNotSet && function_exists('bakery_resolve_customer_price')) {
+                if ($customer === null) {
+                    $customerStmt = $db->prepare('SELECT * FROM customers WHERE id = ? LIMIT 1');
+                    $customerStmt->execute([(int)$stop['customer_id']]);
+                    $customer = $customerStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+                }
                 $product = function_exists('bakery_customer_product_row')
                     ? (bakery_customer_product_row($db, $productId) ?: [])
                     : [];
                 if ($customer && $product) {
                     $unitPrice = (float)bakery_resolve_customer_price($db, $customer, $product);
+                    $filledPrice = $existing && $unitPrice > 0;
                 }
             }
             $lineTotal = round($quantity * $unitPrice, 2);
-            if ($existing) {
+            if ($existing && $filledPrice) {
+                $db->prepare('UPDATE daily_order_items SET quantity = ?, unit_price = ?, line_total = ? WHERE id = ?')
+                    ->execute([$quantity, $unitPrice, $lineTotal, (int)$existing['id']]);
+            } elseif ($existing) {
                 $db->prepare('UPDATE daily_order_items SET quantity = ?, line_total = ? WHERE id = ?')
                     ->execute([$quantity, $lineTotal, (int)$existing['id']]);
             } else {

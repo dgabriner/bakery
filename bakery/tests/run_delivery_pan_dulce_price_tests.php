@@ -1,7 +1,9 @@
 <?php
 /**
- * A stored $0 Pan Dulce line stays $0 at confirm and is flagged missing
- * price. A store price of 0.00 is not set. An explicit no-charge line stays $0.
+ * A stored $0 Pan Dulce line is never repriced from today's store or catalog
+ * price at confirm. When it is the only chargeable line, the driver gets the
+ * price prompt and the typed price fills it. A store price of 0.00 is not
+ * set. An explicit no-charge line stays $0.
  */
 if (PHP_SAPI !== 'cli') {
     fwrite(STDERR, "CLI only\n");
@@ -79,7 +81,8 @@ $orderId = (int)$db->lastInsertId();
 $assert($orderId > 0, 'daily order created');
 
 // Stored $0 with quantity. Confirm must not replace it from today's catalog
-// or from the store price. The manager sees a missing-price flag.
+// or from the store price. The line is flagged missing price and, as the only
+// line on the stop, the driver is asked to type the price.
 $db->prepare(
     'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
      VALUES (?, ?, 12, 0, 0)'
@@ -90,26 +93,34 @@ $beforeLine = (float)$db->query(
 $assert(abs($beforeLine - 0.0) < 0.005, 'before confirm the line total is $0.00');
 
 $preview = bakery_delivery_invoice($db, $orderId);
-$assert(!bakery_delivery_pricing_missing($preview), 'a stored $0 does not block the driver for a typed price');
+$assert(bakery_delivery_pricing_missing($preview), 'an all-$0 stop asks the driver for a price (pricing_missing)');
 $assert((int)($preview['items'][0]['missing_price'] ?? 0) === 1, 'preview flags the stored $0 line as missing price');
 $assert(abs((float)$preview['items'][0]['unit_price'] - 0.0) < 0.005, 'preview line stays $0.00');
 $assert(abs((float)$preview['order_total'] - 0.0) < 0.005, 'preview total stays $0.00');
 
 $summary = bakery_delivery_summary($db, $orderId);
-$assert($summary['pricing_missing'] === false, 'summary does not ask the driver to type a catalog price');
+$assert($summary['pricing_missing'] === true, 'summary sends pricing_missing so the phone shows the price prompt');
 
 $saved = (float)$db->query(
     "SELECT unit_price FROM daily_order_items WHERE daily_order_id = {$orderId} LIMIT 1"
 )->fetchColumn();
 $assert(abs($saved - 0.0) < 0.005, 'repair does not write the store price onto the stored $0 line');
 
-$result = bakery_confirm_delivery($db, $orderId, 12, 0, ['amount_collected' => 0]);
-$assert(!empty($result['success']), 'confirm succeeds and leaves the $0 line');
-$assert(abs((float)$result['total'] - 0.0) < 0.005, 'after confirm the invoice total is still $0.00');
+$typedRefused = false;
+try {
+    bakery_confirm_delivery($db, $orderId, 12, 0, ['amount_collected' => 0]);
+} catch (Exception $e) {
+    $typedRefused = strpos($e->getMessage(), 'price per piece') !== false;
+}
+$assert($typedRefused, 'confirm without a typed price is refused instead of billing $0 or the store price');
+$typed = round($storePrice + 0.25, 2);
+$result = bakery_confirm_delivery($db, $orderId, 12, 0, ['amount_collected' => round(12 * $typed, 2), 'price_per_piece' => $typed]);
+$assert(!empty($result['success']), 'confirm succeeds with the typed price');
+$assert(abs((float)$result['total'] - round(12 * $typed, 2)) < 0.005, 'after confirm the total is 12 x the typed price, not the store price');
 $afterLine = (float)$db->query(
     "SELECT line_total FROM daily_order_items WHERE daily_order_id = {$orderId} LIMIT 1"
 )->fetchColumn();
-$assert(abs($afterLine - 0.0) < 0.005, 'after confirm the line total is still $0.00');
+$assert(abs($afterLine - round(12 * $typed, 2)) < 0.005, 'after confirm the line total is 12 x the typed price');
 
 // Resolve helper: blank catalog + store default still prices the line.
 $resolved = bakery_resolve_customer_price($db, [
@@ -165,15 +176,17 @@ $stdPreview = bakery_delivery_invoice($db, $stdOrderId);
 $assert((int)($stdPreview['items'][0]['missing_price'] ?? 0) === 1, 'standard store $0 line is flagged missing price');
 $assert(abs((float)$stdPreview['items'][0]['unit_price'] - 0.0) < 0.005, 'standard store preview does not use today\'s catalog');
 
+$assert(bakery_delivery_pricing_missing($stdPreview), 'standard store all-$0 stop asks the driver for a price');
 $stdResult = bakery_confirm_delivery($db, $stdOrderId, 10, 0, [
-    'amount_collected' => 0,
+    'amount_collected' => 22.50,
+    'price_per_piece' => 2.25,
 ]);
-$assert(!empty($stdResult['success']), 'standard store confirm leaves the $0 line');
-$assert(abs((float)$stdResult['total'] - 0.0) < 0.005, 'after confirm the standard-store total is still $0.00');
+$assert(!empty($stdResult['success']), 'standard store confirm succeeds with the typed price');
+$assert(abs((float)$stdResult['total'] - 22.50) < 0.005, 'after confirm the standard-store total is 10 x $2.25 = $22.50');
 $stdAfter = (float)$db->query(
     "SELECT unit_price FROM daily_order_items WHERE daily_order_id = {$stdOrderId} LIMIT 1"
 )->fetchColumn();
-$assert(abs($stdAfter - 0.0) < 0.005, 'after confirm the standard-store unit price is still $0.00');
+$assert(abs($stdAfter - 2.25) < 0.005, 'after confirm the standard-store line is the typed $2.25, not the catalog price');
 
 require_once $root . '/includes/pan_dulce_standards.php';
 $stamp = 'pdzero' . bin2hex(random_bytes(3));
