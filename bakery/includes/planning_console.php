@@ -856,10 +856,8 @@ function bakery_planning_load_orders(PDO $db, string $from, string $to, int $cus
                        JOIN daily_orders o2 ON o2.id = i.daily_order_id
                        WHERE o2.order_date BETWEEN ? AND ?{$cidItems}
                        GROUP BY i.daily_order_id) it ON it.daily_order_id = o.id
-            LEFT JOIN (SELECT daily_order_id, delivery_date,
-                              COALESCE(MIN(CASE WHEN COALESCE(delivery_status, 'pending') <> 'cancelled' THEN id END), MIN(id)) AS id
-                       FROM daily_order_assignments
-                       WHERE delivery_date BETWEEN ? AND ?
+            LEFT JOIN (SELECT daily_order_id, delivery_date, MIN(id) AS id FROM daily_order_assignments
+                       WHERE COALESCE(delivery_status, 'pending') <> 'cancelled' AND delivery_date BETWEEN ? AND ?
                        GROUP BY daily_order_id, delivery_date) a1 ON a1.daily_order_id = o.id AND a1.delivery_date = o.order_date
             LEFT JOIN daily_order_assignments a ON a.id = a1.id
             {$carryJoin}
@@ -897,8 +895,8 @@ function bakery_planning_load_orders(PDO $db, string $from, string $to, int $cus
 }
 
 /**
- * The assignment rows Manager counts for one date.
- * Carry-forward targets are left out later; this read is Manager's list.
+ * The assignment rows Manager counts for one date: every row on that date, skipped
+ * stops and carry-forward targets included. This read is Manager's list, unchanged.
  *
  * @return array<int,list<array<string,mixed>>>
  */
@@ -911,29 +909,33 @@ function bakery_planning_load_manager_stops(PDO $db, string $date): array
 }
 
 /**
- * Stop counts from Manager's rows. A carry-forward target stays out of the total.
+ * One driver's route from Manager's rows, counted the way Manager counts it: every row is a
+ * stop, skipped and carried ones included. Pieces and closed come from those same rows, so
+ * the three numbers on a driver card describe one set of stops. Pieces are the order's
+ * non-credit pieces from L6 ($pcsByOrder); closed is delivered or confirmed, never a skipped row.
  *
  * @param array<int,list<array<string,mixed>>> $stopsByDriver
- * @param array<int,true> $carryOrderIds
- * @return array<int,int>
+ * @param array<int,int> $pcsByOrder
+ * @return array<int,array{stops:int,pcs:int,closed:int}>
  */
-function bakery_planning_manager_stop_counts(array $stopsByDriver, array $carryOrderIds): array
+function bakery_planning_manager_route_load(array $stopsByDriver, array $pcsByOrder): array
 {
     $out = [];
     foreach ($stopsByDriver as $driverId => $stops) {
-        $n = 0;
+        $load = ['stops' => 0, 'pcs' => 0, 'closed' => 0];
         foreach ($stops as $stop) {
             if (!is_array($stop)) {
                 continue;
             }
-            $orderId = (int)($stop['daily_order_id'] ?? 0);
-            if ($orderId > 0 && isset($carryOrderIds[$orderId])) {
-                continue;
+            $load['stops']++;
+            $load['pcs'] += (int)($pcsByOrder[(int)($stop['daily_order_id'] ?? 0)] ?? 0);
+            // A skipped row was not delivered on this route, even when another driver confirmed the order.
+            if ((string)($stop['delivery_status'] ?? '') !== 'cancelled' && bakery_planning_order_closed($stop)) {
+                $load['closed']++;
             }
-            $n++;
         }
-        if ($n > 0) {
-            $out[(int)$driverId] = $n;
+        if ($load['stops'] > 0) {
+            $out[(int)$driverId] = $load;
         }
     }
     return $out;
@@ -4000,19 +4002,20 @@ function bakery_planning_build(PDO $db, array $req, ?string $today = null): arra
     $zoneSummary = $view === 'zones' ? bakery_planning_zone_summary($m) : null;
 
     // Today and tomorrow read Manager's assignment rows. Two queries, today lens only.
+    // Pieces per order come from L6, which already holds both dates; no query per row.
     $routeStops = [];
     if ($lens === 'today') {
         foreach ([$D, bakery_planning_add_days($D, 1)] as $routeDate) {
-            $carryIds = [];
+            $pcsByOrder = [];
             foreach ($orders as $o) {
-                if ((string)$o['order_date'] === $routeDate && bakery_planning_is_carry($o)) {
-                    $carryIds[(int)$o['id']] = true;
+                if ((string)$o['order_date'] === $routeDate) {
+                    $pcsByOrder[(int)$o['id']] = (int)$o['pcs'];
                 }
             }
             try {
-                $routeStops[$routeDate] = bakery_planning_manager_stop_counts(
+                $routeStops[$routeDate] = bakery_planning_manager_route_load(
                     bakery_planning_load_manager_stops($db, $routeDate),
-                    $carryIds
+                    $pcsByOrder
                 );
             } catch (Throwable $e) {
                 error_log('planning console route stops: ' . $e->getMessage());
@@ -6197,9 +6200,10 @@ function bakery_planning_today_closed(array $m, string $y): array
  * order is a stop, and a cell with no order is standing with no order yet (a forecast on a
  * date not built, "missing" on a built one), so the two are never one number. On a past
  * date a cell with no order was no delivery, so it is left out. Finish times come from the
- * footer; closed counts the orders on that date.
+ * footer; closed counts the orders on that date. When Manager's rows are loaded (today lens,
+ * D and D+1), stops, pcs and closed all come from those rows; cap_stops keeps the grid count.
  *
- * @return array<int,array{stops:int,pcs:int,standing_stops:int,standing_pcs:int,closed:int,footer_stops:int,finish:?string,over_time:bool}>
+ * @return array<int,array{stops:int,pcs:int,standing_stops:int,standing_pcs:int,closed:int,cap_stops:int,footer_stops:int,finish:?string,over_time:bool}>
  */
 function bakery_planning_today_driver_load(array $m, string $d): array
 {
@@ -6235,20 +6239,33 @@ function bakery_planning_today_driver_load(array $m, string $d): array
             $rows[$did]['standing_pcs'] += (int)($cell['eff_qty'] ?? 0);
         }
     }
-    // Manager's rows are the stop count for this date. Standing with no order stays apart.
+    // The 15-stop cap and the own-max ceiling keep counting live stops only (skipped and
+    // carried stops stay out). Whether skipped stops should count there is the owner's call.
+    foreach ($rows as $did => &$r) {
+        $r['cap_stops'] = $r['stops'];
+    }
+    unset($r);
+    // Manager's rows replace stops, pieces and closed together, so one card reads one set of
+    // stops. Standing with no order stays apart.
     $managed = $m['route_stops'][$d] ?? null;
     if (is_array($managed)) {
         foreach ($rows as $did => &$r) {
-            $r['stops'] = (int)($managed[(int)$did] ?? 0);
+            $load = $managed[(int)$did] ?? null;
+            $r['stops'] = (int)($load['stops'] ?? 0);
+            $r['pcs'] = (int)($load['pcs'] ?? 0);
+            $r['closed'] = (int)($load['closed'] ?? 0);
         }
         unset($r);
-        foreach ($managed as $did => $n) {
+        foreach ($managed as $did => $load) {
             $did = (int)$did;
-            if ((int)$n <= 0 || isset($rows[$did])) {
+            if ((int)($load['stops'] ?? 0) <= 0 || isset($rows[$did])) {
                 continue;
             }
             $rows[$did] = $blank;
-            $rows[$did]['stops'] = (int)$n;
+            $rows[$did]['cap_stops'] = 0;
+            $rows[$did]['stops'] = (int)$load['stops'];
+            $rows[$did]['pcs'] = (int)($load['pcs'] ?? 0);
+            $rows[$did]['closed'] = (int)($load['closed'] ?? 0);
         }
     }
     foreach ($rows as $did => $r) {
@@ -6272,7 +6289,8 @@ function bakery_planning_today_drivers(array $m, string $d, array $own): array
     $out = [];
     foreach (bakery_planning_today_driver_load($m, $d) as $did => $r) {
         $max = isset($own[$did]) ? (int)$own[$did]['max'] : null;
-        $total = $r['stops'] + $r['standing_stops'];
+        // Ceilings compare live stops only, as before Manager's count was shown.
+        $total = $r['cap_stops'] + $r['standing_stops'];
         $above = $max !== null && $total > $max;
         $overCap = $cap > 0 && $did > 0 && $d >= $today && $total > $cap;
         $closed = $d <= $today ? $r['closed'] : null;
@@ -7110,9 +7128,10 @@ function bakery_planning_today_render_bake(array $m, array $b): string
                 foreach ($run['covers'] as $d) {
                     $d = (string)$d;
                     $day = $run['days'][$d] ?? ['dated' => 0, 'forecast' => 0, 'shell' => 0];
-                    $night = bakery_planning_kitchen_pair((int)$day['dated'], (int)$day['forecast'], true);
+                    // A night with only empty-order pieces shows the chip alone, not "0 pieces" first.
+                    $night = bakery_planning_kitchen_pair((int)$day['dated'], (int)$day['forecast'], true, (int)$day['shell'] > 0);
                     if ((int)$day['shell'] > 0) {
-                        $night .= ' ' . bakery_planning_today_chip('shell') . ' ' . $h(bakery_planning_n('pieces', (int)$day['shell']));
+                        $night .= ($night !== '' ? ' ' : '') . bakery_planning_today_chip('shell') . ' ' . $h(bakery_planning_n('pieces', (int)$day['shell']));
                     }
                     $html .= '<li class="pc-kitchen-day"><div class="pc-kitchen-day__line"><span class="pc-kitchen-day__name">'
                         . $h(bakery_planning_date_label($d)) . '</span> <span class="pc-kitchen-day__n">' . $night . '</span></div></li>';
