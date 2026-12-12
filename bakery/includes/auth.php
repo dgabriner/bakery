@@ -182,6 +182,25 @@ function bakery_demand_self_heal_roles(): array {
 }
 
 /**
+ * The overnight beacon may POST once per PHP session per operating day.
+ * The header still prints it; this only stops a repeat on the next page.
+ */
+function bakery_self_heal_beacon_should_fire(string $sellDay): bool
+{
+    if ($sellDay === '') {
+        return false;
+    }
+    return (string)($_SESSION['bakery_self_heal_beacon_day'] ?? '') !== $sellDay;
+}
+
+function bakery_self_heal_beacon_mark_fired(string $sellDay): void
+{
+    if ($sellDay !== '') {
+        $_SESSION['bakery_self_heal_beacon_day'] = $sellDay;
+    }
+}
+
+/**
  * Landing page after login for each staff role.
  * Administrators keep the requested URL (usually the ops dashboard).
  */
@@ -881,6 +900,12 @@ function bakery_populate_staff_session(array $row): void {
     $_SESSION['auth_login_at'] = time();
     $_SESSION['auth_last_activity'] = time();
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    if (isset($row['role_id'])) {
+        $_SESSION['auth_access_stamp'] = bakery_session_access_stamp(
+            (int)($row['is_active'] ?? 1),
+            (int)$row['role_id']
+        );
+    }
 }
 
 /** Rebuild a missing PHP session from a valid driver-only trusted-phone cookie. */
@@ -1167,8 +1192,95 @@ function bakery_logout($forgetTrustedDevice = true) {
     }
 }
 
+/**
+ * Stamp captured at sign-in. It changes when the Staff page deactivates
+ * the person or gives them a different role.
+ */
+function bakery_session_access_stamp(int $isActive, int $roleId): string
+{
+    return ($isActive === 1 ? '1' : '0') . ':' . $roleId;
+}
+
+/**
+ * True when this PHP session still matches the staff row.
+ * A missing stamp is adopted once, unless the row is inactive or the role
+ * already moved. A database miss does not sign the floor out.
+ */
+function bakery_session_access_still_valid(?PDO $db): bool
+{
+    $userId = (int)($_SESSION['user_id'] ?? 0);
+    if ($userId <= 0) {
+        return true;
+    }
+    if (!$db instanceof PDO) {
+        return true;
+    }
+    try {
+        $stmt = $db->prepare(
+            'SELECT u.is_active, u.role_id, r.slug AS role_slug
+             FROM users u
+             JOIN roles r ON r.id = u.role_id
+             WHERE u.id = ?
+             LIMIT 1'
+        );
+        $stmt->execute([$userId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        error_log('session access check: ' . $e->getMessage());
+        return true;
+    }
+    if (!$row || (int)$row['is_active'] !== 1) {
+        return false;
+    }
+    $stamp = bakery_session_access_stamp(1, (int)$row['role_id']);
+    $role = (string)$row['role_slug'];
+    if (!isset($_SESSION['auth_access_stamp'])) {
+        if ((string)($_SESSION['user_role_slug'] ?? '') !== $role) {
+            return false;
+        }
+        $_SESSION['auth_access_stamp'] = $stamp;
+        return true;
+    }
+    return (string)$_SESSION['auth_access_stamp'] === $stamp
+        && (string)($_SESSION['user_role_slug'] ?? '') === $role;
+}
+
+/**
+ * True when a Staff-page save took away the access this session was issued for.
+ *
+ * @param array<string,mixed> $before
+ * @param array<string,mixed> $after
+ */
+function bakery_staff_access_revoked(array $before, array $after): bool
+{
+    $wasActive = (int)($before['is_active'] ?? 0) === 1;
+    $nowActive = (int)($after['is_active'] ?? 0) === 1;
+    if ($wasActive && !$nowActive) {
+        return true;
+    }
+    return (int)($before['role_id'] ?? 0) !== (int)($after['role_id'] ?? 0);
+}
+
+/** End trusted-phone sign-ins for one staff member. Open PHP sessions fail the stamp check. */
+function bakery_end_staff_access(PDO $db, int $userId): void
+{
+    if ($userId <= 0 || !bakery_driver_trusted_devices_ready($db)) {
+        return;
+    }
+    $db->prepare(
+        'UPDATE driver_trusted_devices
+         SET revoked_at = NOW()
+         WHERE user_id = ? AND revoked_at IS NULL'
+    )->execute([$userId]);
+}
+
 function bakery_require_login() {
     bakery_touch_session();
+    global $db;
+    $gateDb = ($db instanceof PDO) ? $db : null;
+    if (bakery_current_user() && !bakery_session_access_still_valid($gateDb)) {
+        bakery_logout(true);
+    }
     $user = bakery_current_user();
     if (!$user && isset($GLOBALS['db']) && $GLOBALS['db'] instanceof PDO
         && bakery_restore_driver_trusted_device($GLOBALS['db'])) {
@@ -1241,15 +1353,86 @@ function bakery_request_script_name(array $server): string {
 }
 
 /**
+ * Community script names the request gate used to read from SF Baker.
+ * Kept here so a staff page does not load that file. The auth suite
+ * compares this list with bakery_sfb_community_scripts().
+ *
+ * @return list<string>
+ */
+function bakery_request_gate_community_scripts(): array
+{
+    return [
+        'sfb_community.php',
+        'sfb_community_topic.php',
+        'sfb_shared_batch.php',
+    ];
+}
+
+/**
+ * Portal script names the request gate used to read from the portal and SF Baker.
+ * Order matches array_unique(array_merge(customer portal scripts, SF Baker portal scripts)).
+ *
+ * @return list<string>
+ */
+function bakery_request_gate_portal_scripts(): array
+{
+    return [
+        'customer_portal.php',
+        'customer_portal_regular.php',
+        'customer_portal_calendar.php',
+        'customer_portal_history.php',
+        'customer_portal_delivery.php',
+        'customer_portal_deliveries.php',
+        'customer_portal_delivery_photo.php',
+        'customer_billing.php',
+        'customer_portal_billing.php',
+        'customer_portal_statement.php',
+        'customer_invoice.php',
+        'customer_billing_export.php',
+        'customer_upcoming_edit.php',
+        'customer_upcoming.php',
+        'customer_catalog.php',
+        'customer_portal_account.php',
+        'customer_portal_notifications.php',
+        'customer_portal_issue.php',
+        'customer_portal_api.php',
+        'customer_portal_tip.php',
+        'sfb_dashboard.php',
+        'sfb_starters.php',
+        'sfb_ingredients.php',
+        'sfb_formulas.php',
+        'sfb_batches.php',
+        'sfb_batch.php',
+        'sfb_resources.php',
+        'sfb_intensive.php',
+        'sfb_community.php',
+        'sfb_community_topic.php',
+        'sfb_shared_batch.php',
+        'sfb_offerings.php',
+        'sfb_lesson.php',
+        'sfb_media.php',
+        'starter.php',
+    ];
+}
+
+/** True when this request needs the portal libraries, not just their script names. */
+function bakery_request_gate_needs_portal_libraries(string $script): bool
+{
+    $script = strtolower(basename($script));
+    if ($script === 'customer_invoice.php' || strpos($script, 'customer_portal_') === 0) {
+        return true;
+    }
+    return in_array($script, bakery_request_gate_portal_scripts(), true)
+        || in_array($script, bakery_request_gate_community_scripts(), true);
+}
+
+/**
  * Enforce auth + CSRF for web requests after DB is ready.
  */
 function bakery_enforce_request_security(PDO $db = null) {
     if (PHP_SAPI === 'cli') {
         return;
     }
-
-    require_once __DIR__ . '/customer_portal.php';
-    require_once __DIR__ . '/sf_baker.php';
 
     $script = bakery_request_script_name($_SERVER);
 
@@ -1285,9 +1468,14 @@ function bakery_enforce_request_security(PDO $db = null) {
         exit;
     }
 
+    if (bakery_request_gate_needs_portal_libraries($script)) {
+        require_once __DIR__ . '/customer_portal.php';
+        require_once __DIR__ . '/sf_baker.php';
+    }
+
     $communityScripts = function_exists('bakery_sfb_community_scripts')
         ? bakery_sfb_community_scripts()
-        : ['sfb_community.php', 'sfb_community_topic.php', 'sfb_shared_batch.php'];
+        : bakery_request_gate_community_scripts();
     if (in_array($script, $communityScripts, true)) {
         $staffOk = bakery_current_user() && bakery_user_has_role(['administrator']);
         if (!$staffOk) {
@@ -1300,10 +1488,14 @@ function bakery_enforce_request_security(PDO $db = null) {
         return;
     }
 
-    $portalScripts = array_values(array_unique(array_merge(
-        bakery_customer_portal_scripts(),
-        bakery_sfb_portal_scripts()
-    )));
+    if (function_exists('bakery_customer_portal_scripts')) {
+        $portalScripts = array_values(array_unique(array_merge(
+            bakery_customer_portal_scripts(),
+            function_exists('bakery_sfb_portal_scripts') ? bakery_sfb_portal_scripts() : []
+        )));
+    } else {
+        $portalScripts = bakery_request_gate_portal_scripts();
+    }
 
     // Canonical invoice: portal customers or Billing Center staff (not drivers).
     if ($script === 'customer_invoice.php') {

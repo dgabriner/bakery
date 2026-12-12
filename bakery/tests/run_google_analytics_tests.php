@@ -75,6 +75,10 @@ ga_assert('skips ::1', bakery_google_analytics_should_load('::1') === false);
 ga_assert('skips bracketed ::1', bakery_google_analytics_should_load('[::1]') === false);
 ga_assert('skips gourmetgastronomer.com', bakery_google_analytics_should_load('gourmetgastronomer.com') === false);
 ga_assert('skips empty host', bakery_google_analytics_should_load('') === false);
+$_SESSION['user_id'] = 42;
+ga_assert('skips a signed-in staff page on the bakery host', bakery_google_analytics_should_load('bakery.sourflour.org') === false);
+unset($_SESSION['user_id']);
+ga_assert('public bakery host still loads after the staff session is gone', bakery_google_analytics_should_load('bakery.sourflour.org') === true);
 
 unset($GLOBALS['BAKERY_GOOGLE_ANALYTICS_RENDERED']);
 ob_start();

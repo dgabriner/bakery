@@ -39,6 +39,11 @@ function bakery_users_page_drivers(PDO $db) {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
+    $accessTargetId = (int)($_POST['id'] ?? 0);
+    $accessBefore = null;
+    if ($accessTargetId > 0 && in_array($action, ['update', 'deactivate', 'change_role'], true)) {
+        $accessBefore = bakery_users_load($db, $accessTargetId);
+    }
     try {
         if ($action === 'reveal_code') {
             header('Content-Type: application/json');
@@ -71,12 +76,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 : bakery_t('users.change_role_saved');
         }
     } catch (Exception $e) {
+        $safeError = $e->getMessage();
+        if (function_exists('bakery_error_message_looks_technical') && bakery_error_message_looks_technical($safeError)) {
+            $errorId = bakery_error_log_throwable($e, 'users');
+            $safeError = bakery_error_public_message() . ' (' . $errorId . ')';
+        }
         if ($action === 'reveal_code') {
             header('Content-Type: application/json');
-            echo json_encode(['ok' => false, 'error' => $e->getMessage()]);
+            echo json_encode(['ok' => false, 'error' => $safeError]);
             exit;
         }
-        $error = $e->getMessage();
+        $error = $safeError;
+    }
+    if ($error === '' && is_array($accessBefore) && in_array($action, ['update', 'deactivate', 'change_role'], true)) {
+        $accessAfter = bakery_users_load($db, $accessTargetId);
+        if (is_array($accessAfter) && bakery_staff_access_revoked($accessBefore, $accessAfter)) {
+            bakery_end_staff_access($db, $accessTargetId);
+        }
     }
     // Post, redirect, get: a save lands on a plain page, so Back and reload
     // never offer to send the form again. The review step and errors still
