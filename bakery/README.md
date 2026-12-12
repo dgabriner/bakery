@@ -9,10 +9,10 @@ Operations software for a wholesale sourdough bakery in San Francisco: standing 
 ## What this actually is
 
 - **Flat PHP 8.3, server-rendered.** Root `*.php` files are page controllers (authorize → validate → call `includes/` → render). Shared domain logic lives in `includes/*.php` as `bakery_*` functions; shared chrome in `includes/header.php`, `includes/nav.php`, `includes/footer.php`.
-- **MariaDB.** Additive migrations in `database/schema/NNN_slug.sql`, applied by `scripts/run_migrations.php` and tracked in `schema_migrations` by full id. Fixtures for isolated tests in `database/fixtures/`.
+- **MySQL on Staging and Live. MariaDB for local development and CI.** Additive migrations in `database/schema/NNN_slug.sql`, applied by `scripts/run_migrations.php` and tracked in `schema_migrations` by full id. Fixtures for isolated tests in `database/fixtures/`. CI also applies the migrations to MySQL 8.
 - **Vanilla CSS + JS.** Design tokens in `css/tokens.css`; page CSS in `css/`; shared scripts in `includes/*.js`. No bundler, no framework.
 - **No Composer, no PHPUnit.** `vendor/phpmailer` is vendored by hand. Tests are `tests/run_*.php` scripts on a disposable database.
-- **i18n** in `lang/en.php` and `lang/es.php`, at exact key parity. Baker, driver, and manager surfaces lean Spanish.
+- **i18n** in `lang/en.php` and `lang/es.php`. The two files use the same keys. A catalog test rejects a duplicate key and a key that exists in only one language. Baker, driver, and manager surfaces lean Spanish.
 
 ## Roles and homes
 
@@ -43,9 +43,12 @@ bash scripts/run_test_gate.sh                                 # lint + reset + e
 ```bash
 php scripts/agent_homebase.php tests-for --files="a.php,b.php" --json   # which suites
 php tests/run_invoice_send_tests.php                                     # one suite
-bash scripts/run_test_gate.sh --changed-since=origin/main               # suites for your diff
+bash scripts/run_test_gate.sh --changed-since=origin/main               # suites for your diff, locally
+bash scripts/run_test_gate.sh                                             # full gate, which pull requests also run
 .\scripts\run_local_test_gate.ps1                                        # desktop full gate (snapshot-based)
 ```
+
+Pull requests run the full gate. The job name is `gate`. To require it before a merge to `main`: Settings → Rules → Rulesets → New branch ruleset, target the default branch, enable "Require status checks to pass", and add the check `Bakery test gate / gate`.
 
 Tests target `bakerysf_test` only (`includes/test_target_guard.php` refuses anything else). `includes/agent_work_map.php` maps files → suites → invariants; a new suite must be registered there in the same change.
 

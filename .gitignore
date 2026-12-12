@@ -19,6 +19,9 @@ db_config.php
 .idea/
 .vscode/
 
+# Nested agent worktrees
+.claude/
+
 # Local development files
 *.local.php
 
