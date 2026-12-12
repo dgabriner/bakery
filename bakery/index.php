@@ -18,6 +18,7 @@ require_once 'includes/dashboard_command_center.php';
 require_once 'includes/daily_order_generation.php';
 require_once 'includes/demand_confirmation.php';
 require_once 'includes/operational_exceptions.php';
+require_once 'includes/operating_today.php';
 require_once 'includes/demand_review.php';
 
 $user = bakery_current_user();
@@ -209,6 +210,16 @@ require_once 'includes/nav.php';
         <?php if ($commandCenter): ?>
             <?php
             $exceptions = bakery_ops_enrich_exceptions($commandCenter['exceptions'], $selectedDate, 'dashboard');
+            $operatingToday = bakery_operating_today($db, $selectedDate);
+            $operatingRecording = bakery_operating_recording($db, $selectedDate);
+            $commandCenter['stages'] = bakery_operating_quiet_stages(
+                $commandCenter['stages'],
+                $operatingToday,
+                $operatingRecording
+            );
+            $alarmSplit = bakery_operating_split_alarms($db, $exceptions, $operatingToday);
+            $exceptions = $alarmSplit['red'];
+            $operatingQuiet = $alarmSplit['quiet'];
             $criticalCount = 0;
             $warningCount = 0;
             foreach ($exceptions as $ex) {
@@ -337,6 +348,8 @@ require_once 'includes/nav.php';
                     </div>
                 </section>
             <?php endif; ?>
+
+            <?php echo bakery_operating_today_summary_html($operatingToday, $operatingQuiet, false); ?>
 
             <section class="ops-exceptions" aria-label="<?php bakery_te('dashboard.attention_needed'); ?>">
                 <div class="ops-exceptions-head">
