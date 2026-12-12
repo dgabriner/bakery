@@ -866,6 +866,7 @@ function bakery_agent_work_map_core(): array
             'files' => [
                 'manager.php',
                 'includes/manager_phone.php',
+                'includes/operating_today.php',
                 'css/manager_phone.css',
                 'docs/MANAGER_MODE_DEEP_DIVE.md',
                 'tests/run_manager_phone_tests.php',
@@ -1408,6 +1409,7 @@ function bakery_agent_work_map_core(): array
                 'includes/navigation_catalog.php',
                 'today.php',
                 'includes/today_list.php',
+                'includes/operating_today.php',
                 'index.php',
             ],
             'tests' => [

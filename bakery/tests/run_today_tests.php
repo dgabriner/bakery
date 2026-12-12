@@ -587,7 +587,8 @@ assert_true(strpos($summaryHtml, 'data-unassigned="' . (int)$op['unassigned_stop
 assert_true(strpos($summaryHtml, 'data-stops-open="' . (int)$op['stops']['open'] . '"') !== false, 'the summary marks the open count');
 assert_true(strpos($summaryHtml, 'data-stops-missed="' . (int)$op['stops']['missed'] . '"') !== false, 'the summary marks the missed count');
 assert_true(strpos($summaryHtml, 'data-yesterday-unclosed="2"') !== false, 'the summary marks yesterday');
-assert_true(strpos($summaryHtml, 'ops.today.stops_no_driver') !== false, 'the unassigned sentence is the shared wording');
+$unassignedSentence = bakery_operating_stops_no_driver_text((int)$op['unassigned_stops']);
+assert_true(strpos($summaryHtml, $unassignedSentence) !== false, 'the unassigned sentence is the shared wording');
 assert_true(strpos($summaryHtml, 'view=missed') !== false && strpos($summaryHtml, $opYesterday) !== false, 'yesterday links to the missed list');
 assert_true(strpos($summaryHtml, 'Marcos') !== false, 'yesterday names Marcos');
 assert_true(strpos($summaryHtml, 'Not tracked here') !== false, 'an unrecorded step is a quiet line');
