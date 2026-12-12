@@ -16,6 +16,7 @@ $db = require $root . '/tests/harness.php';
 require_once $root . '/includes/route_load.php';
 require_once $root . '/includes/pan_carry.php';
 require_once $root . '/includes/i18n.php';
+require_once $root . '/includes/schema_sql.php';
 
 $fail = 0;
 $assert = static function (bool $ok, string $label) use (&$fail): void {
@@ -100,8 +101,19 @@ $assert(strpos($genSrc, 'bakery_ensure_daily_orders_horizon') !== false, 'the ov
 echo "\n=== History and carry on bakerysf_test ===\n";
 $assert(bakery_route_load_ready($db), 'migration 112 route load settings are installed');
 $assert(bakery_pan_carry_ready($db), 'migration 112 carry table is installed');
+// Apply 125 from its file and record it in the ledger, like the migration
+// runner, so a later migration run does not try to add the column again.
+$carryMigrationId = '125_carry_only_real_misses';
 if (!function_exists('column_exists') || !column_exists($db, 'route_load_settings', 'carry_only_real_misses')) {
-    $db->exec('ALTER TABLE route_load_settings ADD COLUMN carry_only_real_misses TINYINT(1) NOT NULL DEFAULT 1');
+    foreach (bakery_parse_sql_file($root . '/database/schema/' . $carryMigrationId . '.sql') as $statement) {
+        $db->exec($statement);
+    }
+}
+if (table_exists($db, 'schema_migrations')) {
+    $db->prepare('INSERT IGNORE INTO schema_migrations (id) VALUES (?)')->execute([$carryMigrationId]);
+    $ledger = $db->prepare('SELECT COUNT(*) FROM schema_migrations WHERE id = ?');
+    $ledger->execute([$carryMigrationId]);
+    $assert((int)$ledger->fetchColumn() === 1, 'migration 125 is recorded in schema_migrations');
 }
 $assert(bakery_pan_carry_only_real_misses($db) === true, 'carry_only_real_misses defaults to copying only real misses');
 $setCarryRule = static function (bool $onlyReal) use ($db): void {
@@ -578,6 +590,115 @@ $assert($assignmentCount($askedReal, $realNext) === 1 && $carryRows($askedReal, 
 $thirdReal = bakery_pan_carry_forward_day($db, $realDay);
 $assert($thirdReal['carried'] === 0 && $assignmentCount($failedReal, $realNext) === 1 && $assignmentCount($askedReal, $realNext) === 1, 'a third carry run still does not add a copy');
 $assert($assignmentCount($openReal, $realNext) === 0, 'the unrecorded stop stays off the next day');
+
+echo "\n=== Copy keeps the source price ===\n";
+// The source line is priced on purpose away from the catalog. The copy must
+// keep the source order's price, never today's catalog price.
+$catalogPrice = (float)$db->query('SELECT COALESCE(price, 0) FROM products WHERE id = ' . (int)$panId)->fetchColumn();
+$sourcePrice = round($catalogPrice + 1.37, 2);
+$pricedFailed = $insertCustomer('Real Priced Failed');
+$pricedSource = $insertStop($pricedFailed, $realDay, $driver, 9, $panId, 3, $sourcePrice, 'failed');
+bakery_pan_carry_forward_day($db, $realDay);
+$copyLine = $db->prepare(
+    'SELECT doi.unit_price, doi.line_total, do.total_amount
+     FROM daily_order_items doi
+     JOIN daily_orders do ON do.id = doi.daily_order_id
+     WHERE do.customer_id = ? AND do.order_date = ? AND doi.product_id = ?'
+);
+$copyLine->execute([$pricedFailed, $realNext, $panId]);
+$copied = $copyLine->fetch(PDO::FETCH_ASSOC) ?: [];
+$sourceLine = $db->prepare('SELECT unit_price, line_total FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?');
+$sourceLine->execute([(int)$pricedSource['order_id'], $panId]);
+$sourceRow = $sourceLine->fetch(PDO::FETCH_ASSOC) ?: [];
+$assert(abs($sourcePrice - $catalogPrice) > 0.009, 'the source price differs from the catalog price');
+$assert($copied !== [] && abs((float)$copied['unit_price'] - (float)$sourceRow['unit_price']) < 0.005, 'the copied line keeps the source unit price, $' . number_format($sourcePrice, 2));
+$assert(abs((float)($copied['line_total'] ?? 0) - round(3 * $sourcePrice, 2)) < 0.005, 'the copied line total is 3 x the source price, $' . number_format(round(3 * $sourcePrice, 2), 2));
+$assert(abs((float)($copied['line_total'] ?? 0) - (float)$sourceRow['line_total']) < 0.005, 'the copied line total equals the source line total');
+$assert(abs((float)($copied['total_amount'] ?? 0) - round(3 * $sourcePrice, 2)) < 0.005, 'the next-day order total is the copied dollars, not a catalog reprice');
+
+echo "\n=== Exception Desk cases ===\n";
+$recoveryReady = table_exists($db, 'delivery_recovery_cases');
+$assert($recoveryReady, 'the Exception Desk case table is installed');
+$openCase = static function (array $stop, int $driverId, string $date, string $reason, string $state, string $billing = 'review_needed') use ($db): void {
+    $db->prepare(
+        'INSERT INTO delivery_recovery_cases
+            (failed_assignment_id, active_assignment_id, daily_order_id, delivery_date, original_driver_id,
+             failure_reason, manager_note, workflow_state, billing_handoff)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )->execute([
+        (int)$stop['assignment_id'],
+        (int)$stop['assignment_id'],
+        (int)$stop['order_id'],
+        $date,
+        $driverId,
+        $reason,
+        'route load carry test',
+        $state,
+        $billing,
+    ]);
+};
+if ($recoveryReady) {
+    $caseDay = '2026-11-12';
+    $caseNext = '2026-11-13';
+    $assert(bakery_pan_carry_next_service_date($db, $caseDay) === $caseNext, 'Thursday 12 Nov rolls to Friday 13 Nov');
+    $askedOff = $insertCustomer('Case Customer Asked');
+    $askedOffStop = $insertStop($askedOff, $caseDay, $driver, 1, $panId, 4, 2.25, 'failed');
+    $openCase($askedOffStop, $driver, $caseDay, 'customer_request', 'open');
+    $resolved = $insertCustomer('Case Resolved');
+    $resolvedStop = $insertStop($resolved, $caseDay, $driver, 2, $panId, 5, 2.25, 'failed');
+    $openCase($resolvedStop, $driver, $caseDay, 'recipient_unavailable', 'resolved');
+    $closedCase = $insertCustomer('Case Closed');
+    $closedStop = $insertStop($closedCase, $caseDay, $driver, 3, $panId, 2, 2.25, 'failed');
+    $openCase($closedStop, $driver, $caseDay, 'access_issue', 'closed');
+    $credited = $insertCustomer('Case Credited');
+    $creditedStop = $insertStop($credited, $caseDay, $driver, 4, $panId, 3, 2.25, 'failed');
+    $openCase($creditedStop, $driver, $caseDay, 'access_issue', 'acknowledged', 'credit_issued');
+    $stillOpen = $insertCustomer('Case Still Open');
+    $stillOpenStop = $insertStop($stillOpen, $caseDay, $driver, 5, $panId, 6, 2.25, 'failed');
+    $openCase($stillOpenStop, $driver, $caseDay, 'recipient_unavailable', 'open');
+
+    $assert(bakery_pan_carry_recovery_hold($db, (int)$askedOffStop['assignment_id']) === 'customer_request', 'a customer_request case holds the stop back');
+    $assert(bakery_pan_carry_recovery_hold($db, (int)$resolvedStop['assignment_id']) === 'case_resolved', 'a resolved case holds the stop back');
+    $assert(bakery_pan_carry_recovery_hold($db, (int)$stillOpenStop['assignment_id']) === '', 'an open case does not hold the stop back');
+
+    $caseCounts = bakery_pan_carry_forward_day($db, $caseDay);
+    $assert($assignmentCount($askedOff, $caseNext) === 0 && bakery_pan_carry_find($db, $caseDay, $askedOff) === null, 'a not-delivered stop the customer asked us to skip is not copied');
+    $assert($assignmentCount($resolved, $caseNext) === 0 && bakery_pan_carry_find($db, $caseDay, $resolved) === null, 'a not-delivered stop whose case was resolved is not copied');
+    $assert($assignmentCount($closedCase, $caseNext) === 0, 'a not-delivered stop whose case was closed is not copied');
+    $assert($assignmentCount($credited, $caseNext) === 0, 'a not-delivered stop that got a credit is not copied');
+    $assert($assignmentCount($stillOpen, $caseNext) === 1 && $panQty($stillOpen, $caseNext) === 6, 'a plain not-delivered stop with an open case is still copied once');
+    $caseReport = [];
+    foreach (bakery_pan_carry_unrecorded_report($db, $caseDay) as $reportRow) {
+        $caseReport[(int)$reportRow['customer_id']] = (string)$reportRow['reason'];
+    }
+    $assert(($caseReport[$askedOff] ?? '') === 'customer_request', 'the customer_request stop is listed on the report with its reason');
+    $assert(($caseReport[$resolved] ?? '') === 'case_resolved' && ($caseReport[$closedCase] ?? '') === 'case_resolved' && ($caseReport[$credited] ?? '') === 'case_resolved', 'resolved, closed and credited stops are listed as case_resolved');
+    $assert(!isset($caseReport[$stillOpen]), 'the copied stop is not on the report');
+    $assert((int)$caseCounts['reported'] === 4, 'the carry run counts the four held stops as reported');
+    $caseAgain = bakery_pan_carry_forward_day($db, $caseDay);
+    $assert($caseAgain['carried'] === 0 && $assignmentCount($askedOff, $caseNext) === 0 && $assignmentCount($stillOpen, $caseNext) === 1, 'a second run does not copy a held stop or double the open one');
+}
+
+echo "\n=== A past manager request expires ===\n";
+$staleDay = '2026-11-19';
+$staleNext = '2026-11-20';
+$staleAsked = $insertCustomer('Stale Asked');
+$staleStop = $insertStop($staleAsked, $staleDay, $driver, 1, $panId, 4, 2.25, 'pending');
+$assert(bakery_pan_carry_manager_request($db, (int)$staleStop['assignment_id'], 1) === true, 'a manager asks to carry a stop');
+$assert((string)(bakery_pan_carry_find($db, $staleDay, $staleAsked)['outcome'] ?? '') === 'requested', 'the request waits as requested');
+bakery_pan_carry_forward_recent($db, '2026-11-25');
+$staleRow = bakery_pan_carry_find($db, $staleDay, $staleAsked);
+$assert((string)($staleRow['outcome'] ?? '') === 'expired', 'a request whose target day has passed is marked expired');
+$assert($assignmentCount($staleAsked, $staleNext) === 0, 'an expired request is not placed on the past day');
+$assert(bakery_pan_carry_manager_request($db, (int)$staleStop['assignment_id'], 1) === false, 'an expired request is not reopened');
+bakery_pan_carry_forward_day($db, $staleDay);
+$assert($assignmentCount($staleAsked, $staleNext) === 0, 'a later carry run ignores the expired request');
+$freshDay = '2026-11-26';
+$freshAsked = $insertCustomer('Fresh Asked');
+$freshStop = $insertStop($freshAsked, $freshDay, $driver, 1, $panId, 4, 2.25, 'pending');
+bakery_pan_carry_manager_request($db, (int)$freshStop['assignment_id'], 1);
+bakery_pan_carry_expire_requests($db, '2026-11-25');
+$assert((string)(bakery_pan_carry_find($db, $freshDay, $freshAsked)['outcome'] ?? '') === 'requested', 'a request whose target day is still ahead stays requested');
 
 echo "\n=== " . ($fail === 0 ? 'OK' : 'FAILED') . " failures=$fail ===\n";
 exit($fail === 0 ? 0 : 1);
