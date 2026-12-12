@@ -108,6 +108,8 @@ This rule is shared by Plan, Kitchen and Today. It applies per customer per deli
 
 Route-only stops (a standing route with no standing pieces) forecast 0.
 
+A bake that covers more than one delivery day lists each night's pieces, then labels the sum as the cycle total. Compare one night with Baker Day for that same delivery date. On the books, standing forecast and empty-order pieces stay separate numbers.
+
 **Where Production differs.** `bakery_planning_kitchen_runs` splits pieces by family through each product's line. It never calls `bakery_production_bake_list`, `bakery_operating_demand_*` or `bakery_demand_review_build`, because they can run DDL on GET. Daily Production can differ for two named reasons:
 - it also counts carried copies;
 - it fills 187 Pan Dulce pieces for route-only stops with no order (`demand_review.php`). On clean weeks that fill was about six times what those stops actually ordered.
@@ -203,7 +205,7 @@ Driver resolution is dated beats standing: a non-cancelled assignment wins; with
 
 The console resolves the driver per customer and date itself instead of calling the baker-day helper. On a date with no cancelled assignment, no removal and no dated order lacking an assignment, the two agree (a parity test pins this). They differ on purpose in three places:
 
-- **Cancelled assignments are ignored.** Every assignment join filters `COALESCE(delivery_status,'pending') <> 'cancelled'` and picks one row per order with `MIN(id)`.
+- **Today's stop count is Manager's list.** `bakery_planning_load_manager_stops` calls `bakery_manager_phone_driver_stops`. A skipped assignment stays in that count, including one still on the old driver after the stop moved. Carry-forward targets stay out. The grid still shows one driver per customer: the live assignment when one exists, otherwise the skipped one.
 - **A removal beats the standing fallback.** A customer taken off the route for a date is `removed_open` (when the order still holds pieces), not quietly put back on the standing driver.
 - **A dated order with no assignment is unrouted.** The standing driver shows as a ghost chip, not as the driver of record.
 
