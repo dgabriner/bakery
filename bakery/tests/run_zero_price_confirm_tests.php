@@ -405,6 +405,17 @@ try {
     }
     if ($productIds !== []) {
         $in = implode(',', array_map('intval', $productIds));
+        // Confirm posts a credit return, which writes the day's inventory row
+        // for that product. The product row cannot be removed while it exists.
+        if (table_exists($db, 'product_inventory_days')) {
+            $db->exec('DELETE FROM product_inventory_days WHERE product_id IN (' . $in . ')');
+        }
+        if (table_exists($db, 'inventory_movements')) {
+            $db->exec('DELETE FROM inventory_movements WHERE product_id IN (' . $in . ')');
+        }
+        if (table_exists($db, 'driver_load_items')) {
+            $db->exec('DELETE FROM driver_load_items WHERE product_id IN (' . $in . ')');
+        }
         $db->exec('DELETE FROM products WHERE id IN (' . $in . ')');
     }
     if ($customerId > 0) {
