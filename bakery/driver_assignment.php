@@ -127,14 +127,6 @@ require_once 'includes/header.php';
 require_once 'includes/nav.php';
 ?>
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/driver_assignment.css'); ?>">
-<style>
-.driver-last-used { display: block; font-size: 16px; font-weight: 400; line-height: 1.3; color: #334155; }
-.driver-last-used.is-stale { color: #9a3412; font-weight: 700; }
-.driver-select { font-size: 16px; min-height: 44px; }
-.route-stop-limit { margin: 0.25rem 0; font-size: 16px; font-weight: 700; color: #9a3412; }
-.route-stop-limit-banner { margin: 0.75rem 0; }
-.driver-heading h3 { margin: 0; }
-</style>
 <?php
 
 try {
@@ -906,100 +898,6 @@ window.__DRIVER_ASSIGNMENT__ = {
 };
 </script>
 <script src="<?php echo bakery_asset_href('includes/driver_assignment.js'); ?>" defer></script>
-<script defer>
-(function () {
-    var config = window.__DRIVER_ASSIGNMENT__ || {};
-
-    function driverName(driverId) {
-        var info = (config.driversById || {})[String(driverId)] || (config.driversById || {})[driverId] || {};
-        if (info.name) return info.name;
-        var heading = document.querySelector('.driver-section[data-driver-id="' + driverId + '"] h3');
-        return heading ? heading.textContent.trim() : 'Driver';
-    }
-
-    function countStops(driverId) {
-        var list = document.querySelector('.route-order-list[data-driver-id="' + driverId + '"]');
-        if (!list) return 0;
-        return list.querySelectorAll('.order-item').length;
-    }
-
-    function stopLimitLine(name, stops) {
-        var limit = parseInt(config.maxStops, 10) || 15;
-        if (!(stops > limit)) return '';
-        return String(config.stopLimitPattern || '__NAME__: __STOPS__ stops, limit __LIMIT__')
-            .replace('__NAME__', name)
-            .replace('__STOPS__', String(stops))
-            .replace('__LIMIT__', String(limit));
-    }
-
-    function warnLimit(name, stops) {
-        var line = stopLimitLine(name, stops);
-        if (line) window.alert(line);
-    }
-
-    if (typeof saveAssignments === 'function') {
-        var originalSave = saveAssignments;
-        window.saveAssignments = function (assignments, mode) {
-            var saveMode = mode || 'replace';
-            var driverId = window.currentDriverId || (assignments && assignments[0] && assignments[0].driver_id);
-            if (!assignments) {
-                driverId = window.currentDriverId;
-                var items = document.querySelectorAll('#edit-assignments-content .assignment-item');
-                warnLimit(driverName(driverId), items.length);
-            } else if (saveMode === 'append') {
-                var extra = 0;
-                assignments.forEach(function (row) {
-                    var id = String(row.daily_order_id);
-                    var existing = document.querySelector('.route-order-list[data-driver-id="' + driverId + '"] .order-item[data-order-id="' + id + '"]');
-                    if (!existing) extra += 1;
-                });
-                warnLimit(driverName(driverId), countStops(driverId) + extra);
-            } else if (saveMode === 'reorder') {
-                warnLimit(driverName(driverId), Math.max(countStops(driverId), assignments.length));
-            } else {
-                warnLimit(driverName(driverId), assignments.length);
-            }
-            return originalSave.apply(this, arguments);
-        };
-    }
-
-    if (typeof transferAssignments === 'function') {
-        var originalTransfer = transferAssignments;
-        window.transferAssignments = function (dailyOrderIds, fromDriverId, toDriverId, options) {
-            options = options || {};
-            var ids = Array.isArray(dailyOrderIds) ? dailyOrderIds : [dailyOrderIds];
-            var projected = countStops(toDriverId) + ids.length;
-            var line = stopLimitLine(driverName(toDriverId), projected);
-            if (line && options.skipConfirm === true) {
-                window.alert(line);
-            } else if (line) {
-                options.confirmMessage = line + '\n\n' + (options.confirmMessage || ('Move ' + ids.length + ' stop' + (ids.length === 1 ? '' : 's') + ' to the selected driver?'));
-            }
-            return originalTransfer.call(this, dailyOrderIds, fromDriverId, toDriverId, options);
-        };
-    }
-
-    if (typeof submitAddCustomerToRoute === 'function') {
-        var originalAdd = submitAddCustomerToRoute;
-        window.submitAddCustomerToRoute = function (extra) {
-            var driverId = parseInt(document.getElementById('add-customer-driver-select') && document.getElementById('add-customer-driver-select').value, 10);
-            if (driverId > 0) {
-                warnLimit(driverName(driverId), countStops(driverId) + 1);
-            }
-            return originalAdd.call(this, extra);
-        };
-    }
-
-    if (typeof assignFromStandingRoutes === 'function') {
-        var originalRestore = assignFromStandingRoutes;
-        window.assignFromStandingRoutes = function (driverId, button) {
-            var add = parseInt(button && button.getAttribute('data-add-count') || '0', 10);
-            warnLimit(driverName(driverId), countStops(driverId) + add);
-            return originalRestore.call(this, driverId, button);
-        };
-    }
-})();
-</script>
 
 
 

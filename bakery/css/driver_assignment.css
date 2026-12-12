@@ -1147,3 +1147,36 @@
 .route-order {
     background: var(--sf-primary);
 }
+
+.driver-last-used {
+    display: block;
+    font-size: 16px;
+    font-weight: 400;
+    line-height: 1.3;
+    color: #334155;
+}
+
+.driver-last-used.is-stale {
+    color: #9a3412;
+    font-weight: 700;
+}
+
+.driver-select {
+    font-size: 16px;
+    min-height: 44px;
+}
+
+.route-stop-limit {
+    margin: 0.25rem 0;
+    font-size: 16px;
+    font-weight: 700;
+    color: #9a3412;
+}
+
+.route-stop-limit-banner {
+    margin: 0.75rem 0;
+}
+
+.driver-heading h3 {
+    margin: 0;
+}
