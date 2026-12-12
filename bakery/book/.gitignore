@@ -1,0 +1,5 @@
+# Generated book and any snapshot. Customer data never belongs in git.
+data/
+dist/
+*.json
+!tests/fixture.json
