@@ -59,9 +59,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             );
             $notice = !empty($result['ok']) ? 'review_closed' : (string)($result['error'] ?? 'save_failed');
         }
+    } elseif ($action === 'review_keep') {
+        if (!$canSeeBoard) {
+            $notice = 'forbidden';
+        } else {
+            $result = bakery_time_clock_review_keep(
+                $db,
+                $userId,
+                $role,
+                (int)($_POST['punch_id'] ?? 0)
+            );
+            $notice = !empty($result['ok']) ? 'review_kept' : (string)($result['error'] ?? 'save_failed');
+        }
     }
-    $usageOutcome = in_array($notice, ['in', 'out', 'override', 'review_closed'], true) ? 'finished' : 'errored';
-    $usageAction = in_array($action, ['clock_in', 'clock_out', 'override', 'review_close'], true) ? $action : '';
+    $usageOutcome = in_array($notice, ['in', 'out', 'override', 'review_closed', 'review_kept'], true) ? 'finished' : 'errored';
+    $usageAction = in_array($action, ['clock_in', 'clock_out', 'override', 'review_close', 'review_keep'], true) ? $action : '';
     if ($usageAction !== '') {
         bakery_login_usage_record_current($db, $usageAction, ['status' => $notice], $usageOutcome);
     }
@@ -71,10 +83,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         exit;
     }
     $location = BASE_URL . 'time_clock.php?notice=' . rawurlencode($notice);
-    if ($action === 'override' || $action === 'review_close') {
+    if ($action === 'override' || $action === 'review_close' || $action === 'review_keep') {
         $location .= '&week=' . rawurlencode(bakery_time_clock_week_monday((string)($_POST['week'] ?? '')));
         $focus = (string)($_POST['focus'] ?? '');
-        $location .= ($action === 'review_close' || $focus === 'review') ? '#time-clock-review' : '#time-clock-week';
+        $location .= ($action === 'review_close' || $action === 'review_keep' || $focus === 'review') ? '#time-clock-review' : '#time-clock-week';
     }
     header('Location: ' . $location);
     exit;
@@ -96,6 +108,8 @@ $noticeKeys = [
     'review_closed' => 'time_clock.review_closed',
     'not_open' => 'time_clock.review_not_open',
     'not_stale' => 'time_clock.review_not_stale',
+    'review_kept' => 'time_clock.notice_override',
+    'overlap' => 'time_clock.review_overlap',
 ];
 $noticeKey = $noticeKeys[$notice] ?? '';
 
@@ -291,6 +305,15 @@ $renderFix = static function (array $punch, string $anchor = 'week') use ($h, $w
                     <input type="hidden" name="punch_id" value="<?php echo (int)$punch['id']; ?>">
                     <input type="hidden" name="week" value="<?php echo $h($weekMonday); ?>">
                     <button class="time-clock__close" type="submit"><?php echo $h(bakery_t('time_clock.review_close')); ?></button>
+                  </form>
+                <?php endif; ?>
+                <?php if (!$reviewOpen && $overridesReady): ?>
+                  <form class="time-clock__close-form" method="post" action="<?php echo $h(BASE_URL . 'time_clock.php'); ?>" aria-labelledby="time-clock-review-<?php echo (int)$punch['id']; ?>">
+                    <?php echo bakery_csrf_field(); ?>
+                    <input type="hidden" name="action" value="review_keep">
+                    <input type="hidden" name="punch_id" value="<?php echo (int)$punch['id']; ?>">
+                    <input type="hidden" name="week" value="<?php echo $h($weekMonday); ?>">
+                    <button class="time-clock__close" type="submit"><?php echo $h(bakery_t('time_clock.review_keep')); ?></button>
                   </form>
                 <?php endif; ?>
                 <?php if ($overridesReady): ?>

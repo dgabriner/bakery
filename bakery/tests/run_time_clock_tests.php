@@ -498,6 +498,19 @@ tc_assert(($overnight['clock_out_at'] ?? null) === null, 'a 10 PM punch is still
 $tooSoon = bakery_time_clock_review_close($db, $managerId, 'manager', $quietId, strtotime('2026-11-17 02:00:00'));
 tc_assert(($tooSoon['error'] ?? '') === 'not_stale', 'review close will not end a night shift that is only a few hours old');
 tc_assert(($loadPunch($quietId)['clock_out_at'] ?? null) === null, 'the refused close leaves the night shift open');
+tc_assert(bakery_time_clock_flags($loadPunch($quietId), strtotime('2026-11-17 02:00:00')) === [], 'a 10 PM punch still open at 2 AM is not flagged as missing a clock out');
+$twoAmReview = array_map(static function ($row) {
+    return (int)($row['id'] ?? 0);
+}, bakery_time_clock_review($db, strtotime('2026-11-17 02:00:00')));
+tc_assert(!in_array($quietId, $twoAmReview, true), 'the punch review does not offer an edit for a night shift a few hours old');
+tc_assert(
+    bakery_time_clock_flags(['clock_in_at' => '2026-11-16 22:00:00', 'clock_out_at' => null], strtotime('2026-11-17 10:30:00')) === ['no_out'],
+    'a 10 PM punch still open after 12 hours is flagged'
+);
+tc_assert(
+    bakery_time_clock_flags(['clock_in_at' => '2026-11-16 15:00:00', 'clock_out_at' => null], strtotime('2026-11-17 02:00:00')) === ['no_out'],
+    'a 3 PM punch still open after midnight is from an earlier working day and is flagged'
+);
 bakery_time_clock_autoclose_stale($db, strtotime('2026-11-17 08:00:00'), false);
 $overnight = $loadPunch($quietId);
 tc_assert(($overnight['clock_out_at'] ?? null) === null, 'a night shift open 10 hours is not stale yet');
@@ -777,6 +790,130 @@ tc_assert(empty($rosaDone['needs_review']), 'a saved next-morning shift is the m
 tc_assert(!in_array($rosaNightId, $reviewIds($db, $rosaNow), true), 'the saved night shift leaves the review');
 $db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $autoOther]);
 
+echo "\n=== Manager edit while the shift is open ===\n";
+
+$fullPunch = static function (PDO $db, int $id): array {
+    $stmt = $db->prepare('SELECT * FROM time_clock_punches WHERE id = ?');
+    $stmt->execute([$id]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? $row : [];
+};
+$rosaShape = [
+    'clock_in_at' => '2026-12-07 06:05:00',
+    'clock_out_at' => '2026-12-08 06:00:00',
+    'original_clock_in_at' => '2026-12-07 06:00:00',
+    'original_clock_out_at' => null,
+    'override_note' => 'Clock in was 5 minutes late',
+    'overridden_by_user_id' => $managerId,
+    'overridden_at' => '2026-12-07 07:30:00',
+];
+tc_assert(!bakery_time_clock_manager_decided($rosaShape), 'a clock-in fix made while Rosa is on shift does not decide her 6 AM clock out the next day');
+tc_assert(!bakery_time_clock_counts_for_payroll($rosaShape, $rosaNow), 'payroll does not count her 24 hours because of that earlier fix');
+tc_assert(bakery_time_clock_review_includes($rosaShape, $rosaNow), 'her next-morning punch stays on the review');
+tc_assert(bakery_time_clock_manager_decided(['overridden_at' => '2026-12-08 09:00:00'] + $rosaShape), 'a manager save after the clock out does decide it');
+tc_assert(!bakery_time_clock_manager_decided(['clock_out_at' => null] + $rosaShape), 'an open punch is never manager-decided');
+
+$liveIn = date('Y-m-d H:i:00', time() - 24 * 3600);
+$liveId = $insertOpen($autoUser, $liveIn);
+$liveFix = bakery_time_clock_override(
+    $db,
+    $managerId,
+    'manager',
+    $liveId,
+    date('Y-m-d\TH:i', strtotime($liveIn) + 5 * 60),
+    '',
+    'Clock in was 5 minutes late'
+);
+tc_assert(!empty($liveFix['ok']), 'a manager can fix the clock in while the shift is open');
+// The fixture moves the save back to one hour into the shift, when the manager made it.
+$db->prepare('UPDATE time_clock_punches SET overridden_at = ? WHERE id = ?')
+    ->execute([date('Y-m-d H:i:s', strtotime($liveIn) + 3600), $liveId]);
+$liveOut = bakery_time_clock_out($db, $autoUser);
+tc_assert(!empty($liveOut['ok']), 'Rosa clocks out the next morning with the usual one tap');
+$liveRow = $fullPunch($db, $liveId);
+$liveNow = time();
+tc_assert(($liveRow['clock_out_at'] ?? null) !== null && in_array('long', bakery_time_clock_flags($liveRow, $liveNow), true), 'her shift is closed and flagged as long');
+tc_assert(!bakery_time_clock_manager_decided($liveRow), 'the earlier clock-in fix does not decide her own clock out');
+tc_assert(!bakery_time_clock_counts_for_payroll($liveRow, $liveNow), 'payroll does not count the 24 hours');
+tc_assert(in_array($liveId, $reviewIds($db, $liveNow), true), 'the review lists her shift');
+$livePerson = $personInWeek($db, bakery_time_clock_week_monday(date('Y-m-d', strtotime($liveIn))), $autoUser, $liveNow);
+tc_assert(is_array($livePerson) && (int)$livePerson['minutes'] === 0 && !empty($livePerson['needs_review']), 'her week says needs review instead of 24 hours');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $autoOther]);
+
+echo "\n=== Keep these times ===\n";
+
+$keepNow = strtotime('2026-12-11 10:00:00');
+$db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
+    ->execute([$autoUser, '2026-12-09 22:00:17', '2026-12-10 06:00:43']);
+$keepId = (int)$db->lastInsertId();
+tc_assert(in_array($keepId, $reviewIds($db, $keepNow), true), 'a 10 PM to 6 AM shift is on the review before Keep');
+$keepCashier = bakery_time_clock_review_keep($db, $cashierId, 'cashier', $keepId);
+tc_assert(empty($keepCashier['ok']) && ($keepCashier['error'] ?? '') === 'forbidden', 'a cashier cannot keep the times');
+tc_assert(($fullPunch($db, $keepId)['overridden_by_user_id'] ?? null) === null, 'the refused keep changes nothing');
+$kept = bakery_time_clock_review_keep($db, $managerId, 'manager', $keepId);
+tc_assert(!empty($kept['ok']), 'a manager can keep the times with one tap');
+$keptRow = $fullPunch($db, $keepId);
+tc_assert(($keptRow['clock_in_at'] ?? '') === '2026-12-09 22:00:17' && ($keptRow['clock_out_at'] ?? '') === '2026-12-10 06:00:43', 'Keep does not change the times, seconds included');
+tc_assert(($keptRow['original_clock_in_at'] ?? '') === '2026-12-09 22:00:17' && ($keptRow['original_clock_out_at'] ?? '') === '2026-12-10 06:00:43', 'Keep records the original times');
+tc_assert(($keptRow['override_note'] ?? '') === 'Kept as recorded', 'Keep records the fixed note');
+tc_assert((int)($keptRow['overridden_by_user_id'] ?? 0) === $managerId && (string)($keptRow['overridden_at'] ?? '') !== '', 'Keep records who and when');
+tc_assert(!in_array($keepId, $reviewIds($db, $keepNow), true), 'the kept shift leaves the review');
+$keptPerson = $personInWeek($db, '2026-12-07', $autoUser, $keepNow);
+tc_assert(is_array($keptPerson) && (int)$keptPerson['minutes'] === 480 && empty($keptPerson['needs_review']), 'payroll counts the kept 8 hours');
+$keepOpenId = $insertOpen($autoOther, '2026-12-10 05:09:00');
+$keepOpen = bakery_time_clock_review_keep($db, $managerId, 'manager', $keepOpenId);
+tc_assert(($keepOpen['error'] ?? '') === 'not_open' && ($fullPunch($db, $keepOpenId)['clock_out_at'] ?? null) === null, 'Keep is refused on an open punch');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $autoOther]);
+
+echo "\n=== Overlapping shifts ===\n";
+
+$db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
+    ->execute([$autoUser, '2026-12-08 08:00:00', '2026-12-08 16:00:00']);
+$db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
+    ->execute([$autoUser, '2026-12-09 08:00:00', '2026-12-09 16:00:00']);
+$overlapB = (int)$db->lastInsertId();
+$overlapped = bakery_time_clock_override($db, $managerId, 'manager', $overlapB, '2026-12-08T15:00', '2026-12-09T16:00', 'Moved');
+tc_assert(empty($overlapped['ok']) && ($overlapped['error'] ?? '') === 'overlap', 'a save that overlaps another shift for the same person is refused');
+$overlapRow = $fullPunch($db, $overlapB);
+tc_assert(($overlapRow['clock_in_at'] ?? '') === '2026-12-09 08:00:00' && ($overlapRow['overridden_by_user_id'] ?? null) === null, 'the refused save changes nothing');
+$touching = bakery_time_clock_override($db, $managerId, 'manager', $overlapB, '2026-12-08T16:00', '2026-12-08T20:00', 'Evening shift');
+tc_assert(!empty($touching['ok']), 'a shift that starts when the other ends is not an overlap');
+$db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
+    ->execute([$autoOther, '2026-12-09 22:00:00', '2026-12-10 05:00:00']);
+$beforeOpen = (int)$db->lastInsertId();
+$insertOpen($autoOther, '2026-12-10 06:00:00');
+$intoOpen = bakery_time_clock_override($db, $managerId, 'manager', $beforeOpen, '2026-12-09T22:00', '2026-12-10T07:00', 'Late out');
+tc_assert(($intoOpen['error'] ?? '') === 'overlap', 'a clock out moved into the open shift is refused');
+$meetsNext = bakery_time_clock_override($db, $managerId, 'manager', $beforeOpen, '2026-12-09T22:00', '2026-12-10T06:00', 'Out at 6');
+tc_assert(!empty($meetsNext['ok']), 'a clock out that meets the next clock in saves');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $autoOther]);
+
+echo "\n=== Close shift keeps seconds and never replaces a real clock out ===\n";
+
+$secondsId = $insertOpen($autoOther, '2026-12-01 05:09:37');
+$secondsClose = bakery_time_clock_review_close($db, $managerId, 'manager', $secondsId, strtotime('2026-12-11 10:00:00'));
+tc_assert(!empty($secondsClose['ok']), 'Close shift saves');
+$secondsRow = $fullPunch($db, $secondsId);
+tc_assert(($secondsRow['clock_in_at'] ?? '') === '2026-12-01 05:09:37', 'Close shift keeps the seconds of the clock in');
+tc_assert(($secondsRow['clock_out_at'] ?? '') === '2026-12-01 13:09:37', 'Close shift sets clock in plus 8 hours to the second');
+$racedId = $insertOpen($autoOther, date('Y-m-d H:i:s', time() - 16 * 3600));
+$racedOut = bakery_time_clock_out($db, $autoOther);
+tc_assert(!empty($racedOut['ok']), 'the person clocks out first');
+$racedBefore = $fullPunch($db, $racedId);
+$raced = bakery_time_clock_save_punch(
+    $db,
+    $managerId,
+    'manager',
+    $racedId,
+    (string)$racedBefore['clock_in_at'],
+    date('Y-m-d H:i:s', strtotime((string)$racedBefore['clock_in_at']) + 8 * 3600),
+    bakery_time_clock_review_note(),
+    'close'
+);
+tc_assert(($raced['error'] ?? '') === 'not_open', 'the close write refuses a shift that is no longer open');
+tc_assert(($fullPunch($db, $racedId)['clock_out_at'] ?? '') === ($racedBefore['clock_out_at'] ?? 'x'), 'the real clock out stays');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $autoOther]);
+
 $clockPage = (string)file_get_contents($root . '/time_clock.php');
 $clockSrc = (string)file_get_contents($root . '/includes/time_clock.php');
 $boardAt = strpos($clockPage, 'if ($canSeeBoard)');
@@ -785,6 +922,9 @@ $reviewAt = strpos($clockPage, 'time_clock.review_title');
 tc_assert($punchAt !== false && $boardAt !== false && $punchAt < $boardAt, 'the punch button stays above the manager review');
 tc_assert($reviewAt !== false && $reviewAt > $boardAt, 'punch review is on the time clock page for managers');
 tc_assert(strpos($clockPage, 'value="review_close"') !== false, 'an open punch can be closed from the review');
+tc_assert(strpos($clockPage, 'value="review_keep"') !== false && strpos($clockPage, "bakery_t('time_clock.review_keep')") !== false, 'a closed review row has Keep these times');
+tc_assert(strpos($clockPage, 'bakery_time_clock_review_keep(') !== false && strpos($clockPage, "\$action === 'review_keep'") !== false, 'Keep posts through the shared audited save');
+tc_assert(strpos($clockPage, "'overlap' => 'time_clock.review_overlap'") !== false, 'an overlapping save shows its own message');
 tc_assert(strpos($clockPage, 'time_clock.needs_review') !== false, 'payroll days can say needs review');
 tc_assert(strpos($clockPage, 'bakery_time_clock_week_label') !== false, 'the week heading uses this week, previous week, or the dates');
 tc_assert(strpos($clockPage, 'bakery_time_clock_autoclose_stale') === false, 'opening the time clock still does not auto-close punches');
