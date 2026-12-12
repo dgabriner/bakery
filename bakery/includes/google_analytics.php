@@ -27,6 +27,11 @@ function bakery_google_analytics_normalize_host(?string $host): string
 
 function bakery_google_analytics_should_load(?string $host = null): bool
 {
+    // Signed-in staff pages block these tags in the site policy. Public and
+    // portal pages have no staff user id, so they keep the host rules below.
+    if (!empty($_SESSION['user_id'])) {
+        return false;
+    }
     $hostWasSet = array_key_exists('HTTP_HOST', $_SERVER);
     $previousHost = $_SERVER['HTTP_HOST'] ?? null;
     if ($host !== null) {

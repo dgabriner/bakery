@@ -54,7 +54,18 @@ $currentLocale = function_exists('bakery_locale') ? bakery_locale() : 'en';
     <?php
     if ($authUser && in_array((string)$authRoleSlug, ['administrator', 'manager', 'driver', 'driver_assistant', 'sales'], true)) {
         require_once __DIR__ . '/daily_order_generation.php';
-        bakery_demand_self_heal_render_beacon();
+        $selfHealDay = function_exists('bakery_demand_self_heal_sell_day') && function_exists('bakery_cron_now')
+            ? bakery_demand_self_heal_sell_day(bakery_cron_now())
+            : '';
+        if ($selfHealDay !== '' && function_exists('bakery_self_heal_beacon_should_fire') && bakery_self_heal_beacon_should_fire($selfHealDay)) {
+            ob_start();
+            bakery_demand_self_heal_render_beacon();
+            $selfHealHtml = ob_get_clean();
+            if (trim((string)$selfHealHtml) !== '') {
+                echo $selfHealHtml;
+                bakery_self_heal_beacon_mark_fired($selfHealDay);
+            }
+        }
     }
     ?>
     <title><?php echo isset($page_title) ? $page_title . ' - ' : ''; ?><?php echo SITE_NAME; ?></title>
@@ -225,11 +236,18 @@ $currentLocale = function_exists('bakery_locale') ? bakery_locale() : 'en';
 ?>
 <div class="auth-bar">
     <span><?php echo htmlspecialchars($authUser['display_name'] . ' (' . $authUser['role_slug'] . ')'); ?></span>
-  <?php if ($authSelectedDriverId > 0): ?>
-  <span class="auth-bar-driver">
+  <?php if ($authSelectedDriverId > 0 && in_array($current_page, ['driver', 'driver_stops'], true)): ?>
+  <div class="auth-bar-driver">
     <?php echo htmlspecialchars(bakery_t('role.driving_as')); ?> <strong><?php echo htmlspecialchars($authSelectedDriverName !== '' ? $authSelectedDriverName : ('#' . $authSelectedDriverId)); ?></strong>
+    <?php if ($authRoleSlug === 'administrator' && function_exists('bakery_csrf_field') && function_exists('bakery_admin_leave_driver_view_label')): ?>
+    <form method="post" action="<?php echo htmlspecialchars(BASE_URL); ?>index.php">
+      <?php echo bakery_csrf_field(); ?>
+      <input type="hidden" name="admin_craft_preview" value="exit">
+      <button type="submit" style="min-height:44px;padding:0 14px;font-size:16px"><?php echo htmlspecialchars(bakery_admin_leave_driver_view_label(), ENT_QUOTES, 'UTF-8'); ?></button>
+    </form>
+    <?php endif; ?>
     · <a href="<?php echo htmlspecialchars(BASE_URL); ?>driver.php?change_driver=1"><?php bakery_te('common.change'); ?></a>
-  </span>
+  </div>
   <?php endif; ?>
   <?php $langSwitchVariant = 'inline'; require __DIR__ . '/language_switch.php'; ?>
   <form method="post" action="<?php echo htmlspecialchars(BASE_URL); ?>logout.php">

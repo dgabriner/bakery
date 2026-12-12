@@ -182,7 +182,7 @@ $navClockReturn = (string)($_SERVER['REQUEST_URI'] ?? '');
     <form method="post" action="<?php echo htmlspecialchars(BASE_URL . 'index.php', ENT_QUOTES, 'UTF-8'); ?>">
       <?php echo bakery_csrf_field(); ?>
       <input type="hidden" name="admin_craft_preview" value="exit">
-      <button class="bakery-nav__direct" type="submit"><?php bakery_te('nav.craft_admin'); ?></button>
+      <button class="bakery-nav__direct" type="submit"><?php echo htmlspecialchars(bakery_admin_leave_driver_view_label(), ENT_QUOTES, 'UTF-8'); ?></button>
     </form>
     <?php endif; ?>
     <a class="bakery-nav__brand" href="<?php echo htmlspecialchars($navDriverRouteHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('nav.driver_workspace'); ?></a>
@@ -590,7 +590,6 @@ $navClockReturn = (string)($_SERVER['REQUEST_URI'] ?? '');
   $navBrandHref = BASE_URL . ($navRole === 'administrator' ? bakery_admin_workspace_mode_home($navAdminMode) : 'index.php');
   $navDisplayName = htmlspecialchars((string)($navUser['display_name'] ?? bakery_t('common.staff')), ENT_QUOTES, 'UTF-8');
   $navRoleLabel = htmlspecialchars(function_exists('bakery_navigation_role_label') ? bakery_navigation_role_label($navRole) : $navRole, ENT_QUOTES, 'UTF-8');
-  $navSelectedDriverName = function_exists('bakery_get_selected_driver_name') ? bakery_get_selected_driver_name() : '';
   $navOpsLogoutForm = function_exists('bakery_csrf_field')
       ? '<form class="bakery-nav__logout" method="post" action="' . $navLogoutAction . '">'
           . bakery_csrf_field()
@@ -653,9 +652,6 @@ $navClockReturn = (string)($_SERVER['REQUEST_URI'] ?? '');
           <span class="bakery-nav__account-role"><?php echo $navRoleLabel; ?><?php
             if ($navRole === 'administrator' && $navAdminMode !== 'full') {
                 echo ' · ' . htmlspecialchars(bakery_t('mode.' . $navAdminMode), ENT_QUOTES, 'UTF-8');
-            }
-            if ($navSelectedDriverId > 0) {
-                echo ' · ' . htmlspecialchars(bakery_t('role.driving_as_nav', ['name' => $navSelectedDriverName !== '' ? $navSelectedDriverName : ('#' . $navSelectedDriverId)]), ENT_QUOTES, 'UTF-8');
             }
           ?></span>
         </div>

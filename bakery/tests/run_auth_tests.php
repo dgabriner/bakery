@@ -239,6 +239,132 @@ t_assert(!in_array('cashier', bakery_navigation_roles_for_script('zz_unlisted_na
 t_assert(!in_array('users.php', bakery_driver_scripts(), true), 'drivers cannot reach User Management via catalog allowlist');
 t_assert(!in_array('daily_orders.php', bakery_cashier_scripts(), true), 'cashiers cannot reach Daily Orders via catalog allowlist');
 
+echo "=== Staff session revocation ===\n";
+require_once $root . '/includes/users_admin.php';
+$stampCode = '4816';
+$stampEmail = 'stamp.driver@local.test';
+$codeProbe = $db->prepare('SELECT 1 FROM users WHERE login_code = ? LIMIT 1');
+for ($attempt = 0; $attempt < 20; $attempt++) {
+    $codeProbe->execute([$stampCode]);
+    if (!$codeProbe->fetchColumn()) {
+        break;
+    }
+    $stampCode = (string)random_int(2000, 8999);
+}
+t_assert(bakery_upsert_code_user($db, [
+    'email' => $stampEmail,
+    'display_name' => 'Stamp Driver',
+    'role' => 'driver',
+    'code' => $stampCode,
+    'driver_id' => 1,
+]), 'revocation fixture user can be created');
+bakery_logout();
+auth_test_reset_session();
+t_assert(bakery_login($db, $stampCode) === true, 'revocation fixture signs in');
+$stampUser = bakery_current_user();
+$stampUserId = (int)($stampUser['id'] ?? 0);
+$oldStamp = (string)($_SESSION['auth_access_stamp'] ?? '');
+t_assert($stampUserId > 0 && strpos($oldStamp, '1:') === 0, 'sign-in stores an active access stamp');
+$stampToken = bakery_issue_driver_trusted_device($db, $stampUser);
+$openSession = $_SESSION;
+bakery_logout(false);
+auth_test_reset_session();
+t_assert(bakery_login($db, '9001') === true, 'administrator signs in to change staff');
+unset($_SESSION['auth_access_stamp']);
+t_assert(bakery_session_access_still_valid($db) === true, 'an open session adopts the current stamp when the role has not moved');
+t_assert(isset($_SESSION['auth_access_stamp']), 'the adopted stamp is stored for the next request');
+t_assert(bakery_users_set_active($db, $stampUserId, 0) === 'User deactivated.', 'Staff page deactivation helper runs');
+bakery_end_staff_access($db, $stampUserId);
+t_assert(bakery_session_access_still_valid($db) === true, 'deactivating someone else leaves the administrator signed in');
+$_SESSION = $openSession;
+t_assert(bakery_session_access_still_valid($db) === false, 'the deactivated staff session is refused');
+$_SESSION = [];
+$_COOKIE[BAKERY_DRIVER_TRUST_COOKIE] = $stampToken;
+t_assert(bakery_restore_driver_trusted_device($db) === false, 'the deactivated trusted phone cannot sign in');
+unset($_COOKIE[BAKERY_DRIVER_TRUST_COOKIE]);
+
+t_assert(bakery_users_set_active($db, $stampUserId, 1) === 'User activated.', 'fixture is active again for the role-change case');
+auth_test_reset_session();
+t_assert(bakery_login($db, $stampCode) === true, 'reactivated staff can sign in with the code');
+$roleSession = $_SESSION;
+$roleStamp = (string)($_SESSION['auth_access_stamp'] ?? '');
+$roleToken = bakery_issue_driver_trusted_device($db, bakery_current_user());
+bakery_logout(false);
+auth_test_reset_session();
+bakery_login($db, '9001');
+$roleSaved = bakery_users_change_role($db, $stampUserId, 'manager');
+bakery_end_staff_access($db, $stampUserId);
+t_assert(($roleSaved['new_role'] ?? '') !== '', 'role change saves');
+t_assert(bakery_session_access_still_valid($db) === true, 'changing someone else does not end the administrator session');
+$_SESSION = $roleSession;
+t_assert(bakery_session_access_still_valid($db) === false, 'the old session must sign in again after a role change');
+$_SESSION = [];
+$_COOKIE[BAKERY_DRIVER_TRUST_COOKIE] = $roleToken;
+t_assert(bakery_restore_driver_trusted_device($db) === false, 'the trusted phone from the old role cannot sign in');
+unset($_COOKIE[BAKERY_DRIVER_TRUST_COOKIE]);
+auth_test_reset_session();
+t_assert(bakery_login($db, $stampCode) === true, 'the same code signs in again after the role change');
+t_assert((bakery_current_user()['role_slug'] ?? '') === 'manager', 'the new sign-in has the new role');
+t_assert((string)($_SESSION['auth_access_stamp'] ?? '') !== $roleStamp, 'the new sign-in carries a new access stamp');
+$usersPage = (string)file_get_contents($root . '/users.php');
+t_assert(strpos($usersPage, 'bakery_end_staff_access') !== false, 'the Staff page ends trusted-phone sign-ins when access changes');
+t_assert(strpos($usersPage, 'bakery_staff_access_revoked') !== false, 'the Staff page checks deactivation and role change before ending access');
+
+echo "=== Overnight beacon throttle ===\n";
+unset($_SESSION['bakery_self_heal_beacon_day']);
+t_assert(bakery_self_heal_beacon_should_fire('2099-04-02') === true, 'the beacon is due the first time that operating day');
+bakery_self_heal_beacon_mark_fired('2099-04-02');
+t_assert(bakery_self_heal_beacon_should_fire('2099-04-02') === false, 'the beacon does not fire again the same operating day');
+t_assert(bakery_self_heal_beacon_should_fire('2099-04-03') === true, 'the beacon can fire on the next operating day');
+t_assert(bakery_self_heal_beacon_should_fire('') === false, 'an unknown operating day does not fire');
+$headerSrc = (string)file_get_contents($root . '/includes/header.php');
+t_assert(strpos($headerSrc, 'bakery_demand_self_heal_render_beacon') !== false, 'the staff header still prints the beacon');
+t_assert(strpos($headerSrc, 'bakery_self_heal_beacon_should_fire') !== false, 'the staff header asks before printing the beacon');
+
+echo "=== Request gate script lists ===\n";
+require_once $root . '/includes/customer_portal.php';
+require_once $root . '/includes/sf_baker.php';
+$livePortalScripts = array_values(array_unique(array_merge(
+    bakery_customer_portal_scripts(),
+    bakery_sfb_portal_scripts()
+)));
+t_assert($livePortalScripts === bakery_request_gate_portal_scripts(), 'the cheap portal list matches the portal and SF Baker lists');
+t_assert(bakery_request_gate_community_scripts() === bakery_sfb_community_scripts(), 'the cheap community list matches SF Baker');
+t_assert(bakery_request_gate_needs_portal_libraries('starter.php') === true, 'starter is still recognized as a portal script');
+t_assert(bakery_request_gate_needs_portal_libraries('login.php') === false, 'the public login page does not need the portal libraries');
+t_assert(bakery_request_gate_needs_portal_libraries('index.php') === false, 'a staff page does not load the portal libraries');
+t_assert(bakery_request_gate_needs_portal_libraries('customer_portal_new.php') === true, 'a new customer_portal page still loads the portal libraries');
+t_assert(bakery_request_gate_needs_portal_libraries('customer_invoice.php') === true, 'the invoice page still loads the portal libraries');
+
+echo "=== Driver preview exit ===\n";
+$_SESSION = [
+    'user_id' => 1,
+    'user_role_slug' => 'administrator',
+    'user_display_name' => 'Danny',
+    'admin_craft_preview' => 'driver',
+    'selected_driver_id' => 4,
+    'selected_driver_name' => 'Juan',
+];
+$_GET = [];
+t_assert(bakery_admin_craft_preview_enforce('driver.php') === true, 'the driver page keeps the driver view');
+t_assert(bakery_admin_craft_preview() === 'driver', 'the driver view is still on');
+t_assert(bakery_get_selected_driver_id() === 4, 'the selected driver stays on the driver page');
+t_assert(bakery_admin_craft_preview_enforce('complete_delivery.php') === true, 'a driver save stays in the driver view');
+t_assert(bakery_admin_craft_preview_enforce('index.php') === false, 'opening another page does not keep the preview lock');
+t_assert(bakery_admin_craft_preview() === '', 'the preview is cleared off the driver pages');
+t_assert(bakery_get_selected_driver_id() === 0, 'Driving as is cleared off the driver pages');
+$_SESSION['user_display_name'] = 'Danny';
+$_SESSION['user_role_slug'] = 'administrator';
+$_SESSION['admin_craft_preview'] = 'baker';
+t_assert(bakery_admin_craft_preview_enforce('baker_day.php') === true, 'the baker day stays in the baker view');
+t_assert(bakery_admin_craft_preview_enforce('users.php') === false, 'another page leaves the baker view without a redirect');
+t_assert(bakery_admin_craft_preview() === '', 'the baker view is cleared off the baker pages');
+t_assert(strpos($headerSrc, 'in_array($current_page, [\'driver\', \'driver_stops\'], true)') !== false, 'the header says Driving as only on driver pages');
+t_assert(strpos($headerSrc, 'bakery_admin_leave_driver_view_label') !== false, 'the header offers Leave driver view');
+$navSrc = (string)file_get_contents($root . '/includes/nav.php');
+t_assert(strpos($navSrc, 'bakery_admin_leave_driver_view_label') !== false, 'the driver bar offers Leave driver view');
+t_assert(strpos($navSrc, 'role.driving_as_nav') === false, 'the admin menu no longer keeps Driving as after the route');
+
 echo "=== Baker role ===\n";
 bakery_logout();
 auth_test_reset_session();
