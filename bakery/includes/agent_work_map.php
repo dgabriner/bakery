@@ -532,8 +532,10 @@ function bakery_agent_work_map_core(): array
                 'tests/run_agent_work_map_tests.php',
                 'tests/run_ox_controller_tests.php',
                 'tests/run_i18n_tests.php',
+                'tests/run_lang_catalog_tests.php',
                 'tests/run_characterization.php',
                 'tests/run_client_cache_tests.php',
+                'tests/run_repo_hygiene_tests.php',
             ],
             'invariants' => [
                 'Chat is not the system of record',
@@ -1448,9 +1450,11 @@ function bakery_agent_work_map_core(): array
                 'tests/run_surface_hygiene_tests.php',
                 'tests/run_navigation_tests.php',
                 'tests/run_i18n_tests.php',
+                'tests/run_lang_catalog_tests.php',
                 'tests/run_integrity_tests.php',
                 'tests/run_release_promotion_tests.php',
                 'tests/run_invoice_send_tests.php',
+                'tests/run_repo_hygiene_tests.php',
             ],
             'invariants' => [
                 'Legacy invoice redirects stay redirect-only',
@@ -1575,6 +1579,7 @@ function bakery_agent_work_map_for_files(array $paths): array
     }
     if ($langTouched) {
         $tests[] = 'tests/run_i18n_tests.php';
+        $tests[] = 'tests/run_lang_catalog_tests.php';
         $invariants[] = 'i18n in lang/en.php and lang/es.php';
     }
     return [

@@ -80,7 +80,7 @@ if [ -n "$CHANGED_SINCE" ]; then
   if [ -z "$changed" ]; then
     echo "NOTE  no files changed since $CHANGED_SINCE; nothing to map"
     if [ "$REPORT" = "json" ]; then
-      printf '%s\n' '{"passed":0,"failed":0,"skipped":0,"suites":[],"ok":true,"note":"no changes"}'
+      printf '%s\n' '{"passed":0,"failed":0,"skipped":0,"known":0,"suites":[],"ok":true,"note":"no changes"}'
     fi
     exit 0
   fi
@@ -96,6 +96,7 @@ if [ "$LINT" -eq 1 ]; then
     fi
   done < <(find "$ROOT" -type f -name '*.php' \
       -not -path "$ROOT/vendor/*" -not -path "$ROOT/storage/*" -not -path "$ROOT/tmp/*" \
+      -not -path "$ROOT/.claude/*" \
       -not -path "$ROOT/tmp_catalog_repairs/*" -not -path "$ROOT/breadeducation/*" \
       -not -path "$ROOT/domain_root/*" -not -name db_test.php -not -name test_db.php -print0)
   if [ "$lint_fail" -ne 0 ]; then echo "FAIL  PHP lint"; exit 1; fi
@@ -141,6 +142,8 @@ is_desktop_only() {
 
 pass=0; fail=0; skipped=0
 failed_list=()
+skipped_list=()
+known_list=()
 declare -a report_suites=()
 echo "== suites (${#run_list[@]})"
 for t in "${run_list[@]}"; do
@@ -151,6 +154,7 @@ for t in "${run_list[@]}"; do
       report_suites+=("{\"name\":\"$name\",\"status\":\"fail\",\"reason\":\"missing\"}")
     else
       echo "SKIP  $name (mapped in agent_work_map but not written yet)"; skipped=$((skipped+1))
+      skipped_list+=("$name")
       report_suites+=("{\"name\":\"$name\",\"status\":\"skip\",\"reason\":\"not_written\"}")
     fi
     continue
@@ -158,6 +162,7 @@ for t in "${run_list[@]}"; do
   if [ "$INCLUDE_DESKTOP_ONLY" -eq 0 ] && is_desktop_only "$name" && [ -z "$SUITES" ]; then
     echo "SKIP  $name (desktop-only: needs production snapshot data or quarantine files)"
     skipped=$((skipped+1))
+    skipped_list+=("$name")
     report_suites+=("{\"name\":\"$name\",\"status\":\"skip\",\"reason\":\"desktop_only\"}")
     continue
   fi
@@ -165,6 +170,10 @@ for t in "${run_list[@]}"; do
   if out="$(timeout 600 php "$t" 2>&1)"; then
     elapsed=$(( $(date +%s) - start_ts ))
     pass=$((pass+1)); echo "PASS  $name"
+    while IFS= read -r known_line; do
+      [ -z "$known_line" ] && continue
+      known_list+=("$name: ${known_line#SKIP  known failure: }")
+    done < <(printf '%s\n' "$out" | grep -E '^SKIP  known failure:' || true)
     report_suites+=("{\"name\":\"$name\",\"status\":\"pass\",\"seconds\":$elapsed}")
   else
     elapsed=$(( $(date +%s) - start_ts ))
@@ -175,13 +184,45 @@ for t in "${run_list[@]}"; do
   fi
 done
 
-echo "== gate: passed=$pass failed=$fail skipped=$skipped"
+known_count=${#known_list[@]}
+echo "== gate: passed=$pass failed=$fail skipped=$skipped known=$known_count"
+if [ "$skipped" -gt 0 ]; then
+  echo "== skipped ($skipped):"
+  printf '      %s\n' "${skipped_list[@]}"
+fi
+if [ "$known_count" -gt 0 ]; then
+  echo "== known failures ($known_count, suite still passed):"
+  printf '      %s\n' "${known_list[@]}"
+fi
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "### Test gate"
+    echo ""
+    echo "Passed $pass, failed $fail, skipped $skipped, known failures $known_count."
+    if [ "$skipped" -gt 0 ]; then
+      echo ""
+      echo "Skipped:"
+      echo ""
+      for item in "${skipped_list[@]}"; do
+        echo "- $item"
+      done
+    fi
+    if [ "$known_count" -gt 0 ]; then
+      echo ""
+      echo "Known failures (these did not fail the gate):"
+      echo ""
+      for item in "${known_list[@]}"; do
+        echo "- $item"
+      done
+    fi
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
 if [ "$REPORT" = "json" ]; then
   suites_json=$(printf '%s,' "${report_suites[@]:-}" | sed 's/,$//')
   ok_json=true
   [ "$fail" -eq 0 ] || ok_json=false
-  printf '{"passed":%s,"failed":%s,"skipped":%s,"ok":%s,"suites":[%s]}\n' \
-    "$pass" "$fail" "$skipped" "$ok_json" "$suites_json"
+  printf '{"passed":%s,"failed":%s,"skipped":%s,"known":%s,"ok":%s,"suites":[%s]}\n' \
+    "$pass" "$fail" "$skipped" "$known_count" "$ok_json" "$suites_json"
 fi
 if [ "$fail" -ne 0 ]; then
   printf '      %s\n' "${failed_list[@]}"

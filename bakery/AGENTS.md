@@ -1,6 +1,6 @@
 # Sour Flour OS — agent instructions
 
-This is a flat PHP + MariaDB bakery operations app. Canonical product manual: `BAKERY_PRODUCT_CONTEXT.md`. Development craft: `docs/AGENT_DEVELOPMENT_MANUAL.md`.
+This is a flat PHP bakery operations app. Staging and Live run MySQL. Local checkouts and CI run MariaDB. Canonical product manual: `BAKERY_PRODUCT_CONTEXT.md`. Development craft: `docs/AGENT_DEVELOPMENT_MANUAL.md`.
 
 **Program handoff (2026-09):** `docs/AGENT_PROGRAM_HANDOFF.md` — remaining build order for missions 30–64.
 
@@ -47,18 +47,16 @@ Grok (Cursor), Codex, and Claude Code share `dgabriner/bakery`. They do not shar
 - **Checkout.** Cursor stays in this folder. Claude Code on this laptop uses a worktree: `git worktree add ..\bakery-claude -b claude/the-loop`. Codex stays in its cloud VM. Pull `main` before starting. Never force-push a shared branch.
 - **Branch prefix.** `grok/…`, `cursor/…`, `codex/…`, or `claude/…`. One loop per branch. Do not use `SheepMiner/Bakery`.
 - **Who writes Staging.** One Staging writer. Desktop auto-push stays that writer unless the owner names someone else for the day. The other two push Git only. Do not run `scripts/push_sftp_stage.ps1` or `scripts/cloud_agent_stage.py` unless you are the named writer. Never SFTP `bakery.sourflour.org/bake`. Live is owner Staging Manager → **Next**, or an explicit queue of the hosted workers.
-- **Tests.** Only one local test gate at a time. Worktrees share MariaDB, and the gate wipes `bakerysf_test`. A Codex VM database can run in parallel.
+- **Tests.** Only one local test gate at a time. Worktrees on this laptop share the local MariaDB, and the gate wipes `bakerysf_test`. A Codex VM database can run in parallel. Staging and Live are MySQL, so new SQL has to run there too.
 - **Schema.** Run `php scripts/next_schema_migration.php --name=slug` and claim that full id in the issue before writing the file. Two branches that both see the same latest file will both take the same next number. Ignore a frozen number in a doc. `docs/AGENT_DEVELOPMENT_MANUAL.md` used to say the next file was `068`; that sentence is retired, and the script is the authority. Do not reuse 062, 114, or 115. 116 is the floor, not a reservation. Do not rename applied migrations. Do not change a user's role in SQL.
 - **Hot files, one writer.** `lang/en.php`, `lang/es.php`, `includes/agent_work_map.php`, `includes/nav.php`, `includes/navigation_catalog.php`, `includes/auth.php`, `scripts/deploy_manifest.ps1`, `includes/header.php`, `includes/config.php`. Language edits stay append-only. If two loops need strings, the integrator adds the keys at merge.
 - **No second path.** Edit the canonical file named in the task. Do not add a root page or a `*_v2` helper. A new root PHP page must be listed in `scripts/deploy_manifest.ps1`.
 
 Grok integrates: merge, Homebase, and the one Staging push. Codex takes a written file allowlist and the test that must stay green. Claude Code reads one fat page in its own worktree and keeps that page's existing test green.
 
-## Model usage (Ox Alpha Free window, ends ~2026-08-27)
+## Model usage
 
-- Default model is pinned in `.opencode/opencode.json`; `.cursor/rules/*.mdc` load into opencode too — one rulebook, both harnesses.
-- Reasoning variants: `max` for multi-step homebase mission loops; `high`/`low` while iterating a single file or re-running tests.
-- Congestion: retry stalled streams or drop a variant; batch bigger work units per session instead of many small round trips.
-- Big context is free — read the whole module set plus `BAKERY_PRODUCT_CONTEXT.md` for scoped loops instead of grep-slices.
-- The window closes: complete every handoff (all eight §10 fields), pin decisions, and log learnings to Homebase before switching models. Nothing durable lives only in model memory.
-- Secrets stay out of context: `.env*` files are read-denied by config; never paste credentials, dumps, or customer data into any provider.
+- Extra High for planning, money, auth, and schema.
+- High for test reruns and small edits.
+- One chat per loop.
+- Stay under 200K context.
