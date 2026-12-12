@@ -1377,10 +1377,28 @@ function bakery_demand_self_heal_result(bool $ran, string $reason, string $sellD
     ];
 }
 
+/**
+ * GET_LOCK names are server-wide. Staging and Live can share one MySQL host,
+ * so the name carries the connected database and one never blocks the other.
+ */
+function bakery_demand_self_heal_lock_name(PDO $db): string
+{
+    $name = '';
+    try {
+        $name = (string)$db->query('SELECT DATABASE()')->fetchColumn();
+    } catch (Throwable $e) {
+        error_log('demand self heal lock name: ' . $e->getMessage());
+    }
+    // MySQL caps a lock name at 64 characters.
+    return substr('bakery_demand_self_heal:' . $name, 0, 64);
+}
+
 function bakery_demand_self_heal_acquire(PDO $db): bool
 {
     try {
-        $got = $db->query("SELECT GET_LOCK('bakery_demand_self_heal', 2)")->fetchColumn();
+        $stmt = $db->prepare('SELECT GET_LOCK(?, 2)');
+        $stmt->execute([bakery_demand_self_heal_lock_name($db)]);
+        $got = $stmt->fetchColumn();
     } catch (Throwable $e) {
         error_log('demand self heal lock: ' . $e->getMessage());
         return false;
@@ -1391,7 +1409,7 @@ function bakery_demand_self_heal_acquire(PDO $db): bool
 function bakery_demand_self_heal_release(PDO $db): void
 {
     try {
-        $db->query("SELECT RELEASE_LOCK('bakery_demand_self_heal')");
+        $db->prepare('SELECT RELEASE_LOCK(?)')->execute([bakery_demand_self_heal_lock_name($db)]);
     } catch (Throwable $e) {
         error_log('demand self heal unlock: ' . $e->getMessage());
     }
@@ -1547,12 +1565,19 @@ function bakery_demand_self_heal_if_stale(PDO $db, ?DateTimeImmutable $now = nul
     if (!bakery_demand_self_heal_window_open($now)) {
         return bakery_demand_self_heal_result(false, 'before_window', $sellDay);
     }
-    // POST and the nightly script are the writers. Backfill stays off so a
-    // page heal cannot rewrite a punch older than 7 days.
-    bakery_time_clock_autoclose_stale($db, $now->getTimestamp(), false);
     $result = bakery_demand_overnight_run($db, $now, [
         'source' => 'self_heal',
     ]);
+    // Stale punches close after the build, only on a run that built, so a
+    // time clock error cannot stop the orders. Backfill stays off so a page
+    // heal cannot rewrite a punch older than 7 days.
+    if (!empty($result['ran'])) {
+        try {
+            bakery_time_clock_autoclose_stale($db, $now->getTimestamp(), false);
+        } catch (Throwable $e) {
+            error_log('demand self heal time clock: ' . $e->getMessage());
+        }
+    }
     return bakery_demand_self_heal_result(
         (bool)$result['ran'],
         (string)$result['reason'],

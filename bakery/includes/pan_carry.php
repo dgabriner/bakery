@@ -12,7 +12,13 @@
  * 1: copy a stop only when the driver marked it not delivered
  * (delivery_status failed), or a manager stored a request with
  * bakery_pan_carry_manager_request. Stops nobody closed are not copied.
- * bakery_pan_carry_unrecorded_report lists those stops for the daily list.
+ * A not-delivered stop is also not copied when its Exception Desk case
+ * (delivery_recovery_cases) says the customer asked us not to come
+ * (failure_reason customer_request), or a manager already settled it
+ * (workflow_state resolved or closed, or a credit requested or issued).
+ * bakery_pan_carry_unrecorded_report lists all of those stops for the daily
+ * list. A manager request that was never placed expires once its target
+ * date has passed.
  *
  * 0: the previous rule. An open stop is copied when that driver recorded at
  * least one outcome that day. A not-delivered stop is not copied, unless a
@@ -165,6 +171,7 @@ function bakery_pan_carry_forward_recent(PDO $db, string $today, int $days = 7):
 {
     $today = bakery_survey_validate_ymd($today);
     $days = max(1, min(14, $days));
+    bakery_pan_carry_expire_requests($db, $today);
     $cursor = new DateTimeImmutable($today);
     $out = [];
     for ($i = 1; $i <= $days; $i++) {
@@ -172,6 +179,36 @@ function bakery_pan_carry_forward_recent(PDO $db, string $today, int $days = 7):
         $out[$source] = bakery_pan_carry_forward_day($db, $source, $today);
     }
     return $out;
+}
+
+/**
+ * A manager request whose target day has passed was never placed. Mark it
+ * expired so it does not stay "requested" forever. The stop is not copied.
+ */
+function bakery_pan_carry_expire_requests(PDO $db, string $today): int
+{
+    if (!bakery_pan_carry_ready($db)) {
+        return 0;
+    }
+    $today = bakery_survey_validate_ymd($today);
+    $stmt = $db->prepare(
+        "SELECT id FROM route_carry_forwards
+         WHERE outcome = 'requested' AND status = 'active' AND target_date < ?"
+    );
+    $stmt->execute([$today]);
+    $expire = $db->prepare(
+        "UPDATE route_carry_forwards SET outcome = 'expired'
+         WHERE id = ? AND outcome = 'requested' AND status = 'active'"
+    );
+    $count = 0;
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $id) {
+        $expire->execute([(int)$id]);
+        if ($expire->rowCount() === 1) {
+            bakery_pan_carry_audit($db, (int)$id, 'expire', 'outcome', 'requested', 'expired');
+            $count++;
+        }
+    }
+    return $count;
 }
 
 /**
@@ -260,6 +297,11 @@ function bakery_pan_carry_real_miss_will_copy(PDO $db, array $stop, bool $reques
     if ($status !== 'failed' && !$requested) {
         return false;
     }
+    // A manager request is its own decision. Without one, the Exception Desk
+    // case can hold a not-delivered stop back.
+    if (!$requested && bakery_pan_carry_recovery_hold($db, (int)($stop['assignment_id'] ?? 0)) !== '') {
+        return false;
+    }
     $notes = (string)($stop['notes'] ?? '');
     if (preg_match('/(^|\n)\s*Skipped:/', $notes) === 1) {
         return false;
@@ -280,6 +322,40 @@ function bakery_pan_carry_real_miss_will_copy(PDO $db, array $stop, bool $reques
         return false;
     }
     return true;
+}
+
+/**
+ * Why the Exception Desk holds a not-delivered stop back from the next day.
+ * customer_request: the driver's case says the customer asked us not to come.
+ * case_resolved: a manager resolved or closed the case, or asked for or
+ * issued a credit. Empty: no case, or a case still open, so the stop copies.
+ * Values match includes/delivery_recovery.php.
+ */
+function bakery_pan_carry_recovery_hold(PDO $db, int $assignmentId): string
+{
+    if ($assignmentId <= 0 || !table_exists($db, 'delivery_recovery_cases')) {
+        return '';
+    }
+    $stmt = $db->prepare(
+        'SELECT failure_reason, workflow_state, billing_handoff
+         FROM delivery_recovery_cases
+         WHERE failed_assignment_id = ? OR active_assignment_id = ?
+         ORDER BY id DESC
+         LIMIT 1'
+    );
+    $stmt->execute([$assignmentId, $assignmentId]);
+    $case = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$case) {
+        return '';
+    }
+    if ((string)$case['failure_reason'] === 'customer_request') {
+        return 'customer_request';
+    }
+    if (in_array((string)$case['workflow_state'], ['resolved', 'closed'], true)
+        || in_array((string)$case['billing_handoff'], ['credit_requested', 'credit_issued'], true)) {
+        return 'case_resolved';
+    }
+    return '';
 }
 
 /**
@@ -733,10 +809,12 @@ function bakery_pan_carry_manager_request(PDO $db, int $assignmentId, ?int $user
 }
 
 /**
- * Stops nobody closed. Empty when the previous carry rule is on, because that
- * rule copies those stops instead of listing them.
+ * Stops that were not copied and need a person to look: stops nobody closed
+ * (reason unrecorded), and not-delivered stops the Exception Desk held back
+ * (reason customer_request or case_resolved). Empty when the previous carry
+ * rule is on, because that rule copies open stops instead of listing them.
  *
- * @return list<array{customer_id:int,customer_name:string,driver_id:int,assignment_id:int,source_date:string,pieces:int,delivery_status:string}>
+ * @return list<array{customer_id:int,customer_name:string,driver_id:int,assignment_id:int,source_date:string,pieces:int,delivery_status:string,reason:string}>
  */
 function bakery_pan_carry_unrecorded_report(PDO $db, string $sourceDate): array
 {
@@ -757,7 +835,16 @@ function bakery_pan_carry_unrecorded_report(PDO $db, string $sourceDate): array
         if ($existing && (string)($existing['outcome'] ?? '') !== 'requested') {
             continue;
         }
-        if (!bakery_pan_carry_stop_is_eligible($db, $stop)) {
+        if ((string)($stop['delivery_status'] ?? '') === 'failed') {
+            $reason = bakery_pan_carry_recovery_hold($db, (int)($stop['assignment_id'] ?? 0));
+            // Passing true skips the case check, so this asks only whether the
+            // stop would copy if the case did not hold it back.
+            if ($reason === '' || !bakery_pan_carry_real_miss_will_copy($db, $stop, true)) {
+                continue;
+            }
+        } elseif (bakery_pan_carry_stop_is_eligible($db, $stop)) {
+            $reason = 'unrecorded';
+        } else {
             continue;
         }
         $pan = bakery_pan_carry_pan_counts($db, (int)$stop['daily_order_id']);
@@ -769,6 +856,7 @@ function bakery_pan_carry_unrecorded_report(PDO $db, string $sourceDate): array
             'source_date' => $sourceDate,
             'pieces' => (int)$pan['pan_qty'],
             'delivery_status' => (string)($stop['delivery_status'] ?? ''),
+            'reason' => $reason,
         ];
     }
     return $rows;

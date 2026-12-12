@@ -34,33 +34,64 @@ $backfill = in_array('--backfill', $argv, true);
 
 $db = null;
 $exitCode = 0;
+$guardPassed = false;
+$result = null;
 try {
     $db = check_mysql_connection();
     $GLOBALS['db'] = $db;
     bakery_demand_scheduler_assert_cli($db, $force);
-    $clockClose = bakery_time_clock_autoclose_stale($db, null, $backfill);
+    $guardPassed = true;
     $result = bakery_demand_overnight_run($db, bakery_cron_now(), [
         'source' => 'cron',
-        'time_clock_closed' => count($clockClose['closed']),
-        'time_clock_reported' => count($clockClose['reported']),
-        'time_clock_backfill' => $backfill,
     ]);
-    $dbName = (string)$db->query('SELECT DATABASE()')->fetchColumn();
-    if ($json) {
-        echo json_encode($result, JSON_UNESCAPED_SLASHES) . "\n";
-    } else {
-        echo bakery_demand_overnight_log_line($result, $dbName);
-    }
 } catch (Throwable $e) {
     $exitCode = 1;
     if (!bakery_demand_overnight_failure_recorded()) {
-        $meta = ['error' => substr($e->getMessage(), 0, 200)];
-        if ($db instanceof PDO) {
-            bakery_cron_record_run($db, 'demand_scheduler', 'failed', $meta);
-        } else {
-            bakery_cron_record_run(null, 'demand_scheduler', 'failed', $meta);
+        try {
+            bakery_cron_record_run($db instanceof PDO ? $db : null, 'demand_scheduler', 'failed', [
+                'error' => substr($e->getMessage(), 0, 200),
+            ]);
+        } catch (Throwable $inner) {
+            fwrite(STDERR, 'failed stamp: ' . $inner->getMessage() . "\n");
         }
     }
     fwrite(STDERR, $e->getMessage() . "\n");
+    $result = bakery_demand_overnight_blank(
+        bakery_demand_self_heal_sell_day(bakery_cron_now()),
+        'cron',
+        []
+    );
+    // refused: connected, but the database guard said no. failed: anything else.
+    $result['ok'] = false;
+    $result['reason'] = ($db instanceof PDO && !$guardPassed) ? 'refused' : 'failed';
+}
+
+// Stale punches close after the build, and only on a run that built. A time
+// clock error is logged and does not undo or block the orders. A locked or
+// already-built run does not close punches again.
+if ($db instanceof PDO && !empty($result['ran'])) {
+    try {
+        $clockClose = bakery_time_clock_autoclose_stale($db, null, $backfill);
+        $result['time_clock_closed'] = count($clockClose['closed']);
+        $result['time_clock_reported'] = count($clockClose['reported']);
+    } catch (Throwable $e) {
+        error_log('demand scheduler time clock: ' . $e->getMessage());
+        fwrite(STDERR, 'time clock: ' . $e->getMessage() . "\n");
+    }
+}
+
+$dbName = '';
+if ($db instanceof PDO) {
+    try {
+        $dbName = (string)$db->query('SELECT DATABASE()')->fetchColumn();
+    } catch (Throwable $e) {
+        $dbName = '';
+    }
+}
+// One result line on every path, so grep "^sell_day=" shows a bad night too.
+if ($json) {
+    echo json_encode($result + ['db' => $dbName], JSON_UNESCAPED_SLASHES) . "\n";
+} else {
+    echo bakery_demand_overnight_log_line($result, $dbName);
 }
 exit($exitCode);
