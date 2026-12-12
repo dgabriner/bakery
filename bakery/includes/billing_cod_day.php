@@ -1,7 +1,8 @@
 <?php
 /**
  * Daily COD cash by driver. Expected cash versus what the driver collected.
- * Invoice and check accounts are not in this list.
+ * Invoice and check accounts are not in this list. A store still Pending,
+ * with no delivery confirmation, is not in the total.
  */
 if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
@@ -9,6 +10,16 @@ if (!defined('ACCESS_ALLOWED')) {
 
 require_once __DIR__ . '/billing_header.php';
 require_once __DIR__ . '/cod_square_guard.php';
+
+function bakery_billing_cod_stop_is_unconfirmed_pending(array $order): bool
+{
+    if (trim((string)($order['delivery_confirmed_at'] ?? '')) !== '') {
+        return false;
+    }
+    $orderStatus = strtolower(trim((string)($order['status'] ?? '')));
+    $assignmentStatus = strtolower(trim((string)($order['assignment_delivery_status'] ?? '')));
+    return $orderStatus === 'pending' || $assignmentStatus === 'pending';
+}
 
 /**
  * @return list<array{driver_id:int,driver_name:string,expected:float,collected:float,stop_count:int}>
@@ -29,6 +40,9 @@ function bakery_billing_cod_driver_day(PDO $db, string $date): array
         if (function_exists('bakery_billing_is_fixture_noise') && bakery_billing_is_fixture_noise($order)) {
             continue;
         }
+        if (bakery_billing_cod_stop_is_unconfirmed_pending($order)) {
+            continue;
+        }
         $ids[] = (int)$order['id'];
     }
     $itemsByOrder = function_exists('bakery_billing_load_items')
@@ -37,6 +51,9 @@ function bakery_billing_cod_driver_day(PDO $db, string $date): array
     $byDriver = [];
     foreach ($orders as $order) {
         if (function_exists('bakery_billing_is_fixture_noise') && bakery_billing_is_fixture_noise($order)) {
+            continue;
+        }
+        if (bakery_billing_cod_stop_is_unconfirmed_pending($order)) {
             continue;
         }
         $orderId = (int)$order['id'];

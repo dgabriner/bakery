@@ -27,20 +27,33 @@ $summary = route_manager_compute_cash_summary([
 ]);
 
 route_manager_cash_assert_same([
-    'cod_stop_count' => 3,
+    'cod_stop_count' => 2,
     'cod_delivered_count' => 2,
     'cash_recorded_count' => 1,
     'cash_unrecorded_count' => 1,
     'cash_on_hand' => 96.75,
-    'expected_remaining' => 8.0,
-    'turn_in_total' => 104.75,
+    'expected_remaining' => 0.0,
+    'turn_in_total' => 96.75,
     'cash_turned_in' => null,
     'cash_still_owed' => 96.75,
-    'total_sold' => 204.75,
+    'total_sold' => 196.75,
     'prepaid_stop_count' => 0,
     'collected_recorded' => 11.25,
     'collected_estimated' => 85.5,
-], $summary, 'Route Manager includes completed Pan Dulce cash from the final delivery total when cash was not recorded');
+], $summary, 'Route Manager includes completed Pan Dulce cash and leaves an unconfirmed Pending stop out');
+
+$pendingKept = route_manager_compute_cash_summary([
+    ['payment_collection' => 'cod', 'delivery_status' => 'pending', 'assignment_status' => 'pending', 'total_amount' => 8, 'delivery_confirmed_at' => '2026-12-09 15:00:00', 'amount_collected' => 8],
+    ['payment_collection' => 'cod', 'delivery_status' => 'delivered', 'assignment_status' => 'pending', 'order_status' => 'pending', 'total_amount' => 9],
+    ['payment_collection' => 'cod', 'delivery_status' => 'delivered', 'total_amount' => 4, 'amount_collected' => 4],
+    ['payment_collection' => 'cod', 'delivery_status' => 'in_transit', 'order_status' => 'out_for_delivery', 'total_amount' => 3],
+    ['payment_collection' => 'cod', 'delivery_status' => 'in_transit', 'order_status' => 'pending', 'total_amount' => 6],
+]);
+route_manager_cash_assert_same(12.0, $pendingKept['collected_recorded'], 'a Pending stop with a delivery confirmation still counts as collected cash');
+route_manager_cash_assert_same(0.0, $pendingKept['collected_estimated'], 'an unconfirmed store that is still Pending is not estimated into cash');
+route_manager_cash_assert_same(3.0, $pendingKept['expected_remaining'], 'a stop out for delivery still counts; one whose order is still Pending does not');
+route_manager_cash_assert_same(15.0, $pendingKept['total_sold'], 'an unconfirmed Pending store is left out of the cash total');
+route_manager_cash_assert_same(3, $pendingKept['cod_stop_count'], 'unconfirmed Pending stores are left out of the COD stop count');
 
 $defaultCod = route_manager_compute_cash_summary([
     // Missing payment_collection must default to COD (schema default), not signature.

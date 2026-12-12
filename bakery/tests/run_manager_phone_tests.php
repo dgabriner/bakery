@@ -811,6 +811,19 @@ manager_phone_assert(
     $p6OverrideCash['summary']['cod_stop_count'] === 3 && $p6OverrideCash['summary']['prepaid_stop_count'] === 0,
     'a manager COD override on a prepaid stop brings it back into the cash count'
 );
+$pendingUnconfirmed = $p6Raw[0];
+$pendingUnconfirmed['delivery_confirmed_at'] = null;
+$pendingUnconfirmed['amount_collected'] = '40.00';
+$pendingUnconfirmed['cash_delivery_status'] = 'delivered';
+$pendingUnconfirmed['order_status'] = 'pending';
+$pendingCash = bakery_manager_phone_driver_cash([bakery_manager_phone_shape_stop($pendingUnconfirmed)], null);
+manager_phone_assert(
+    $pendingCash['show'] === false
+        && $pendingCash['summary']['cod_stop_count'] === 0
+        && $pendingCash['summary']['collected_recorded'] === 0.0
+        && $pendingCash['summary']['cash_on_hand'] === 0.0,
+    'a store still Pending with no delivery confirmed is left out of phone cash'
+);
 manager_phone_assert(
     bakery_manager_phone_driver_cash([$p6Raw[3]], null)['show'] === false,
     'a driver with no COD stops and no turn-in has no cash panel'

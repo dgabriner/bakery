@@ -84,18 +84,18 @@ assert_true(!bakery_cod_cash_blocked([
 ]), 'a logged override unblocks COD cash');
 
 $cash = route_manager_compute_cash_summary([
-    ['payment_collection' => 'cod', 'delivery_status' => 'pending', 'total_amount' => 18.00, 'square_prepaid' => true],
+    ['payment_collection' => 'cod', 'delivery_status' => 'in_transit', 'total_amount' => 18.00, 'square_prepaid' => true],
     ['payment_collection' => 'cod', 'delivery_status' => 'pending', 'total_amount' => 7.00],
     [
         'payment_collection' => 'cod',
-        'delivery_status' => 'pending',
+        'delivery_status' => 'in_transit',
         'total_amount' => 5.00,
         'square_prepaid' => true,
         'cod_override_reason' => 'Manager collected at the door',
     ],
 ]);
-assert_eq(2, (int)$cash['cod_stop_count'], 'prepaid stop is left out of COD cash expected');
-accuracy_float(12.00, (float)$cash['expected_remaining'], 'prepaid stop is not in the COD cash remaining');
+assert_eq(1, (int)$cash['cod_stop_count'], 'unconfirmed Pending stores and prepaid stops stay out of COD cash');
+accuracy_float(5.00, (float)$cash['expected_remaining'], 'unconfirmed Pending cash is not counted; a prepaid override still is');
 assert_eq(1, (int)$cash['prepaid_stop_count'], 'prepaid stops are counted for the route');
 
 echo "Report lists mismatches and does not rewrite them\n";
@@ -435,6 +435,27 @@ $db->prepare(
      VALUES (?, ?, 2, 2, 10.00, 20.00)'
 )->execute([$convenOrder, $pricedId]);
 
+$pendingCustomer = $insertCustomer('Pending Harbor', 'cod');
+$db->prepare(
+    'INSERT INTO daily_orders (customer_id, order_date, status, total_amount, delivery_order_total, driver_id, amount_collected)
+     VALUES (?, ?, ?, ?, ?, ?, ?)'
+)->execute([$pendingCustomer, $codDate, 'pending', 99.00, 99.00, $driverId, 99.00]);
+$assignedPendingCustomer = $insertCustomer('Assigned Pending', 'cod');
+$db->prepare(
+    'INSERT INTO daily_orders (customer_id, order_date, status, total_amount, delivery_order_total, driver_id, amount_collected)
+     VALUES (?, ?, ?, ?, ?, ?, ?)'
+)->execute([$assignedPendingCustomer, $codDate, 'delivered', 40.00, 40.00, $driverId, 40.00]);
+$assignedPendingOrder = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+     VALUES (?, ?, ?, 1, ?)'
+)->execute([$assignedPendingOrder, $driverId, $codDate, 'pending']);
+$confirmedPendingCustomer = $insertCustomer('Confirmed Pending', 'cod');
+$db->prepare(
+    'INSERT INTO daily_orders (customer_id, order_date, status, total_amount, delivery_order_total, delivery_confirmed_at, driver_id, amount_collected)
+     VALUES (?, ?, ?, ?, ?, NOW(), ?, ?)'
+)->execute([$confirmedPendingCustomer, $codDate, 'pending', 6.00, 6.00, $driverId, 6.00]);
+
 $builtOrder = $insertOrder($builtCustomer, 20.00);
 $db->prepare(
     'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, delivered_quantity, unit_price, line_total)
@@ -451,9 +472,9 @@ foreach ($day as $row) {
 }
 assert_true(is_array($dayRow), 'COD day lists the driver who has cash stops');
 assert_eq($driverName, (string)$dayRow['driver_name'], 'COD day names the driver');
-accuracy_float(10.00, (float)$dayRow['expected'], 'COD day expected cash uses the stored header when the credit has no line');
-accuracy_float(10.00, (float)$dayRow['collected'], 'COD day collected cash is what the driver recorded');
-assert_true((int)$dayRow['stop_count'] >= 1, 'COD day counts the cash stops');
+accuracy_float(16.00, (float)$dayRow['expected'], 'COD day expected cash keeps a confirmed stop and leaves unconfirmed Pending stores out');
+accuracy_float(16.00, (float)$dayRow['collected'], 'COD day collected cash skips a Pending store whose delivery is not confirmed');
+assert_eq(3, (int)$dayRow['stop_count'], 'COD day leaves out a Pending store whose delivery is not confirmed');
 
 $invoiceIds = array_map(static function ($row) {
     return (int)$row['id'];
