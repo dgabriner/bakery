@@ -152,6 +152,9 @@ $packDeskNotice = !empty($_GET['notice']) ? substr(trim((string)$_GET['notice'])
 
 try {
     require_once __DIR__ . '/includes/demand_review.php';
+    if (in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true)) {
+        bakery_demand_review_memo_enable();
+    }
     $demandFilters = ($packForDriver && $packDriverId > 0) ? ['driver_id' => $packDriverId] : [];
     $lineItems = bakery_operating_demand_lines($db, $selectedDate, $demandFilters);
     if ($isBaker && is_array($bakerProductIds)) {

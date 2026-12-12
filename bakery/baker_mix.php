@@ -9,6 +9,7 @@ require_once 'includes/config.php';
 require_once 'includes/database.php';
 require_once 'includes/daily_order_generation.php';
 require_once 'includes/baker_mix.php';
+require_once 'includes/ingredient_requirements.php';
 require_once 'includes/kitchen_segments.php';
 require_once 'includes/operational_exceptions.php';
 
@@ -30,6 +31,10 @@ $selectedDay = bakery_standing_day_from_date($selectedDate);
 
 bakery_try_build_from_standing_post($db);
 
+if (in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true)) {
+    bakery_demand_review_memo_enable();
+}
+
 $bakerProductIds = function_exists('bakery_baker_product_ids') ? bakery_baker_product_ids($db) : null;
 $sheet = [
     'date' => $selectedDate,
@@ -49,6 +54,7 @@ try {
 }
 
 $batches = $sheet['batches'];
+$missingFormulas = bakery_ingredient_missing_formula_notices($batches);
 $starterFeedings = $sheet['starter_feedings'];
 $productionHref = 'production.php?date=' . rawurlencode($selectedDate);
 $packHref = 'pack_list.php?date=' . rawurlencode($selectedDate);
@@ -95,6 +101,15 @@ $page_title = bakery_t('page.baker_mix');
         </form>
     </header>
 
+    <?php if ($missingFormulas !== []): ?>
+        <div class="bm-alert bm-alert--warn" role="status">
+            <ul class="bm-missing-formula">
+                <?php foreach ($missingFormulas as $notice): ?>
+                    <li><?php echo htmlspecialchars(bakery_ingredient_missing_formula_text((int)$notice['pieces'], (string)$notice['product_name']), ENT_QUOTES, 'UTF-8'); ?></li>
+                <?php endforeach; ?>
+            </ul>
+        </div>
+    <?php endif; ?>
     <?php if ($error !== ''): ?>
         <div class="bm-alert bm-alert--error" role="alert"><?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?></div>
     <?php elseif (empty($batches)): ?>
@@ -281,6 +296,8 @@ button.bm-link { font: inherit; cursor: pointer; }
 .bm-chip { background: rgba(255,255,255,.14); border-radius: 999px; padding: 4px 10px; font-size: .82rem; font-weight: 700; }
 .bm-alert { border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
 .bm-alert--error { background: #fdeceb; border: 1px solid #e6a29c; color: #76251e; }
+.bm-alert--warn { background: #fff4ec; border: 1px solid #f3cdb3; color: #56301d; }
+.bm-missing-formula { margin: 0; padding-left: 1.2rem; }
 .bm-empty { text-align: center; padding: 32px 16px; background: #fbf9f6; border: 1px dashed #d9d4cf; border-radius: 12px; }
 .bm-btn { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 16px; border-radius: 10px; background: #1f6540; color: #fff; font-weight: 700; text-decoration: none; }
 .bm-section-title { margin: 0 0 4px; font-size: 1.2rem; color: #56301d; }

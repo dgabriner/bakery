@@ -4,6 +4,8 @@ if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . '/order_goods.php';
+
 function bakery_inventory_ready(PDO $db): bool {
     return table_exists($db, 'product_inventory_days')
         && table_exists($db, 'inventory_movements')
@@ -74,13 +76,14 @@ function bakery_inventory_load_progress(PDO $db, string $date): array
         return $empty;
     }
     $date = bakery_inventory_validate_date($date);
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
 
     $reqStmt = $db->prepare(
         "SELECT doa.driver_id, COALESCE(MAX(d.name), '') AS driver_name,
                 COALESCE(SUM(doi.quantity), 0) AS required_units
          FROM daily_order_assignments doa
          JOIN daily_orders do ON do.id = doa.daily_order_id
-         JOIN daily_order_items doi ON doi.daily_order_id = do.id
+         JOIN daily_order_items doi ON doi.daily_order_id = do.id{$goodsSql}
          LEFT JOIN drivers d ON d.id = doa.driver_id
          WHERE doa.delivery_date = ?
            AND do.order_date = ?
@@ -683,7 +686,8 @@ function bakery_inventory_driver_delivered_by_product(PDO $db, string $date, int
            AND doa.delivery_date = ?
            AND do.order_date = doa.delivery_date
            AND doa.delivery_status = 'delivered'
-           AND do.status IN ('delivered', 'invoiced')
+           AND do.status IN ('delivered', 'invoiced')"
+        . bakery_order_goods_only_sql($db, 'doi') . "
          GROUP BY doi.product_id"
     );
     $stmt->execute([$driverId, $date]);
@@ -771,7 +775,8 @@ function bakery_inventory_allocate_delivery_credits(
         'SELECT doi.id, doi.product_id, doi.quantity, doi.delivered_quantity, p.name AS product_name
          FROM daily_order_items doi
          JOIN products p ON p.id = doi.product_id
-         WHERE doi.daily_order_id = ?
+         WHERE doi.daily_order_id = ?'
+        . bakery_order_goods_only_sql($db, 'doi') . '
          ORDER BY doi.id ASC'
     );
     $itemStmt->execute([$dailyOrderId]);
@@ -1662,7 +1667,8 @@ function bakery_inventory_seed_driver_loads_from_supposed(
          LEFT JOIN driver_loads dl ON dl.driver_id = doa.driver_id AND dl.delivery_date = doa.delivery_date
          LEFT JOIN driver_load_items li ON li.driver_load_id = dl.id AND li.product_id = p.id
          WHERE doa.delivery_date = ? AND do.order_date = doa.delivery_date
-           AND doa.delivery_status <> 'cancelled'
+           AND doa.delivery_status <> 'cancelled'"
+        . bakery_order_goods_only_sql($db, 'doi') . "
          GROUP BY doa.driver_id, p.id
          HAVING COALESCE(SUM(doi.quantity), 0) > 0
          ORDER BY doa.driver_id, p.id"
