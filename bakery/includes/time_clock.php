@@ -593,6 +593,23 @@ function bakery_time_clock_format_duration(int $minutes): string
 }
 
 /**
+ * The working day a clock-in belongs to. A clock-in at 6 PM or later is a
+ * night shift for the next morning, so a 10 PM punch is not "from an earlier
+ * day" at 2 AM.
+ */
+function bakery_time_clock_operating_day(int $inTs): string
+{
+    $day = date('Y-m-d', $inTs);
+    if ((int)date('G', $inTs) >= 18) {
+        $next = strtotime($day . ' 12:00:00 +1 day');
+        if ($next !== false) {
+            $day = date('Y-m-d', $next);
+        }
+    }
+    return $day;
+}
+
+/**
  * @param array<string, mixed> $punch
  * @return list<string>
  */
@@ -606,9 +623,8 @@ function bakery_time_clock_flags(array $punch, ?int $now = null): array
     $outRaw = $punch['clock_out_at'] ?? null;
     $outTs = ($outRaw !== null && $outRaw !== '') ? strtotime((string)$outRaw) : null;
     $flags = [];
-    $todayStart = strtotime(date('Y-m-d', $now) . ' 00:00:00');
     if ($outTs === null || $outTs === false) {
-        if ($todayStart !== false && ($inTs < $todayStart || ($now - $inTs) > 12 * 3600)) {
+        if (bakery_time_clock_operating_day($inTs) < date('Y-m-d', $now) || ($now - $inTs) > 12 * 3600) {
             $flags[] = 'no_out';
         }
     } else {
@@ -626,10 +642,29 @@ function bakery_time_clock_flags(array $punch, ?int $now = null): array
     return $flags;
 }
 
+/**
+ * A manager decided this punch only when it is closed and the manager saved
+ * it at or after the clock out. An edit made while the person was still on
+ * shift does not decide the clock out they make later. The minute of grace
+ * matches the minute ahead of the server clock that a correction may type.
+ */
 function bakery_time_clock_manager_decided(array $punch): bool
 {
     $manager = $punch['overridden_by_user_id'] ?? null;
-    return $manager !== null && $manager !== '' && (int)$manager > 0;
+    if ($manager === null || $manager === '' || (int)$manager <= 0) {
+        return false;
+    }
+    $outRaw = $punch['clock_out_at'] ?? null;
+    $savedRaw = $punch['overridden_at'] ?? null;
+    if ($outRaw === null || $outRaw === '' || $savedRaw === null || $savedRaw === '') {
+        return false;
+    }
+    $outTs = strtotime((string)$outRaw);
+    $savedTs = strtotime((string)$savedRaw);
+    if ($outTs === false || $savedTs === false) {
+        return false;
+    }
+    return $savedTs + 60 >= $outTs;
 }
 
 /**
@@ -733,6 +768,11 @@ function bakery_time_clock_review(PDO $db, ?int $now = null): array
 function bakery_time_clock_review_note(): string
 {
     return 'Closed from punch review';
+}
+
+function bakery_time_clock_keep_note(): string
+{
+    return 'Kept as recorded';
 }
 
 function bakery_time_clock_changed_by_label(string $name): string
@@ -868,7 +908,132 @@ function bakery_time_clock_week(PDO $db, string $monday, ?int $now = null): arra
 }
 
 /**
- * Replace the working times. The first correction copies the original punch.
+ * The one audited write for every manager change on the time clock.
+ * Stamps are Y-m-d H:i:s. The first change copies the original punch.
+ *
+ * edit:  save $inAt and $outAt as typed.
+ * close: save them only while the punch is still open, checked in the same
+ *        write, so a real clock out that just happened is never replaced.
+ * keep:  save the punch's own times again, unchanged, read in the same write.
+ *
+ * Every mode refuses a time that overlaps another punch for the same person.
+ *
+ * @return array{ok: bool, error?: string}
+ */
+function bakery_time_clock_save_punch(PDO $db, int $editorId, string $editorRole, int $punchId, ?string $inAt, ?string $outAt, string $note, string $mode = 'edit'): array
+{
+    if (!in_array($editorRole, ['administrator', 'manager'], true) || $editorId <= 0) {
+        return ['ok' => false, 'error' => 'forbidden'];
+    }
+    if (!bakery_time_clock_overrides_ready($db)) {
+        return ['ok' => false, 'error' => 'not_ready'];
+    }
+    if (!in_array($mode, ['edit', 'close', 'keep'], true)) {
+        return ['ok' => false, 'error' => 'save_failed'];
+    }
+    $note = trim($note);
+    if ($note === '') {
+        return ['ok' => false, 'error' => 'note_required'];
+    }
+    if (strlen($note) > 255) {
+        $note = substr($note, 0, 255);
+    }
+    $ownTx = !$db->inTransaction();
+    $fail = static function (string $error) use ($db, $ownTx): array {
+        if ($ownTx && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        return ['ok' => false, 'error' => $error];
+    };
+    try {
+        if ($ownTx) {
+            $db->beginTransaction();
+        }
+        $stmt = $db->prepare(
+            'SELECT id, user_id, clock_in_at, clock_out_at, original_clock_in_at, original_clock_out_at
+             FROM time_clock_punches WHERE id = ? LIMIT 1 FOR UPDATE'
+        );
+        $stmt->execute([$punchId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return $fail('not_found');
+        }
+        $isOpen = $row['clock_out_at'] === null || $row['clock_out_at'] === '';
+        if ($mode === 'close' && !$isOpen) {
+            return $fail('not_open');
+        }
+        if ($mode === 'keep') {
+            if ($isOpen) {
+                return $fail('not_open');
+            }
+            $inAt = (string)$row['clock_in_at'];
+            $outAt = (string)$row['clock_out_at'];
+        }
+        $inTs = $inAt !== null && $inAt !== '' ? strtotime($inAt) : false;
+        if ($inTs === false) {
+            return $fail('bad_time');
+        }
+        $outTs = null;
+        if ($outAt !== null && $outAt !== '') {
+            $outTs = strtotime($outAt);
+            if ($outTs === false) {
+                return $fail('bad_time');
+            }
+        } else {
+            $outAt = null;
+        }
+        if ($outAt === null && !$isOpen) {
+            return $fail('bad_time');
+        }
+        $now = time();
+        if ($inTs > $now + 60 || ($outTs !== null && $outTs > $now + 60)) {
+            return $fail('future');
+        }
+        if ($outTs !== null && $outTs <= $inTs) {
+            return $fail('out_before_in');
+        }
+        $overlap = $db->prepare(
+            'SELECT id FROM time_clock_punches
+             WHERE user_id = ? AND id <> ?
+               AND clock_in_at < ?
+               AND (clock_out_at IS NULL OR clock_out_at > ?)
+             LIMIT 1'
+        );
+        $overlap->execute([(int)$row['user_id'], $punchId, $outAt ?? '9999-12-31 23:59:59', $inAt]);
+        if ($overlap->fetchColumn() !== false) {
+            return $fail('overlap');
+        }
+        $already = $row['original_clock_in_at'] !== null && $row['original_clock_in_at'] !== '';
+        $origIn = $already ? (string)$row['original_clock_in_at'] : (string)$row['clock_in_at'];
+        $origOut = $already ? $row['original_clock_out_at'] : $row['clock_out_at'];
+        $update = $db->prepare(
+            'UPDATE time_clock_punches
+             SET clock_in_at = ?, clock_out_at = ?, original_clock_in_at = ?, original_clock_out_at = ?,
+                 override_note = ?, overridden_by_user_id = ?, overridden_at = ?
+             WHERE id = ?' . ($mode === 'close' ? ' AND clock_out_at IS NULL' : '')
+        );
+        $update->execute([$inAt, $outAt, $origIn, $origOut, $note, $editorId, bakery_time_clock_stamp(), $punchId]);
+        if ($mode === 'close' && $update->rowCount() !== 1) {
+            return $fail('not_open');
+        }
+        if ($ownTx) {
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($ownTx && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        if (stripos($e->getMessage(), 'Duplicate') !== false) {
+            return ['ok' => false, 'error' => 'already_in'];
+        }
+        error_log('time clock override failed: ' . $e->getMessage());
+        return ['ok' => false, 'error' => 'save_failed'];
+    }
+    return ['ok' => true];
+}
+
+/**
+ * Replace the working times from the correction form (minutes, Pacific).
  *
  * @return array{ok: bool, error?: string}
  */
@@ -880,12 +1045,8 @@ function bakery_time_clock_override(PDO $db, int $editorId, string $editorRole, 
     if (!bakery_time_clock_overrides_ready($db)) {
         return ['ok' => false, 'error' => 'not_ready'];
     }
-    $note = trim($note);
-    if ($note === '') {
+    if (trim($note) === '') {
         return ['ok' => false, 'error' => 'note_required'];
-    }
-    if (strlen($note) > 255) {
-        $note = substr($note, 0, 255);
     }
     $inAt = bakery_time_clock_parse_local($inLocal);
     if ($inAt === null) {
@@ -898,51 +1059,15 @@ function bakery_time_clock_override(PDO $db, int $editorId, string $editorRole, 
             return ['ok' => false, 'error' => 'bad_time'];
         }
     }
-    $now = time();
-    if (strtotime($inAt) > $now + 60 || ($outAt !== null && strtotime($outAt) > $now + 60)) {
-        return ['ok' => false, 'error' => 'future'];
-    }
-    if ($outAt !== null && strtotime($outAt) <= strtotime($inAt)) {
-        return ['ok' => false, 'error' => 'out_before_in'];
-    }
-    $stmt = $db->prepare(
-        'SELECT id, clock_in_at, clock_out_at, original_clock_in_at, original_clock_out_at
-         FROM time_clock_punches WHERE id = ? LIMIT 1'
-    );
-    $stmt->execute([$punchId]);
-    $row = $stmt->fetch(PDO::FETCH_ASSOC);
-    if (!is_array($row)) {
-        return ['ok' => false, 'error' => 'not_found'];
-    }
-    if ($outAt === null && $row['clock_out_at'] !== null && $row['clock_out_at'] !== '') {
-        return ['ok' => false, 'error' => 'bad_time'];
-    }
-    $already = $row['original_clock_in_at'] !== null && $row['original_clock_in_at'] !== '';
-    $origIn = $already ? (string)$row['original_clock_in_at'] : (string)$row['clock_in_at'];
-    $origOut = $already ? $row['original_clock_out_at'] : $row['clock_out_at'];
-    try {
-        $update = $db->prepare(
-            'UPDATE time_clock_punches
-             SET clock_in_at = ?, clock_out_at = ?, original_clock_in_at = ?, original_clock_out_at = ?,
-                 override_note = ?, overridden_by_user_id = ?, overridden_at = ?
-             WHERE id = ?'
-        );
-        $update->execute([$inAt, $outAt, $origIn, $origOut, $note, $editorId, bakery_time_clock_stamp(), $punchId]);
-    } catch (Throwable $e) {
-        if (stripos($e->getMessage(), 'Duplicate') !== false) {
-            return ['ok' => false, 'error' => 'already_in'];
-        }
-        error_log('time clock override failed: ' . $e->getMessage());
-        return ['ok' => false, 'error' => 'save_failed'];
-    }
-    return ['ok' => true];
+    return bakery_time_clock_save_punch($db, $editorId, $editorRole, $punchId, $inAt, $outAt, $note, 'edit');
 }
 
 /**
  * One-tap close for an open punch on the review list. The out time is the
  * same estimate as auto-close (last activity plus 15 minutes, otherwise
- * 8 hours, never past 12 hours or now). The manager is recorded, and the
- * original open punch is kept. Page reads do not call this.
+ * 8 hours, never past 12 hours or now). The clock in keeps its seconds.
+ * The manager is recorded, and the original open punch is kept. If the
+ * person clocks out first, the close is refused. Page reads do not call this.
  *
  * @return array{ok: bool, error?: string}
  */
@@ -967,7 +1092,8 @@ function bakery_time_clock_review_close(PDO $db, int $editorId, string $editorRo
     if ($outRaw !== null && $outRaw !== '') {
         return ['ok' => false, 'error' => 'not_open'];
     }
-    $inTs = strtotime((string)$row['clock_in_at']);
+    $inAt = (string)$row['clock_in_at'];
+    $inTs = strtotime($inAt);
     if ($inTs === false) {
         return ['ok' => false, 'error' => 'bad_time'];
     }
@@ -977,15 +1103,26 @@ function bakery_time_clock_review_close(PDO $db, int $editorId, string $editorRo
     }
     $activity = bakery_time_clock_last_activity_ts($db, (int)$row['user_id'], $inTs);
     $outTs = bakery_time_clock_autoclose_out_ts($inTs, $activity, $now);
-    $inLocal = bakery_time_clock_pt($inTs)->format('Y-m-d\TH:i');
-    $outLocal = bakery_time_clock_pt($outTs)->format('Y-m-d\TH:i');
-    return bakery_time_clock_override(
+    return bakery_time_clock_save_punch(
         $db,
         $editorId,
         $editorRole,
         $punchId,
-        $inLocal,
-        $outLocal,
-        bakery_time_clock_review_note()
+        $inAt,
+        date('Y-m-d H:i:s', $outTs),
+        bakery_time_clock_review_note(),
+        'close'
     );
+}
+
+/**
+ * One-tap "Keep these times" for a closed review row. The times stay exactly
+ * as recorded. The manager and the time of the decision are recorded with a
+ * fixed note, through the same audited write as a typed correction.
+ *
+ * @return array{ok: bool, error?: string}
+ */
+function bakery_time_clock_review_keep(PDO $db, int $editorId, string $editorRole, int $punchId): array
+{
+    return bakery_time_clock_save_punch($db, $editorId, $editorRole, $punchId, null, null, bakery_time_clock_keep_note(), 'keep');
 }
