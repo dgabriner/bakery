@@ -718,5 +718,57 @@ try {
     $fillCleanup();
 }
 
+echo "\n=== Cron entry is one line and safe to run twice ===\n";
+$schedBody = (string)file_get_contents($root . '/scripts/demand_scheduler.php');
+$assert(strpos($schedBody, "bakery_time_clock_autoclose_stale(\$db, null, \$backfill)") !== false, 'the cron script still closes stale punches');
+$assert(substr_count($schedBody, 'echo ') === 2, 'the cron script has one result echo and one json echo');
+$clearProbeHeartbeat();
+$carryBefore = (int)$db->query('SELECT COUNT(*) FROM route_carry_forwards')->fetchColumn();
+$php = escapeshellarg(PHP_BINARY);
+$script = escapeshellarg($root . '/scripts/demand_scheduler.php');
+$cronErr = $root . '/storage/cron/demand_scheduler_test_err.txt';
+if (!is_dir($root . '/storage/cron')) {
+    mkdir($root . '/storage/cron', 0775, true);
+}
+$runCron = static function () use ($php, $script, $cronErr): array {
+    $lines = [];
+    $code = 0;
+    exec($php . ' ' . $script . ' --force 2>' . escapeshellarg($cronErr), $lines, $code);
+    return ['code' => $code, 'lines' => $lines];
+};
+$other = null;
+try {
+    $other = check_mysql_connection();
+    $gotLock = (string)$other->query("SELECT GET_LOCK('bakery_demand_self_heal', 2)")->fetchColumn();
+    $assert($gotLock === '1', 'the test holds the overnight lock');
+    $lockedRun = $runCron();
+    $assert($lockedRun['code'] === 0, 'a locked cron exits 0');
+    $assert(count($lockedRun['lines']) === 1, 'a locked cron logs one line');
+    $lockedLine = (string)($lockedRun['lines'][0] ?? '');
+    $assert(strpos($lockedLine, 'reason=locked') !== false && strpos($lockedLine, 'ran=0') !== false, 'a locked cron reports locked and does not build');
+    $assert((int)$db->query('SELECT COUNT(*) FROM route_carry_forwards')->fetchColumn() === $carryBefore, 'a locked cron adds no carry copy');
+} catch (Throwable $e) {
+    $assert(false, 'locked cron scenario threw: ' . $e->getMessage());
+} finally {
+    if ($other instanceof PDO) {
+        $other->query("SELECT RELEASE_LOCK('bakery_demand_self_heal')");
+    }
+}
+$clearProbeHeartbeat();
+$nowPt = new DateTimeImmutable('now', new DateTimeZone('America/Los_Angeles'));
+bakery_cron_record_run($db, 'demand_scheduler', 'ok', ['source' => 'scheduler-test'], $nowPt);
+$okBefore = (int)$db->query("SELECT COUNT(*) FROM operational_events WHERE event_type = 'cron_run' AND summary = 'Cron demand_scheduler ok'")->fetchColumn();
+$firstCron = $runCron();
+$secondCron = $runCron();
+$assert($firstCron['code'] === 0 && count($firstCron['lines']) === 1, 'a second run the same day logs one line');
+$assert(strpos((string)($firstCron['lines'][0] ?? ''), 'reason=already_built') !== false, 'a second run the same day does not build');
+$assert($secondCron['code'] === 0 && count($secondCron['lines']) === 1, 'a third run the same day still logs one line');
+$assert(strpos((string)($secondCron['lines'][0] ?? ''), 'ran=0') !== false, 'a third run the same day stays a no-op');
+$okAfter = (int)$db->query("SELECT COUNT(*) FROM operational_events WHERE event_type = 'cron_run' AND summary = 'Cron demand_scheduler ok'")->fetchColumn();
+$assert($okAfter === $okBefore, 'repeat cron runs do not stamp another success');
+$assert((int)$db->query('SELECT COUNT(*) FROM route_carry_forwards')->fetchColumn() === $carryBefore, 'repeat cron runs do not add a carry copy');
+$clearProbeHeartbeat();
+@unlink($root . '/storage/cron/demand_scheduler_test_err.txt');
+
 echo "\nPassed: $pass\nFailed: $fail\n";
 exit($fail > 0 ? 1 : 0);

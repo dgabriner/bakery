@@ -125,4 +125,5 @@ return [
     '120_request_log',
     '121_driver_photo_integrity',
     '122_square_portal_tips',
+    '125_carry_only_real_misses',
 ];
