@@ -1054,6 +1054,32 @@ function bakery_agent_work_map_core(): array
             'bugs' => [],
             'prompt' => null,
         ],
+        'delivery-manager' => [
+            'title' => 'Delivery Manager: plan against actual routes, route suggestions, route knowledge, history',
+            'aliases' => ['delivery-manager-view', 'route-suggestions', 'gerente-de-reparto'],
+            'files' => [
+                'delivery_manager.php',
+                'includes/delivery_manager.php',
+                'includes/delivery_manager.js',
+                'css/delivery_manager.css',
+                'scripts/delivery_manager_suggestions.php',
+                'database/schema/126_delivery_manager_routes.sql',
+                'docs/DELIVERY_MANAGER.md',
+            ],
+            'tests' => [
+                'tests/run_delivery_manager_tests.php',
+                'tests/run_standing_route_analysis_tests.php',
+                'tests/run_navigation_tests.php',
+            ],
+            'invariants' => [
+                'Dated beats standing per customer',
+                'Route writes go through bakery_standing_route_save, bakery_standing_route_save_order, bakery_driver_reorder_remaining_stops and bakery_driver_transfer_assignments',
+                'A suggestion never writes until a manager applies it',
+                'Delivered, skipped and at-the-door stops never move',
+            ],
+            'bugs' => [],
+            'prompt' => null,
+        ],
         'planning-console' => [
             'title' => 'Planning Console: today, week, plan, kitchen and results lenses for running deliveries and the bake plan',
             'aliases' => ['planning-board', 'consola-planeacion'],

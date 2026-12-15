@@ -122,6 +122,7 @@ function bakery_navigation_catalog() {
             'tier' => 'primary',
             'roles' => ['administrator', 'manager'],
             'items' => [
+                ['href' => 'delivery_manager.php', 'label' => 'Delivery Manager', 'description' => 'What the routes did against the plan, suggestions to change them, set routes, history, and what you know about each stop.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'driver.php?change_driver=1', 'label' => 'My Route', 'description' => 'Choose a driver identity and work that driver\'s delivery route.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'driver_assignment.php', 'label' => 'Driver Assignment', 'description' => 'Assign delivery work to drivers for a selected date.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'text_comms.php?view=surveys', 'nav_key' => 'survey_center', 'label' => 'Survey Center', 'description' => 'Lock stores and set order for tomorrow. Manager HQ plus each driver.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
