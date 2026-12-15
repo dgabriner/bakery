@@ -66,7 +66,8 @@ function bakery_admin_workspace_mode_home(string $mode, ?array $server = null): 
 {
     $mode = bakery_admin_workspace_mode_normalize($mode);
     if ($mode === 'driver') {
-        return 'route_manager.php';
+        // Plan against actual, route suggestions, and the day's delivery steps.
+        return 'delivery_manager.php';
     }
     if ($mode === 'production') {
         return 'standing_orders_manager.php';
@@ -107,6 +108,7 @@ function bakery_admin_workspace_mode_pages(string $mode): array
         return array_values(array_unique(array_merge($shared, [
             // Bakery Manager renders the same cards for both roles (manager views P8).
             'manager.php',
+            'delivery_manager.php',
             'route_manager.php',
             'route_summary.php',
             'route_health.php',
@@ -218,6 +220,7 @@ function bakery_admin_workspace_mode_focus_scripts(string $mode): array
     $mode = bakery_admin_workspace_mode_normalize($mode);
     if ($mode === 'driver') {
         return [
+            'delivery_manager.php',
             'route_manager.php',
             'driver_assignment.php',
             'route_health.php',
@@ -548,6 +551,7 @@ function bakery_admin_workspace_mode_shortcuts(string $mode): array
     };
     if ($mode === 'driver') {
         return [
+            ['href' => 'delivery_manager.php', 'label' => $label('nav.item.delivery_manager', 'Delivery Manager'), 'short' => $short('delivery_manager', 'Delivery'), 'page' => 'delivery_manager'],
             ['href' => 'route_manager.php', 'label' => $label('nav.item.route_manager', 'Route Manager'), 'short' => $short('board', 'Board'), 'page' => 'route_manager'],
             ['href' => 'driver_assignment.php', 'label' => $label('nav.item.driver_assignment', 'Driver Assignment'), 'short' => $short('assign', 'Assign'), 'page' => 'driver_assignment'],
             ['href' => 'route_health.php', 'label' => $label('nav.item.route_health', 'Route health'), 'short' => $short('health', 'Health'), 'page' => 'route_health'],

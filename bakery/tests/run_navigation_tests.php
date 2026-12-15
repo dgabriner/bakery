@@ -109,7 +109,7 @@ navigation_test_assert(preg_match('/<a class="bakery-nav__direct [^"]*" href="[^
 $managerClockNav = navigation_test_render_nav('manager', 'time_clock');
 navigation_test_assert(preg_match('/bakery-nav__direct bakery-nav__direct--active" href="[^"]*time_clock\.php"[^>]*aria-current="page"/', $managerClockNav) === 1, 'manager time clock button is active on the clock page');
 foreach ([
-    'driver_assignment.php', 'route_manager.php', 'route_summary.php',
+    'delivery_manager.php', 'driver_assignment.php', 'route_manager.php', 'route_summary.php',
     'route_closeout.php', 'drivers.php', 'standing_routes.php', 'route_analysis.php', 'driver.php?change_driver=1',
     'production_manager.php', 'production_center.php', 'product_manager_plan.php', 'production.php',
     'pack_list.php', 'inventory.php', 'driver_load.php', 'ingredient_requirements.php',
@@ -393,7 +393,8 @@ navigation_test_assert(bakery_admin_workspace_mode_allows('production', 'daily_o
 navigation_test_assert(bakery_admin_workspace_mode_allows('production', 'production_center.php'), 'production manager mode keeps the bake hub');
 navigation_test_assert(!bakery_admin_workspace_mode_allows('production', 'route_manager.php'), 'production manager mode strips the route board');
 navigation_test_assert(!bakery_admin_workspace_mode_allows('production', 'billing_center.php'), 'production manager mode strips billing');
-navigation_test_assert(bakery_admin_workspace_mode_home('driver') === 'route_manager.php', 'driver manager mode opens on the route board');
+navigation_test_assert(bakery_admin_workspace_mode_home('driver') === 'delivery_manager.php', 'driver manager mode opens on the Delivery Manager');
+navigation_test_assert(bakery_admin_workspace_mode_allows('driver', 'route_manager.php'), 'driver manager mode still keeps the route board');
 navigation_test_assert(bakery_admin_workspace_mode_home('production') === 'standing_orders_manager.php', 'production manager mode opens on standing orders');
 
 $driverModeNav = navigation_test_render_nav('administrator', 'route_manager', 'driver');
