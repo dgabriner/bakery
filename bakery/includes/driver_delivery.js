@@ -2419,22 +2419,24 @@
     var hasCountRows = (state.invoiceItems || []).some(function (item) { return Number(item.id) > 0; });
     var piecesInput = $('deliveryPiecesInput');
     if (piecesInput) piecesInput.readOnly = orderEmpty;
+    var route = window.DriverRoute;
+    var canAddProducts = !!(orderEmpty && route && typeof route.canEditStopQuantities === 'function'
+      && route.canEditStopQuantities(state.dailyOrderId));
     var emptyNotice = $('deliveryEmptyOrderNotice');
     if (emptyNotice) {
       emptyNotice.hidden = !orderEmpty;
       // Say what to do, not only that the order is empty: type each product
-      // when the order lists them, otherwise add products or tell the office.
-      emptyNotice.textContent = orderEmpty
-        ? i18n(hasCountRows ? 'empty_order_type_each' : 'empty_order_call_office')
-        : '';
+      // when the order lists them, add products when this driver can, and
+      // only otherwise tell the office.
+      var emptyKey = hasCountRows ? 'empty_order_type_each'
+        : (canAddProducts ? 'qty_empty_order' : 'empty_order_call_office');
+      emptyNotice.textContent = orderEmpty ? i18n(emptyKey, i18n('empty_order_call_office')) : '';
     }
     var flagBtn = $('deliveryFlagEmptyBtn');
     if (flagBtn) flagBtn.hidden = !orderEmpty;
     var addBtn = $('deliveryEmptyAddBtn');
     if (addBtn) {
-      var route = window.DriverRoute;
-      addBtn.hidden = !(orderEmpty && route && typeof route.canEditStopQuantities === 'function'
-        && route.canEditStopQuantities(state.dailyOrderId));
+      addBtn.hidden = !canAddProducts;
       // With product rows to type into, adding another product is the side door.
       addBtn.classList.toggle('btn-primary', !hasCountRows);
       addBtn.classList.toggle('btn-outline', hasCountRows);
