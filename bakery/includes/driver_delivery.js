@@ -2695,6 +2695,9 @@
     }
     state.pendingVarianceConfirm = onConfirm;
     panel.hidden = false;
+    // The question in the action bar says the same thing as the note by the count. Show it once.
+    var modal = $('deliveryPhotoModal');
+    if (modal) modal.classList.add('has-variance-confirm');
     var okBtn = $('deliveryVarianceOkBtn');
     if (okBtn && typeof okBtn.focus === 'function') {
       okBtn.focus({ preventScroll: false });
@@ -2704,7 +2707,16 @@
   function hideVarianceConfirm() {
     var panel = $('deliveryVarianceConfirm');
     if (panel) panel.hidden = true;
+    var modal = $('deliveryPhotoModal');
+    if (modal) modal.classList.remove('has-variance-confirm');
     state.pendingVarianceConfirm = null;
+  }
+
+  // A new count makes the question in the action bar out of date. Finish asks again.
+  function onDriverCountChange() {
+    state.countTouched = true;
+    hideVarianceConfirm();
+    updateDeliveryPreview();
   }
 
   function showEmptyPiecesConfirm(onConfirm) {
@@ -3857,10 +3869,7 @@
       goToStep('delivery');
       updateDeliveryPreview();
     });
-    $('deliveryPiecesInput').addEventListener('input', function () {
-      state.countTouched = true;
-      updateDeliveryPreview();
-    });
+    $('deliveryPiecesInput').addEventListener('input', onDriverCountChange);
     var specialCountsPanel = $('deliverySpecialCounts');
     if (specialCountsPanel) {
       specialCountsPanel.addEventListener('input', function () {
@@ -3868,10 +3877,7 @@
         if (state.invoiceReady) populateInvoicePreview();
       });
     }
-    $('deliveryCreditsInput').addEventListener('input', function () {
-      state.countTouched = true;
-      updateDeliveryPreview();
-    });
+    $('deliveryCreditsInput').addEventListener('input', onDriverCountChange);
     // A tap on a count selects the number in it, so typing replaces it
     // instead of turning 12 into 125.
     ['deliveryPiecesInput', 'deliveryCreditsInput'].forEach(function (id) {
@@ -3935,7 +3941,7 @@
         state.countTouched = true;
         if (!state.orderEmpty) return;
         syncEmptyOrderPiecesFromLines();
-        updateDeliveryPreview();
+        onDriverCountChange();
       });
       countList.addEventListener('focusin', function (event) {
         var rowInput = event.target;
@@ -3957,8 +3963,7 @@
         if (!input || input.disabled || input.readOnly) return;
         var next = Math.max(0, (parseInt(input.value, 10) || 0) + parseInt(button.getAttribute('data-quantity-step') || '0', 10));
         input.value = next;
-        state.countTouched = true;
-        updateDeliveryPreview();
+        onDriverCountChange();
       });
     });
     $('deliveryFileInput').addEventListener('change', onFileChosen);

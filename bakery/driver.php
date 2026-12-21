@@ -2085,15 +2085,6 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                         <span class="delivery-confirmation-total" id="deliveryConfirmationTotal">$0.00</span>
                     </div>
                     <p id="deliveryEmptyOrderNotice" class="delivery-variance-alert" hidden role="alert"></p>
-                    <p id="deliveryWellOverWarning" class="delivery-well-over" hidden></p>
-                    <div class="delivery-variance-alert" id="deliveryVarianceAlert" hidden role="alert">
-                        <strong><?php bakery_te('driver.variance_title'); ?></strong>
-                        <span id="deliveryVarianceText"></span>
-                        <label class="delivery-variance-ack" for="deliveryVarianceAck">
-                            <input type="checkbox" id="deliveryVarianceAck">
-                            <span><?php bakery_te('driver.variance_ack'); ?></span>
-                        </label>
-                    </div>
                     <div class="delivery-confirmation-fields">
                         <label class="delivery-qty-label" id="deliveryPiecesLabel"><?php bakery_te('driver.pieces_delivered'); ?>
                             <small class="delivery-qty-derived" id="deliveryPiecesDerivedHint" hidden><?php bakery_te('driver.pieces_from_products'); ?></small>
@@ -2125,6 +2116,16 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                         </label>
                     </div>
                     <p id="deliveryQtyError" class="delivery-qty-error" hidden role="alert"></p>
+                    <?php /* These two appear while the driver taps - or +. Below the count they cannot push the buttons out from under the thumb. */ ?>
+                    <p id="deliveryWellOverWarning" class="delivery-well-over" hidden></p>
+                    <div class="delivery-variance-alert" id="deliveryVarianceAlert" hidden role="alert">
+                        <strong><?php bakery_te('driver.variance_title'); ?></strong>
+                        <span id="deliveryVarianceText"></span>
+                        <label class="delivery-variance-ack" for="deliveryVarianceAck">
+                            <input type="checkbox" id="deliveryVarianceAck">
+                            <span><?php bakery_te('driver.variance_ack'); ?></span>
+                        </label>
+                    </div>
                     <?php /* The count comes first on a phone. These two lines of detail used to push it below the fold. */ ?>
                     <div class="delivery-ordered-ref" id="deliveryOrderedRef" aria-live="polite"></div>
                     <p class="delivery-confirmation-breakdown" id="deliveryConfirmationBreakdown" aria-live="polite"></p>

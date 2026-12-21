@@ -282,6 +282,25 @@ driver_photo_assert(
         && strpos($openSection, 'updateVarianceUi();') !== false
 );
 driver_photo_assert(
+    'the differs and well-over warnings sit below the count, so tapping - or + does not move the buttons',
+    strpos($page, 'id="deliveryVarianceAlert"') > strpos($page, 'id="deliveryCreditsInput"')
+        && strpos($page, 'id="deliveryWellOverWarning"') > strpos($page, 'id="deliveryCreditsInput"')
+        && strpos($page, 'id="deliveryEmptyOrderNotice"') < strpos($page, 'id="deliveryPiecesInput"')
+);
+driver_photo_assert(
+    'the differs warning shows once while the action bar asks to save anyway',
+    strpos($script, "modal.classList.add('has-variance-confirm')") !== false
+        && strpos($script, "modal.classList.remove('has-variance-confirm')") !== false
+        && strpos($styles, '#deliveryPhotoModal.has-variance-confirm #deliveryVarianceAlert') !== false
+);
+$countChangeSection = driver_photo_section($script, 'function onDriverCountChange', 'function showEmptyPiecesConfirm');
+driver_photo_assert(
+    'a new count takes down a save-anyway question that no longer matches',
+    strpos($countChangeSection, 'hideVarianceConfirm();') !== false
+        && strpos($countChangeSection, 'state.countTouched = true;') !== false
+        && strpos($script, "$('deliveryPiecesInput').addEventListener('input', onDriverCountChange)") !== false
+);
+driver_photo_assert(
     'an empty order says what to do and offers to add products',
     strpos($page, 'id="deliveryEmptyAddBtn"') !== false
         && strpos($page, 'id="deliveryPiecesDerivedHint"') !== false

@@ -9214,6 +9214,12 @@ body.driver-sweep-open .local-env-banner {
     min-height: 44px;
 }
 
+/* While the action bar asks "Go back / Save anyway", the note by the count
+   would say the same thing twice. */
+#deliveryPhotoModal.has-variance-confirm #deliveryVarianceAlert {
+    display: none;
+}
+
 /* Phone held sideways: about 330px of height. Everything that is not the
    count gives way, and the three actions share one row. */
 @media (max-height: 500px) {
