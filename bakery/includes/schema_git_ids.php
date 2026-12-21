@@ -126,4 +126,5 @@ return [
     '121_driver_photo_integrity',
     '122_square_portal_tips',
     '125_carry_only_real_misses',
+    '127_customer_archive',
 ];

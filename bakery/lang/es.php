@@ -7296,6 +7296,20 @@ return [
     'driver.empty_order_add_products' => 'Agregar productos a este pedido',
     'driver.pieces_from_products' => 'Se suma de los productos de abajo.',
 
+    // Customer archive (claude/customer-archive, #209)
+    'customers_list.archived' => 'Archivado',
+    'customer_archive.button' => 'Archivar cliente',
+    'customer_archive.unarchive' => 'Desarchivar',
+    'customer_archive.confirm' => '¿Archivar :name? Queda inactivo, sus pedidos futuros se detienen y sale de las listas de clientes. El historial de pedidos y cobros se conserva.',
+    'customer_archive.reason_prompt' => 'Motivo opcional (por ejemplo: cerró, hay otra tienda en esta dirección):',
+    'customer_archive.badge' => 'Archivado',
+    'customer_archive.notice' => 'Archivado el :date. Desarchívelo para que vuelva a aparecer en las listas (sigue inactivo).',
+    'customer_archive.reason' => 'Motivo: :reason',
+    'customer_archive.done' => ':name quedó archivado.',
+    'customer_archive.undone' => ':name volvió a las listas de clientes como inactivo.',
+    'customer_archive.failed' => 'No se pudo archivar el cliente. No cambió nada.',
+    'customer_archive.picker_suffix' => '(archivado)',
+
     'ux.stage.demand' => 'Demanda',
     'ux.stage.production' => 'Producción',
     'ux.stage.pack' => 'Empaque',
