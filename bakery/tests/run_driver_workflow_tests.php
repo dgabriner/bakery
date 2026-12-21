@@ -584,6 +584,9 @@ if ($noStandingCustomerId > 0 && $standardProducts !== []) {
     );
     $standingBefore->execute([$noStandingCustomerId, $prepDow]);
     $standingCountBefore = (int)$standingBefore->fetchColumn();
+    // The 1x standard is for Pan Dulce stores with no regular order to copy.
+    $db->prepare('UPDATE customers SET default_pan_dulce_price = 3.00 WHERE id = ?')->execute([$noStandingCustomerId]);
+    $db->prepare('DELETE FROM standing_orders WHERE customer_id = ? AND CASE WHEN day_of_week = 0 THEN 7 ELSE day_of_week END <> ?')->execute([$noStandingCustomerId, $prepDow]);
     $filledAdd = bakery_driver_plan_add_stop($db, 1, $prepDate, $noStandingCustomerId, false);
     assert_true(!empty($filledAdd['ok']), 'driver can add a customer with no standing for the day');
     assert_true(!empty($filledAdd['filled_standard']), 'empty weekday standing fills the standard 1x dated order');
