@@ -7578,8 +7578,6 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
     }
 
     .driver-route[data-route-view="route"] .route-map-horizon,
-    .driver-route[data-route-view="route"] .route-map-scope,
-    .driver-route[data-route-view="route"] .route-map-history,
     .driver-route[data-route-view="route"] .route-map-tool--zoom,
     .driver-route[data-route-view="route"] #routeMapExpand {
         display: none !important;
