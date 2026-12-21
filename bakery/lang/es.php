@@ -7310,6 +7310,18 @@ return [
     'customer_archive.failed' => 'No se pudo archivar el cliente. No cambió nada.',
     'customer_archive.picker_suffix' => '(archivado)',
 
+    // Hoja de entrega: pan dulce por producto, y artículos contados aparte (#213).
+    'driver.split_toggle_estimate' => 'Por producto (estimado)',
+    'driver.split_toggle_typed' => 'Por producto (tus cantidades)',
+    'driver.split_estimate_hint' => 'Repartido según el pedido. Escribe la cantidad de un producto para cambiarla; el total se ajusta.',
+    'driver.split_typed_hint' => 'Tus cantidades. El total es la suma. Escribe el total otra vez para volver al estimado.',
+    'driver.split_use_estimate' => 'Usar el estimado',
+    'driver.separate_heading' => 'Aparte del conteo de pan dulce',
+    'driver.separate_question' => 'Cantidad de :product',
+    'driver.separate_each' => ':price c/u',
+    'driver.separate_add' => 'Agregar :product',
+    'driver.separate_required' => 'Escribe la cantidad de :product que entregaste. Pon 0 si no hubo.',
+
     'ux.stage.demand' => 'Demanda',
     'ux.stage.production' => 'Producción',
     'ux.stage.pack' => 'Empaque',

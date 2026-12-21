@@ -949,6 +949,16 @@ if ($selectedDriverId > 0 && $driver) {
         if (column_exists($db, 'daily_orders', 'cod_square_override_reason')) {
             $sweepSquareSelect .= 'do.cod_square_override_reason,';
         }
+        // A stop's pieces are its pan dulce pieces: the count the delivery
+        // sheet and the end-of-day sweep confirm. Store-credit lines are not
+        // goods, and barras and bolillos are counted apart (#213).
+        $stopPiecesSql = bakery_order_goods_only_sql($db, 'doi');
+        $separateProductIds = function_exists('bakery_counted_separately_products')
+            ? array_keys(bakery_counted_separately_products($db))
+            : [];
+        if ($separateProductIds !== []) {
+            $stopPiecesSql .= ' AND doi.product_id NOT IN (' . implode(',', array_map('intval', $separateProductIds)) . ')';
+        }
 
         $stmt = $db->prepare("
             SELECT
@@ -976,7 +986,7 @@ if ($selectedDriverId > 0 && $driver) {
                 d.name as driver_name,
                 (SELECT COALESCE(SUM(doi.quantity), 0)
                  FROM daily_order_items doi
-                 WHERE doi.daily_order_id = do.id) as ordered_pieces
+                 WHERE doi.daily_order_id = do.id{$stopPiecesSql}) as ordered_pieces
             FROM daily_orders do
             INNER JOIN customers c ON do.customer_id = c.id
             " . bakery_sfb_ops_origin_clause('c', $db) . "
@@ -2100,9 +2110,18 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                                 <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryPiecesInput" data-quantity-step="1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.increase_pieces')); ?>">+</button>
                             </div>
                         </label>
+                        <?php /* The pan dulce total split by product: the order's mix as an estimate, or the driver's own counts. Closed until asked for. */ ?>
+                        <button type="button" class="delivery-split-toggle" id="deliveryProductCountsToggle" aria-controls="deliveryProductCounts" aria-expanded="false" hidden></button>
                         <div id="deliveryProductCounts" class="delivery-product-counts" hidden>
                             <p id="deliveryProductCountsPrompt"></p>
+                            <button type="button" class="delivery-split-reset" id="deliveryProductCountsReset" hidden><?php bakery_te('driver.split_use_estimate'); ?></button>
                             <div id="deliveryProductCountList"></div>
+                        </div>
+                        <?php /* Barras and bolillos: counted and billed apart from the pan dulce total. */ ?>
+                        <div id="deliverySeparateCounts" class="delivery-separate-counts" hidden>
+                            <p class="delivery-separate-counts__label"><?php bakery_te('driver.separate_heading'); ?></p>
+                            <div id="deliverySeparateCountList"></div>
+                            <div id="deliverySeparateAdd" class="delivery-separate-add"></div>
                         </div>
                         <div id="deliverySpecialCounts" class="delivery-special-counts" hidden>
                             <p id="deliverySpecialCountsLabel" class="delivery-special-counts__label"></p>
@@ -2500,6 +2519,14 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'product_count_label' => bakery_t('driver.product_count_label'),
     'well_over_ordered' => bakery_t('driver.well_over_ordered'),
     'product_counts_mismatch' => bakery_t('driver.product_counts_mismatch'),
+    'split_toggle_estimate' => bakery_t('driver.split_toggle_estimate'),
+    'split_toggle_typed' => bakery_t('driver.split_toggle_typed'),
+    'split_estimate_hint' => bakery_t('driver.split_estimate_hint'),
+    'split_typed_hint' => bakery_t('driver.split_typed_hint'),
+    'separate_question' => bakery_t('driver.separate_question'),
+    'separate_each' => bakery_t('driver.separate_each'),
+    'separate_add' => bakery_t('driver.separate_add'),
+    'separate_required' => bakery_t('driver.separate_required'),
     'enter_cod_details' => bakery_t('driver.enter_cod_details'),
     'enter_delivery_details' => bakery_t('driver.enter_delivery_details'),
     'billable_pieces' => bakery_t('driver.billable_pieces'),

@@ -2,6 +2,7 @@
 define('ACCESS_ALLOWED', true);
 require_once 'includes/config.php';
 require_once 'includes/database.php';
+require_once 'includes/customer_portal.php';
 
 $page_title = bakery_t('page.pan_dulce_pricing');
 
@@ -65,7 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 JOIN dough_types dt ON p.dough_type_id = dt.id
                 JOIN product_lines pl ON dt.product_line_id = pl.id
                 SET p.price = ?
-                WHERE pl.name = 'Pan Dulce'
+                WHERE pl.name = 'Pan Dulce'" . bakery_counted_separately_sql($db, 'p') . "
             ");
             $stmt->execute([$priceValue]);
             $updatedCount = $stmt->rowCount();
@@ -127,7 +128,7 @@ try {
         FROM products p
         JOIN dough_types dt ON p.dough_type_id = dt.id
         JOIN product_lines pl ON dt.product_line_id = pl.id
-        WHERE pl.name = 'Pan Dulce'
+        WHERE pl.name = 'Pan Dulce'" . bakery_counted_separately_sql($db, 'p') . "
     ");
     $standardPriceInfo = $priceStmt->fetch(PDO::FETCH_ASSOC);
     $standardPriceUnified = null;
