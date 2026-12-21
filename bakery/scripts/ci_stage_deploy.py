@@ -399,7 +399,7 @@ def listed(title: str, items: list[str], limit: int = 60) -> list[str]:
     out = [f"**{title}** ({len(items)})", ""]
     out += [f"- `{item}`" for item in items[:limit]]
     if len(items) > limit:
-        out.append(f"- … and {len(items) - limit} more")
+        out.append(f"- ... and {len(items) - limit} more")
     out.append("")
     return out
 

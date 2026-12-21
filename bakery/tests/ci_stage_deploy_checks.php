@@ -4,7 +4,8 @@
  * (.github/workflows/stage-main.yml, stage-branch.yml).
  * No network, no secrets: checks the deploy list, the Staging-only guard and
  * the workflow contracts.
- * Usage: php tests/run_ci_stage_deploy_tests.php
+ * Run by tests/run_deploy_surface_tests.php (not a suite of its own).
+ * Usage: php tests/ci_stage_deploy_checks.php
  */
 if (PHP_SAPI !== 'cli') { exit(1); }
 

@@ -251,5 +251,14 @@ if ($psCode !== 0 || $psOutput === []) {
         . ($staleInPsList ? ' [unexpected: ' . implode(', ', $staleInPsList) . ']' : ''));
 }
 
+// One path to Staging: scripts/ci_stage_deploy.py and the stage-main /
+// stage-branch workflows. Their checks live in ci_stage_deploy_checks.php.
+$stageChecks = [];
+exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/tests/ci_stage_deploy_checks.php') . ' 2>&1', $stageChecks, $stageCode);
+foreach ($stageChecks as $stageLine) {
+    echo '  ' . $stageLine . PHP_EOL;
+}
+deploy_surface_assert($stageCode === 0, 'Staging deploy workflow checks pass (tests/ci_stage_deploy_checks.php)');
+
 echo "\nDeploy surface tests: {$passed} passed, {$failed} failed, {$skipped} skipped\n";
 exit($failed === 0 ? 0 : 1);
