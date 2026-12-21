@@ -503,3 +503,27 @@
     padding: 0 1.5rem;
   }
 }
+
+/* Driver per delivery day on the sign-up confirm (#231). */
+.sales-signup__routes {
+  border: 0;
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+}
+
+.sales-signup__routes legend {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin-bottom: 0.4rem;
+}
+
+.sales-signup__routes label {
+  align-items: center;
+  grid-template-columns: 7rem minmax(0, 1fr);
+}
+
+.sales-signup__routes label[hidden] {
+  display: none;
+}

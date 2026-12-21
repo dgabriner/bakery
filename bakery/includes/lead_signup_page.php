@@ -104,6 +104,7 @@ $h = static function ($value): string {
     return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
 };
 $catalog = ($link && empty($link['done']) && $signupSuccess === null) ? bakery_lead_signup_catalog($db) : [];
+$standardMix = $catalog !== [] ? bakery_lead_signup_standard_mix($db) : [];
 $dayNames = bakery_day_names();
 $otherLocale = $signupLocale === 'es' ? 'en' : 'es';
 $langHref = '?' . http_build_query(['signup' => $signupToken, 'lang' => $otherLocale]);
@@ -166,6 +167,15 @@ $pickedCount = count($form['qty']);
         <section class="signup-step" aria-labelledby="signupCatalogTitle">
           <h2 id="signupCatalogTitle"><span class="signup-step__n" aria-hidden="true">1</span><?php echo $h(bakery_t('signup.step_catalog')); ?></h2>
           <p class="signup-step__help"><?php echo $h(bakery_t('signup.step_catalog_help')); ?></p>
+          <?php if ($standardMix !== []): ?>
+            <label class="signup-mix">
+              <input type="checkbox" name="standard_mix" value="1" data-standard-mix<?php echo !empty($_POST['standard_mix']) ? ' checked' : ''; ?>>
+              <span>
+                <strong><?php echo $h(bakery_t('signup.mix_title')); ?></strong>
+                <?php echo $h(bakery_t('signup.mix_body', ['kinds' => count($standardMix), 'pieces' => array_sum($standardMix)])); ?>
+              </span>
+            </label>
+          <?php endif; ?>
           <p class="signup-picked" data-signup-picked aria-live="polite"><?php echo $h(bakery_t('signup.picked_count', ['count' => $pickedCount])); ?></p>
           <?php foreach ($catalog as $line): ?>
             <div class="signup-line">
@@ -191,7 +201,7 @@ $pickedCount = count($form['qty']);
                       <span class="signup-card__price"><?php echo $h(bakery_lead_signup_price_label($product)); ?></span>
                       <div class="signup-qty">
                         <button type="button" data-step="-1" aria-controls="<?php echo $h($inputId); ?>" aria-label="<?php echo $h(bakery_t('signup.qty_less', ['product' => $product['name']])); ?>" hidden>&minus;</button>
-                        <input type="number" id="<?php echo $h($inputId); ?>" name="qty[<?php echo $productId; ?>]" min="0" max="<?php echo BAKERY_LEAD_SIGNUP_MAX_QTY; ?>" step="1" inputmode="numeric" placeholder="0" value="<?php echo $h($qtyValue); ?>" aria-label="<?php echo $h(bakery_t('signup.qty_label', ['product' => $product['name']])); ?>">
+                        <input type="number" id="<?php echo $h($inputId); ?>" name="qty[<?php echo $productId; ?>]"<?php echo isset($standardMix[$productId]) ? ' data-mix="' . (int)$standardMix[$productId] . '"' : ''; ?> min="0" max="<?php echo BAKERY_LEAD_SIGNUP_MAX_QTY; ?>" step="1" inputmode="numeric" placeholder="0" value="<?php echo $h($qtyValue); ?>" aria-label="<?php echo $h(bakery_t('signup.qty_label', ['product' => $product['name']])); ?>">
                         <button type="button" data-step="1" aria-controls="<?php echo $h($inputId); ?>" aria-label="<?php echo $h(bakery_t('signup.qty_more', ['product' => $product['name']])); ?>" hidden>+</button>
                       </div>
                     </div>
@@ -312,6 +322,15 @@ $pickedCount = count($form['qty']);
         input.value = next > 0 ? String(clamp(next)) : '';
         refresh();
       });
+    });
+    var mixBox = form.querySelector('[data-standard-mix]');
+    if (mixBox) mixBox.addEventListener('change', function () {
+      form.querySelectorAll('input[data-mix]').forEach(function (input) {
+        var mix = input.getAttribute('data-mix');
+        if (mixBox.checked && input.value === '') input.value = mix;
+        if (!mixBox.checked && input.value === mix) input.value = '';
+      });
+      refresh();
     });
     form.addEventListener('input', function (event) {
       var target = event.target;

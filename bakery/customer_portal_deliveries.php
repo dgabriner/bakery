@@ -8,11 +8,24 @@ require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/customer_delivery.php';
 
-$customer = bakery_portal_customer($db);
+$customer = bakery_portal_require_customer($db);
 $customerId = (int)$customer['id'];
 
 $featured = bakery_customer_delivery_featured($db, $customerId);
-$recent = bakery_customer_delivery_recent($db, $customerId, 30);
+// "Recent" used to mix dated orders already made for the coming days with
+// past deliveries. Split them: what is coming (soonest first), then the past.
+$today = date('Y-m-d');
+$comingUp = [];
+$recent = [];
+foreach (bakery_customer_delivery_recent($db, $customerId, 40) as $entry) {
+    if ((string)$entry['order_date'] > $today) {
+        $comingUp[] = $entry;
+    } else {
+        $recent[] = $entry;
+    }
+}
+$comingUp = array_reverse($comingUp);
+$recent = array_slice($recent, 0, 30);
 
 $page_title = bakery_t('delivery.hub_title');
 $currentLocale = bakery_locale();
@@ -61,8 +74,22 @@ $portalCustomerName = $customer['name'];
       </section>
     <?php endif; ?>
 
+    <?php if ($comingUp): ?>
+      <section class="card" data-deliveries-coming="1">
+        <h2><?php bakery_te('delivery.coming_up_heading'); ?></h2>
+        <?php foreach ($comingUp as $entry): ?>
+          <a class="history-row" href="<?php echo htmlspecialchars($entry['detail_url']); ?>">
+            <span><?php echo htmlspecialchars(bakery_localized_date_label(new DateTimeImmutable((string)$entry['order_date']), false, true)); ?></span>
+            <span class="status-badge status-badge--<?php echo htmlspecialchars($entry['status']['key']); ?>">
+              <?php echo htmlspecialchars($entry['status']['label']); ?>
+            </span>
+          </a>
+        <?php endforeach; ?>
+      </section>
+    <?php endif; ?>
+
     <section class="card">
-      <h2><?php bakery_te('delivery.recent_heading'); ?></h2>
+      <h2><?php bakery_te('delivery.past_heading'); ?></h2>
       <?php if (empty($recent)): ?>
         <p class="muted"><?php bakery_te('delivery.no_history'); ?></p>
       <?php else: ?>

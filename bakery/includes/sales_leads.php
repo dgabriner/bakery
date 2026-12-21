@@ -732,6 +732,7 @@ function bakery_sales_leads_system_note_templates(): array
     $keys = [
         'leads.activity_converted', 'leads.activity_sample', 'leads.activity_merged',
         'signup.activity_link', 'signup.activity_signed_up', 'signup.activity_confirmed',
+        'signup.activity_confirmed_routes',
     ];
     foreach (['en', 'es'] as $locale) {
         $catalog = bakery_load_lang_catalog($locale);

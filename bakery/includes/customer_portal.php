@@ -1051,7 +1051,36 @@ function bakery_portal_ordered_product_ids(PDO $db, $customerId) {
 }
 
 /**
+ * Products a customer may add in the portal: every product in a product line
+ * except the store shelf (Retail) line, plus anything already on this
+ * customer's regular order. Store credit (no line) and shelf items stay out.
+ *
+ * @return array<int, true> product id set
+ */
+function bakery_portal_orderable_product_ids(PDO $db, int $customerId): array
+{
+    $ids = [];
+    $rows = $db->query(
+        "SELECT p.id FROM products p
+         JOIN dough_types dt ON dt.id = p.dough_type_id
+         JOIN product_lines pl ON pl.id = dt.product_line_id
+         WHERE pl.name <> 'Retail'"
+    )->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($rows as $id) {
+        $ids[(int)$id] = true;
+    }
+    if ($customerId > 0) {
+        foreach (bakery_portal_standing_product_ids($db, $customerId) as $id) {
+            $ids[(int)$id] = true;
+        }
+    }
+    return $ids;
+}
+
+/**
  * Catalog rows with customer pricing and discovery metadata.
+ * Only orderable products (bakery_portal_orderable_product_ids). Product
+ * descriptions are not sent: some hold kitchen notes, not customer copy.
  */
 function bakery_portal_catalog_products(PDO $db, array $customer) {
     $customerId = (int)$customer['id'];
@@ -1066,7 +1095,10 @@ function bakery_portal_catalog_products(PDO $db, array $customer) {
          LEFT JOIN product_lines pl ON pl.id = dt.product_line_id
          ORDER BY pl.sort_order, pl.name, p.name'
     );
-    $rows = $productsStmt->fetchAll(PDO::FETCH_ASSOC);
+    $orderable = bakery_portal_orderable_product_ids($db, $customerId);
+    $rows = array_values(array_filter($productsStmt->fetchAll(PDO::FETCH_ASSOC), static function ($row) use ($orderable) {
+        return isset($orderable[(int)$row['id']]);
+    }));
 
     $standingIds = array_flip(bakery_portal_standing_product_ids($db, $customerId));
     $orderedIds = array_flip(bakery_portal_ordered_product_ids($db, $customerId));
@@ -1156,7 +1188,7 @@ function bakery_portal_catalog_products(PDO $db, array $customer) {
         $catalog[] = [
             'id' => $productId,
             'name' => $product['name'],
-            'description' => $product['description'] ?? '',
+            'description' => '',
             'product_line_id' => $product['product_line_id'] !== null ? (int)$product['product_line_id'] : null,
             'product_line_name' => $product['product_line_name'] ?? '',
             'product_line_description' => $product['product_line_description'] ?? '',
