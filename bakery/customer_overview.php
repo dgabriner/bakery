@@ -111,7 +111,9 @@ $overviewStopCounts = [];
 $overviewMaxStops = 15;
 
 try {
-    // Get all customers with their delivery schedules and driver info
+    // Get all customers with their delivery schedules and driver info.
+    // Archived customers no longer exist, so they stay out of the overview.
+    $overviewNotArchived = bakery_customer_not_archived_sql($db, 'c');
     $stmt = $db->query("
         SELECT 
             c.id,
@@ -127,6 +129,7 @@ try {
         FROM customers c
         LEFT JOIN standing_routes sr ON c.id = sr.customer_id
         LEFT JOIN drivers d ON sr.driver_id = d.id
+        " . ($overviewNotArchived !== '' ? 'WHERE ' . $overviewNotArchived : '') . "
         ORDER BY 
             CASE 
                 WHEN c.zone IS NULL OR c.zone = '' THEN 'ZZZ_No Zone'

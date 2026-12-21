@@ -1382,6 +1382,10 @@ function bakery_customer_apply_active_status(PDO $db, int $customerId, bool $isA
         $isActive ? null : ($reason !== '' ? $reason : null),
         $customerId,
     ]);
+    // An archived customer is always inactive, so reactivating also unarchives.
+    if ($isActive && bakery_customer_archive_ready($db)) {
+        $db->prepare('UPDATE customers SET archived_at = NULL WHERE id = ?')->execute([$customerId]);
+    }
 
     $retired = [
         'orders_retired' => 0,
@@ -1400,6 +1404,92 @@ function bakery_customer_apply_active_status(PDO $db, int $customerId, bool $isA
     return [
         'customer_id' => $customerId,
         'is_active' => $isActive,
+        'retired' => $retired,
+    ];
+}
+
+/** True once migration 127 added customers.archived_at. */
+function bakery_customer_archive_ready(PDO $db): bool
+{
+    static $ready = [];
+    $key = spl_object_id($db);
+    if (!array_key_exists($key, $ready)) {
+        $ready[$key] = function_exists('column_exists') && column_exists($db, 'customers', 'archived_at');
+    }
+    return $ready[$key];
+}
+
+/**
+ * SQL condition that leaves archived customers out of a list.
+ * Empty string before migration 127, so callers can append it as-is.
+ */
+function bakery_customer_not_archived_sql(PDO $db, string $alias = ''): string
+{
+    if (!bakery_customer_archive_ready($db)) {
+        return '';
+    }
+    $column = ($alias !== '' ? $alias . '.' : '') . 'archived_at';
+    return $column . ' IS NULL';
+}
+
+/**
+ * Archive or unarchive a customer. Sole write path for customers.archived_at.
+ *
+ * Archiving makes the customer inactive first (through
+ * bakery_customer_apply_active_status, so future demand is retired), then
+ * stamps archived_at. History, invoices and billing are not touched.
+ * Unarchiving clears archived_at and leaves the customer inactive;
+ * reactivating is a separate, deliberate step.
+ *
+ * @return array{customer_id:int,archived:bool,retired:array|null}
+ */
+function bakery_customer_set_archived(PDO $db, int $customerId, bool $archive, string $reason = ''): array
+{
+    if ($customerId <= 0) {
+        throw new InvalidArgumentException('A valid customer is required.');
+    }
+    if (!bakery_customer_archive_ready($db)) {
+        throw new RuntimeException('Customer archive needs database migration 127_customer_archive.');
+    }
+
+    $stmt = $db->prepare('SELECT id, is_active, archived_at FROM customers WHERE id = ? LIMIT 1');
+    $stmt->execute([$customerId]);
+    $customer = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$customer) {
+        throw new RuntimeException('Customer not found.');
+    }
+    $wasArchived = $customer['archived_at'] !== null;
+
+    $retired = null;
+    if ($archive) {
+        if ((int)$customer['is_active'] === 1) {
+            $result = bakery_customer_apply_active_status($db, $customerId, false, $reason);
+            $retired = $result['retired'];
+        }
+        if (!$wasArchived) {
+            $db->prepare('UPDATE customers SET archived_at = ? WHERE id = ?')
+                ->execute([date('Y-m-d H:i:s'), $customerId]);
+        }
+    } elseif ($wasArchived) {
+        $db->prepare('UPDATE customers SET archived_at = NULL WHERE id = ?')
+            ->execute([$customerId]);
+    }
+
+    if ($wasArchived !== $archive && function_exists('bakery_audit_write')) {
+        bakery_audit_write(
+            $db,
+            'customer',
+            $customerId,
+            $archive ? 'archive' : 'unarchive',
+            'archived',
+            $wasArchived ? '1' : '0',
+            $archive ? '1' : '0'
+        );
+    }
+
+    return [
+        'customer_id' => $customerId,
+        'archived' => $archive,
         'retired' => $retired,
     ];
 }

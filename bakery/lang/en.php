@@ -7295,6 +7295,20 @@ return [
     'driver.empty_order_add_products' => 'Add products to this order',
     'driver.pieces_from_products' => 'Adds up from the products below.',
 
+    // Customer archive (claude/customer-archive, #209)
+    'customers_list.archived' => 'Archived',
+    'customer_archive.button' => 'Archive customer',
+    'customer_archive.unarchive' => 'Unarchive',
+    'customer_archive.confirm' => 'Archive :name? They become inactive, their future orders stop, and they leave the customer lists. Order and billing history stay.',
+    'customer_archive.reason_prompt' => 'Optional reason (for example: closed, a new store is at this address):',
+    'customer_archive.badge' => 'Archived',
+    'customer_archive.notice' => 'Archived :date. Unarchive to show this customer in the lists again (still inactive).',
+    'customer_archive.reason' => 'Reason: :reason',
+    'customer_archive.done' => ':name is archived.',
+    'customer_archive.undone' => ':name is back in the customer lists as inactive.',
+    'customer_archive.failed' => 'The customer could not be archived. Nothing changed.',
+    'customer_archive.picker_suffix' => '(archived)',
+
     'ux.stage.demand' => 'Demand',
     'ux.stage.production' => 'Production',
     'ux.stage.pack' => 'Pack',

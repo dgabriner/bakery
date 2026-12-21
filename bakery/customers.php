@@ -188,7 +188,7 @@ $zones = array_column($zonesCatalog, 'name');
 
 $customersUi = [];
 foreach ([
-    'filters', 'active', 'inactive', 'cod', 'balance', 'name', 'email', 'phone',
+    'filters', 'active', 'inactive', 'archived', 'cod', 'balance', 'name', 'email', 'phone',
     'address', 'zone', 'deliver_by', 'deliver_after', 'price', 'actions',
     'sort_name', 'sort_email', 'sort_phone', 'sort_address', 'sort_zone',
     'sort_deliver_by', 'sort_deliver_after', 'sort_price', 'empty',
@@ -198,6 +198,16 @@ foreach ([
 }
 if ($salesReadOnly) {
     unset($customersUi['balance'], $customersUi['price'], $customersUi['sort_price']);
+}
+
+// Archived customers stay out of the list unless the Archived chip is on.
+// A link that highlights an archived customer opens with that chip on.
+$customersArchiveReady = column_exists($db, 'customers', 'archived_at');
+$customersArchivedChipOn = false;
+if ($customersArchiveReady && (int)($_GET['highlight'] ?? 0) > 0) {
+    $archivedHighlightStmt = $db->prepare('SELECT archived_at IS NOT NULL FROM customers WHERE id = ?');
+    $archivedHighlightStmt->execute([(int)$_GET['highlight']]);
+    $customersArchivedChipOn = (bool)$archivedHighlightStmt->fetchColumn();
 }
 
 $customerBalances = [];
@@ -255,6 +265,9 @@ if (!$salesReadOnly) {
         <span class="customers-filters-label"><?php echo htmlspecialchars($customersUi['filters'], ENT_QUOTES, 'UTF-8'); ?></span>
         <button type="button" class="customers-chip" data-filter="active" aria-pressed="false"><?php echo htmlspecialchars($customersUi['active'], ENT_QUOTES, 'UTF-8'); ?></button>
         <button type="button" class="customers-chip" data-filter="inactive" aria-pressed="false"><?php echo htmlspecialchars($customersUi['inactive'], ENT_QUOTES, 'UTF-8'); ?></button>
+        <?php if ($customersArchiveReady): ?>
+        <button type="button" class="customers-chip" data-filter="archived" aria-pressed="<?php echo $customersArchivedChipOn ? 'true' : 'false'; ?>"><?php echo htmlspecialchars($customersUi['archived'], ENT_QUOTES, 'UTF-8'); ?></button>
+        <?php endif; ?>
         <button type="button" class="customers-chip" data-filter="cod" aria-pressed="false"><?php echo htmlspecialchars($customersUi['cod'], ENT_QUOTES, 'UTF-8'); ?></button>
         <?php if (!$salesReadOnly): ?>
         <button type="button" class="customers-chip" data-filter="balance" aria-pressed="false"><?php echo htmlspecialchars($customersUi['balance'], ENT_QUOTES, 'UTF-8'); ?></button>
@@ -459,6 +472,7 @@ if (!$salesReadOnly) {
                         ]))));
                         $rowClass = ((int)$customer['id'] === $highlightId) ? ' is-highlighted' : '';
                         $isActive = (int)($customer['is_active'] ?? 1) === 1;
+                        $isArchived = !empty($customer['archived_at']);
                         $isCod = bakery_payment_terms_is_cod($customer['payment_terms'] ?? $customer['payment_collection'] ?? 'cod');
                         $balanceRow = $customerBalances[(int)$customer['id']] ?? null;
                         $outstanding = is_array($balanceRow) ? (float)($balanceRow['outstanding_total'] ?? 0) : 0.0;
@@ -474,7 +488,7 @@ if (!$salesReadOnly) {
                             ? ''
                             : number_format((float)$customer['default_pan_dulce_price'], 2, '.', '');
                 ?>
-                    <tr class="<?php echo trim($rowClass); ?>" data-customer-id="<?php echo (int)$customer['id']; ?>" data-search="<?php echo htmlspecialchars($searchBlob, ENT_QUOTES, 'UTF-8'); ?>" data-active="<?php echo $isActive ? '1' : '0'; ?>" data-cod="<?php echo $isCod ? '1' : '0'; ?>" data-has-balance="<?php echo $salesReadOnly ? '0' : ($hasBalance ? '1' : '0'); ?>">
+                    <tr class="<?php echo trim($rowClass); ?>" data-customer-id="<?php echo (int)$customer['id']; ?>" data-search="<?php echo htmlspecialchars($searchBlob, ENT_QUOTES, 'UTF-8'); ?>" data-active="<?php echo $isActive ? '1' : '0'; ?>" data-archived="<?php echo $isArchived ? '1' : '0'; ?>"<?php echo $isArchived !== $customersArchivedChipOn ? ' hidden' : ''; ?> data-cod="<?php echo $isCod ? '1' : '0'; ?>" data-has-balance="<?php echo $salesReadOnly ? '0' : ($hasBalance ? '1' : '0'); ?>">
                         <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?>" data-field="name" data-label="<?php echo htmlspecialchars($customersUi['name'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortName, ENT_QUOTES, 'UTF-8'); ?>"><a class="customer-name-link" href="customer_record.php?customer_id=<?php echo (int)$customer['id']; ?>"><?php echo htmlspecialchars($customer['name']); ?></a></td>
                         <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?>" data-field="email" data-label="<?php echo htmlspecialchars($customersUi['email'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortEmail, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($customer['email'] ?? ''); ?></td>
                         <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?>" data-field="phone" data-label="<?php echo htmlspecialchars($customersUi['phone'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortPhone, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($customer['phone'] ?? ''); ?></td>
@@ -609,12 +623,13 @@ if (!$salesReadOnly) {
             }
 
             function filtersActive() {
-                return chipOn('active') || chipOn('inactive') || chipOn('cod') || chipOn('balance');
+                return chipOn('active') || chipOn('inactive') || chipOn('archived') || chipOn('cod') || chipOn('balance');
             }
 
             function rowMatches(row, query) {
                 const blob = ((row.getAttribute('data-search') || '') + ' ' + (row.textContent || '')).toLowerCase();
                 if (query !== '' && blob.indexOf(query) === -1) return false;
+                if ((row.getAttribute('data-archived') === '1') !== chipOn('archived')) return false;
                 if (chipOn('active') && row.getAttribute('data-active') !== '1') return false;
                 if (chipOn('inactive') && row.getAttribute('data-active') !== '0') return false;
                 if (chipOn('cod') && row.getAttribute('data-cod') !== '1') return false;
@@ -715,10 +730,11 @@ if (!$salesReadOnly) {
                 chip.addEventListener('click', function () {
                     const turningOn = chip.getAttribute('aria-pressed') !== 'true';
                     const key = chip.getAttribute('data-filter');
-                    if (turningOn && (key === 'active' || key === 'inactive')) {
+                    const statusKeys = ['active', 'inactive', 'archived'];
+                    if (turningOn && statusKeys.indexOf(key) !== -1) {
                         chips.forEach(function (other) {
                             const otherKey = other.getAttribute('data-filter');
-                            if (otherKey === 'active' || otherKey === 'inactive') {
+                            if (statusKeys.indexOf(otherKey) !== -1) {
                                 other.setAttribute('aria-pressed', 'false');
                             }
                         });
