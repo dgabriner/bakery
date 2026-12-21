@@ -7360,6 +7360,8 @@ return [
     'drivers.filter_off_board' => 'Not on these routes',
     'drivers.filter_needs_driver' => 'Needs a driver',
     'drivers.filter_all' => 'All',
+    'drivers.filter_off_week_title' => 'Customers with at least one day off the routes shown',
+    'drivers.filter_off_day_title' => 'Customers off the routes shown that day',
     'drivers.customers_help' => 'Click a customer to see their whole week and change their driver for any day. Drag a customer onto a day to add them there.',
     'drivers.customers_help_readonly' => 'Click a customer to see their whole week.',
     'drivers.legend_days' => 'Squares show who delivers each day:',

@@ -7361,6 +7361,8 @@ return [
     'drivers.filter_off_board' => 'Fuera de estas rutas',
     'drivers.filter_needs_driver' => 'Sin repartidor',
     'drivers.filter_all' => 'Todos',
+    'drivers.filter_off_week_title' => 'Clientes con al menos un día fuera de las rutas visibles',
+    'drivers.filter_off_day_title' => 'Clientes fuera de las rutas visibles ese día',
     'drivers.customers_help' => 'Toque un cliente para ver toda su semana y cambiar su repartidor de cualquier día. Arrastre un cliente a un día para agregarlo ahí.',
     'drivers.customers_help_readonly' => 'Toque un cliente para ver toda su semana.',
     'drivers.legend_days' => 'Los cuadros muestran quién entrega cada día:',

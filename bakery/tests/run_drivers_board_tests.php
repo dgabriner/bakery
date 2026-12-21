@@ -192,6 +192,7 @@ assert_true(strpos($page, 'bakery_standing_route_save($db, $customerId, $driverI
 preg_match_all("/action: '([a-z_]+)'/", $js, $jsActions);
 assert_eq(['save_route_order', 'save_route', 'save_route_order'], $jsActions[1], 'the board posts only save_route and save_route_order');
 assert_true(strpos($js, 'driver_id: cell.dataset.driverId') !== false, 'a reorder saves to the driver of the lane it happened in');
+assert_true(strpos($js, '!daysInView.every(day => week[day] && state.shown.has(week[day]))') !== false, '#221: the whole-week list keeps a store that is on these routes some days, so it can be added to another day');
 
 assert_true(preg_match('/\.zone-(centro|mission|ruta-sour-flour|daly-city|north-bay|east-bay|no-zone)\b/', $css) !== 1, 'no zone color classes in the page CSS');
 assert_true(strpos($css, 'var(--driver-color') !== false, 'stops, lanes and week squares take the driver color');

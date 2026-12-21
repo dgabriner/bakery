@@ -559,18 +559,22 @@
             const week = weekMap.get(id) || {};
             const orders = (customersById[id] && customersById[id].orders) || {};
             const onBoard = daysInView.some(day => week[day] && state.shown.has(week[day]));
+            // Off these routes on at least one day in view (#221): in the whole
+            // week a store on Wednesday stays listed so it can go on Monday; on
+            // one day, only stores already on that day drop out.
+            const offBoard = !daysInView.every(day => week[day] && state.shown.has(week[day]));
             const needsDriver = daysInView.some(day => orders[day] && !week[day]);
             const matches = !query || normalize(item.dataset.customerName).includes(query);
             if (matches) {
                 counts.all++;
-                if (!onBoard) counts.off++;
+                if (offBoard) counts.off++;
                 if (needsDriver) counts.needs++;
             }
             // A search finds anyone; the filter applies to an empty search.
             const passes = query
                 ? matches
                 : state.listFilter === 'all'
-                    || (state.listFilter === 'off' && !onBoard)
+                    || (state.listFilter === 'off' && offBoard)
                     || (state.listFilter === 'needs' && needsDriver);
             item.hidden = !passes;
             item.classList.toggle('is-on-board', onBoard);
@@ -595,6 +599,7 @@
             filter.classList.toggle('is-searching', !!query);
             $$('button[data-filter]', filter).forEach(button => {
                 button.setAttribute('aria-pressed', button.dataset.filter === state.listFilter ? 'true' : 'false');
+                if (button.dataset.filter === 'off') button.title = state.viewDay ? S.offDayTitle : S.offWeekTitle;
                 const badge = button.querySelector('.filter-count');
                 if (badge) badge.textContent = String(counts[button.dataset.filter]);
             });
