@@ -7288,6 +7288,12 @@ return [
     'driver.qty_empty_order' => 'This order has no products yet. Add what the store takes.',
     'driver.qty_no_products' => 'This order has no products, and your pickup load has none to add. Call the office.',
     'driver.load_no_products' => 'There is no pickup load for today yet.',
+    'driver.try_again' => 'Try again',
+    'driver.order_load_failed' => 'Could not load this order. Check your signal and try again. You can also type the pieces you delivered.',
+    'driver.order_load_failed_saved' => 'Could not load the saved amounts. Check your signal and try again.',
+    'driver.empty_order_type_each' => 'This order has no quantities. Type how many of each product you delivered.',
+    'driver.empty_order_add_products' => 'Add products to this order',
+    'driver.pieces_from_products' => 'Adds up from the products below.',
 
     'ux.stage.demand' => 'Demand',
     'ux.stage.production' => 'Production',

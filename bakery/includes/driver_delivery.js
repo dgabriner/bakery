@@ -36,6 +36,10 @@
     paymentCollection: 'signature',
     amountCollected: null,
     summaryReady: false,
+    summaryLoading: false,
+    summaryFailed: false,
+    summaryWatchdog: null,
+    countTouched: false,
     invoiceReady: false,
     submitting: false,
     previousFocus: null,
@@ -66,6 +70,10 @@
   // A session ping that succeeded this recently is reused, so a photo and the
   // Delivered tap do not each pay a serial round trip on a slow connection.
   var SESSION_FRESH_MS = 90 * 1000;
+  // On a weak signal the order can take this long before the driver is let
+  // through to type the count by hand.
+  var SUMMARY_FETCH_TIMEOUT_MS = 10 * 1000;
+  var SUMMARY_WAIT_LIMIT_MS = 12 * 1000;
   var CAMERA_PREF_KEY = 'bakeryDriverCameraPref';
 
   var CAMERA_DENIED_KEY = 'bakeryDriverCameraDenied';
@@ -192,6 +200,81 @@
     if (!el) return;
     el.textContent = message || '';
     el.hidden = !message;
+  }
+
+  // fetch() rejects with a TypeError when the phone has no signal, and with an
+  // AbortError when the wait limit cut the request off.
+  function isConnectionError(err) {
+    return !!err && (err.isNetworkError === true || err.name === 'TypeError' || err.name === 'AbortError');
+  }
+
+  // The count is not the driver's to edit while the order is still loading:
+  // what they typed was replaced when the order arrived. Correcting a saved
+  // stop needs the saved numbers, so it stays locked until they load.
+  function countsLocked() {
+    return state.summaryLoading === true || (state.editingAmounts && !state.summaryReady);
+  }
+
+  function syncCountLock() {
+    var locked = countsLocked();
+    var savedLock = state.photoMode === 'review' && state.isSaved && state.invoiceReady;
+    ['deliveryPiecesInput', 'deliveryCreditsInput'].forEach(function (id) {
+      var input = $(id);
+      if (input) input.disabled = !!state.submitting || locked || savedLock;
+    });
+    document.querySelectorAll('.quantity-stepper-btn').forEach(function (btn) {
+      var target = $(btn.getAttribute('data-quantity-target'));
+      // A total that is added up from the product rows has no +/- of its own.
+      btn.disabled = !!state.submitting || locked || !!(target && (target.disabled || target.readOnly));
+    });
+    var confirmation = $('deliveryConfirmation');
+    if (confirmation) confirmation.classList.toggle('is-loading', state.summaryLoading === true);
+  }
+
+  function setLoadState(kind, message) {
+    var box = $('deliveryLoadState');
+    var text = $('deliveryLoadStateText');
+    var retry = $('deliveryLoadRetryBtn');
+    if (!box) return;
+    box.hidden = !kind;
+    box.setAttribute('data-load-state', kind || '');
+    if (text) {
+      if (kind === 'loading') {
+        text.textContent = i18n('loading_order');
+      } else if (kind === 'failed') {
+        text.textContent = message || i18n(state.editingAmounts ? 'order_load_failed_saved' : 'order_load_failed');
+      } else {
+        text.textContent = '';
+      }
+    }
+    if (retry) retry.hidden = kind !== 'failed';
+  }
+
+  function beginSummaryWait() {
+    var orderId = state.dailyOrderId;
+    state.summaryLoading = true;
+    state.summaryFailed = false;
+    if (state.summaryWatchdog) clearTimeout(state.summaryWatchdog);
+    state.summaryWatchdog = setTimeout(function () {
+      if (orderId !== state.dailyOrderId || !state.summaryLoading) return;
+      endSummaryWait(true, '');
+    }, SUMMARY_WAIT_LIMIT_MS);
+    setLoadState('loading');
+    syncCountLock();
+  }
+
+  function endSummaryWait(failed, message) {
+    if (state.summaryWatchdog) {
+      clearTimeout(state.summaryWatchdog);
+      state.summaryWatchdog = null;
+    }
+    state.summaryLoading = false;
+    state.summaryFailed = !!failed;
+    setLoadState(failed ? 'failed' : '', message);
+    syncCountLock();
+    if (state.currentStep === 'delivery' && !state.submitting && state.photoMode !== 'review') {
+      updateDeliveryPreview();
+    }
   }
 
   function syncDeliveryQtyState() {
@@ -471,6 +554,7 @@
         }
         var networkError = new Error((err && err.message) || i18n('session_expired'));
         networkError.isSessionError = true;
+        networkError.isNetworkError = isConnectionError(err);
         throw networkError;
       }
     })();
@@ -1030,6 +1114,22 @@
 
     syncPhotoStepChrome();
     setStatus('');
+    if (step === 'delivery') window.requestAnimationFrame(revealCountOnShortScreen);
+  }
+
+  // A phone held sideways leaves about 170px for the stop, so start at the
+  // count. Portrait phones already show it, and a loading or failed order
+  // keeps its message at the top.
+  function revealCountOnShortScreen() {
+    if (state.currentStep !== 'delivery' || window.innerHeight > 500) return;
+    if (state.summaryLoading || state.summaryFailed || state.countTouched) return;
+    var modal = $('deliveryPhotoModal');
+    if (!modal || modal.classList.contains('is-inline')) return;
+    var body = modal.querySelector('.photo-modal-body');
+    var fields = modal.querySelector('#deliveryConfirmation .delivery-confirmation-fields');
+    if (!body || !fields) return;
+    var delta = fields.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
+    if (delta > 0) body.scrollTop += delta;
   }
 
   function syncPhotoStepChrome() {
@@ -2150,14 +2250,7 @@
     document.querySelectorAll('.delivery-wizard-step').forEach(function (btn) {
       btn.disabled = isSubmitting;
     });
-    var steppers = document.querySelectorAll('.quantity-stepper-btn');
-    steppers.forEach(function (btn) {
-      btn.disabled = isSubmitting;
-    });
-    var piecesInput = $('deliveryPiecesInput');
-    var creditsInput = $('deliveryCreditsInput');
-    if (piecesInput) piecesInput.disabled = isSubmitting || (state.photoMode === 'review' && state.isSaved && state.invoiceReady);
-    if (creditsInput) creditsInput.disabled = isSubmitting || (state.photoMode === 'review' && state.isSaved && state.invoiceReady);
+    syncCountLock();
     var priceInput = $('deliveryPricePerPieceInput');
     var invoicePriceInput = $('deliveryInvoicePriceInput');
     if (priceInput) priceInput.disabled = isSubmitting || (state.photoMode === 'review' && state.isSaved && state.invoiceReady);
@@ -2336,6 +2429,9 @@
     var credits = creditsParsed.value;
     var ordered = state.orderedPieces;
     var diff = pieces - ordered;
+    // Until the order has loaded, "ordered" is not known. Comparing against 0
+    // warned the driver that a normal count was well over the order.
+    var orderKnown = state.summaryReady === true;
 
     if (orderedRef) {
       var creditText = bakeryCreditsBackSuffix(credits, i18n('credits_suffix_one'), i18n('credits_suffix'));
@@ -2347,16 +2443,37 @@
     var countsPanel = $('deliveryProductCounts');
     var countsPrompt = $('deliveryProductCountsPrompt');
     var orderEmpty = state.orderEmpty === true;
-    var askForCounts = !orderEmpty && ordered >= 0 && pieces > ordered && (state.invoiceItems || []).length > 0;
+    var askForCounts = !orderEmpty && orderKnown && ordered >= 0 && pieces > ordered && (state.invoiceItems || []).length > 0;
+    var hasCountRows = (state.invoiceItems || []).some(function (item) { return Number(item.id) > 0; });
     if (piecesInput) piecesInput.readOnly = orderEmpty;
-    if (countsPanel) countsPanel.hidden = orderEmpty ? false : !askForCounts;
+    if (countsPanel) countsPanel.hidden = orderEmpty ? !hasCountRows : !askForCounts;
     var emptyNotice = $('deliveryEmptyOrderNotice');
     if (emptyNotice) {
       emptyNotice.hidden = !orderEmpty;
-      emptyNotice.textContent = orderEmpty ? i18n('empty_order_call_office') : '';
+      // Say what to do, not only that the order is empty: type each product
+      // when the order lists them, otherwise add products or tell the office.
+      emptyNotice.textContent = orderEmpty
+        ? i18n(hasCountRows ? 'empty_order_type_each' : 'empty_order_call_office')
+        : '';
     }
     var flagBtn = $('deliveryFlagEmptyBtn');
     if (flagBtn) flagBtn.hidden = !orderEmpty;
+    var addBtn = $('deliveryEmptyAddBtn');
+    if (addBtn) {
+      var route = window.DriverRoute;
+      addBtn.hidden = !(orderEmpty && route && typeof route.canEditStopQuantities === 'function'
+        && route.canEditStopQuantities(state.dailyOrderId));
+      // With product rows to type into, adding another product is the side door.
+      addBtn.classList.toggle('btn-primary', !hasCountRows);
+      addBtn.classList.toggle('btn-outline', hasCountRows);
+    }
+    var emptyActions = $('deliveryEmptyActions');
+    if (emptyActions) emptyActions.hidden = !orderEmpty;
+    var piecesLabel = $('deliveryPiecesLabel');
+    if (piecesLabel) piecesLabel.classList.toggle('is-derived', orderEmpty);
+    var derivedHint = $('deliveryPiecesDerivedHint');
+    if (derivedHint) derivedHint.hidden = !(orderEmpty && hasCountRows);
+    syncCountLock();
     if (askForCounts || orderEmpty) {
       var adjust = $('deliveryAdjustDetails');
       if (adjust) adjust.open = true;
@@ -2364,7 +2481,7 @@
     if (countsPrompt && (askForCounts || orderEmpty)) {
       countsPrompt.textContent = orderEmpty ? i18n('empty_order_enter_qty') : i18n('product_counts_prompt');
     }
-    var wellOver = !orderEmpty && deliveryTotalIsWellOver(pieces, ordered);
+    var wellOver = orderKnown && !orderEmpty && deliveryTotalIsWellOver(pieces, ordered);
     if (wellOverEl) {
       wellOverEl.hidden = !wellOver;
       wellOverEl.textContent = wellOver
@@ -2493,6 +2610,14 @@
     }
     var pieces = counts.pieces.value;
     var credits = counts.credits.value;
+    if (!state.summaryReady) {
+      // Prices come with the order. Showing $0.00 before it loads reads as a free delivery.
+      if (totalEl) totalEl.textContent = '—';
+      if (breakdownEl) breakdownEl.textContent = '';
+      updateVarianceUi();
+      updatePricingUi();
+      return;
+    }
     var billable = Math.max(0, pieces - credits);
     var perPiece = getEffectivePricePerPiece();
     var panTotal = state.photoMode === 'review' && state.isSaved ? state.savedTotal : billable * perPiece;
@@ -2721,14 +2846,21 @@
     var creditsInput = $('deliveryCreditsInput');
     if (!piecesInput || !creditsInput) return;
     var requestOrderId = state.dailyOrderId;
-    piecesInput.disabled = true;
-    creditsInput.disabled = true;
+    // A retry, or a load that starts after the wait limit already let the driver through.
+    var lateLoad = !state.summaryLoading;
+    if (lateLoad && !state.countTouched) beginSummaryWait();
     setSubmitting(false);
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var abortTimer = controller ? setTimeout(function () { controller.abort(); }, SUMMARY_FETCH_TIMEOUT_MS) : null;
+    var failed = false;
+    var failMessage = '';
     try {
-      var response = await fetch('complete_delivery.php', {
+      var request = {
         method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: 'action=get_delivery_summary&daily_order_id=' + encodeURIComponent(String(requestOrderId))
-      });
+      };
+      if (controller) request.signal = controller.signal;
+      var response = await fetch('complete_delivery.php', request);
       var data = await readJsonResponse(response, i18n('could_not_load_total'));
       if (!data || !data.success) throw new Error((data && data.error) || i18n('could_not_load_total'));
       if (requestOrderId !== state.dailyOrderId) return;
@@ -2749,8 +2881,13 @@
       state.invoiceItems = Array.isArray(data.items) ? data.items : [];
       state.specialItems = Array.isArray(data.special_items) ? data.special_items : [];
       state.specialTotal = Number(data.special_total) || 0;
-      renderProductCounts();
-      renderSpecialCounts();
+      // The driver was let through to type while the order was still out.
+      // Keep what they typed: the order only fills in prices and warnings.
+      var keepTyped = state.countTouched === true;
+      if (!keepTyped) {
+        renderProductCounts();
+        renderSpecialCounts();
+      }
       state.savedTotal = Number(data.saved_total) || 0;
       state.isSaved = data.is_saved === true;
       state.paymentCollection = data.payment_collection === 'cod' ? 'cod' : 'signature';
@@ -2760,8 +2897,10 @@
       state.codOverrideReason = data.cod_override_reason || '';
       state.canCodOverride = data.can_cod_override === true;
       state.summaryReady = true;
-      piecesInput.value = Number(data.delivered_pieces) || 0;
-      creditsInput.value = Number(data.credits_taken_back) || 0;
+      if (!keepTyped) {
+        piecesInput.value = Number(data.delivered_pieces) || 0;
+        creditsInput.value = Number(data.credits_taken_back) || 0;
+      }
       var cashInput = $('deliveryCashCollectedInput');
       if (cashInput) {
         cashInput.dataset.userEdited = state.amountCollected != null ? '1' : '';
@@ -2775,31 +2914,34 @@
     } catch (err) {
       if (requestOrderId !== state.dailyOrderId) return;
       state.summaryReady = false;
-      setStatus(err.message || i18n('could_not_load_total'), 'error');
+      failed = true;
+      // The office's own answer (sign-in ended, not your stop) is worth
+      // reading. "Failed to fetch" is not: a dropped connection gets our words.
+      failMessage = isConnectionError(err) ? '' : ((err && err.message) || '');
     } finally {
-      if (requestOrderId !== state.dailyOrderId) return;
-      if (!state.submitting) {
-        piecesInput.disabled = false;
-        creditsInput.disabled = false;
-      }
-      var primaryBtn = $('deliveryWizardPrimaryBtn');
-      if (primaryBtn && state.currentStep === 'delivery') {
-        primaryBtn.disabled = state.photoMode === 'review' || state.submitting || deliveryQtyBlocksFinish();
-      }
-      if (state.photoMode === 'review' && state.summaryReady) {
-        populateInvoicePreview();
-        $('deliveryInvoiceActions').hidden = true;
-        $('deliveryInvoiceEditSavedBtn').hidden = false;
-        var wizardSteps = $('deliveryWizardSteps');
-        var wizardActions = $('deliveryWizardActions');
-        if (wizardSteps) wizardSteps.hidden = true;
-        if (wizardActions) wizardActions.hidden = true;
-        var invoiceFooter = $('deliveryInvoiceFooterActions');
-        if (invoiceFooter) invoiceFooter.hidden = false;
-        var photoPanel = $('deliveryStepPhoto');
-        if (photoPanel) {
-          photoPanel.hidden = false;
-          photoPanel.classList.add('is-active');
+      if (abortTimer) clearTimeout(abortTimer);
+      if (requestOrderId === state.dailyOrderId) {
+        endSummaryWait(failed, failMessage);
+        if (!failed) revealCountOnShortScreen();
+        var primaryBtn = $('deliveryWizardPrimaryBtn');
+        if (primaryBtn && state.currentStep === 'delivery') {
+          primaryBtn.disabled = state.photoMode === 'review' || state.submitting || deliveryQtyBlocksFinish();
+        }
+        if (state.photoMode === 'review' && state.summaryReady) {
+          populateInvoicePreview();
+          $('deliveryInvoiceActions').hidden = true;
+          $('deliveryInvoiceEditSavedBtn').hidden = false;
+          var wizardSteps = $('deliveryWizardSteps');
+          var wizardActions = $('deliveryWizardActions');
+          if (wizardSteps) wizardSteps.hidden = true;
+          if (wizardActions) wizardActions.hidden = true;
+          var invoiceFooter = $('deliveryInvoiceFooterActions');
+          if (invoiceFooter) invoiceFooter.hidden = false;
+          var photoPanel = $('deliveryStepPhoto');
+          if (photoPanel) {
+            photoPanel.hidden = false;
+            photoPanel.classList.add('is-active');
+          }
         }
       }
     }
@@ -2807,6 +2949,10 @@
 
   async function confirmDelivery(skipVarianceCheck) {
     if (state.submitting) return;
+    if (state.summaryLoading) {
+      setStatus(i18n('loading_order'), 'loading');
+      return;
+    }
     if (state.editingAmounts && !state.summaryReady) {
       setStatus(i18n('still_loading_pricing'), 'loading');
       return;
@@ -2862,19 +3008,14 @@
     if (!skipVarianceCheck && state.orderedPieces > 0 && pieces !== state.orderedPieces) {
       var ack = $('deliveryVarianceAck');
       if (!ack || !ack.checked) {
-        if (state.currentStep === 'invoice') {
-          showVarianceConfirm(pieces, function () {
-            var ackBox = $('deliveryVarianceAck');
-            if (ackBox) ackBox.checked = true;
-            confirmDelivery(true);
-          });
-          return;
-        }
-        var alertEl = $('deliveryVarianceAlert');
-        if (alertEl) alertEl.hidden = false;
-        openDeliveryAdjust();
-        setStatus(i18n('variance_ack_needed'), 'error');
-        if (ack) ack.focus();
+        // Ask once, with two large buttons, on whichever step Save was pressed.
+        // The checkbox used to be the only way through, and on the final-photo
+        // step it was not on the screen.
+        showVarianceConfirm(pieces, function () {
+          var ackBox = $('deliveryVarianceAck');
+          if (ackBox) ackBox.checked = true;
+          confirmDelivery(true);
+        });
         return;
       }
     }
@@ -3161,10 +3302,20 @@
     state.paymentCollection = 'signature';
     state.amountCollected = null;
     state.summaryReady = false;
+    state.summaryFailed = false;
+    state.countTouched = false;
     state.invoiceReady = false;
     state.submitting = false;
     state.currentStep = 'photo';
     state.pendingVarianceConfirm = null;
+    // The count fields are shared by every stop. Never show the last stop's numbers here.
+    var openPieces = $('deliveryPiecesInput');
+    var openCredits = $('deliveryCreditsInput');
+    if (openPieces) {
+      openPieces.value = '';
+      openPieces.readOnly = false;
+    }
+    if (openCredits) openCredits.value = '0';
     var varianceAck = $('deliveryVarianceAck');
     if (varianceAck) varianceAck.checked = false;
     state.confirmationSaved = false;
@@ -3177,6 +3328,7 @@
     state.proofSkipReason = '';
     state.editingAmounts = opts.editAmounts === true;
     if (state.editingAmounts) state.proofAccepted = true;
+    beginSummaryWait();
     state.secondPhoto = false;
     state.reviewAddAfter = false;
     revokeSecondThumb();
@@ -3279,13 +3431,22 @@
         setStatus(i18n('native_camera_hint'), '');
       }
     }
+    var openedOrderId = state.dailyOrderId;
     refreshRouteSession().then(function () {
+      if (openedOrderId !== state.dailyOrderId) return;
       if (opts.expandOrders) {
         loadModalOrderDetails();
       }
       loadPhotos();
       loadDeliverySummary();
     }).catch(function (err) {
+      if (openedOrderId !== state.dailyOrderId) return;
+      state.summaryReady = false;
+      if (isConnectionError(err)) {
+        endSummaryWait(true, '');
+        return;
+      }
+      endSummaryWait(true, (err && err.message) || i18n('session_expired'));
       setStatus(err.message || i18n('session_expired'), 'error');
     });
   }
@@ -3302,6 +3463,13 @@
     state.secondPhoto = false;
     state.submitting = false;
     state.preparing = false;
+    if (state.summaryWatchdog) {
+      clearTimeout(state.summaryWatchdog);
+      state.summaryWatchdog = null;
+    }
+    state.summaryLoading = false;
+    state.summaryFailed = false;
+    setLoadState('');
     setPhotoControlsBusy(false);
     setSubmitting(false);
     var modal = $('deliveryPhotoModal');
@@ -3468,6 +3636,23 @@
       if (btn.dataset.photoBound === '1') return;
       btn.dataset.photoBound = '1';
       btn.addEventListener('click', onPhotoButtonClick);
+    });
+  }
+
+  function retryDeliverySummary() {
+    if (!state.dailyOrderId) return;
+    var orderId = state.dailyOrderId;
+    setStatus('');
+    // What the driver typed while the order was out stays: the lock is not put back on.
+    if (!state.countTouched) beginSummaryWait();
+    else setLoadState('loading');
+    refreshRouteSession({ force: true }).then(function () {
+      if (orderId !== state.dailyOrderId) return;
+      loadDeliverySummary();
+    }).catch(function (err) {
+      if (orderId !== state.dailyOrderId) return;
+      state.summaryReady = false;
+      endSummaryWait(true, isConnectionError(err) ? '' : ((err && err.message) || ''));
     });
   }
 
@@ -3659,7 +3844,10 @@
       goToStep('delivery');
       updateDeliveryPreview();
     });
-    $('deliveryPiecesInput').addEventListener('input', updateDeliveryPreview);
+    $('deliveryPiecesInput').addEventListener('input', function () {
+      state.countTouched = true;
+      updateDeliveryPreview();
+    });
     var specialCountsPanel = $('deliverySpecialCounts');
     if (specialCountsPanel) {
       specialCountsPanel.addEventListener('input', function () {
@@ -3667,7 +3855,48 @@
         if (state.invoiceReady) populateInvoicePreview();
       });
     }
-    $('deliveryCreditsInput').addEventListener('input', updateDeliveryPreview);
+    $('deliveryCreditsInput').addEventListener('input', function () {
+      state.countTouched = true;
+      updateDeliveryPreview();
+    });
+    // A tap on a count selects the number in it, so typing replaces it
+    // instead of turning 12 into 125.
+    ['deliveryPiecesInput', 'deliveryCreditsInput'].forEach(function (id) {
+      var countField = $(id);
+      if (!countField) return;
+      countField.addEventListener('focus', function () {
+        if (countField.readOnly || countField.disabled) return;
+        try { countField.select(); } catch (err) { /* ignore */ }
+        // Again after the tap settles: iOS places the caret after the focus event.
+        window.setTimeout(function () {
+          try { countField.select(); } catch (err) { /* ignore */ }
+        }, 0);
+      });
+    });
+    var loadRetryBtn = $('deliveryLoadRetryBtn');
+    if (loadRetryBtn) {
+      loadRetryBtn.addEventListener('click', function () {
+        if (state.submitting || state.summaryLoading) return;
+        retryDeliverySummary();
+      });
+    }
+    window.addEventListener('online', function () {
+      if (state.summaryFailed && !state.submitting && deliveryModalIsOpen()) retryDeliverySummary();
+    });
+    var emptyAddBtn = $('deliveryEmptyAddBtn');
+    if (emptyAddBtn) {
+      emptyAddBtn.addEventListener('click', function () {
+        if (state.submitting || state.uploading || state.preparing) return;
+        var orderId = state.dailyOrderId;
+        closeModal();
+        // Closing takes this layer's Back entry off; open the sheet after that settles.
+        window.setTimeout(function () {
+          if (window.DriverRoute && typeof window.DriverRoute.openStopQuantities === 'function') {
+            window.DriverRoute.openStopQuantities(orderId);
+          }
+        }, 120);
+      });
+    }
     function onPricePerPieceInput() {
       var value = readPricePerPieceInput();
       state.pricePerPieceOverride = value;
@@ -3690,9 +3919,17 @@
     var countList = $('deliveryProductCountList');
     if (countList) {
       countList.addEventListener('input', function () {
+        state.countTouched = true;
         if (!state.orderEmpty) return;
         syncEmptyOrderPiecesFromLines();
         updateDeliveryPreview();
+      });
+      countList.addEventListener('focusin', function (event) {
+        var rowInput = event.target;
+        if (!rowInput || rowInput.tagName !== 'INPUT') return;
+        window.setTimeout(function () {
+          try { rowInput.select(); } catch (err) { /* ignore */ }
+        }, 0);
       });
     }
     var flagEmptyBtn = $('deliveryFlagEmptyBtn');
@@ -3707,6 +3944,7 @@
         if (!input || input.disabled || input.readOnly) return;
         var next = Math.max(0, (parseInt(input.value, 10) || 0) + parseInt(button.getAttribute('data-quantity-step') || '0', 10));
         input.value = next;
+        state.countTouched = true;
         updateDeliveryPreview();
       });
     });
@@ -3810,6 +4048,11 @@
     refreshRouteSession().catch(function () {});
   }
 
+  function deliveryModalIsOpen() {
+    var modal = $('deliveryPhotoModal');
+    return !!modal && modal.getAttribute('aria-hidden') === 'false';
+  }
+
   window.bakeryParseDeliveryCount = bakeryParseDeliveryCount;
   window.bakeryCreditsBackSuffix = bakeryCreditsBackSuffix;
   window.DriverDelivery = {
@@ -3817,10 +4060,7 @@
     openModal: openModal,
     openReviewAddPhoto: openReviewAddPhoto,
     closeModal: closeModal,
-    isOpen: function () {
-      var modal = $('deliveryPhotoModal');
-      return !!modal && modal.getAttribute('aria-hidden') === 'false';
-    },
+    isOpen: deliveryModalIsOpen,
     isBusy: function () {
       return !!(state.uploading || state.preparing || state.submitting);
     }

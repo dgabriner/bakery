@@ -2070,6 +2070,10 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                         </span>
                     </div>
                 </div>
+                <div class="delivery-load-state" id="deliveryLoadState" role="status" aria-live="polite" hidden>
+                    <span id="deliveryLoadStateText"></span>
+                    <button type="button" class="delivery-load-retry" id="deliveryLoadRetryBtn" hidden><?php bakery_te('driver.try_again'); ?></button>
+                </div>
                 <p class="delivery-totals-line" id="deliveryTotalsLine">
                     <span id="deliveryTotalsText"></span>
                     <button type="button" class="delivery-totals-adjust" id="deliveryTotalsAdjust" aria-controls="deliveryAdjustDetails" aria-expanded="false"><?php bakery_te('driver.adjust'); ?></button>
@@ -2081,7 +2085,6 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                         <span class="delivery-confirmation-total" id="deliveryConfirmationTotal">$0.00</span>
                     </div>
                     <p id="deliveryEmptyOrderNotice" class="delivery-variance-alert" hidden role="alert"></p>
-                    <button type="button" class="btn btn-outline" id="deliveryFlagEmptyBtn" hidden><?php bakery_te('driver.flag_for_office'); ?></button>
                     <p id="deliveryWellOverWarning" class="delivery-well-over" hidden></p>
                     <div class="delivery-variance-alert" id="deliveryVarianceAlert" hidden role="alert">
                         <strong><?php bakery_te('driver.variance_title'); ?></strong>
@@ -2091,10 +2094,9 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                             <span><?php bakery_te('driver.variance_ack'); ?></span>
                         </label>
                     </div>
-                    <div class="delivery-ordered-ref" id="deliveryOrderedRef" aria-live="polite"></div>
-                    <p class="delivery-confirmation-breakdown" id="deliveryConfirmationBreakdown" aria-live="polite"></p>
                     <div class="delivery-confirmation-fields">
-                        <label class="delivery-qty-label"><?php bakery_te('driver.pieces_delivered'); ?>
+                        <label class="delivery-qty-label" id="deliveryPiecesLabel"><?php bakery_te('driver.pieces_delivered'); ?>
+                            <small class="delivery-qty-derived" id="deliveryPiecesDerivedHint" hidden><?php bakery_te('driver.pieces_from_products'); ?></small>
                             <div class="quantity-stepper quantity-stepper--large">
                                 <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryPiecesInput" data-quantity-step="-1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.decrease_pieces')); ?>">−</button>
                                 <input type="number" id="deliveryPiecesInput" min="0" step="1" inputmode="numeric" pattern="[0-9]*">
@@ -2109,6 +2111,11 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                             <p id="deliverySpecialCountsLabel" class="delivery-special-counts__label"></p>
                             <div id="deliverySpecialCountList"></div>
                         </div>
+                        <?php /* An empty order: the product rows to fill in (when the order lists any) come first, then these two ways out, then the total. */ ?>
+                        <div class="delivery-empty-actions" id="deliveryEmptyActions" hidden>
+                            <button type="button" class="btn btn-primary" id="deliveryEmptyAddBtn" hidden><?php bakery_te('driver.empty_order_add_products'); ?></button>
+                            <button type="button" class="btn btn-outline" id="deliveryFlagEmptyBtn" hidden><?php bakery_te('driver.flag_for_office'); ?></button>
+                        </div>
                         <label class="delivery-qty-label"><?php bakery_te('driver.credits_back'); ?>
                             <div class="quantity-stepper quantity-stepper--large">
                                 <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryCreditsInput" data-quantity-step="-1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.decrease_credits')); ?>">−</button>
@@ -2118,6 +2125,9 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                         </label>
                     </div>
                     <p id="deliveryQtyError" class="delivery-qty-error" hidden role="alert"></p>
+                    <?php /* The count comes first on a phone. These two lines of detail used to push it below the fold. */ ?>
+                    <div class="delivery-ordered-ref" id="deliveryOrderedRef" aria-live="polite"></div>
+                    <p class="delivery-confirmation-breakdown" id="deliveryConfirmationBreakdown" aria-live="polite"></p>
                     <p class="delivery-credit-stock-note" id="deliveryCreditStockNote"><?php bakery_te('driver.credits_return_stock'); ?></p>
                     <p class="delivery-credit-alloc-note" id="deliveryCreditAllocNote" hidden></p>
                     <details class="delivery-adjust" id="deliveryAdjustDetails">
@@ -2311,7 +2321,9 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'skip_photo' => bakery_t('driver.skip_photo'),
     'skip_departure_photo' => bakery_t('driver.skip_departure_photo'),
     'proof_photo_required' => bakery_t('driver.proof_required'),
-    'variance_ack_needed' => bakery_t('driver.variance_ack_needed'),
+    'order_load_failed' => bakery_t('driver.order_load_failed'),
+    'order_load_failed_saved' => bakery_t('driver.order_load_failed_saved'),
+    'empty_order_type_each' => bakery_t('driver.empty_order_type_each'),
     'saved_leaving_later' => bakery_t('driver.saved_leaving_later'),
     'more_actions' => bakery_t('driver.more_actions'),
     'hq_message' => bakery_t('exception_desk.hq_message'),

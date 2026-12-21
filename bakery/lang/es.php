@@ -7289,6 +7289,12 @@ return [
     'driver.qty_empty_order' => 'Este pedido aún no tiene productos. Agrega lo que recibe la tienda.',
     'driver.qty_no_products' => 'Este pedido no tiene productos y tu carga de salida no tiene ninguno para agregar. Llama a la oficina.',
     'driver.load_no_products' => 'Aún no hay carga de salida para hoy.',
+    'driver.try_again' => 'Intentar de nuevo',
+    'driver.order_load_failed' => 'No se pudo cargar este pedido. Revisa tu señal e inténtalo de nuevo. También puedes escribir las piezas que entregaste.',
+    'driver.order_load_failed_saved' => 'No se pudieron cargar las cantidades guardadas. Revisa tu señal e inténtalo de nuevo.',
+    'driver.empty_order_type_each' => 'Este pedido no tiene cantidades. Escribe cuántas piezas entregaste de cada producto.',
+    'driver.empty_order_add_products' => 'Agregar productos a este pedido',
+    'driver.pieces_from_products' => 'Se suma de los productos de abajo.',
 
     'ux.stage.demand' => 'Demanda',
     'ux.stage.production' => 'Producción',
