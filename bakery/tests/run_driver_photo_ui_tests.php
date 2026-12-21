@@ -282,6 +282,25 @@ driver_photo_assert(
         && strpos($openSection, 'updateVarianceUi();') !== false
 );
 driver_photo_assert(
+    'every stop opens at the top of the sheet, not where the last stop was left',
+    strpos($openSection, "var scrollBody = modal.querySelector('.photo-modal-body');") !== false
+        && strpos($openSection, 'scrollBody.scrollTop = 0;') !== false
+);
+driver_photo_assert(
+    'the last stop\'s cash and per-product rows are taken away when the next stop opens',
+    strpos($openSection, "openCash.value = '';") !== false
+        && strpos($openSection, "openCash.dataset.userEdited = '';") !== false
+        && strpos($openSection, 'updatePaymentCollectionUi();') !== false
+        && strpos($openSection, 'renderProductCounts();') !== false
+        && strpos($openSection, 'renderSpecialCounts();') !== false
+        && strpos($openSection, 'state.invoiceItems = [];') < strpos($openSection, 'renderProductCounts();')
+);
+driver_photo_assert(
+    'a count typed before the order arrived still gets this order\'s product rows',
+    strpos($script, "if (!keepTyped || countRowsMissing('deliveryProductCountList')) renderProductCounts();") !== false
+        && strpos($script, "if (!keepTyped || countRowsMissing('deliverySpecialCountList')) renderSpecialCounts();") !== false
+);
+driver_photo_assert(
     'the differs and well-over warnings sit below the count, so tapping - or + does not move the buttons',
     strpos($page, 'id="deliveryVarianceAlert"') > strpos($page, 'id="deliveryCreditsInput"')
         && strpos($page, 'id="deliveryWellOverWarning"') > strpos($page, 'id="deliveryCreditsInput"')

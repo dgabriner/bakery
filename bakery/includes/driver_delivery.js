@@ -2264,6 +2264,11 @@
     return delivered > ordered && (delivered - ordered) * 2 >= ordered;
   }
 
+  function countRowsMissing(listId) {
+    var list = $(listId);
+    return !!list && list.children.length === 0;
+  }
+
   function renderProductCounts() {
     var list = $('deliveryProductCountList');
     if (!list) return;
@@ -2907,10 +2912,10 @@
       // The driver was let through to type while the order was still out.
       // Keep what they typed: the order only fills in prices and warnings.
       var keepTyped = state.countTouched === true;
-      if (!keepTyped) {
-        renderProductCounts();
-        renderSpecialCounts();
-      }
+      // Rows that are not there yet were never typed into: the order had not
+      // loaded when the driver started. Build them for this order.
+      if (!keepTyped || countRowsMissing('deliveryProductCountList')) renderProductCounts();
+      if (!keepTyped || countRowsMissing('deliverySpecialCountList')) renderSpecialCounts();
       state.savedTotal = Number(data.saved_total) || 0;
       state.isSaved = data.is_saved === true;
       state.paymentCollection = data.payment_collection === 'cod' ? 'cod' : 'signature';
@@ -3324,6 +3329,10 @@
     state.isSaved = false;
     state.paymentCollection = 'signature';
     state.amountCollected = null;
+    state.squarePrepaid = false;
+    state.codCashBlocked = false;
+    state.codOverrideReason = '';
+    state.canCodOverride = false;
     state.summaryReady = false;
     state.summaryFailed = false;
     state.countTouched = false;
@@ -3339,6 +3348,19 @@
       openPieces.readOnly = false;
     }
     if (openCredits) openCredits.value = '0';
+    // The per-product rows belong to one order. Take the last stop's away.
+    renderProductCounts();
+    renderSpecialCounts();
+    // Same for cash: the last stop's "Cash collected" stays off the screen
+    // until this stop's order says whether it is paid on delivery.
+    var openCash = $('deliveryCashCollectedInput');
+    if (openCash) {
+      openCash.value = '';
+      openCash.dataset.userEdited = '';
+    }
+    var openOverrideReason = $('deliveryCodOverrideReason');
+    if (openOverrideReason) openOverrideReason.value = '';
+    updatePaymentCollectionUi();
     var varianceAck = $('deliveryVarianceAck');
     if (varianceAck) varianceAck.checked = false;
     // Clears the last stop's warnings and "this order is empty" before this stop's order arrives.
@@ -3425,6 +3447,10 @@
     modal.style.display = 'flex';
     modal.classList.add('is-open');
     modal.setAttribute('aria-hidden', 'false');
+    // Every stop starts at the top: the store name, and the notice if the
+    // order cannot load. The sheet used to open where the last stop was left.
+    var scrollBody = modal.querySelector('.photo-modal-body');
+    if (scrollBody) scrollBody.scrollTop = 0;
     var routeRoot = $('driverRouteRoot');
     if (state.inline) {
       if (inlineHost.scrollIntoView) inlineHost.scrollIntoView({ block: 'start' });
