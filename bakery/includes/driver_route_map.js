@@ -23,9 +23,16 @@
   var ready = false;
   var inited = false;
   // Tiny screens begin with the immediate delivery decision. Drivers can widen to
-  // the next three stops or the complete dated route without changing route_order.
+  // the next three or five stops, or the complete dated route, without changing
+  // route_order. 'day' has no size: it is every remaining stop.
+  var SCOPES = ['next', 'nearby', 'five', 'day'];
+  var SCOPE_SIZE = { next: 1, nearby: 3, five: 5 };
   var viewMode = 'next';
   var scopeLoaded = false;
+  // Done stops stay off the map unless the driver asks for them. The choice is a
+  // device preference, not a route record, and it never changes the drawn path.
+  var SHOW_DONE_KEY = 'bakeryRouteMapShowDone';
+  var showDone = false;
   var routeMetrics = { totalDuration: 0, totalDistance: 0, byStopId: {} };
 
   function t(key, fallback) {
@@ -250,7 +257,27 @@
     var remaining = remainingStops(stops);
     if (viewMode === 'next') return remaining.slice(0, 1);
     if (viewMode === 'nearby') return remaining.slice(0, 3);
+    if (viewMode === 'five') return remaining.slice(0, 5);
     return remaining;
+  }
+
+  function doneStops(stops) {
+    return (stops || readStops()).filter(function (stop) { return !stop.remaining; });
+  }
+
+  // Pins on the map: the chosen scope, plus finished stops when asked for.
+  function markerStops(stops) {
+    var shown = visibleStops(stops);
+    return showDone ? shown.concat(doneStops(stops)) : shown;
+  }
+
+  // The smallest scope that still shows the stop at this place in the queue.
+  function scopeCovering(remainingIndex) {
+    for (var i = 0; i < SCOPES.length; i += 1) {
+      var size = SCOPE_SIZE[SCOPES[i]];
+      if (size == null || remainingIndex < size) return SCOPES[i];
+    }
+    return 'day';
   }
 
   function mapped(stops) {
@@ -307,6 +334,18 @@
     }
     renderMapInsights(stops);
     renderHorizon(stops);
+    renderDoneToggle(stops);
+  }
+
+  function renderDoneToggle(stops) {
+    var wrap = $('routeMapHistory');
+    var box = $('routeMapShowDone');
+    var count = $('routeMapDoneCount');
+    if (!wrap || !box) return;
+    var done = doneStops(stops).length;
+    wrap.hidden = done === 0;
+    box.checked = showDone;
+    if (count) count.textContent = done > 0 ? String(done) : '';
   }
 
   function renderMapInsights(stops) {
@@ -337,7 +376,8 @@
     var items = $('routeMapHorizonItems');
     var count = $('routeMapHorizonCount');
     if (!root || !items || !count) return;
-    var nextStops = remainingStops(stops).slice(0, 3);
+    // The strip lists the same stops the map is showing: 1, 3, 5, or all.
+    var nextStops = visibleStops(stops);
     root.hidden = nextStops.length === 0;
     count.textContent = nextStops.length ? String(nextStops.length) : '';
     while (items.firstChild) items.removeChild(items.firstChild);
@@ -486,8 +526,9 @@
       if (row.id === id) stop = row;
     });
     if (!stop) return;
-    if (remainingIndex > 0 && viewMode === 'next') {
-      setViewMode('nearby');
+    if (remainingIndex >= 0) {
+      var covering = scopeCovering(remainingIndex);
+      if (SCOPES.indexOf(covering) > SCOPES.indexOf(viewMode)) setViewMode(covering);
     }
     fillSheet(stop, remainingIndex, remaining.length);
     syncMarkers(stops);
@@ -508,7 +549,7 @@
       remainingIndexById[stop.id] = index;
     });
     clearMarkers();
-    mapped(visibleStops(stops)).forEach(function (stop) {
+    mapped(markerStops(stops)).forEach(function (stop) {
       var idx = Object.prototype.hasOwnProperty.call(remainingIndexById, stop.id)
         ? remainingIndexById[stop.id]
         : -1;
@@ -717,7 +758,7 @@
     if (!map) return;
     var bounds = new google.maps.LatLngBounds();
     var count = 0;
-    mapped(visibleStops(stops)).forEach(function (stop) {
+    mapped(markerStops(stops)).forEach(function (stop) {
       bounds.extend({ lat: stop.lat, lng: stop.lng });
       count += 1;
     });
@@ -776,13 +817,34 @@
     var fallback = 'next';
     var root = $('driverRouteMap');
     var preferred = root ? (root.getAttribute('data-default-map-scope') || '') : '';
-    if (['next', 'nearby', 'day'].indexOf(preferred) !== -1) fallback = preferred;
+    if (SCOPES.indexOf(preferred) !== -1) fallback = preferred;
     viewMode = fallback;
     try {
       var saved = window.sessionStorage.getItem(scopeStorageKey());
-      if (['next', 'nearby', 'day'].indexOf(saved) !== -1) viewMode = saved;
+      if (SCOPES.indexOf(saved) !== -1) viewMode = saved;
     } catch (ignore) {
       // Private browsing may block storage; the safe default remains next stop.
+    }
+    try {
+      showDone = window.localStorage.getItem(SHOW_DONE_KEY) === '1';
+    } catch (ignore) {
+      showDone = false;
+    }
+  }
+
+  function setShowDone(on) {
+    showDone = !!on;
+    try {
+      window.localStorage.setItem(SHOW_DONE_KEY, showDone ? '1' : '0');
+    } catch (ignore) {
+      // A blocked store only means the choice is forgotten on reload.
+    }
+    hideSheet();
+    var stops = readStops();
+    renderDoneToggle(stops);
+    if (map) {
+      syncMarkers(stops);
+      fitView(stops);
     }
   }
 
@@ -796,7 +858,7 @@
   }
 
   function setViewMode(mode) {
-    if (['next', 'nearby', 'day'].indexOf(mode) === -1) return;
+    if (SCOPES.indexOf(mode) === -1) return;
     viewMode = mode;
     rememberViewMode();
     hideSheet();
@@ -1041,6 +1103,7 @@
     var closeSheet = $('routeMapSheetClose');
     var goNext = $('routeMapSheetGoNext');
     var photo = $('routeMapSheetPhoto');
+    var showDoneBox = $('routeMapShowDone');
     if (locate) {
       locate.addEventListener('click', function () {
         locateOnce(false);
@@ -1073,14 +1136,37 @@
         syncMarkers(readStops());
       });
     }
+    if (showDoneBox) {
+      showDoneBox.addEventListener('change', function () {
+        setShowDone(showDoneBox.checked);
+      });
+    }
     if (goNext) {
       goNext.addEventListener('click', function () {
-        var id = goNext.getAttribute('data-daily-order-id');
-        if (window.DriverRoute && typeof window.DriverRoute.goNext === 'function') {
-          window.DriverRoute.goNext(id).catch(function (err) {
-            window.alert((err && err.message) || t('route_order_error', 'Could not update the route.'));
-          });
+        if (goNext.disabled) return;
+        var id = parseInt(goNext.getAttribute('data-daily-order-id') || '0', 10);
+        var prep = window.DriverRoutePrep;
+        var route = window.DriverRoute;
+        var move = null;
+        // Night-before prep keeps its stops in #routePrepList and saves its own
+        // order. The drive view's goNext reads #stopList, which prep does not
+        // have, so prep never falls back to it.
+        if ($('routePrepList')) {
+          if (prep && typeof prep.moveToFront === 'function') move = prep.moveToFront(id);
+        } else if (route && typeof route.goNext === 'function') {
+          move = route.goNext(id);
         }
+        if (!move) return;
+        goNext.disabled = true;
+        Promise.resolve(move).then(function (saved) {
+          if (saved === false) return;
+          hideSheet();
+          syncMarkers(readStops());
+        }, function (err) {
+          window.alert((err && err.message) || t('route_order_error', 'Could not update the route.'));
+        }).then(function () {
+          goNext.disabled = false;
+        });
       });
     }
     if (photo) {

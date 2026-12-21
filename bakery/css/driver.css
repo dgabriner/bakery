@@ -5905,7 +5905,7 @@ body.route-adjust-open .route-adjust-toggle[aria-pressed="true"] {
 
 .route-map-scope {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
     padding: 3px;
     border-radius: 12px;
@@ -5928,6 +5928,40 @@ body.route-adjust-open .route-adjust-toggle[aria-pressed="true"] {
     background: #fff;
     box-shadow: 0 1px 3px rgba(59, 33, 20, 0.18);
     color: #0f7941;
+}
+
+.route-map-history {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    align-self: flex-start;
+    min-height: 44px;
+    padding: 0 4px;
+    color: #6b5e54;
+    font-size: 0.8rem;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.route-map-history[hidden] {
+    display: none;
+}
+
+.route-map-history input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    accent-color: #0f7941;
+}
+
+.route-map-history-count {
+    min-width: 22px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #eef0ee;
+    color: #5b6b70;
+    font-size: 0.72rem;
+    text-align: center;
 }
 
 .route-map-tool,
@@ -7087,6 +7121,7 @@ body.route-dragging * {
 
 html.driver-map-deferred .route-map-canvas,
 html.driver-map-deferred .route-map-toolbar .route-map-scope,
+html.driver-map-deferred .route-map-toolbar .route-map-history,
 html.driver-map-deferred .route-map-toolbar .route-map-tools {
     display: none;
 }
@@ -7480,6 +7515,7 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
     .driver-route[data-route-view="now"] .route-map-horizon,
     .driver-route[data-route-view="now"] .route-map-unmapped,
     .driver-route[data-route-view="now"] .route-map-toolbar .route-map-scope,
+    .driver-route[data-route-view="now"] .route-map-toolbar .route-map-history,
     .driver-route[data-route-view="now"] .route-map-toolbar .route-map-tools,
     .driver-route[data-route-view="now"] .route-map-live {
         display: none !important;
@@ -7542,7 +7578,6 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
     }
 
     .driver-route[data-route-view="route"] .route-map-horizon,
-    .driver-route[data-route-view="route"] .route-map-scope,
     .driver-route[data-route-view="route"] .route-map-tool--zoom,
     .driver-route[data-route-view="route"] #routeMapExpand {
         display: none !important;

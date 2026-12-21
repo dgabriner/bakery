@@ -7308,6 +7308,11 @@ return [
     'customer_archive.undone' => ':name is back in the customer lists as inactive.',
     'customer_archive.failed' => 'The customer could not be archived. Nothing changed.',
     'customer_archive.picker_suffix' => '(archived)',
+    'driver.map_five' => '5 stops',
+    'driver.map_all' => 'All stops',
+    'driver.map_scope_five' => 'Next five stops',
+    'driver.map_show_done' => 'Show done stops',
+    'driver.prep_make_first' => 'Make first stop',
 
     'ux.stage.demand' => 'Demand',
     'ux.stage.production' => 'Production',
