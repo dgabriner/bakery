@@ -9,6 +9,7 @@
  *
  *   live operational facts (today + tomorrow) that are critical/warning
  *   + open exception work assigned to this user (any recent date)
+ *   + new customers from a sales sign-up link who wait for a manager OK
  *
  * Invariants preserved:
  *   - Alerts derive from LIVE exceptions. Completing exception work never
@@ -246,6 +247,11 @@ function bakery_staff_alerts_collect(PDO $db, ?array $user, ?string $today = nul
         }
     }
 
+    // 5. New customers from a sales sign-up link who wait for a manager OK (#229).
+    foreach (bakery_staff_alerts_signups_waiting($db, $today) as $signupAlert) {
+        $alerts[] = $signupAlert;
+    }
+
     $result['available'] = $liveByDate !== [];
     $alerts = bakery_staff_alerts_rank($alerts);
 
@@ -285,6 +291,63 @@ function bakery_staff_alerts_collect(PDO $db, ?array $user, ?string $today = nul
 
     $result['alerts'] = $alerts;
     return $result;
+}
+
+/**
+ * Sign-ups from a sales lead that wait for a manager to confirm their
+ * deliveries (#229). A live fact: the alert leaves once the sign-up is
+ * confirmed. Runtime-tolerant when the table is not installed yet.
+ *
+ * @return list<array<string, mixed>>
+ */
+function bakery_staff_alerts_signups_waiting(PDO $db, string $today): array
+{
+    if (!function_exists('table_exists') || !table_exists($db, 'lead_signups')) {
+        return [];
+    }
+    try {
+        $rows = $db->query(
+            'SELECT s.id, s.lead_id, s.completed_at, l.external_id,
+                    COALESCE(c.name, l.customer_name) AS name
+             FROM lead_signups s
+             JOIN leads l ON l.id = s.lead_id
+             LEFT JOIN customers c ON c.id = s.customer_id
+             WHERE s.completed_at IS NOT NULL AND s.confirmed_at IS NULL
+             ORDER BY s.completed_at, s.id
+             LIMIT 20'
+        )->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        error_log('staff alerts sign-ups: ' . $e->getMessage());
+        return [];
+    }
+    $alerts = [];
+    foreach ($rows as $row) {
+        $date = substr((string)$row['completed_at'], 0, 10);
+        $leadKey = trim((string)($row['external_id'] ?? ''));
+        if ($leadKey === '') {
+            $leadKey = (string)(int)$row['lead_id'];
+        }
+        $t = static function (string $key, array $params, string $fallback): string {
+            return function_exists('bakery_t') ? (string)bakery_t($key, $params) : $fallback;
+        };
+        $alerts[] = [
+            'key' => 'lead_signup:' . (int)$row['id'],
+            'type' => 'lead_signup',
+            'date' => $date,
+            'day_label' => bakery_staff_alerts_day_label($date, $today),
+            'severity' => 'warning',
+            'title' => $t('signup.alert_title', ['name' => (string)$row['name']], 'New customer sign-up: ' . (string)$row['name']),
+            'detail' => $t('signup.alert_detail', [], 'Confirm their zone, price, and first deliveries.'),
+            'count' => null,
+            'href' => (defined('BASE_URL') ? BASE_URL : '') . 'leads.php?lead=' . rawurlencode($leadKey) . '#signup',
+            'stage' => '',
+            'assigned' => false,
+            'acknowledged' => false,
+            'due_at' => '',
+            'due_label' => '',
+        ];
+    }
+    return $alerts;
 }
 
 /**

@@ -178,7 +178,7 @@ function bakery_portal_customer(PDO $db) {
     }
     bakery_ensure_portal_schema($db);
     $stmt = $db->prepare(
-        'SELECT id, name, phone, portal_phone, portal_enabled, pricing_tier, default_pan_dulce_price, is_active
+        'SELECT id, name, address, phone, portal_phone, portal_enabled, pricing_tier, default_pan_dulce_price, is_active
          FROM customers WHERE id = ? AND portal_enabled = 1 AND is_active = 1 LIMIT 1'
     );
     $stmt->execute([$id]);
