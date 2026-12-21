@@ -300,6 +300,13 @@ driver_photo_assert(
     strpos($script, "if (!keepTyped || countRowsMissing('deliveryProductCountList')) renderProductCounts();") !== false
         && strpos($script, "if (!keepTyped || countRowsMissing('deliverySpecialCountList')) renderSpecialCounts();") !== false
 );
+$closeSection = driver_photo_section($script, 'function closeModal', 'async function onFileChosen');
+driver_photo_assert(
+    'a closing stop keeps its own step on screen until it has faded out',
+    strpos($script, 'function resetClosedSheet()') !== false
+        && preg_match('/state\.closeTimer = setTimeout\(function \(\) \{\s*modal\.style\.display = \'none\';[^}]*resetClosedSheet\(\);/', $closeSection) === 1
+        && strpos($closeSection, 'STEPS.forEach') === false
+);
 driver_photo_assert(
     'a message shows once when the camera frame holds only its hint',
     preg_match('/#deliveryPhotoModal\.delivery-step-photo \.delivery-camera-frame\.is-camera-idle \.delivery-camera-status \{\s*display: none;/', $styles) === 1

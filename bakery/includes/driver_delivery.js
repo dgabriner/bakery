@@ -3504,6 +3504,22 @@
     });
   }
 
+  // Runs once the closing sheet is off the screen. Done while it was still
+  // fading, this flashed the camera step over the route for a moment.
+  function resetClosedSheet() {
+    STEPS.forEach(function (s) {
+      var panel = document.querySelector('[data-step-panel="' + s + '"]');
+      if (panel) {
+        panel.hidden = s !== 'photo';
+        panel.classList.toggle('is-active', s === 'photo');
+      }
+    });
+    var modalEl = $('deliveryPhotoModal');
+    if (modalEl) {
+      modalEl.classList.remove('delivery-step-photo', 'delivery-step-delivery', 'delivery-step-invoice', 'delivery-step-departure', 'delivery-mode-review', 'native-camera-mode', 'camera-unavailable', 'is-photo-uploading');
+    }
+  }
+
   function closeModal(options) {
     options = options || {};
     if (state.uploading || state.preparing || state.submitting) return;
@@ -3535,6 +3551,7 @@
       state.closeTimer = setTimeout(function () {
         modal.style.display = 'none';
         modal.classList.remove('is-closing', 'has-saved-photo', 'is-inline');
+        resetClosedSheet();
         if (wasInline) {
           document.body.appendChild(modal);
           var host = $('nowCaptureHost');
@@ -3552,17 +3569,7 @@
     hideVarianceConfirm();
     state.currentStep = 'photo';
     state.photoReturnStep = null;
-    STEPS.forEach(function (s) {
-      var panel = document.querySelector('[data-step-panel="' + s + '"]');
-      if (panel) {
-        panel.hidden = s !== 'photo';
-        panel.classList.toggle('is-active', s === 'photo');
-      }
-    });
-    var modalEl = $('deliveryPhotoModal');
-    if (modalEl) {
-      modalEl.classList.remove('delivery-step-photo', 'delivery-step-delivery', 'delivery-step-invoice', 'delivery-step-departure', 'delivery-mode-review', 'native-camera-mode', 'camera-unavailable', 'is-photo-uploading');
-    }
+    if (!modal) resetClosedSheet();
     setStatus('');
     if (options.focusRoute) {
       setTimeout(function () {
