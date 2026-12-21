@@ -251,6 +251,10 @@ function bakery_staff_alerts_collect(PDO $db, ?array $user, ?string $today = nul
     foreach (bakery_staff_alerts_signups_waiting($db, $today) as $signupAlert) {
         $alerts[] = $signupAlert;
     }
+    // 6. New customers (confirmed in the last 30 days) with orders on a day no driver covers (#231).
+    foreach (bakery_staff_alerts_new_customers_off_route($db, $today) as $routeAlert) {
+        $alerts[] = $routeAlert;
+    }
 
     $result['available'] = $liveByDate !== [];
     $alerts = bakery_staff_alerts_rank($alerts);
@@ -274,7 +278,9 @@ function bakery_staff_alerts_collect(PDO $db, ?array $user, ?string $today = nul
         $homePath = bakery_staff_alerts_home_path($user);
         $overflow = [
             'key' => 'overflow',
+            'type' => 'overflow',
             'date' => '',
+            'day_label' => '',
             'severity' => 'info',
             'title' => '+' . (count($alerts) - $maxAlerts),
             'detail' => function_exists('bakery_t')
@@ -300,6 +306,60 @@ function bakery_staff_alerts_collect(PDO $db, ?array $user, ?string $today = nul
  *
  * @return list<array<string, mixed>>
  */
+function bakery_staff_alerts_new_customers_off_route(PDO $db, string $today): array
+{
+    if (!function_exists('table_exists') || !table_exists($db, 'lead_signups') || !table_exists($db, 'standing_routes')) {
+        return [];
+    }
+    try {
+        $rows = $db->query(
+            "SELECT c.id, c.name, so.day_of_week
+             FROM lead_signups s
+             JOIN customers c ON c.id = s.customer_id AND c.is_active = 1
+             JOIN standing_orders so ON so.customer_id = c.id AND so.quantity > 0
+             WHERE s.confirmed_at >= NOW() - INTERVAL 30 DAY
+               AND NOT EXISTS (
+                 SELECT 1 FROM standing_routes sr
+                 WHERE sr.customer_id = c.id
+                   AND (sr.day_of_week = so.day_of_week OR (so.day_of_week IN (0, 7) AND sr.day_of_week IN (0, 7)))
+               )
+             GROUP BY c.id, c.name, so.day_of_week
+             ORDER BY c.name, so.day_of_week"
+        )->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        error_log('staff alerts off route: ' . $e->getMessage());
+        return [];
+    }
+    $byCustomer = [];
+    foreach ($rows as $row) {
+        $id = (int)$row['id'];
+        $byCustomer[$id]['name'] = (string)$row['name'];
+        $byCustomer[$id]['days'][] = (int)$row['day_of_week'] === 0 ? 7 : (int)$row['day_of_week'];
+    }
+    $labels = function_exists('bakery_day_names') ? bakery_day_names(true) : [];
+    $alerts = [];
+    foreach ($byCustomer as $id => $info) {
+        $days = implode(', ', array_map(static function ($d) use ($labels) { return $labels[$d] ?? (string)$d; }, array_unique($info['days'])));
+        $alerts[] = [
+            'key' => 'new_customer_off_route:' . $id,
+            'type' => 'new_customer_off_route',
+            'date' => $today,
+            'day_label' => bakery_staff_alerts_day_label($today, $today),
+            'severity' => 'warning',
+            'title' => function_exists('bakery_t') ? (string)bakery_t('signup.alert_route_title', ['name' => $info['name']]) : 'New customer not on a route: ' . $info['name'],
+            'detail' => function_exists('bakery_t') ? (string)bakery_t('signup.alert_route_detail', ['days' => $days]) : 'No driver on ' . $days,
+            'count' => null,
+            'href' => (defined('BASE_URL') ? BASE_URL : '') . 'customer_record.php?customer_id=' . $id,
+            'stage' => '',
+            'assigned' => false,
+            'acknowledged' => false,
+            'due_at' => '',
+            'due_label' => '',
+        ];
+    }
+    return $alerts;
+}
+
 function bakery_staff_alerts_signups_waiting(PDO $db, string $today): array
 {
     if (!function_exists('table_exists') || !table_exists($db, 'lead_signups')) {

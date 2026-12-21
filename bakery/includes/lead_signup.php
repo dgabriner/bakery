@@ -25,6 +25,7 @@ require_once __DIR__ . '/sales_leads.php';
 require_once __DIR__ . '/customer_portal.php';
 require_once __DIR__ . '/customer_order_mutations.php';
 require_once __DIR__ . '/lead_signup_request.php';
+require_once __DIR__ . '/standing_route_analysis.php';
 
 const BAKERY_LEAD_SIGNUP_TTL_DAYS = 14;
 const BAKERY_LEAD_SIGNUP_MAX_QTY = 999;
@@ -323,6 +324,16 @@ function bakery_lead_signup_request_from_input(PDO $db, array $input): array
 {
     $days = bakery_lead_signup_days($input['days'] ?? []);
     $items = bakery_lead_signup_quantities($input['qty'] ?? [], bakery_lead_signup_catalog_names($db));
+    // The standard Pan Dulce mix fills every mix item the prospect left blank.
+    $standardMix = !empty($input['standard_mix']);
+    if ($standardMix) {
+        foreach (bakery_lead_signup_standard_mix($db) as $productId => $qty) {
+            if (!isset($items[$productId])) {
+                $items[$productId] = $qty;
+            }
+        }
+        ksort($items);
+    }
     if ($items !== [] && $days === []) {
         return ['ok' => false, 'error' => 'days_required'];
     }
@@ -349,8 +360,34 @@ function bakery_lead_signup_request_from_input(PDO $db, array $input): array
             'deliver_after' => $after,
             'deliver_by' => $by,
             'notes' => $notes,
+            'standard_mix' => $standardMix,
         ],
     ];
+}
+
+/**
+ * The standard Pan Dulce mix: Pan Dulce Standards (pan_dulce_product_quantity_standards)
+ * above 0, for products the prospect catalog offers. Product id to pieces.
+ *
+ * @return array<int, int>
+ */
+function bakery_lead_signup_standard_mix(PDO $db): array
+{
+    if (!function_exists('table_exists') || !table_exists($db, 'pan_dulce_product_quantity_standards')) {
+        return [];
+    }
+    $offered = bakery_lead_signup_catalog_names($db);
+    $mix = [];
+    $rows = $db->query('SELECT product_id, standard_quantity FROM pan_dulce_product_quantity_standards WHERE standard_quantity > 0')
+        ->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($rows as $row) {
+        $id = (int)$row['product_id'];
+        if (isset($offered[$id])) {
+            $mix[$id] = min((int)$row['standard_quantity'], BAKERY_LEAD_SIGNUP_MAX_QTY);
+        }
+    }
+    ksort($mix);
+    return $mix;
 }
 
 function bakery_lead_signup_text_length(string $value): int
@@ -706,6 +743,17 @@ function bakery_lead_signup_confirm(PDO $db, int $signupId, int $userId, array $
                 $lines++;
             }
         }
+        // Each delivery day may get its driver now, through the same writer
+        // as Standing Routes, so the store is on a route from the next build.
+        $routes = 0;
+        $activeDrivers = bakery_lead_signup_driver_names($db);
+        foreach ($days as $day) {
+            $driverId = (int)(($input['driver'] ?? [])[$day] ?? 0);
+            if ($driverId > 0 && isset($activeDrivers[$driverId])) {
+                bakery_standing_route_save($db, $customerId, $driverId, (int)$day);
+                $routes++;
+            }
+        }
         $closed = $db->prepare(
             'UPDATE lead_signups SET confirmed_at = NOW(), confirmed_by_user_id = ?
              WHERE id = ? AND confirmed_at IS NULL'
@@ -719,7 +767,9 @@ function bakery_lead_signup_confirm(PDO $db, int $signupId, int $userId, array $
             $db,
             (int)$signup['lead_id'],
             $userId,
-            bakery_t('signup.activity_confirmed', ['count' => (string)$lines]),
+            $routes > 0
+                ? bakery_t('signup.activity_confirmed_routes', ['count' => (string)$lines, 'routes' => (string)$routes])
+                : bakery_t('signup.activity_confirmed', ['count' => (string)$lines]),
             null,
             null,
             date('Y-m-d')
@@ -735,5 +785,45 @@ function bakery_lead_signup_confirm(PDO $db, int $signupId, int $userId, array $
     if (function_exists('bakery_customer_product_prices_forget')) {
         bakery_customer_product_prices_forget();
     }
-    return ['ok' => true, 'customer_id' => $customerId, 'lines' => $lines];
+    return ['ok' => true, 'customer_id' => $customerId, 'lines' => $lines, 'routes' => $routes];
+}
+
+/** @return array<int, string> active (not archived) drivers, id to name */
+function bakery_lead_signup_driver_names(PDO $db): array
+{
+    $names = [];
+    foreach (bakery_get_drivers($db) as $driver) {
+        $names[(int)$driver['id']] = (string)$driver['name'];
+    }
+    return $names;
+}
+
+/**
+ * Driver to suggest per zone and weekday, from the same zone rules Standing
+ * Routes uses when a store has no delivery history yet. Unknown means no
+ * suggestion (the manager picks).
+ *
+ * @param list<array{id:int,name:string}> $zones
+ * @return array<int, array<int, int>> zone id to (day to driver id)
+ */
+function bakery_lead_signup_route_suggestions(PDO $db, array $zones): array
+{
+    $byName = [];
+    foreach (bakery_lead_signup_driver_names($db) as $id => $name) {
+        $byName[strtolower($name)] = $id;
+    }
+    $out = [];
+    foreach ($zones as $zone) {
+        $key = bakery_standing_zone_key((string)($zone['name'] ?? ''));
+        for ($day = 1; $day <= 7; $day++) {
+            if (bakery_standing_zone_is_fuzzy($day, $key)) {
+                continue;
+            }
+            $name = bakery_standing_zone_fallback_name($day, $key);
+            if ($name !== null && isset($byName[$name]) && $name !== 'juan') {
+                $out[(int)$zone['id']][$day] = $byName[$name];
+            }
+        }
+    }
+    return $out;
 }

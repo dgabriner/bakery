@@ -258,8 +258,55 @@ function bakery_lead_signup_confirm_form_html(PDO $db, array $signup, array $req
         }
         $html .= '</fieldset>';
     }
+
+    // Driver per delivery day, pre-picked from the zone; "decide later" leaves
+    // the day off routes (the bell then flags it until a driver is set).
+    $drivers = bakery_lead_signup_driver_names($db);
+    $suggestions = bakery_lead_signup_route_suggestions($db, $zones);
+    $suggested = $suggestions[$customerZone] ?? [];
+    $html .= '<fieldset class="sales-signup__routes" data-signup-routes data-suggest="' . $h(json_encode($suggestions)) . '">'
+        . '<legend>' . $h(bakery_t('signup.confirm_routes')) . '</legend>'
+        . '<p class="sales-signup__hint">' . $h(bakery_t('signup.confirm_routes_help')) . '</p>';
+    foreach (bakery_day_names() as $dayNumber => $dayName) {
+        $on = in_array((int)$dayNumber, array_map('intval', $days), true);
+        $html .= '<label data-route-day="' . (int)$dayNumber . '"' . ($on ? '' : ' hidden') . '><span>' . $h($dayName) . '</span>'
+            . '<select name="driver[' . (int)$dayNumber . ']">'
+            . '<option value="0">' . $h(bakery_t('signup.confirm_driver_later')) . '</option>';
+        foreach ($drivers as $driverId => $driverName) {
+            $html .= '<option value="' . (int)$driverId . '"' . (($suggested[$dayNumber] ?? 0) === $driverId ? ' selected' : '') . '>' . $h($driverName) . '</option>';
+        }
+        $html .= '</select></label>';
+    }
+    $html .= '</fieldset>';
     $html .= '<button type="submit" class="sales-signup__make-btn">' . $h(bakery_t('signup.confirm_submit')) . '</button>';
     $html .= '</form>';
+    $html .= <<<'HTML'
+<script>
+(function () {
+  var form = document.querySelector('[data-signup-confirm]');
+  var routes = form && form.querySelector('[data-signup-routes]');
+  if (!routes) return;
+  var suggest = {};
+  try { suggest = JSON.parse(routes.getAttribute('data-suggest') || '{}') || {}; } catch (e) {}
+  form.addEventListener('change', function (e) {
+    var el = e.target;
+    if (el.name === 'days[]') {
+      var row = routes.querySelector('[data-route-day="' + el.value + '"]');
+      if (row) row.hidden = !el.checked;
+    }
+    if (el.name && el.name.indexOf('driver[') === 0) el.setAttribute('data-touched', '1');
+    if (el.name === 'zone_id') {
+      var byDay = suggest[el.value] || {};
+      routes.querySelectorAll('select').forEach(function (select) {
+        if (select.getAttribute('data-touched')) return;
+        var day = select.name.replace(/\D/g, '');
+        select.value = String(byDay[day] || 0);
+      });
+    }
+  });
+}());
+</script>
+HTML;
     return $html;
 }
 

@@ -237,6 +237,24 @@ try {
     assert_eq('days_required', (string)($noDays['error'] ?? ''), 'items without a day are refused');
     $badWindow = bakery_lead_signup_request_from_input($db, ['deliver_after' => '10:00', 'deliver_by' => '09:00']);
     assert_eq('bad_window', (string)($badWindow['error'] ?? ''), 'a backwards delivery window is refused');
+    $mixProduct = $firstProduct;
+    $oldStandard = $db->prepare('SELECT standard_quantity FROM pan_dulce_product_quantity_standards WHERE product_id = ?');
+    $oldStandard->execute([$mixProduct]);
+    $oldStandardQty = $oldStandard->fetchColumn();
+    $db->prepare('INSERT INTO pan_dulce_product_quantity_standards (product_id, standard_quantity) VALUES (?, 7) ON DUPLICATE KEY UPDATE standard_quantity = 7')->execute([$mixProduct]);
+    $mix = bakery_lead_signup_standard_mix($db);
+    assert_eq(7, (int)($mix[$mixProduct] ?? 0), 'the standard mix reads Pan Dulce Standards');
+    $withMix = bakery_lead_signup_request_from_input($db, ['days' => ['2'], 'standard_mix' => '1']);
+    $mixItems = array_column($withMix['request']['items'], 'quantity', 'product_id');
+    assert_eq(7, (int)($mixItems[$mixProduct] ?? 0), 'choosing the standard mix fills its counts');
+    assert_true(!empty($withMix['request']['standard_mix']), 'the request remembers the standard mix');
+    $mixKept = bakery_lead_signup_request_from_input($db, ['days' => ['2'], 'standard_mix' => '1', 'qty' => [$mixProduct => '40']]);
+    assert_eq(40, (int)(array_column($mixKept['request']['items'], 'quantity', 'product_id')[$mixProduct] ?? 0), 'a count the prospect typed beats the mix');
+    if ($oldStandardQty === false) {
+        $db->prepare('DELETE FROM pan_dulce_product_quantity_standards WHERE product_id = ?')->execute([$mixProduct]);
+    } else {
+        $db->prepare('UPDATE pan_dulce_product_quantity_standards SET standard_quantity = ? WHERE product_id = ?')->execute([(int)$oldStandardQty, $mixProduct]);
+    }
     $nothing = bakery_lead_signup_request_from_input($db, []);
     assert_true(!empty($nothing['ok']) && $nothing['request']['items'] === [], 'an empty request is allowed');
 
@@ -516,11 +534,13 @@ try {
     ]);
     assert_true(strpos($confirmCard, 'value="signup_confirm"') !== false, 'a manager sees the confirm form');
     assert_true(strpos($confirmCard, 'name="qty[' . $firstProduct . ']"') !== false && strpos($confirmCard, 'value="24"') !== false, 'the confirm form starts with what they asked for');
+    $routeDriver = (int)(array_key_first(bakery_lead_signup_driver_names($db)) ?? 0);
     $confirmed = bakery_lead_signup_confirm($db, $signupId, $managerId, [
         'zone_id' => (string)$zoneId,
         'pan_dulce_price' => '0.75',
         'days' => ['2', '5', '6'],
         'qty' => [$firstProduct => '20', $shelfId => '9'],
+        'driver' => [2 => (string)$routeDriver, 5 => '0', 6 => '99999999', 3 => (string)$routeDriver],
     ]);
     assert_true(!empty($confirmed['ok']), 'a manager confirms');
     assert_eq(3, (int)($confirmed['lines'] ?? 0), 'three days of one item make three standing lines');
@@ -539,6 +559,44 @@ try {
     $alertTitles = array_map(static function ($alert) { return (string)$alert['title']; }, bakery_staff_alerts_signups_waiting($db, date('Y-m-d')));
     assert_true(!in_array(bakery_t('signup.alert_title', ['name' => 'SignupTest Panaderia Uno']), $alertTitles, true), 'the bell alert clears');
     assert_eq('already_confirmed', (string)(bakery_lead_signup_confirm($db, $signupId, $managerId, ['zone_id' => (string)$zoneId])['error'] ?? ''), 'a sign-up confirms once');
+
+    echo "\n=== Routes on confirm ===\n";
+    if ($routeDriver > 0) {
+        assert_eq(1, (int)($confirmed['routes'] ?? -1), 'only a confirmed day with a real driver gets a route');
+        $routeRows = $db->prepare('SELECT day_of_week, driver_id FROM standing_routes WHERE customer_id = ? ORDER BY day_of_week');
+        $routeRows->execute([$customerId]);
+        $routes = $routeRows->fetchAll(PDO::FETCH_ASSOC);
+        assert_eq(1, count($routes), 'one standing route row');
+        assert_eq(2, (int)($routes[0]['day_of_week'] ?? 0), 'the route is on Tuesday');
+        assert_eq($routeDriver, (int)($routes[0]['driver_id'] ?? 0), 'with the chosen driver');
+        $offRoute = [];
+        foreach (bakery_staff_alerts_new_customers_off_route($db, date('Y-m-d')) as $alert) {
+            if ($alert['key'] === 'new_customer_off_route:' . $customerId) {
+                $offRoute = $alert;
+            }
+        }
+        assert_true($offRoute !== [], 'the bell flags the new customer for days with orders and no driver');
+        assert_true(strpos((string)($offRoute['detail'] ?? ''), 'Fri') !== false && strpos((string)($offRoute['detail'] ?? ''), 'Tue') === false, 'the alert names Friday, not Tuesday');
+        foreach ([5, 6] as $day) {
+            bakery_standing_route_save($db, $customerId, $routeDriver, $day);
+        }
+        $still = array_filter(bakery_staff_alerts_new_customers_off_route($db, date('Y-m-d')), static function ($a) use ($customerId) { return $a['key'] === 'new_customer_off_route:' . $customerId; });
+        assert_true($still === [], 'the alert clears once every order day has a driver');
+        $card = bakery_lead_signup_card_html($db, bakery_sales_leads_find($db, (string)$leadId), ['lead_key' => (string)$leadId, 'zones' => bakery_sales_leads_zones($db), 'can_confirm' => true]);
+        assert_true(strpos($card, 'signup_confirm') === false, 'a confirmed sign-up shows no confirm form');
+    }
+
+    echo "\n=== Portal offers ===\n";
+    $offered = bakery_portal_orderable_product_ids($db, 0);
+    assert_true(!isset($offered[$shelfId]), 'the portal does not offer shelf items');
+    assert_true(!isset($offered[$creditId]), 'the portal does not offer store credit');
+    assert_true(isset($offered[$firstProduct]), 'the portal offers catalog products');
+    standing_save($db, $customerId, $shelfId, 3, 2);
+    assert_true(isset(bakery_portal_orderable_product_ids($db, $customerId)[$shelfId]), 'a product already on the regular order stays offered to that customer');
+    $portalRows = bakery_portal_catalog_products($db, ['id' => $customerId, 'pricing_tier' => 'retail', 'default_pan_dulce_price' => null]);
+    $descriptions = array_filter(array_column($portalRows, 'description'));
+    assert_eq([], $descriptions, 'the portal catalog sends no product descriptions');
+    assert_true(!in_array($creditId, array_column($portalRows, 'id'), true), 'the portal catalog leaves out store credit');
 
     echo "\n=== Notes read in either language ===\n";
     $_SESSION['locale'] = 'es';
