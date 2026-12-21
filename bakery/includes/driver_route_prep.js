@@ -116,19 +116,21 @@
 
   var savingOrder = false;
 
+  // True when the server took the list order. A failure is toasted here.
   async function saveCurrentOrder() {
-    if (savingOrder) return;
+    if (savingOrder) return false;
     var ids = movableStops().map(function (el) {
       return parseInt(el.getAttribute('data-daily-order-id') || '0', 10);
     }).filter(function (id) { return id > 0; });
-    if (ids.length < 2) return;
+    if (ids.length < 2) return true;
     savingOrder = true;
     document.body.classList.add('route-prep-saving');
     try {
       var data = await post('reorder_route', { order_ids: ids.join(',') });
-      if (!data || !data.ok) {
+      // complete_delivery.php answers a refused change with HTTP 200 and success: false.
+      if (!data || !data.ok || data.success === false) {
         toast((data && data.error) || t('route_order_error', 'Could not update the route.'));
-        return;
+        return false;
       }
       (data.stops || []).forEach(function (row) {
         var el = document.querySelector('#routePrepList .route-prep-stop[data-daily-order-id="' + row.daily_order_id + '"]');
@@ -141,10 +143,20 @@
       }
     } catch (err) {
       toast((err && err.message) || t('route_order_error', 'Could not update the route.'));
+      return false;
     } finally {
       savingOrder = false;
       document.body.classList.remove('route-prep-saving');
     }
+    return true;
+  }
+
+  // Put the list back the way the server still has it after a refused save.
+  function restoreOrder(list, children) {
+    children.forEach(function (el) {
+      list.appendChild(el);
+    });
+    paintMoveButtons();
   }
 
   async function moveStop(stopEl, direction) {
@@ -154,18 +166,42 @@
     var index = stops.indexOf(stopEl);
     var swapWith = direction === 'up' ? stops[index - 1] : stops[index + 1];
     if (!swapWith) return;
+    var before = Array.prototype.slice.call(list.children);
     if (direction === 'up') {
       list.insertBefore(stopEl, swapWith);
     } else {
       list.insertBefore(swapWith, stopEl);
     }
     paintMoveButtons();
-    try {
-      await saveCurrentOrder();
+    if (await saveCurrentOrder()) {
       toast(t('route_order_saved', 'Route updated.'));
-    } catch (err) {
-      toast(err.message || t('route_order_error', 'Could not update the route.'));
+    } else {
+      restoreOrder(list, before);
     }
+  }
+
+  // Go next on the map's stop sheet: this stop becomes the first of the route.
+  // Resolves false when the save failed; the failure is already toasted.
+  async function moveToFront(dailyOrderId) {
+    var list = document.getElementById('routePrepList');
+    var stops = movableStops();
+    var stopEl = null;
+    stops.forEach(function (el) {
+      if (parseInt(el.getAttribute('data-daily-order-id') || '0', 10) === dailyOrderId) stopEl = el;
+    });
+    if (!list || !stopEl) {
+      throw new Error(t('route_order_error', 'Could not update the route.'));
+    }
+    if (stops[0] === stopEl) return true;
+    var before = Array.prototype.slice.call(list.children);
+    list.insertBefore(stopEl, stops[0]);
+    paintMoveButtons();
+    if (await saveCurrentOrder()) {
+      toast(t('route_order_saved', 'Route updated.'));
+      return true;
+    }
+    restoreOrder(list, before);
+    return false;
   }
 
   async function removeStop(stopEl) {
@@ -176,7 +212,7 @@
       var data = await post('plan_remove_stop', {
         daily_order_id: stopEl.getAttribute('data-daily-order-id') || '0'
       });
-      if (!data || !data.ok) {
+      if (!data || !data.ok || data.success === false) {
         toast((data && data.error) || t('route_order_error', 'Could not update the route.'));
         return;
       }
@@ -415,7 +451,7 @@
     }
   }
 
-  window.DriverRoutePrep = { listChanged: prepListChanged };
+  window.DriverRoutePrep = { listChanged: prepListChanged, moveToFront: moveToFront };
 
   function bind() {
     if (!root()) return;

@@ -7308,6 +7308,23 @@ return [
     'customer_archive.undone' => ':name is back in the customer lists as inactive.',
     'customer_archive.failed' => 'The customer could not be archived. Nothing changed.',
     'customer_archive.picker_suffix' => '(archived)',
+    'driver.map_five' => '5 stops',
+    'driver.map_all' => 'All stops',
+    'driver.map_scope_five' => 'Next five stops',
+    'driver.map_show_done' => 'Show done stops',
+    'driver.prep_make_first' => 'Make first stop',
+
+    // Delivery sheet: pan dulce split by product, and items counted apart (#213).
+    'driver.split_toggle_estimate' => 'By product (estimate)',
+    'driver.split_toggle_typed' => 'By product (your counts)',
+    'driver.split_estimate_hint' => 'Split from the order. Type a product\'s count to change it, and the total follows.',
+    'driver.split_typed_hint' => 'Your counts. The total is their sum. Type the total again to go back to the estimate.',
+    'driver.split_use_estimate' => 'Use the estimate',
+    'driver.separate_heading' => 'Not in the pan dulce count',
+    'driver.separate_question' => 'How many :product?',
+    'driver.separate_each' => ':price each',
+    'driver.separate_add' => 'Add :product',
+    'driver.separate_required' => 'Enter how many :product you delivered. Type 0 if none.',
 
     // Driver Management (drivers.php): one color per driver, customer week panel, lanes.
     'drivers.subtitle' => 'Standing routes by driver and day. Click a customer to see their whole week.',

@@ -7309,6 +7309,23 @@ return [
     'customer_archive.undone' => ':name volvió a las listas de clientes como inactivo.',
     'customer_archive.failed' => 'No se pudo archivar el cliente. No cambió nada.',
     'customer_archive.picker_suffix' => '(archivado)',
+    'driver.map_five' => '5 paradas',
+    'driver.map_all' => 'Todas',
+    'driver.map_scope_five' => 'Próximas cinco paradas',
+    'driver.map_show_done' => 'Mostrar paradas hechas',
+    'driver.prep_make_first' => 'Poner como primera parada',
+
+    // Hoja de entrega: pan dulce por producto, y artículos contados aparte (#213).
+    'driver.split_toggle_estimate' => 'Por producto (estimado)',
+    'driver.split_toggle_typed' => 'Por producto (tus cantidades)',
+    'driver.split_estimate_hint' => 'Repartido según el pedido. Escribe la cantidad de un producto para cambiarla; el total se ajusta.',
+    'driver.split_typed_hint' => 'Tus cantidades. El total es la suma. Escribe el total otra vez para volver al estimado.',
+    'driver.split_use_estimate' => 'Usar el estimado',
+    'driver.separate_heading' => 'Aparte del conteo de pan dulce',
+    'driver.separate_question' => 'Cantidad de :product',
+    'driver.separate_each' => ':price c/u',
+    'driver.separate_add' => 'Agregar :product',
+    'driver.separate_required' => 'Escribe la cantidad de :product que entregaste. Pon 0 si no hubo.',
 
     // Driver Management (drivers.php): one color per driver, customer week panel, lanes.
     'drivers.subtitle' => 'Rutas fijas por repartidor y día. Toque un cliente para ver toda su semana.',
