@@ -193,11 +193,167 @@ driver_photo_assert(
 );
 $confirmSection = driver_photo_section($script, 'async function confirmDelivery', 'function finishDeliveryUi');
 driver_photo_assert(
-    'invoice confirm offers save-anyway when the delivered count differs',
+    'confirm offers save-anyway on every step when the delivered count differs',
     $confirmSection !== ''
-        && strpos($confirmSection, "state.currentStep === 'invoice'") !== false
+        && strpos($confirmSection, "state.currentStep === 'invoice'") === false
+        && strpos($confirmSection, "i18n('variance_ack_needed')") === false
         && strpos($confirmSection, 'showVarianceConfirm(pieces') !== false
         && strpos($confirmSection, 'confirmDelivery(true)') !== false
+);
+driver_photo_assert(
+    'Save waits for the order instead of saving a count the driver could not see',
+    strpos($confirmSection, 'if (state.summaryLoading)') !== false
+        && strpos($confirmSection, "setStatus(i18n('loading_order'), 'loading')") !== false
+);
+
+// ---- Weak signal: the count is locked only while the order is on its way ----
+$summarySection = driver_photo_section($script, 'async function loadDeliverySummary', 'async function confirmDelivery');
+driver_photo_assert(
+    'counts are locked while the order loads and unlocked when the wait ends',
+    strpos($script, 'function syncCountLock()') !== false
+        && strpos($script, 'function beginSummaryWait()') !== false
+        && strpos($script, 'function endSummaryWait(') !== false
+        && strpos($script, 'SUMMARY_WAIT_LIMIT_MS') !== false
+        && strpos($script, 'SUMMARY_FETCH_TIMEOUT_MS') !== false
+);
+driver_photo_assert(
+    'a dropped connection gets our words, a retry button and an automatic retry',
+    strpos($page, 'id="deliveryLoadState"') !== false
+        && strpos($page, 'id="deliveryLoadRetryBtn"') !== false
+        && strpos($page, "bakery_t('driver.order_load_failed')") !== false
+        && strpos($summarySection, "isConnectionError(err) ? ''") !== false
+        && strpos($script, "window.addEventListener('online'") !== false
+        && strpos($script, 'function retryDeliverySummary()') !== false
+);
+driver_photo_assert(
+    'an order that arrives late does not overwrite what the driver typed',
+    strpos($summarySection, 'var keepTyped = state.countTouched === true;') !== false
+        && strpos($summarySection, 'if (!keepTyped) {') !== false
+);
+driver_photo_assert(
+    'no "differs from the order" or "well over" warning before the order is known',
+    strpos($script, 'var orderKnown = state.summaryReady === true;') !== false
+        && strpos($script, 'var wellOver = orderKnown && !orderEmpty') !== false
+);
+$openSection = driver_photo_section($script, 'function openArrivalPhoto', 'function closeModal');
+driver_photo_assert(
+    'opening a stop clears the count left by the previous stop',
+    strpos($openSection, 'beginSummaryWait()') !== false
+        && strpos($openSection, "openPieces.value = '';") !== false
+);
+driver_photo_assert(
+    'tapping a count selects it so typing replaces the number',
+    strpos($script, "['deliveryPiecesInput', 'deliveryCreditsInput'].forEach") !== false
+        && strpos($script, 'countField.select()') !== false
+        && strpos($script, 'rowInput.select()') !== false
+);
+
+// ---- The count is on the screen when the stop opens -------------------------
+driver_photo_assert(
+    'the piece count comes before the ordered line and the price breakdown',
+    strpos($page, 'id="deliveryPiecesInput"') !== false
+        && strpos($page, 'id="deliveryPiecesInput"') < strpos($page, 'id="deliveryOrderedRef"')
+        && strpos($page, 'id="deliveryPiecesInput"') < strpos($page, 'id="deliveryConfirmationBreakdown"')
+);
+driver_photo_assert(
+    'the stop column keeps its parts at full height so the last fields can be scrolled to',
+    preg_match('/#deliveryPhotoModal\.delivery-step-delivery \.photo-modal-body > \* \{\s*flex-shrink: 0;/', $styles) === 1
+);
+driver_photo_assert(
+    'the phone action bar is two rows, not three, and an empty status line takes no room',
+    strpos($styles, '#deliveryPhotoModal .photo-upload-status:empty') !== false
+        && strpos($styles, 'flex: 1 1 calc(50% - 4px);') !== false
+);
+driver_photo_assert(
+    'the camera step lays out as a column so the step tabs keep their height',
+    preg_match('/#deliveryPhotoModal:not\(\.is-inline\) \.delivery-photo-modal-content \{\s*display: flex;\s*flex-direction: column;/', $styles) === 1
+);
+driver_photo_assert(
+    'a count that cannot be changed looks disabled',
+    strpos($styles, '#deliveryPhotoModal .quantity-stepper-btn:disabled') !== false
+        && strpos($script, '(target.disabled || target.readOnly)') !== false
+);
+$varianceUiSection = driver_photo_section($script, 'function updateVarianceUi', 'function codCashBlocked');
+driver_photo_assert(
+    'the last stop\'s "this order is empty" is cleared when the next stop opens, with or without a signal',
+    strpos($script, 'function syncEmptyOrderUi()') !== false
+        && strpos($varianceUiSection, 'syncEmptyOrderUi()') !== false
+        && strpos($varianceUiSection, 'syncEmptyOrderUi()') < strpos($varianceUiSection, "piecesParsed.state !== 'ok'")
+        && strpos($openSection, 'updateVarianceUi();') !== false
+);
+driver_photo_assert(
+    'every stop opens at the top of the sheet, not where the last stop was left',
+    strpos($openSection, "var scrollBody = modal.querySelector('.photo-modal-body');") !== false
+        && strpos($openSection, 'scrollBody.scrollTop = 0;') !== false
+);
+driver_photo_assert(
+    'the last stop\'s cash and per-product rows are taken away when the next stop opens',
+    strpos($openSection, "openCash.value = '';") !== false
+        && strpos($openSection, "openCash.dataset.userEdited = '';") !== false
+        && strpos($openSection, 'updatePaymentCollectionUi();') !== false
+        && strpos($openSection, 'renderProductCounts();') !== false
+        && strpos($openSection, 'renderSpecialCounts();') !== false
+        && strpos($openSection, 'state.invoiceItems = [];') < strpos($openSection, 'renderProductCounts();')
+);
+driver_photo_assert(
+    'a count typed before the order arrived still gets this order\'s product rows',
+    strpos($script, "if (!keepTyped || countRowsMissing('deliveryProductCountList')) renderProductCounts();") !== false
+        && strpos($script, "if (!keepTyped || countRowsMissing('deliverySpecialCountList')) renderSpecialCounts();") !== false
+);
+$closeSection = driver_photo_section($script, 'function closeModal', 'async function onFileChosen');
+driver_photo_assert(
+    'a closing stop keeps its own step on screen until it has faded out',
+    strpos($script, 'function resetClosedSheet()') !== false
+        && preg_match('/state\.closeTimer = setTimeout\(function \(\) \{\s*modal\.style\.display = \'none\';[^}]*resetClosedSheet\(\);/', $closeSection) === 1
+        && strpos($closeSection, 'STEPS.forEach') === false
+);
+driver_photo_assert(
+    'a message shows once when the camera frame holds only its hint',
+    preg_match('/#deliveryPhotoModal\.delivery-step-photo \.delivery-camera-frame\.is-camera-idle \.delivery-camera-status \{\s*display: none;/', $styles) === 1
+);
+driver_photo_assert(
+    'the button for the first photo calls it the arrival photo, like the heading and the messages',
+    strpos($script, "primaryBtn.textContent = i18n('take_arrival_photo');") !== false
+        && strpos($script, "primaryBtn.textContent = i18n(isFinalShot() ? 'take_photo' : 'take_arrival_photo');") !== false
+);
+driver_photo_assert(
+    'the differs and well-over warnings sit below the count, so tapping - or + does not move the buttons',
+    strpos($page, 'id="deliveryVarianceAlert"') > strpos($page, 'id="deliveryCreditsInput"')
+        && strpos($page, 'id="deliveryWellOverWarning"') > strpos($page, 'id="deliveryCreditsInput"')
+        && strpos($page, 'id="deliveryEmptyOrderNotice"') < strpos($page, 'id="deliveryPiecesInput"')
+);
+driver_photo_assert(
+    'the differs warning shows once while the action bar asks to save anyway',
+    strpos($script, "modal.classList.add('has-variance-confirm')") !== false
+        && strpos($script, "modal.classList.remove('has-variance-confirm')") !== false
+        && strpos($styles, '#deliveryPhotoModal.has-variance-confirm #deliveryVarianceAlert') !== false
+);
+$countChangeSection = driver_photo_section($script, 'function onDriverCountChange', 'function showEmptyPiecesConfirm');
+driver_photo_assert(
+    'a new count takes down a save-anyway question that no longer matches',
+    strpos($countChangeSection, 'hideVarianceConfirm();') !== false
+        && strpos($countChangeSection, 'state.countTouched = true;') !== false
+        && strpos($script, "$('deliveryPiecesInput').addEventListener('input', onDriverCountChange)") !== false
+);
+$keepCountSection = driver_photo_section($script, 'function keepCountAboveQuestion', 'function hideVarianceConfirm');
+$askVarianceSection = driver_photo_section($script, 'function showVarianceConfirm', 'function keepCountAboveQuestion');
+$askEmptySection = driver_photo_section($script, 'function showEmptyPiecesConfirm', 'function showNoPhotoReasons');
+driver_photo_assert(
+    'the save-anyway question scrolls the count it asks about clear of the taller action bar',
+    strpos($askVarianceSection, 'keepCountAboveQuestion();') !== false
+        && strpos($askEmptySection, 'keepCountAboveQuestion();') !== false
+        && strpos($askVarianceSection, 'keepCountAboveQuestion();') > strpos($askVarianceSection, 'panel.hidden = false;')
+        && strpos($keepCountSection, "pieces.closest('.quantity-stepper')") !== false
+        && strpos($keepCountSection, "row.closest('.photo-modal-body')") !== false
+        && strpos($keepCountSection, 'rowBox.bottom - bodyBox.bottom') !== false
+        && strpos($keepCountSection, 'body.scrollTop += Math.max(0, Math.min(Math.ceil(overBar) + 8, room));') !== false
+);
+driver_photo_assert(
+    'an empty order says what to do and offers to add products',
+    strpos($page, 'id="deliveryEmptyAddBtn"') !== false
+        && strpos($page, 'id="deliveryPiecesDerivedHint"') !== false
+        && strpos($script, "i18n(hasCountRows ? 'empty_order_type_each' : 'empty_order_call_office')") !== false
+        && strpos($script, 'window.DriverRoute.openStopQuantities(') !== false
 );
 driver_photo_assert(
     'narrow delivery actions use a non-overflowing grid',

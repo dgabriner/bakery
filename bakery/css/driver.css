@@ -4648,6 +4648,13 @@ body.photo-mode-open {
         color: #fff;
     }
 
+    /* With no picture in the frame there is only the hint in it. The message
+       is already in the action bar; here it covered the hint and said the
+       same thing twice. */
+    #deliveryPhotoModal.delivery-step-photo .delivery-camera-frame.is-camera-idle .delivery-camera-status {
+        display: none;
+    }
+
     #deliveryPhotoModal.delivery-step-photo .delivery-camera-status.is-success {
         background: rgba(123, 69, 41, 0.92);
         color: #fff;
@@ -6743,7 +6750,7 @@ body.driver-workflow-page .next-stop-address {
 }
 
 body.driver-workflow-page .now-card-head .next-stop-phone {
-    min-height: 36px;
+    min-height: 44px;
     margin: 0 0 6px;
     padding: 4px 10px;
     font-size: 0.88rem;
@@ -6880,9 +6887,11 @@ body.driver-workflow-page .route-btn--problem {
     flex-basis: 16px;
 }
 
-/* Stop rows */
+/* Stop rows. The row wraps at every width: a phone held sideways has a wide
+   screen but a narrow card, and squeezing five buttons stood the words on end. */
 .stop-row-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     margin-top: 6px;
@@ -6920,6 +6929,20 @@ body.driver-workflow-page .route-btn--problem {
     border-color: #0f7941;
     background: #0f7941;
     color: #fff;
+}
+
+/* The three dots alone did not say "report a problem". */
+.stop-row-actions .stop-problem-btn {
+    color: #75452c;
+}
+
+.stop-problem-btn__dots {
+    font-size: 1.1rem;
+    line-height: 1;
+}
+
+body.route-adjust-open .stop-row-actions .stop-control-btn {
+    display: none;
 }
 
 .delivery-inline-take-photo {
@@ -7308,7 +7331,8 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
 }
 
 .bakery-nav__more-choice button {
-    min-height: 40px;
+    min-width: 56px;
+    min-height: 44px;
     padding: 4px 12px;
     border: 1px solid rgba(255, 255, 255, 0.3);
     border-radius: 999px;
@@ -8075,59 +8099,133 @@ body.route-date-sheet-open .driver-closeout-bar {
         right: 8px;
     }
 
-    .driver-control-sheet {
-        left: 0;
-        right: 0;
-        bottom: calc(var(--driver-nav-h) + 8px);
-    }
-
-    body.route-has-sticky-dock .driver-control-sheet {
-        bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 8px);
-    }
 }
 
-.driver-control-sheet[hidden] {
+.driver-control-sheet[hidden],
+.driver-control-backdrop[hidden] {
     display: none !important;
+}
+
+/* Move stop, Change quantities and Edit pickup load open as one sheet over
+   the whole phone. It used to share a layer with the Navigate bar and the
+   bottom bar, so those covered its Save button. */
+.driver-control-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1290;
+    background: rgba(12, 24, 34, 0.5);
 }
 
 .driver-control-sheet {
     position: fixed;
-    left: 8px;
-    right: 8px;
-    bottom: calc(var(--driver-nav-h, 0px) + 8px);
-    z-index: 1200;
-    max-height: calc(100svh - var(--driver-nav-h, 72px) - 24px);
-    overflow: auto;
-    padding: 12px 12px 16px;
+    left: 0;
+    right: 0;
+    bottom: var(--driver-control-kb, 0px);
+    z-index: 1300;
+    display: flex;
+    flex-direction: column;
+    max-width: 640px;
+    max-height: calc(var(--driver-control-vh, 100dvh) - env(safe-area-inset-top, 0px) - 12px);
+    margin: 0 auto;
     border-radius: 16px 16px 0 0;
     background: #fff;
-    box-shadow: 0 -8px 24px rgba(16, 42, 49, 0.2);
+    color: #0c1822;
+    box-shadow: 0 -8px 24px rgba(16, 42, 49, 0.28);
+    overflow: hidden;
 }
 
-body.route-has-sticky-dock .driver-control-sheet {
-    bottom: calc(var(--driver-nav-h, 72px) + var(--driver-dock-h, 72px) + 8px);
-    max-height: calc(100svh - var(--driver-nav-h, 72px) - var(--driver-dock-h, 72px) - 24px);
+.driver-control-sheet:focus {
+    outline: none;
+}
+
+body.driver-control-open {
+    overflow: hidden;
+}
+
+/* "Quantities saved." was small grey text under the date strip. */
+body.driver-workflow-page .driver-saved-notice {
+    margin: 8px 0;
+    padding: 10px 14px;
+    border: 1px solid #9fd3b4;
+    border-radius: 12px;
+    background: #e9f7ef;
+    color: #0f5132;
+    font-size: 1rem;
+    font-weight: 750;
+    line-height: 1.3;
+}
+
+/* Like the More menu and the stop itself: the floating Photo button steps
+   aside. It sat under the backdrop but still read as a live button. */
+body.driver-control-open .sf-quick-photo-fab {
+    display: none !important;
 }
 
 .driver-control-sheet-bar {
     display: flex;
+    flex: 0 0 auto;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid #e3e9e6;
+}
+
+.driver-control-heading {
+    min-width: 0;
+    flex: 1 1 auto;
 }
 
 .driver-control-sheet-bar h2 {
     margin: 0;
     font-size: 1.1rem;
+    line-height: 1.25;
+}
+
+.driver-control-store {
+    margin: 2px 0 0;
+    color: #35505a;
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
 }
 
 .driver-control-back {
-    min-width: 44px;
-    min-height: 44px;
+    flex: 0 0 auto;
+    min-width: 48px;
+    min-height: 48px;
     border: 0;
     border-radius: 12px;
     background: #eef4f4;
-    font-size: 1.4rem;
+    color: #0c1822;
+    font-size: 1.6rem;
+    line-height: 1;
     cursor: pointer;
+}
+
+.driver-control-sheet form {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    margin: 0;
+}
+
+.driver-control-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 4px 12px 8px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+}
+
+.driver-control-footer {
+    flex: 0 0 auto;
+    padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid #e3e9e6;
+    background: #fff;
 }
 
 .driver-control-field {
@@ -8138,15 +8236,101 @@ body.route-has-sticky-dock .driver-control-sheet {
     font-weight: 700;
 }
 
+.driver-control-field--count {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0;
+    padding: 8px 0;
+    border-bottom: 1px solid #eef2f0;
+}
+
+.driver-control-field--count.is-new {
+    background: #f1f8f5;
+    margin: 0 -12px;
+    padding: 8px 12px;
+}
+
+.driver-control-field-name {
+    min-width: 0;
+    flex: 1 1 auto;
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
+.driver-control-stepper {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+}
+
+.driver-control-step {
+    width: 48px;
+    min-width: 48px;
+    height: 48px;
+    padding: 0;
+    border: 1px solid #b9c6c1;
+    border-radius: 12px;
+    background: #f4f8f7;
+    color: #0c1822;
+    font: inherit;
+    font-size: 1.5rem;
+    font-weight: 800;
+    line-height: 1;
+    touch-action: manipulation;
+    cursor: pointer;
+}
+
 .driver-control-field input,
 .driver-control-field select {
     width: 100%;
-    min-height: 44px;
+    min-height: 48px;
     padding: 8px 10px;
-    border: 1px solid #cbd4cf;
+    border: 1px solid #b9c6c1;
     border-radius: 10px;
+    background: #fff;
+    color: #0c1822;
     font: inherit;
     font-size: 16px;
+}
+
+.driver-control-stepper input {
+    width: 68px;
+    padding: 8px 4px;
+    font-size: 1.15rem;
+    font-weight: 800;
+    text-align: center;
+}
+
+.driver-control-field--add {
+    margin: 14px 0 6px;
+}
+
+.driver-control-field--add[hidden] {
+    display: none;
+}
+
+.driver-control-note,
+.driver-control-preview-note {
+    margin: 12px 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #fff6e0;
+    color: #4d3a05;
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1.35;
+}
+
+.driver-control-note[hidden] {
+    display: none;
+}
+
+.driver-control-preview-note {
+    margin: 0 0 8px;
 }
 
 .driver-control-submit {
@@ -8157,7 +8341,35 @@ body.route-has-sticky-dock .driver-control-sheet {
     background: #1f8a78;
     color: #fff;
     font: inherit;
+    font-size: 1.05rem;
     font-weight: 800;
+    cursor: pointer;
+}
+
+.driver-control-submit:disabled {
+    background: #c9d4d0;
+    color: #4b5a56;
+    cursor: not-allowed;
+}
+
+/* Landscape phone: the list scrolls in what is left between the title and Save. */
+@media (max-height: 500px) {
+    .driver-control-sheet {
+        max-height: calc(var(--driver-control-vh, 100dvh) - env(safe-area-inset-top, 0px));
+        border-radius: 0;
+    }
+
+    .driver-control-sheet-bar {
+        padding: 4px 12px;
+    }
+
+    .driver-control-footer {
+        padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .driver-control-submit {
+        min-height: 44px;
+    }
 }
 
 button.bakery-nav__more-link {
@@ -8461,9 +8673,12 @@ button.bakery-nav__more-link {
         white-space: normal !important;
     }
 
+    /* The dock sits on the bottom bar as measured (driver_route.js sets
+       --driver-nav-h). A fixed 76px left a see-through strip for drivers and
+       put the dock on top of the taller Drive-as bar. */
     body.driver-workflow-page .route-sticky-dock {
         z-index: 1200;
-        bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+        bottom: var(--driver-nav-h, calc(76px + env(safe-area-inset-bottom, 0px)));
     }
 
     .driver-route[data-route-view="now"] .route-map:has(.route-map-canvas--fallback) {
@@ -8708,4 +8923,383 @@ body.driver-sweep-open {
 
 body.driver-sweep-open .local-env-banner {
     visibility: hidden;
+}
+
+/* ===== Driver phone: counts, warnings and Save stay reachable =====
+   Checked at the phones the drivers carry: 412x785 and 412x841 (Android
+   Chrome, address bar shown and hidden), 390x664 and 390x745 (iPhone Safari),
+   402x694, and 360x740. */
+
+/* The order is still loading, or it did not load. */
+.delivery-load-state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin: 0 0 10px;
+    padding: 10px 12px;
+    border: 1px solid #cfe0ea;
+    border-radius: 10px;
+    background: #f1f7fb;
+    color: #1a4c74;
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1.35;
+}
+
+.delivery-load-state[hidden] {
+    display: none;
+}
+
+.delivery-load-state[data-load-state="failed"] {
+    border-color: #fcbe41;
+    background: #fffbea;
+    color: #75370f;
+}
+
+.delivery-load-state > span {
+    flex: 1 1 200px;
+    min-width: 0;
+}
+
+.delivery-load-retry {
+    flex: 0 0 auto;
+    min-height: 48px;
+    padding: 8px 16px;
+    border: 1px solid #75370f;
+    border-radius: 10px;
+    background: #fff;
+    color: #75370f;
+    font: inherit;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.delivery-load-retry[hidden] {
+    display: none;
+}
+
+/* Until the order is known there is no total to show and no invoice to open. */
+.delivery-load-state:not([hidden]) + .delivery-totals-line {
+    display: none;
+}
+
+/* The − and + keep their width beside a wide number box (they were 42px). */
+#deliveryPhotoModal .quantity-stepper--large .quantity-stepper-btn {
+    flex: 0 0 52px;
+    width: 52px;
+}
+
+/* A count that cannot be changed right now has to look that way. */
+#deliveryPhotoModal .quantity-stepper-btn:disabled {
+    background: #f1efeb;
+    border-color: #e6e1da;
+    color: #b3aaa0;
+    cursor: not-allowed;
+}
+
+#deliveryPhotoModal .delivery-confirmation-fields input:disabled,
+#deliveryPhotoModal .delivery-confirmation-fields input[readonly] {
+    background: #f4f2ee;
+    color: #6b6259;
+}
+
+#deliveryPhotoModal .delivery-qty-derived {
+    display: block;
+    margin-top: 2px;
+    color: #75370f;
+    font-size: 0.82rem;
+    font-weight: 700;
+}
+
+#deliveryPhotoModal .delivery-qty-derived[hidden] {
+    display: none;
+}
+
+#deliveryPhotoModal .delivery-empty-actions {
+    display: grid;
+    grid-column: 1 / -1;
+    gap: 8px;
+}
+
+/* An empty order: the rows the driver fills in come before the total they add up to. */
+#deliveryPhotoModal .delivery-confirmation-fields > .delivery-qty-label.is-derived {
+    order: 1;
+}
+
+#deliveryPhotoModal .delivery-confirmation-fields > .delivery-qty-label.is-derived ~ .delivery-qty-label {
+    order: 2;
+}
+
+#deliveryPhotoModal .delivery-empty-actions .btn {
+    width: 100%;
+    min-height: 48px;
+    font-size: 1rem;
+    font-weight: 800;
+}
+
+#deliveryPhotoModal #deliveryEmptyOrderNotice {
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1.35;
+}
+
+/* "Save anyway" as a row a thumb can hit. Save also asks with two large buttons. */
+#deliveryPhotoModal .delivery-variance-ack {
+    align-items: center;
+    gap: 12px;
+    min-height: 48px;
+    margin-top: 8px;
+    padding: 8px 10px;
+    border: 1px solid #fcbe41;
+    border-radius: 10px;
+    background: #fff;
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+
+#deliveryPhotoModal .delivery-variance-ack input {
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    margin: 0;
+}
+
+#deliveryPhotoModal .delivery-variance-ack span {
+    font-size: inherit;
+}
+
+#deliveryPhotoModal .delivery-variance-confirm-actions .btn {
+    min-height: 52px;
+    font-size: 1rem;
+    font-weight: 800;
+}
+
+/* The stop is a scrolling column, so its parts keep their own height. Shrunk
+   to fit, the store name was a sliver under the Take photo button and the
+   last fields slid under the action bar, where no scroll could reach them. */
+#deliveryPhotoModal.delivery-step-arrive .photo-modal-body > *,
+#deliveryPhotoModal.delivery-step-delivery .photo-modal-body > * {
+    flex-shrink: 0;
+}
+
+@media (max-width: 900px) {
+    #deliveryPhotoModal .photo-assignment-confirm {
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    #deliveryPhotoModal .photo-modal-close {
+        min-height: 44px;
+    }
+
+    /* Title, steps, the stop, actions. Only the stop stretches, whichever of
+       the others a step hides. The camera step declared two grid rows for
+       four children, which stretched the step tabs to a third of the screen. */
+    #deliveryPhotoModal:not(.is-inline) .delivery-photo-modal-content {
+        display: flex;
+        flex-direction: column;
+    }
+
+    #deliveryPhotoModal:not(.is-inline) .photo-modal-header,
+    #deliveryPhotoModal:not(.is-inline) .delivery-wizard-steps,
+    #deliveryPhotoModal:not(.is-inline) .photo-modal-footer {
+        flex: 0 0 auto;
+    }
+
+    #deliveryPhotoModal:not(.is-inline) .photo-modal-body {
+        flex: 1 1 auto;
+        min-height: 0;
+    }
+
+    /* In the Now card both parts of this row are hidden, which left an empty
+       dark pill over the first letter of the camera hint. */
+    #deliveryPhotoModal.is-inline .delivery-camera-title-row {
+        display: none;
+    }
+
+    /* An empty status line still held 38px of the footer. */
+    #deliveryPhotoModal .photo-upload-status:empty {
+        display: none;
+    }
+
+    #deliveryPhotoModal.is-open .photo-modal-footer {
+        padding-top: 8px;
+        padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    }
+
+    /* Three full-width buttons took 172px. The two side actions share a row
+       above the main action, which stays at the thumb. */
+    #deliveryPhotoModal.is-open .delivery-wizard-actions {
+        flex-direction: row !important;
+        flex-wrap: wrap;
+        align-items: stretch;
+    }
+
+    #deliveryPhotoModal.is-open .delivery-wizard-skip,
+    #deliveryPhotoModal.is-open #deliveryWizardFailBtn {
+        flex: 1 1 calc(50% - 4px);
+        width: auto !important;
+        min-width: 0;
+        min-height: 48px !important;
+        padding: 6px 8px !important;
+        font-size: 0.92rem !important;
+        line-height: 1.15 !important;
+    }
+
+    #deliveryPhotoModal.is-open #deliveryWizardFailBtn {
+        border: 1px solid #e2cfc2 !important;
+        border-radius: 12px;
+    }
+
+    #deliveryPhotoModal.is-open .delivery-wizard-primary {
+        order: 9;
+        flex: 1 1 100%;
+    }
+
+    /* Amounts: one summary row, then the count. */
+    #deliveryPhotoModal .delivery-inline-take-photo {
+        margin-bottom: 0;
+    }
+
+    #deliveryPhotoModal .delivery-totals-line {
+        flex-wrap: nowrap;
+    }
+
+    #deliveryPhotoModal .delivery-totals-line > span {
+        flex: 1 1 auto;
+        min-width: 0;
+        font-size: 0.98rem;
+        line-height: 1.2;
+    }
+
+    #deliveryPhotoModal .delivery-totals-line button {
+        flex: 0 0 auto;
+        padding: 4px 10px;
+        white-space: nowrap;
+    }
+
+    #deliveryPhotoModal .delivery-product-count input {
+        font-size: 1.15rem;
+    }
+}
+
+/* Camera step on a phone: the store name and Cancel. The step title was
+   squeezed to three letters beside them; the lit step tab and the camera
+   label already say which photo this is. It stays for screen readers. */
+@media (max-width: 768px) {
+    #deliveryPhotoModal.delivery-step-photo .photo-modal-header-text {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+}
+
+/* Short phones: iPhone Safari with its bars showing leaves about 664px. */
+@media (max-width: 900px) and (max-height: 760px) {
+    #deliveryPhotoModal:not(.delivery-step-photo) .delivery-wizard-steps {
+        padding-block: 5px;
+    }
+
+    #deliveryPhotoModal:not(.delivery-step-photo) .delivery-wizard-step {
+        min-height: 44px;
+        flex-direction: row;
+        gap: 4px;
+        padding: 4px 6px;
+    }
+
+    #deliveryPhotoModal.delivery-step-delivery #deliveryConfirmationHint {
+        display: none;
+    }
+
+    #deliveryPhotoModal.delivery-step-delivery .delivery-submit-note {
+        display: none;
+    }
+}
+
+/* The close control reads "Cancel" once the stop opens, so it is a labelled
+   button at every width, not a 46px circle drawn for a single glyph. */
+#deliveryPhotoModal .photo-modal-close {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 72px;
+    height: auto;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid #d9d3ce;
+    border-radius: 10px;
+    font: 700 0.84rem/1 system-ui, sans-serif;
+    white-space: nowrap;
+}
+
+#deliveryPhotoModal.delivery-step-photo .photo-modal-close {
+    height: auto;
+    min-height: 44px;
+}
+
+/* While the action bar asks "Go back / Save anyway", the note by the count
+   would say the same thing twice. */
+#deliveryPhotoModal.has-variance-confirm #deliveryVarianceAlert {
+    display: none;
+}
+
+/* Phone held sideways: about 330px of height. Everything that is not the
+   count gives way, and the three actions share one row. */
+@media (max-height: 500px) {
+    #deliveryPhotoModal.photo-modal:not(.is-inline) {
+        padding: 0;
+        align-items: stretch;
+    }
+
+    #deliveryPhotoModal:not(.is-inline) .delivery-photo-modal-content {
+        height: 100dvh;
+        max-height: 100dvh;
+        border-radius: 0;
+    }
+
+    #deliveryPhotoModal .photo-modal-eyebrow,
+    #deliveryPhotoModal .photo-upload-status:empty {
+        display: none;
+    }
+
+    #deliveryPhotoModal .delivery-wizard-step {
+        min-height: 44px;
+    }
+
+    #deliveryPhotoModal.delivery-step-delivery .delivery-confirmation-fields {
+        grid-template-columns: 1fr 1fr;
+        gap: 10px 16px;
+    }
+
+    #deliveryPhotoModal.is-open .delivery-wizard-actions {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+
+    #deliveryPhotoModal.is-open .delivery-wizard-actions > .delivery-wizard-primary,
+    #deliveryPhotoModal.is-open .delivery-wizard-actions > .delivery-wizard-skip,
+    #deliveryPhotoModal.is-open .delivery-wizard-actions > #deliveryWizardFailBtn {
+        flex: 1 1 0;
+        width: auto !important;
+        min-width: 0;
+        min-height: 44px !important;
+        padding: 4px 8px !important;
+        font-size: 0.85rem !important;
+        line-height: 1.15 !important;
+        white-space: normal;
+    }
+
+    #deliveryPhotoModal.is-open .delivery-wizard-actions > #deliveryWizardFailBtn {
+        border: 1px solid #e2cfc2 !important;
+        border-radius: 12px;
+    }
+
+    #deliveryPhotoModal.is-open .delivery-wizard-actions > .delivery-wizard-primary {
+        order: 9;
+    }
 }

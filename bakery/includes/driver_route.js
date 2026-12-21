@@ -704,8 +704,21 @@
             '<button type="button" class="stop-move-up" data-daily-order-id="' + id + '" aria-label="' + escapeHtml(di.move_up) + '">&#9650;</button>' +
             '<button type="button" class="stop-move-down" data-daily-order-id="' + id + '" aria-label="' + escapeHtml(di.move_down) + '">&#9660;</button>' +
             '</div>' +
+            driverControlButtonsHtml(id, name) +
             '<button type="button" class="stop-problem-btn"' + problemButtonAttrs(stopEl) +
-            ' aria-label="' + escapeHtml(String(di.stop_problem_aria || '').replace(':name', name)) + '">&#8943;</button>';
+            ' aria-label="' + escapeHtml(String(di.stop_problem_aria || '').replace(':name', name)) + '">' +
+            '<span class="stop-problem-btn__dots" aria-hidden="true">&#8943;</span>' +
+            '<span class="stop-problem-btn__label">' + escapeHtml(di.problem || 'Problem') + '</span></button>';
+    }
+
+    // A stop put back on the list (undo skip) keeps the driver's own controls.
+    function driverControlButtonsHtml(id, name) {
+        var config = window.__DRIVER_CONTROL__;
+        if (!config || config.closed) return '';
+        var labels = config.labels || {};
+        var attrs = ' data-daily-order-id="' + id + '" data-customer-name="' + escapeHtml(name) + '"';
+        return '<button type="button" class="stop-control-btn" data-control="move"' + attrs + '>' + escapeHtml(labels.move || '') + '</button>' +
+            '<button type="button" class="stop-control-btn" data-control="qty"' + attrs + '>' + escapeHtml(labels.qty || '') + '</button>';
     }
 
     function rebuildStopContactActions(stopEl) {
@@ -726,6 +739,7 @@
             if (window.DriverDelivery && typeof window.DriverDelivery.bindPhotoButtons === 'function') {
                 window.DriverDelivery.bindPhotoButtons(rowActions);
             }
+            bindDriverControl();
             actions.innerHTML = '';
             actions.hidden = true;
             stopEl.classList.remove('stop-item--skipped');
@@ -1264,6 +1278,18 @@
         openStop: function (dailyOrderId, opts) {
             return openStopDeliveryFromEl(findRouteStop(dailyOrderId), opts || {});
         },
+        // Only the driver on today's own route has the quantities sheet.
+        canEditStopQuantities: function (dailyOrderId) {
+            var stop = findRouteStop(dailyOrderId);
+            return !!(stop && stop.querySelector('.stop-control-btn[data-control="qty"]'));
+        },
+        openStopQuantities: function (dailyOrderId) {
+            var stop = findRouteStop(dailyOrderId);
+            var qtyBtn = stop ? stop.querySelector('.stop-control-btn[data-control="qty"]') : null;
+            if (!qtyBtn) return false;
+            openDriverControl('qty', qtyBtn);
+            return true;
+        },
         afterOfficeFlag: function (dailyOrderId, message) {
             var stop = findRouteStop(dailyOrderId);
             if (stop) {
@@ -1435,21 +1461,95 @@
         }
     }
 
+    function syncDriverControlViewport() {
+        var sheet = document.getElementById('driverControlSheet');
+        if (!sheet || sheet.hidden) return;
+        var vv = window.visualViewport;
+        if (!vv || !(vv.height > 0)) {
+            sheet.style.removeProperty('--driver-control-vh');
+            sheet.style.removeProperty('--driver-control-kb');
+            return;
+        }
+        // The keyboard covers the bottom of the page without resizing it, so
+        // lift the sheet to keep Save above the keys.
+        var keyboard = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+        sheet.style.setProperty('--driver-control-vh', Math.round(vv.height) + 'px');
+        sheet.style.setProperty('--driver-control-kb', (keyboard > 80 ? keyboard : 0) + 'px');
+    }
+
     function closeDriverControlSheet() {
         var sheet = document.getElementById('driverControlSheet');
+        var backdrop = document.getElementById('driverControlBackdrop');
         if (sheet) sheet.hidden = true;
+        if (backdrop) backdrop.hidden = true;
+        document.body.classList.remove('driver-control-open');
+    }
+
+    function dismissDriverControlSheet() {
+        if (layerStack.length && layerStack[layerStack.length - 1] === 'control') {
+            window.history.back();
+            return;
+        }
+        closeDriverControlSheet();
+    }
+
+    // A sheet opened from inside More takes over More's Back entry, so one
+    // Back press closes the sheet and the menu does not stay open under it.
+    function closeMoreMenuForLayer(name) {
+        var moreMenu = document.querySelector('.bakery-nav--driver .bakery-nav__more');
+        if (!moreMenu || !moreMenu.open) return;
+        var state = window.history ? window.history.state : null;
+        if (layerStack.length && layerStack[layerStack.length - 1] === 'more'
+            && state && state.driverLayer === 'more'
+            && typeof window.history.replaceState === 'function') {
+            try {
+                window.history.replaceState({ driverLayer: name }, '');
+                layerStack[layerStack.length - 1] = name;
+            } catch (err) { /* ignore */ }
+        }
+        moreMenu.open = false;
+        document.body.classList.remove('bakery-nav-more-open');
+    }
+
+    function driverControlCountField(fieldName, line, isNew) {
+        var id = String(line.product_id);
+        var value = line.quantity == null ? '' : String(line.quantity);
+        var name = String(line.name || '');
+        var labels = (window.__DRIVER_CONTROL__ || {}).labels || {};
+        return '<div class="driver-control-field driver-control-field--count' + (isNew ? ' is-new' : '') + '">' +
+            '<label class="driver-control-field-name" for="driverControlCount' + escapeHtml(id) + '">' + escapeHtml(name) + '</label>' +
+            '<div class="driver-control-stepper">' +
+            '<button type="button" class="driver-control-step" data-control-step="-1" aria-label="' +
+            escapeHtml((labels.stepDown || '').replace(':product', name)) + '">−</button>' +
+            '<input id="driverControlCount' + escapeHtml(id) + '" name="' + fieldName + '[' + escapeHtml(id) + ']"' +
+            ' type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="done" required value="' +
+            escapeHtml(value) + '">' +
+            '<button type="button" class="driver-control-step" data-control-step="1" aria-label="' +
+            escapeHtml((labels.stepUp || '').replace(':product', name)) + '">+</button>' +
+            '</div></div>';
     }
 
     function openDriverControl(mode, btn) {
         var sheet = document.getElementById('driverControlSheet');
+        var backdrop = document.getElementById('driverControlBackdrop');
         var config = window.__DRIVER_CONTROL__ || {};
         var labels = config.labels || {};
         if (!sheet) return;
+        var delivery = window.DriverDelivery;
+        if (delivery && typeof delivery.isOpen === 'function' && delivery.isOpen()) {
+            if (typeof delivery.isBusy === 'function' && delivery.isBusy()) return;
+            if (typeof delivery.closeModal === 'function') delivery.closeModal();
+        }
         var action = document.getElementById('driverControlAction');
         var order = document.getElementById('driverControlOrder');
+        var returnView = document.getElementById('driverControlReturnView');
+        if (returnView) returnView.value = currentRouteView();
         var body = document.getElementById('driverControlBody');
         var title = document.getElementById('driverControlTitle');
+        var store = document.getElementById('driverControlStore');
         var submit = document.getElementById('driverControlSubmit');
+        var storeName = btn ? (btn.getAttribute('data-customer-name') || '') : '';
+        var canSave = true;
         if (order) order.value = btn ? (btn.getAttribute('data-daily-order-id') || '') : '';
         var html = '';
         if (mode === 'move') {
@@ -1462,30 +1562,105 @@
                 html += '<option value="' + String(driver.id) + '">' + escapeHtml(driver.name || '') + '</option>';
             });
             html += '</select></label>';
+            canSave = (config.drivers || []).length > 0;
         } else if (mode === 'qty') {
             if (action) action.value = 'driver_save_qty';
             if (title) title.textContent = labels.qty || '';
             if (submit) submit.textContent = labels.qtySubmit || '';
             var lines = [];
-            try { lines = JSON.parse(btn.getAttribute('data-lines') || '[]'); } catch (err) { lines = []; }
+            var stopEl = findRouteStop(order ? order.value : '');
+            try { lines = JSON.parse((stopEl && stopEl.getAttribute('data-edit-lines')) || '[]'); } catch (err) { lines = []; }
+            if (!Array.isArray(lines)) lines = [];
+            var onOrder = {};
             lines.forEach(function (line) {
-                html += '<label class="driver-control-field">' + escapeHtml(line.name || '') +
-                    '<input name="qty[' + String(line.product_id) + ']" inputmode="numeric" required value="' +
-                    escapeHtml(String(line.quantity == null ? '' : line.quantity)) + '"></label>';
+                onOrder[String(line.product_id)] = true;
+                html += driverControlCountField('qty', line, false);
             });
+            // Today's pickup load is what the driver has on the van, so it is
+            // the list of products that can be added at the door.
+            var addable = (config.load || []).filter(function (line) {
+                return Number(line.product_id) > 0 && !onOrder[String(line.product_id)];
+            });
+            if (!lines.length) {
+                html += '<p class="driver-control-note">' +
+                    escapeHtml(addable.length ? (labels.qtyEmpty || '') : (labels.qtyNoProducts || '')) + '</p>';
+            }
+            if (addable.length) {
+                html += '<label class="driver-control-field driver-control-field--add" id="driverControlAddField">' +
+                    escapeHtml(labels.qtyAdd || '') +
+                    '<select id="driverControlAddPick"><option value="">' + escapeHtml(labels.qtyAddPick || '') + '</option>';
+                addable.forEach(function (line) {
+                    html += '<option value="' + String(line.product_id) + '">' + escapeHtml(line.name || '') + '</option>';
+                });
+                html += '</select></label>';
+            }
+            canSave = lines.length > 0;
         } else {
             if (action) action.value = 'driver_save_load';
             if (title) title.textContent = labels.load || '';
             if (submit) submit.textContent = labels.loadSubmit || '';
             (config.load || []).forEach(function (line) {
-                html += '<label class="driver-control-field">' + escapeHtml(line.name || '') +
-                    '<input name="loaded[' + String(line.product_id) + ']" inputmode="numeric" required value="' +
-                    escapeHtml(String(line.quantity == null ? '' : line.quantity)) + '"></label>';
+                html += driverControlCountField('loaded', line, false);
             });
+            if (!(config.load || []).length) {
+                html = '<p class="driver-control-note">' + escapeHtml(labels.loadNoProducts || '') + '</p>';
+                canSave = false;
+            }
         }
-        if (body) body.innerHTML = html;
+        if (store) {
+            var showStore = mode !== 'load' && storeName !== '';
+            store.textContent = showStore ? storeName : '';
+            store.hidden = !showStore;
+        }
+        if (body) {
+            body.innerHTML = html;
+            body.scrollTop = 0;
+        }
+        if (submit) submit.disabled = !!config.preview || !canSave;
+        closeMoreMenuForLayer('control');
         sheet.hidden = false;
+        if (backdrop) backdrop.hidden = false;
+        document.body.classList.add('driver-control-open');
+        syncDriverControlViewport();
+        if (!sheet.hasAttribute('tabindex')) sheet.setAttribute('tabindex', '-1');
+        try { sheet.focus({ preventScroll: true }); } catch (focusErr) { /* ignore */ }
         pushLayer('control');
+    }
+
+    function addDriverControlProduct(select) {
+        var config = window.__DRIVER_CONTROL__ || {};
+        var productId = String(select.value || '');
+        if (!productId) return;
+        var line = null;
+        (config.load || []).forEach(function (row) {
+            if (String(row.product_id) === productId) line = row;
+        });
+        var option = select.querySelector('option[value="' + productId + '"]');
+        var addField = document.getElementById('driverControlAddField');
+        var submit = document.getElementById('driverControlSubmit');
+        select.value = '';
+        if (!line || !addField) return;
+        if (option) option.remove();
+        var holder = document.createElement('div');
+        holder.innerHTML = driverControlCountField('qty', { product_id: line.product_id, name: line.name, quantity: '' }, true);
+        var field = holder.firstChild;
+        addField.parentNode.insertBefore(field, addField);
+        var note = addField.parentNode.querySelector('.driver-control-note');
+        if (note) note.hidden = true;
+        if (select.options.length <= 1) addField.hidden = true;
+        if (submit) submit.disabled = !!config.preview;
+        var input = field.querySelector('input');
+        if (input) input.focus();
+    }
+
+    function stepDriverControlCount(stepBtn) {
+        var field = stepBtn.closest('.driver-control-field');
+        var input = field ? field.querySelector('input') : null;
+        if (!input) return;
+        var step = parseInt(stepBtn.getAttribute('data-control-step') || '0', 10) || 0;
+        var current = parseInt(String(input.value || '').trim(), 10);
+        if (!Number.isInteger(current) || current < 0) current = 0;
+        input.value = String(Math.max(0, current + step));
     }
 
     function bindDriverControl() {
@@ -1500,13 +1675,45 @@
         var back = document.getElementById('driverControlBack');
         if (back && back.getAttribute('data-control-bound') !== '1') {
             back.setAttribute('data-control-bound', '1');
-            back.addEventListener('click', function () {
-                if (layerStack.length && layerStack[layerStack.length - 1] === 'control') {
-                    window.history.back();
-                    return;
-                }
-                closeDriverControlSheet();
+            back.addEventListener('click', dismissDriverControlSheet);
+        }
+        var backdrop = document.getElementById('driverControlBackdrop');
+        if (backdrop && backdrop.getAttribute('data-control-bound') !== '1') {
+            backdrop.setAttribute('data-control-bound', '1');
+            backdrop.addEventListener('click', dismissDriverControlSheet);
+        }
+        var sheet = document.getElementById('driverControlSheet');
+        if (sheet && sheet.getAttribute('data-control-bound') !== '1') {
+            sheet.setAttribute('data-control-bound', '1');
+            sheet.addEventListener('click', function (event) {
+                var stepBtn = event.target && event.target.closest ? event.target.closest('[data-control-step]') : null;
+                if (stepBtn) stepDriverControlCount(stepBtn);
             });
+            sheet.addEventListener('change', function (event) {
+                if (event.target && event.target.id === 'driverControlAddPick') addDriverControlProduct(event.target);
+            });
+            // Typing replaces the number that is there instead of adding digits to it.
+            sheet.addEventListener('focusin', function (event) {
+                var input = event.target;
+                if (input && input.tagName === 'INPUT' && typeof input.select === 'function') {
+                    window.setTimeout(function () {
+                        try { input.select(); } catch (err) { /* ignore */ }
+                    }, 0);
+                }
+            });
+            sheet.addEventListener('keydown', function (event) {
+                if (event.key === 'Escape') dismissDriverControlSheet();
+            });
+            var form = document.getElementById('driverControlForm');
+            if (form) {
+                form.addEventListener('submit', function (event) {
+                    if ((window.__DRIVER_CONTROL__ || {}).preview) event.preventDefault();
+                });
+            }
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener('resize', syncDriverControlViewport);
+                window.visualViewport.addEventListener('scroll', syncDriverControlViewport);
+            }
         }
     }
 
@@ -1517,6 +1724,10 @@
             btn.addEventListener('click', function (event) {
                 event.preventDefault();
                 event.stopPropagation();
+                if (btn.getAttribute('data-preview') === '1') {
+                    alert(((window.__DRIVER_CONTROL__ || {}).labels || {}).previewOnly || '');
+                    return;
+                }
                 submitUnskipStop(
                     btn.getAttribute('data-daily-order-id'),
                     btn.getAttribute('data-customer-name') || ''
@@ -1916,8 +2127,7 @@
             return true;
         }
         if (name === 'control') {
-            var controlSheet = document.getElementById('driverControlSheet');
-            if (controlSheet) controlSheet.hidden = true;
+            closeDriverControlSheet();
             return true;
         }
         if (name === 'problem') {
@@ -3167,6 +3377,16 @@
         }
         syncDriverChrome();
         window.addEventListener('resize', syncDriverChrome);
+        window.addEventListener('orientationchange', syncDriverChrome);
+        // The bar and the dock change height without a window resize: a label
+        // wraps, the language changes, the dock shows for the first stop.
+        if (typeof window.ResizeObserver === 'function') {
+            var chromeObserver = new window.ResizeObserver(syncDriverChrome);
+            var chromeNav = document.querySelector('.bakery-nav--focused');
+            var chromeDock = document.getElementById('routeStickyDock');
+            if (chromeNav) chromeObserver.observe(chromeNav);
+            if (chromeDock) chromeObserver.observe(chromeDock);
+        }
 
         bindReorderDrag();
         initRouteView();

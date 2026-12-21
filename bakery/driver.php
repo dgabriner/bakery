@@ -111,10 +111,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 bakery_driver_route_control_save_quantities($db, (int)($_POST['daily_order_id'] ?? 0), $qty);
                 $driverControlNotice = bakery_t('driver.qty_done');
             }
-            header('Location: driver.php?' . http_build_query([
+            $driverControlReturn = [
                 'date' => $driverControlDate !== '' ? $driverControlDate : $selectedDate,
                 'notice' => $driverControlNotice,
-            ]));
+            ];
+            // Back to the list the driver saved from, not to the Now card.
+            if ((string)($_POST['return_view'] ?? '') === 'route') {
+                $driverControlReturn['view'] = 'route';
+            }
+            header('Location: driver.php?' . http_build_query($driverControlReturn));
             exit;
         } catch (Throwable $e) {
             $driverDeskError = $e->getMessage();
@@ -221,9 +226,20 @@ if ($isAuthenticatedDriver) {
 $staffDrivingAsSelf = $staffOwnDriverId > 0 && $selectedDriverId === $staffOwnDriverId;
 $driverRouteControls = $isAuthenticatedDriver && $selectedDate === date('Y-m-d') && $selectedDriverId > 0;
 $driverRouteClosedToday = $driverRouteControls && bakery_driver_route_control_is_closed($db, (int)$selectedDriverId, $selectedDate);
+// Danny's "Drive as" phone shows the driver-only controls so he sees the
+// same screen. They open but cannot save: the server still only accepts the
+// driver (bakery_driver_route_control_actor).
+$driverPreviewControls = !$isAuthenticatedDriver
+    && function_exists('bakery_admin_craft_preview')
+    && bakery_admin_craft_preview() === 'driver'
+    && $selectedDate === date('Y-m-d')
+    && $selectedDriverId > 0;
+$driverControlsShown = $driverRouteControls || $driverPreviewControls;
 $GLOBALS['driverRouteControls'] = $driverRouteControls;
 $GLOBALS['driverRouteClosedToday'] = $driverRouteClosedToday;
-$driverOtherDrivers = $driverRouteControls
+$GLOBALS['driverPreviewControls'] = $driverPreviewControls;
+$GLOBALS['driverControlsShown'] = $driverControlsShown;
+$driverOtherDrivers = $driverControlsShown
     ? bakery_driver_route_control_other_drivers($db, (int)$selectedDriverId)
     : [];
 
@@ -504,6 +520,39 @@ function bakery_driver_route_stop_lines(PDO $db, int $driverId, string $date): a
 }
 
 /**
+ * Lines the driver may edit on "Change quantities". Unlike the Now card list,
+ * this keeps a line that sits at 0 pieces, so a removed product can be put back.
+ *
+ * @return array<int,list<array{product_id:int,name:string,quantity:int}>>
+ */
+function bakery_driver_route_stop_edit_lines(PDO $db, int $driverId, string $date): array
+{
+    $byOrder = [];
+    if ($driverId <= 0) {
+        return $byOrder;
+    }
+    $stmt = $db->prepare(
+        'SELECT doi.daily_order_id, p.id AS product_id, p.name AS product_name, SUM(doi.quantity) AS quantity
+         FROM daily_order_items doi
+         INNER JOIN products p ON p.id = doi.product_id
+         INNER JOIN daily_orders do ON do.id = doi.daily_order_id
+         INNER JOIN daily_order_assignments doa ON doa.daily_order_id = do.id
+         WHERE doa.driver_id = ? AND do.order_date = ?
+         GROUP BY doi.daily_order_id, p.id, p.name
+         ORDER BY doi.daily_order_id, p.name'
+    );
+    $stmt->execute([$driverId, $date]);
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $byOrder[(int)$row['daily_order_id']][] = [
+            'product_id' => (int)$row['product_id'],
+            'name' => (string)$row['product_name'],
+            'quantity' => max(0, (int)$row['quantity']),
+        ];
+    }
+    return $byOrder;
+}
+
+/**
  * Compact JSON of a stop's lines for the Now card: dated items, then special-order lines.
  */
 function bakery_driver_stop_lines_json(array $stop, string $date): string
@@ -659,6 +708,8 @@ function bakery_render_driver_stop_item(
         data-maps-url="<?php echo htmlspecialchars($mapsHref, ENT_QUOTES, 'UTF-8'); ?>"
         data-assignment-id="<?php echo (int)($stop['assignment_id'] ?? 0); ?>"
         data-lines="<?php echo htmlspecialchars(bakery_driver_stop_lines_json($stop, $selectedDate), ENT_QUOTES, 'UTF-8'); ?>"
+        <?php if (!empty($GLOBALS['driverControlsShown'])): ?>data-edit-lines="<?php echo htmlspecialchars((string)json_encode(array_values($stop['edit_lines'] ?? []), JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>"<?php endif; ?>
+
         data-status="<?php echo htmlspecialchars($statusClass, ENT_QUOTES, 'UTF-8'); ?>"
         data-has-after="<?php echo !empty($stop['has_after_photo']) ? '1' : '0'; ?>">
         <div class="stop-item-main">
@@ -721,26 +772,20 @@ function bakery_render_driver_stop_item(
                 <button type="button" class="stop-move-up" data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>" aria-label="<?php echo htmlspecialchars(bakery_t('driver.move_up'), ENT_QUOTES, 'UTF-8'); ?>">&#9650;</button>
                 <button type="button" class="stop-move-down" data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>" aria-label="<?php echo htmlspecialchars(bakery_t('driver.move_down'), ENT_QUOTES, 'UTF-8'); ?>">&#9660;</button>
             </div>
-            <?php if (!empty($GLOBALS['driverRouteControls']) && empty($GLOBALS['driverRouteClosedToday']) && !in_array($status, ['delivered', 'cancelled', 'failed'], true)): ?>
+            <?php if (!empty($GLOBALS['driverControlsShown']) && empty($GLOBALS['driverRouteClosedToday']) && !in_array($status, ['delivered', 'cancelled', 'failed'], true)): ?>
             <button type="button" class="stop-control-btn" data-control="move"
                 data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>"
                 data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.move_stop'); ?></button>
             <button type="button" class="stop-control-btn" data-control="qty"
                 data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>"
-                data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
-                data-lines="<?php echo htmlspecialchars((string)json_encode(array_values(array_filter(array_map(static function ($line) {
-                    if (!is_array($line) || !isset($line[2])) {
-                        return null;
-                    }
-                    return ['product_id' => (int)$line[2], 'name' => (string)$line[0], 'quantity' => (int)$line[1]];
-                }, $stop['lines'] ?? [])))), ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.qty_edit'); ?></button>
+                data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.qty_edit'); ?></button>
             <?php endif; ?>
             <button type="button"
                 class="stop-problem-btn"
                 data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>"
                 data-assignment-id="<?php echo (int)($stop['assignment_id'] ?? 0); ?>"
                 data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"
-                aria-label="<?php echo htmlspecialchars(bakery_t('driver.stop_problem_aria', ['name' => $stop['customer_name']]), ENT_QUOTES, 'UTF-8'); ?>">&#8943;</button>
+                aria-label="<?php echo htmlspecialchars(bakery_t('driver.stop_problem_aria', ['name' => $stop['customer_name']]), ENT_QUOTES, 'UTF-8'); ?>"><span class="stop-problem-btn__dots" aria-hidden="true">&#8943;</span><span class="stop-problem-btn__label"><?php bakery_te('driver.problem'); ?></span></button>
         </div>
         <?php endif; ?>
         <div class="contact-actions"<?php echo $isDone ? '' : ' hidden'; ?>>
@@ -794,9 +839,9 @@ function bakery_render_driver_stop_item(
                 data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.edit_amounts'); ?></button>
             <?php endif; ?>
             <?php endif; ?>
-            <?php if ($isDone && $status === 'cancelled' && !empty($GLOBALS['driverRouteControls']) && empty($GLOBALS['driverRouteClosedToday'])): ?>
+            <?php if ($isDone && $status === 'cancelled' && !empty($GLOBALS['driverControlsShown']) && empty($GLOBALS['driverRouteClosedToday'])): ?>
             <button type="button"
-                class="contact-link contact-link--unskip unskip-stop-btn"
+                class="contact-link contact-link--unskip unskip-stop-btn"<?php echo !empty($GLOBALS['driverPreviewControls']) ? ' data-preview="1"' : ''; ?>
                 data-daily-order-id="<?php echo (int)$stop['daily_order_id']; ?>"
                 data-customer-name="<?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('driver.unskip_stop'); ?></button>
             <?php endif; ?>
@@ -944,6 +989,9 @@ if ($selectedDriverId > 0 && $driver) {
         $stmt->execute([$selectedDriverId, $selectedDate]);
         $results = $stmt->fetchAll();
         $routeLinesByOrder = bakery_driver_route_stop_lines($db, (int)$selectedDriverId, $selectedDate);
+        $routeEditLinesByOrder = $driverControlsShown
+            ? bakery_driver_route_stop_edit_lines($db, (int)$selectedDriverId, $selectedDate)
+            : [];
         $officeFlaggedOrders = function_exists('bakery_delivery_empty_flagged_order_ids')
             ? bakery_delivery_empty_flagged_order_ids($db, $selectedDate)
             : [];
@@ -987,6 +1035,7 @@ if ($selectedDriverId > 0 && $driver) {
                 'cod_square_override_reason' => (string)($row['cod_square_override_reason'] ?? ''),
                 'has_proof' => false,
                 'lines' => $routeLinesByOrder[(int)$row['daily_order_id']] ?? [],
+                'edit_lines' => $routeEditLinesByOrder[(int)$row['daily_order_id']] ?? [],
                 'order_notes' => trim((string)($row['order_notes'] ?? '')),
                 'assignment_notes' => trim((string)($row['assignment_notes'] ?? '')),
                 'driver_id' => $row['driver_id'],
@@ -1334,7 +1383,7 @@ document.body.classList.add('driver-route-prep');
     <div class="empty-state" role="alert"><p><?php echo htmlspecialchars($driverDeskError, ENT_QUOTES, 'UTF-8'); ?></p></div>
     <?php endif; ?>
     <?php if (!empty($driverDeskNotice)): ?>
-    <p class="exception-desk__reported" role="status"><?php echo htmlspecialchars($driverDeskNotice, ENT_QUOTES, 'UTF-8'); ?></p>
+    <p class="exception-desk__reported driver-saved-notice" role="status"><?php echo htmlspecialchars($driverDeskNotice, ENT_QUOTES, 'UTF-8'); ?></p>
     <?php endif; ?>
     <?php
     if ($selectedDriverId > 0 && $driver && empty($showSelector) && (string)($_GET['closeout'] ?? '') === '1') {
@@ -1770,7 +1819,7 @@ document.body.classList.add('driver-route-prep');
 </div>
 
 <?php if ($selectedDriverId > 0 && $driver && empty($showSelector) && empty($routePrepMode) && $totalStops > 0): ?>
-<?php if (!empty($driverRouteControls)):
+<?php if (!empty($driverControlsShown)):
     $driverLoadEditor = [];
     foreach ($driverLoadItems as $loadItem) {
         $driverLoadEditor[] = [
@@ -1780,24 +1829,36 @@ document.body.classList.add('driver-route-prep');
         ];
     }
 ?>
-<div id="driverControlSheet" class="driver-control-sheet" hidden>
+<div id="driverControlBackdrop" class="driver-control-backdrop" hidden></div>
+<div id="driverControlSheet" class="driver-control-sheet" role="dialog" aria-modal="true" aria-labelledby="driverControlTitle" hidden<?php echo $driverPreviewControls ? ' data-preview="1"' : ''; ?>>
     <div class="driver-control-sheet-bar">
         <button type="button" class="driver-control-back" id="driverControlBack" aria-label="<?php echo htmlspecialchars(bakery_t('driver.control_back'), ENT_QUOTES, 'UTF-8'); ?>">‹</button>
-        <h2 id="driverControlTitle"></h2>
+        <div class="driver-control-heading">
+            <h2 id="driverControlTitle"></h2>
+            <p class="driver-control-store" id="driverControlStore" hidden></p>
+        </div>
     </div>
     <form id="driverControlForm" method="post" action="<?php echo htmlspecialchars('driver.php?date=' . rawurlencode($selectedDate), ENT_QUOTES, 'UTF-8'); ?>">
         <?php echo function_exists('bakery_csrf_field') ? bakery_csrf_field() : ''; ?>
         <input type="hidden" name="action" id="driverControlAction" value="">
         <input type="hidden" name="route_date" value="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>">
         <input type="hidden" name="daily_order_id" id="driverControlOrder" value="">
-        <div id="driverControlBody"></div>
-        <button class="driver-control-submit" type="submit" id="driverControlSubmit"></button>
+        <input type="hidden" name="return_view" id="driverControlReturnView" value="">
+        <div id="driverControlBody" class="driver-control-body"></div>
+        <div class="driver-control-footer">
+            <?php if ($driverPreviewControls): ?>
+            <p class="driver-control-preview-note" role="note"><?php bakery_te('driver.control_preview_note'); ?></p>
+            <?php endif; ?>
+            <button class="driver-control-submit" type="submit" id="driverControlSubmit"<?php echo $driverPreviewControls ? ' disabled' : ''; ?>></button>
+        </div>
     </form>
 </div>
 <script>
 window.__DRIVER_CONTROL__ = <?php echo json_encode([
     'drivers' => $driverOtherDrivers,
     'load' => $driverLoadEditor,
+    'preview' => (bool)$driverPreviewControls,
+    'closed' => (bool)$driverRouteClosedToday,
     'labels' => [
         'move' => bakery_t('driver.move_stop'),
         'qty' => bakery_t('driver.qty_edit'),
@@ -1806,6 +1867,14 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
         'qtySubmit' => bakery_t('driver.qty_save'),
         'loadSubmit' => bakery_t('driver.load_save'),
         'pick' => bakery_t('driver.move_pick'),
+        'qtyAdd' => bakery_t('driver.qty_add_product'),
+        'qtyAddPick' => bakery_t('driver.qty_add_pick'),
+        'qtyEmpty' => bakery_t('driver.qty_empty_order'),
+        'qtyNoProducts' => bakery_t('driver.qty_no_products'),
+        'stepDown' => bakery_t('driver.control_step_down'),
+        'stepUp' => bakery_t('driver.control_step_up'),
+        'loadNoProducts' => bakery_t('driver.load_no_products'),
+        'previewOnly' => bakery_t('driver.control_preview_note'),
     ],
 ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 </script>
@@ -2007,6 +2076,10 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                         </span>
                     </div>
                 </div>
+                <div class="delivery-load-state" id="deliveryLoadState" role="status" aria-live="polite" hidden>
+                    <span id="deliveryLoadStateText"></span>
+                    <button type="button" class="delivery-load-retry" id="deliveryLoadRetryBtn" hidden><?php bakery_te('driver.try_again'); ?></button>
+                </div>
                 <p class="delivery-totals-line" id="deliveryTotalsLine">
                     <span id="deliveryTotalsText"></span>
                     <button type="button" class="delivery-totals-adjust" id="deliveryTotalsAdjust" aria-controls="deliveryAdjustDetails" aria-expanded="false"><?php bakery_te('driver.adjust'); ?></button>
@@ -2018,20 +2091,9 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                         <span class="delivery-confirmation-total" id="deliveryConfirmationTotal">$0.00</span>
                     </div>
                     <p id="deliveryEmptyOrderNotice" class="delivery-variance-alert" hidden role="alert"></p>
-                    <button type="button" class="btn btn-outline" id="deliveryFlagEmptyBtn" hidden><?php bakery_te('driver.flag_for_office'); ?></button>
-                    <p id="deliveryWellOverWarning" class="delivery-well-over" hidden></p>
-                    <div class="delivery-variance-alert" id="deliveryVarianceAlert" hidden role="alert">
-                        <strong><?php bakery_te('driver.variance_title'); ?></strong>
-                        <span id="deliveryVarianceText"></span>
-                        <label class="delivery-variance-ack" for="deliveryVarianceAck">
-                            <input type="checkbox" id="deliveryVarianceAck">
-                            <span><?php bakery_te('driver.variance_ack'); ?></span>
-                        </label>
-                    </div>
-                    <div class="delivery-ordered-ref" id="deliveryOrderedRef" aria-live="polite"></div>
-                    <p class="delivery-confirmation-breakdown" id="deliveryConfirmationBreakdown" aria-live="polite"></p>
                     <div class="delivery-confirmation-fields">
-                        <label class="delivery-qty-label"><?php bakery_te('driver.pieces_delivered'); ?>
+                        <label class="delivery-qty-label" id="deliveryPiecesLabel"><?php bakery_te('driver.pieces_delivered'); ?>
+                            <small class="delivery-qty-derived" id="deliveryPiecesDerivedHint" hidden><?php bakery_te('driver.pieces_from_products'); ?></small>
                             <div class="quantity-stepper quantity-stepper--large">
                                 <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryPiecesInput" data-quantity-step="-1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.decrease_pieces')); ?>">−</button>
                                 <input type="number" id="deliveryPiecesInput" min="0" step="1" inputmode="numeric" pattern="[0-9]*">
@@ -2046,6 +2108,11 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                             <p id="deliverySpecialCountsLabel" class="delivery-special-counts__label"></p>
                             <div id="deliverySpecialCountList"></div>
                         </div>
+                        <?php /* An empty order: the product rows to fill in (when the order lists any) come first, then these two ways out, then the total. */ ?>
+                        <div class="delivery-empty-actions" id="deliveryEmptyActions" hidden>
+                            <button type="button" class="btn btn-primary" id="deliveryEmptyAddBtn" hidden><?php bakery_te('driver.empty_order_add_products'); ?></button>
+                            <button type="button" class="btn btn-outline" id="deliveryFlagEmptyBtn" hidden><?php bakery_te('driver.flag_for_office'); ?></button>
+                        </div>
                         <label class="delivery-qty-label"><?php bakery_te('driver.credits_back'); ?>
                             <div class="quantity-stepper quantity-stepper--large">
                                 <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryCreditsInput" data-quantity-step="-1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.decrease_credits')); ?>">−</button>
@@ -2055,6 +2122,19 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                         </label>
                     </div>
                     <p id="deliveryQtyError" class="delivery-qty-error" hidden role="alert"></p>
+                    <?php /* These two appear while the driver taps - or +. Below the count they cannot push the buttons out from under the thumb. */ ?>
+                    <p id="deliveryWellOverWarning" class="delivery-well-over" hidden></p>
+                    <div class="delivery-variance-alert" id="deliveryVarianceAlert" hidden role="alert">
+                        <strong><?php bakery_te('driver.variance_title'); ?></strong>
+                        <span id="deliveryVarianceText"></span>
+                        <label class="delivery-variance-ack" for="deliveryVarianceAck">
+                            <input type="checkbox" id="deliveryVarianceAck">
+                            <span><?php bakery_te('driver.variance_ack'); ?></span>
+                        </label>
+                    </div>
+                    <?php /* The count comes first on a phone. These two lines of detail used to push it below the fold. */ ?>
+                    <div class="delivery-ordered-ref" id="deliveryOrderedRef" aria-live="polite"></div>
+                    <p class="delivery-confirmation-breakdown" id="deliveryConfirmationBreakdown" aria-live="polite"></p>
                     <p class="delivery-credit-stock-note" id="deliveryCreditStockNote"><?php bakery_te('driver.credits_return_stock'); ?></p>
                     <p class="delivery-credit-alloc-note" id="deliveryCreditAllocNote" hidden></p>
                     <details class="delivery-adjust" id="deliveryAdjustDetails">
@@ -2248,7 +2328,9 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'skip_photo' => bakery_t('driver.skip_photo'),
     'skip_departure_photo' => bakery_t('driver.skip_departure_photo'),
     'proof_photo_required' => bakery_t('driver.proof_required'),
-    'variance_ack_needed' => bakery_t('driver.variance_ack_needed'),
+    'order_load_failed' => bakery_t('driver.order_load_failed'),
+    'order_load_failed_saved' => bakery_t('driver.order_load_failed_saved'),
+    'empty_order_type_each' => bakery_t('driver.empty_order_type_each'),
     'saved_leaving_later' => bakery_t('driver.saved_leaving_later'),
     'more_actions' => bakery_t('driver.more_actions'),
     'hq_message' => bakery_t('exception_desk.hq_message'),

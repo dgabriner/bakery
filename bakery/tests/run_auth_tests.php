@@ -350,6 +350,8 @@ t_assert(bakery_admin_craft_preview_enforce('driver.php') === true, 'the driver 
 t_assert(bakery_admin_craft_preview() === 'driver', 'the driver view is still on');
 t_assert(bakery_get_selected_driver_id() === 4, 'the selected driver stays on the driver page');
 t_assert(bakery_admin_craft_preview_enforce('complete_delivery.php') === true, 'a driver save stays in the driver view');
+t_assert(bakery_admin_craft_preview_enforce('auto_push_api.php') === true, 'the local sync control polling in the header does not end the driver view');
+t_assert(bakery_admin_craft_preview() === 'driver', 'the driver view is still on after the header poll');
 t_assert(bakery_admin_craft_preview_enforce('index.php') === false, 'opening another page does not keep the preview lock');
 t_assert(bakery_admin_craft_preview() === '', 'the preview is cleared off the driver pages');
 t_assert(bakery_get_selected_driver_id() === 0, 'Driving as is cleared off the driver pages');
