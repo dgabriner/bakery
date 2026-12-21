@@ -1452,8 +1452,14 @@ document.body.classList.add('driver-route-prep');
                 <div class="route-map-scope" role="group" aria-label="<?php echo htmlspecialchars(bakery_t('driver.map_scope_aria'), ENT_QUOTES, 'UTF-8'); ?>">
                     <button type="button" class="route-map-scope-btn" id="routeMapNext" data-map-scope="next" aria-pressed="true"><?php bakery_te('driver.map_next'); ?></button>
                     <button type="button" class="route-map-scope-btn" id="routeMapNearby" data-map-scope="nearby" aria-pressed="false"><?php bakery_te('driver.map_nearby'); ?></button>
-                    <button type="button" class="route-map-scope-btn" id="routeMapDay" data-map-scope="day" aria-pressed="false"><?php bakery_te('driver.map_day'); ?></button>
+                    <button type="button" class="route-map-scope-btn" id="routeMapFive" data-map-scope="five" aria-pressed="false"><?php bakery_te('driver.map_five'); ?></button>
+                    <button type="button" class="route-map-scope-btn" id="routeMapDay" data-map-scope="day" aria-pressed="false"><?php bakery_te('driver.map_all'); ?></button>
                 </div>
+                <label class="route-map-history" id="routeMapHistory" hidden>
+                    <input type="checkbox" id="routeMapShowDone">
+                    <span><?php bakery_te('driver.map_show_done'); ?></span>
+                    <span class="route-map-history-count" id="routeMapDoneCount"></span>
+                </label>
                 <div class="route-map-tools">
                     <button type="button" class="route-map-tool" id="routeMapLocate"><?php bakery_te('driver.map_me'); ?></button>
                     <button type="button" class="route-map-tool" id="routeMapFollow" aria-pressed="false"><?php bakery_te('driver.map_follow'); ?></button>
@@ -1490,7 +1496,7 @@ document.body.classList.add('driver-route-prep');
                 <p class="route-map-sheet-meta" id="routeMapSheetMeta"></p>
                 <div class="route-map-sheet-actions">
                     <a class="route-map-sheet-btn route-map-sheet-btn--nav" id="routeMapSheetNavigate" target="_blank" rel="noopener"><?php bakery_te('driver.map_navigate'); ?></a>
-                    <button type="button" class="route-map-sheet-btn" id="routeMapSheetGoNext"><?php bakery_te('driver.go_next'); ?></button>
+                    <button type="button" class="route-map-sheet-btn" id="routeMapSheetGoNext"><?php bakery_te($routePrepMode ? 'driver.prep_make_first' : 'driver.go_next'); ?></button>
                     <button type="button" class="route-map-sheet-btn" id="routeMapSheetPhoto"><?php bakery_te('driver.photo'); ?></button>
                 </div>
             </div>
@@ -2383,6 +2389,7 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'map_day' => bakery_t('driver.map_day'),
     'map_scope_next' => bakery_t('driver.map_scope_next'),
     'map_scope_nearby' => bakery_t('driver.map_scope_nearby'),
+    'map_scope_five' => bakery_t('driver.map_scope_five'),
     'map_scope_day' => bakery_t('driver.map_scope_day'),
     'map_zoom_in' => bakery_t('driver.map_zoom_in'),
     'map_zoom_out' => bakery_t('driver.map_zoom_out'),

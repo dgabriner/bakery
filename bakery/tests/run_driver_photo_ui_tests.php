@@ -444,6 +444,41 @@ driver_photo_assert(
         && strpos($routeMapScript, 'function renderHorizon') !== false
         && strpos($routeMapScript, 'bakery-route-map-scope:') !== false
 );
+driver_photo_assert(
+    'route map shows the next 1, 3, or 5 stops or all of them, and the Next up strip follows the choice',
+    strpos($page, 'id="routeMapFive" data-map-scope="five"') !== false
+        && strpos($page, "bakery_te('driver.map_all')") !== false
+        && strpos($routeMapScript, "var SCOPES = ['next', 'nearby', 'five', 'day'];") !== false
+        && strpos($routeMapScript, 'remaining.slice(0, 5)') !== false
+        && strpos(driver_photo_section($routeMapScript, 'function renderHorizon', 'function hideSheet'), 'visibleStops(stops)') !== false
+        && strpos($routeMapScript, 'function scopeCovering(remainingIndex)') !== false
+);
+driver_photo_assert(
+    'route map can put done stops back on the map without changing the drawn route',
+    strpos($page, 'id="routeMapHistory" hidden') !== false
+        && strpos($page, 'id="routeMapShowDone"') !== false
+        && strpos($routeMapScript, 'function markerStops(stops)') !== false
+        && strpos($routeMapScript, 'function setShowDone(on)') !== false
+        && strpos($routeMapScript, "'bakeryRouteMapShowDone'") !== false
+        && strpos(driver_photo_section($routeMapScript, 'function drawPath(stops)', 'function applyDirectionsMetrics'), 'mapped(visibleStops(stops))') !== false
+        && strpos(driver_photo_section($routeMapScript, 'function syncMarkers(stops)', 'function drawFallbackPath'), 'markerStops(stops)') !== false
+);
+$routePrepScript = (string)file_get_contents($root . '/includes/driver_route_prep.js');
+driver_photo_assert(
+    'Go next on the prep map moves the stop to the top of the prep list and saves it there',
+    strpos($page, "\$routePrepMode ? 'driver.prep_make_first' : 'driver.go_next'") !== false
+        && strpos($routeMapScript, "if (prep && typeof prep.moveToFront === 'function') move = prep.moveToFront(id);") !== false
+        && substr_count($routePrepScript, 'window.DriverRoutePrep = ') === 1
+        && strpos($routePrepScript, 'window.DriverRoutePrep = { listChanged: prepListChanged, moveToFront: moveToFront };') !== false
+        && strpos(driver_photo_section($routePrepScript, 'async function moveToFront', 'async function removeStop'), 'saveCurrentOrder()') !== false
+        && strpos(driver_photo_section($routePrepScript, 'async function moveToFront', 'async function removeStop'), 'restoreOrder(list, before)') !== false
+);
+driver_photo_assert(
+    'prep reorder and remove treat success: false as a failure and put the list back',
+    strpos(driver_photo_section($routePrepScript, 'async function saveCurrentOrder', 'function restoreOrder'), 'data.success === false') !== false
+        && strpos(driver_photo_section($routePrepScript, 'async function removeStop', 'function openSheet'), 'data.success === false') !== false
+        && strpos(driver_photo_section($routePrepScript, 'async function moveStop', 'async function moveToFront'), 'restoreOrder(list, before)') !== false
+);
 foreach ([
     'driver.route_map',
     'driver.map_me',
@@ -456,6 +491,11 @@ foreach ([
     'driver.map_scope_next',
     'driver.map_scope_nearby',
     'driver.map_scope_day',
+    'driver.map_five',
+    'driver.map_all',
+    'driver.map_scope_five',
+    'driver.map_show_done',
+    'driver.prep_make_first',
     'driver.map_zoom_in',
     'driver.map_zoom_out',
     'driver.map_horizon',

@@ -7309,6 +7309,11 @@ return [
     'customer_archive.undone' => ':name volvió a las listas de clientes como inactivo.',
     'customer_archive.failed' => 'No se pudo archivar el cliente. No cambió nada.',
     'customer_archive.picker_suffix' => '(archivado)',
+    'driver.map_five' => '5 paradas',
+    'driver.map_all' => 'Todas',
+    'driver.map_scope_five' => 'Próximas cinco paradas',
+    'driver.map_show_done' => 'Mostrar paradas hechas',
+    'driver.prep_make_first' => 'Poner como primera parada',
 
     'ux.stage.demand' => 'Demanda',
     'ux.stage.production' => 'Producción',
