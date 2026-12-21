@@ -201,6 +201,20 @@ $qtyStmt = $db->prepare('SELECT quantity FROM daily_order_items WHERE daily_orde
 $qtyStmt->execute([$pendingA, $productId]);
 control_assert(4, (int)$qtyStmt->fetchColumn(), 'quantity edit saves a whole number on today\'s stop');
 
+// The owner's "Drive as" phone shows these controls so the screen matches the
+// driver's. A save still belongs to the driver on the route.
+$_SESSION['user_role_slug'] = 'administrator';
+control_throws(
+    static function () use ($db, $pendingA, $productId): void {
+        bakery_driver_route_control_save_quantities($db, $pendingA, [$productId => '9']);
+    },
+    'own route',
+    'quantity edit rejects an administrator previewing the driver phone'
+);
+$qtyStmt->execute([$pendingA, $productId]);
+control_assert(4, (int)$qtyStmt->fetchColumn(), 'the previewing administrator changed nothing');
+control_login($driverA);
+
 control_throws(
     static function () use ($db, $deliveredA, $driverB): void {
         bakery_driver_route_control_move($db, $deliveredA, $driverB);
@@ -403,6 +417,39 @@ $source = (string)file_get_contents($root . '/includes/driver_route_control.php'
     . (string)file_get_contents($root . '/includes/customer_order_mutations.php');
 control_assert(true, strpos($source, 'bakery_customer_notify_daily_changed') === false || strpos((string)file_get_contents($root . '/includes/driver_route_control.php'), 'bakery_customer_notify') === false, 'driver quantity edits do not call customer notify');
 control_assert(true, strpos((string)file_get_contents($root . '/includes/driver_route.js'), "name === 'control'") !== false, 'Back closes the driver control sheet');
+
+// ---- The sheet on a phone (static) ------------------------------------------
+$routeJs = (string)file_get_contents($root . '/includes/driver_route.js');
+$driverPhp = (string)file_get_contents($root . '/driver.php');
+$driverCss = (string)file_get_contents($root . '/css/driver.css');
+$navPhp = (string)file_get_contents($root . '/includes/nav.php');
+$sheetZ = preg_match('/\.driver-control-sheet \{[^}]*z-index:\s*(\d+)/', $driverCss, $m) ? (int)$m[1] : 0;
+$backdropZ = preg_match('/\.driver-control-backdrop \{[^}]*z-index:\s*(\d+)/', $driverCss, $m) ? (int)$m[1] : 0;
+control_assert(true, $sheetZ > 1250 && $backdropZ > 1250 && $sheetZ > $backdropZ, 'the sheet and its backdrop sit above the bottom bar, the Navigate dock and an open More menu (' . $backdropZ . ' < ' . $sheetZ . ')');
+control_assert(true, strpos($driverPhp, 'id="driverControlBackdrop"') !== false && strpos($driverPhp, 'role="dialog" aria-modal="true" aria-labelledby="driverControlTitle"') !== false, 'the sheet is a dialog with a backdrop');
+control_assert(true, strpos($driverPhp, 'class="driver-control-footer"') !== false && preg_match('/\.driver-control-body \{[^}]*overflow-y:\s*auto/', $driverCss) === 1, 'the list scrolls and Save stays at the bottom of the sheet');
+control_assert(true, strpos($driverCss, '--driver-control-vh') !== false && strpos($routeJs, 'function syncDriverControlViewport()') !== false, 'the sheet follows the visible screen when the keyboard opens');
+control_assert(true, strpos($routeJs, "closeMoreMenuForLayer('control')") !== false, 'opening a sheet from More closes the More menu that covered it');
+control_assert(true, strpos($driverPhp, 'id="driverControlStore"') !== false, 'the sheet names the store it is changing');
+control_assert(true, strpos($driverPhp, 'function bakery_driver_route_stop_edit_lines(') !== false && strpos($driverPhp, 'data-edit-lines="') !== false && strpos($routeJs, "getAttribute('data-edit-lines')") !== false, 'Change quantities lists the lines at 0, not only the lines with pieces');
+control_assert(true, strpos($routeJs, 'id="driverControlAddPick"') !== false && strpos($routeJs, 'function addDriverControlProduct(') !== false, 'Change quantities can add a product from the pickup load');
+control_assert(true, strpos($routeJs, 'data-control-step') !== false && strpos($routeJs, 'inputmode="numeric"') !== false, 'each count has − and + and a number keypad');
+control_assert(true, strpos($routeJs, 'function driverControlButtonsHtml(') !== false, 'a stop card redrawn on the phone keeps Move stop and Change quantities');
+
+// ---- The owner's "Drive as" phone is view-only ------------------------------
+control_assert(true, strpos($driverPhp, "\$driverPreviewControls = !\$isAuthenticatedDriver") !== false && strpos($driverPhp, "bakery_admin_craft_preview() === 'driver'") !== false, 'only the Drive as preview turns the view-only controls on');
+control_assert(true, strpos($driverPhp, "id=\"driverControlSubmit\"<?php echo \$driverPreviewControls ? ' disabled' : ''; ?>") !== false, 'Save is disabled in the preview');
+control_assert(true, strpos($routeJs, 'submit.disabled = !!config.preview') !== false && strpos($routeJs, '(window.__DRIVER_CONTROL__ || {}).preview) event.preventDefault();') !== false, 'the preview never posts a driver change');
+control_assert(true, strpos($navPhp, "!empty(\$driverPreviewControls)") !== false, 'the preview shows Edit pickup load in More');
+$controlEn = include $root . '/lang/en.php';
+$controlEs = include $root . '/lang/es.php';
+foreach ([
+    'driver.control_preview_note', 'driver.control_step_down', 'driver.control_step_up',
+    'driver.qty_add_product', 'driver.qty_add_pick', 'driver.qty_empty_order',
+    'driver.qty_no_products', 'driver.load_no_products',
+] as $controlKey) {
+    control_assert(true, !empty($controlEn[$controlKey]) && !empty($controlEs[$controlKey]), "EN and ES have {$controlKey}");
+}
 
 if ($failures > 0) {
     echo "{$failures} failed\n";

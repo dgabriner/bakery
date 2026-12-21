@@ -50,6 +50,16 @@ $assert(strpos($shell, "document.addEventListener('toggle'") !== false, 'shell.j
 $assert((bool)preg_match("/addEventListener\('click', function \(event\) \{\s*var open = openMoreSheets\(\);.*?closeMoreSheets\(\);.*?closest\('\.bakery-nav'\).*?preventDefault\(\);/s", $shell), 'an outside tap closes the sheet without pressing what sat behind it; a tab tap still goes through');
 $assert(strpos($shell, "event.key === 'Escape'") !== false, 'Escape closes the sheet');
 
+// ---- Driver phone: the Navigate dock and the stop's own sheets --------------
+$driverRouteJs = $read('includes/driver_route.js');
+$assert((bool)preg_match('/body\.driver-workflow-page \.route-sticky-dock \{\s*z-index: 1200;\s*bottom: var\(--driver-nav-h,/', $driverCss), 'the Navigate dock sits on the measured bottom bar, with no see-through strip and no overlap');
+$assert(strpos($driverRouteJs, "document.body.style.setProperty('--driver-nav-h'") !== false && strpos($driverRouteJs, 'new window.ResizeObserver(syncDriverChrome)') !== false && strpos($driverRouteJs, "window.addEventListener('orientationchange', syncDriverChrome)") !== false, 'the bar height is measured again when the bar or the screen changes');
+$controlSheetZ = $zIndexFor($driverCss, '.driver-control-sheet');
+$assert($controlSheetZ > $openNavZ && $controlSheetZ > $dockZ, 'a driver sheet paints above the docks and an open More menu (' . $controlSheetZ . ' > ' . max($openNavZ, $dockZ) . ')');
+$narrowPhoneCss = preg_match_all('/@media \(max-width: 393px\) \{(.*?)\n\}/s', $driverCss, $narrowBlocks) ? implode("\n", $narrowBlocks[1]) : '';
+$assert(strpos($narrowPhoneCss, '.driver-control-sheet') === false, 'no narrow-phone override pushes the sheet back under the dock');
+$assert((bool)preg_match('/\n\.stop-row-actions \{\s*display: flex;\s*flex-wrap: wrap;/', $driverCss), 'stop buttons wrap at every width instead of squeezing the words on a narrow card');
+
 // ---- Inputs that made iPhone Safari zoom (under 16px) ----------------------
 $dashboard = $read('css/dashboard.css');
 $assert((bool)preg_match('/\.ops-date-jump input\[type="date"\]\s*\{[^}]*font-size:\s*1rem/', $dashboard), 'the dashboard date jump is 16px');

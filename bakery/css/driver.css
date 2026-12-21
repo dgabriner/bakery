@@ -6880,9 +6880,11 @@ body.driver-workflow-page .route-btn--problem {
     flex-basis: 16px;
 }
 
-/* Stop rows */
+/* Stop rows. The row wraps at every width: a phone held sideways has a wide
+   screen but a narrow card, and squeezing five buttons stood the words on end. */
 .stop-row-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     margin-top: 6px;
@@ -6920,6 +6922,20 @@ body.driver-workflow-page .route-btn--problem {
     border-color: #0f7941;
     background: #0f7941;
     color: #fff;
+}
+
+/* The three dots alone did not say "report a problem". */
+.stop-row-actions .stop-problem-btn {
+    color: #75452c;
+}
+
+.stop-problem-btn__dots {
+    font-size: 1.1rem;
+    line-height: 1;
+}
+
+body.route-adjust-open .stop-row-actions .stop-control-btn {
+    display: none;
 }
 
 .delivery-inline-take-photo {
@@ -8075,59 +8091,114 @@ body.route-date-sheet-open .driver-closeout-bar {
         right: 8px;
     }
 
-    .driver-control-sheet {
-        left: 0;
-        right: 0;
-        bottom: calc(var(--driver-nav-h) + 8px);
-    }
-
-    body.route-has-sticky-dock .driver-control-sheet {
-        bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 8px);
-    }
 }
 
-.driver-control-sheet[hidden] {
+.driver-control-sheet[hidden],
+.driver-control-backdrop[hidden] {
     display: none !important;
+}
+
+/* Move stop, Change quantities and Edit pickup load open as one sheet over
+   the whole phone. It used to share a layer with the Navigate bar and the
+   bottom bar, so those covered its Save button. */
+.driver-control-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1290;
+    background: rgba(12, 24, 34, 0.5);
 }
 
 .driver-control-sheet {
     position: fixed;
-    left: 8px;
-    right: 8px;
-    bottom: calc(var(--driver-nav-h, 0px) + 8px);
-    z-index: 1200;
-    max-height: calc(100svh - var(--driver-nav-h, 72px) - 24px);
-    overflow: auto;
-    padding: 12px 12px 16px;
+    left: 0;
+    right: 0;
+    bottom: var(--driver-control-kb, 0px);
+    z-index: 1300;
+    display: flex;
+    flex-direction: column;
+    max-width: 640px;
+    max-height: calc(var(--driver-control-vh, 100dvh) - env(safe-area-inset-top, 0px) - 12px);
+    margin: 0 auto;
     border-radius: 16px 16px 0 0;
     background: #fff;
-    box-shadow: 0 -8px 24px rgba(16, 42, 49, 0.2);
+    color: #0c1822;
+    box-shadow: 0 -8px 24px rgba(16, 42, 49, 0.28);
+    overflow: hidden;
 }
 
-body.route-has-sticky-dock .driver-control-sheet {
-    bottom: calc(var(--driver-nav-h, 72px) + var(--driver-dock-h, 72px) + 8px);
-    max-height: calc(100svh - var(--driver-nav-h, 72px) - var(--driver-dock-h, 72px) - 24px);
+.driver-control-sheet:focus {
+    outline: none;
+}
+
+body.driver-control-open {
+    overflow: hidden;
 }
 
 .driver-control-sheet-bar {
     display: flex;
+    flex: 0 0 auto;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid #e3e9e6;
+}
+
+.driver-control-heading {
+    min-width: 0;
+    flex: 1 1 auto;
 }
 
 .driver-control-sheet-bar h2 {
     margin: 0;
     font-size: 1.1rem;
+    line-height: 1.25;
+}
+
+.driver-control-store {
+    margin: 2px 0 0;
+    color: #35505a;
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
 }
 
 .driver-control-back {
-    min-width: 44px;
-    min-height: 44px;
+    flex: 0 0 auto;
+    min-width: 48px;
+    min-height: 48px;
     border: 0;
     border-radius: 12px;
     background: #eef4f4;
-    font-size: 1.4rem;
+    color: #0c1822;
+    font-size: 1.6rem;
+    line-height: 1;
     cursor: pointer;
+}
+
+.driver-control-sheet form {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    margin: 0;
+}
+
+.driver-control-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 4px 12px 8px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+}
+
+.driver-control-footer {
+    flex: 0 0 auto;
+    padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid #e3e9e6;
+    background: #fff;
 }
 
 .driver-control-field {
@@ -8138,15 +8209,101 @@ body.route-has-sticky-dock .driver-control-sheet {
     font-weight: 700;
 }
 
+.driver-control-field--count {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0;
+    padding: 8px 0;
+    border-bottom: 1px solid #eef2f0;
+}
+
+.driver-control-field--count.is-new {
+    background: #f1f8f5;
+    margin: 0 -12px;
+    padding: 8px 12px;
+}
+
+.driver-control-field-name {
+    min-width: 0;
+    flex: 1 1 auto;
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
+.driver-control-stepper {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+}
+
+.driver-control-step {
+    width: 48px;
+    min-width: 48px;
+    height: 48px;
+    padding: 0;
+    border: 1px solid #b9c6c1;
+    border-radius: 12px;
+    background: #f4f8f7;
+    color: #0c1822;
+    font: inherit;
+    font-size: 1.5rem;
+    font-weight: 800;
+    line-height: 1;
+    touch-action: manipulation;
+    cursor: pointer;
+}
+
 .driver-control-field input,
 .driver-control-field select {
     width: 100%;
-    min-height: 44px;
+    min-height: 48px;
     padding: 8px 10px;
-    border: 1px solid #cbd4cf;
+    border: 1px solid #b9c6c1;
     border-radius: 10px;
+    background: #fff;
+    color: #0c1822;
     font: inherit;
     font-size: 16px;
+}
+
+.driver-control-stepper input {
+    width: 68px;
+    padding: 8px 4px;
+    font-size: 1.15rem;
+    font-weight: 800;
+    text-align: center;
+}
+
+.driver-control-field--add {
+    margin: 14px 0 6px;
+}
+
+.driver-control-field--add[hidden] {
+    display: none;
+}
+
+.driver-control-note,
+.driver-control-preview-note {
+    margin: 12px 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #fff6e0;
+    color: #4d3a05;
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1.35;
+}
+
+.driver-control-note[hidden] {
+    display: none;
+}
+
+.driver-control-preview-note {
+    margin: 0 0 8px;
 }
 
 .driver-control-submit {
@@ -8157,7 +8314,35 @@ body.route-has-sticky-dock .driver-control-sheet {
     background: #1f8a78;
     color: #fff;
     font: inherit;
+    font-size: 1.05rem;
     font-weight: 800;
+    cursor: pointer;
+}
+
+.driver-control-submit:disabled {
+    background: #c9d4d0;
+    color: #4b5a56;
+    cursor: not-allowed;
+}
+
+/* Landscape phone: the list scrolls in what is left between the title and Save. */
+@media (max-height: 500px) {
+    .driver-control-sheet {
+        max-height: calc(var(--driver-control-vh, 100dvh) - env(safe-area-inset-top, 0px));
+        border-radius: 0;
+    }
+
+    .driver-control-sheet-bar {
+        padding: 4px 12px;
+    }
+
+    .driver-control-footer {
+        padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .driver-control-submit {
+        min-height: 44px;
+    }
 }
 
 button.bakery-nav__more-link {
@@ -8461,9 +8646,12 @@ button.bakery-nav__more-link {
         white-space: normal !important;
     }
 
+    /* The dock sits on the bottom bar as measured (driver_route.js sets
+       --driver-nav-h). A fixed 76px left a see-through strip for drivers and
+       put the dock on top of the taller Drive-as bar. */
     body.driver-workflow-page .route-sticky-dock {
         z-index: 1200;
-        bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+        bottom: var(--driver-nav-h, calc(76px + env(safe-area-inset-bottom, 0px)));
     }
 
     .driver-route[data-route-view="now"] .route-map:has(.route-map-canvas--fallback) {
