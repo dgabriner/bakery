@@ -1,802 +1,597 @@
-var bakeryStandingStopLimit = { maxStops: 15, pattern: '' };
+/*
+ * Standing Routes (standing_routes.php).
+ *   By store:     filter chips, search, zone; driver dropdowns and Set buttons save one row
+ *                 and swap in the re-rendered row. No full-page reload.
+ *   Driver board: day picker, find, drag a store onto a driver, click a store to set its week.
+ * Every write goes through save_route or apply_suggested on standing_routes.php.
+ */
+(function () {
+    'use strict';
 
-function bakeryRouteMaxStops() {
-    var n = parseInt(bakeryStandingStopLimit.maxStops, 10);
-    return n > 0 ? n : 15;
-}
+    var root = document.getElementById('sr-root');
+    if (!root) return;
 
-function bakeryStandingStopCount(driverId, dayOfWeek) {
-    var n = 0;
-    document.querySelectorAll('.day-cell[data-driver-id="' + driverId + '"][data-day="' + dayOfWeek + '"] .assigned-customer').forEach(function () {
-        n += 1;
-    });
-    document.querySelectorAll('.sr-driver-select[data-day="' + dayOfWeek + '"]').forEach(function (sel) {
-        if (String(sel.value) === String(driverId)) n += 1;
-    });
-    return n;
-}
+    var T = {};
+    try { T = JSON.parse(root.getAttribute('data-i18n') || '{}'); } catch (e) { T = {}; }
+    var LIMIT = parseInt(root.getAttribute('data-limit'), 10) || 15;
+    var toastEl = document.getElementById('sr-toast');
+    var toastTimer = null;
 
-function bakeryDriverDisplayName(driverId) {
-    var named = document.querySelector('.sr-driver-select option[value="' + driverId + '"]');
-    if (named) {
-        var stored = named.getAttribute('data-driver-name');
-        if (stored) return stored;
-        var raw = named.textContent.trim();
-        var cut = raw.indexOf(' — ');
-        if (raw && cut !== 0) return cut === -1 ? raw : raw.slice(0, cut);
-    }
-    var cell = document.querySelector('.day-cell[data-driver-id="' + driverId + '"]');
-    if (cell && cell.parentElement) {
-        var label = cell.parentElement.querySelector('.driver-label');
-        if (label) {
-            var clone = label.cloneNode(true);
-            clone.querySelectorAll('.driver-last-used').forEach(function (node) { node.remove(); });
-            var text = clone.textContent.replace(/\s+/g, ' ').trim();
-            if (text && text !== 'Driver') return text;
-        }
-    }
-    return 'Driver';
-}
-
-function bakeryWarnStandingStopLimit(driverId, dayOfWeek, customerId) {
-    if (!driverId || String(driverId) === '0') return;
-    var count = bakeryStandingStopCount(driverId, dayOfWeek);
-    var already = false;
-    if (customerId) {
-        already = !!document.querySelector('.day-cell[data-driver-id="' + driverId + '"][data-day="' + dayOfWeek + '"] .assigned-customer[data-customer-id="' + customerId + '"]');
-        if (!already) {
-            document.querySelectorAll('.sr-driver-select[data-customer-id="' + customerId + '"][data-day="' + dayOfWeek + '"]').forEach(function (sel) {
-                if (String(sel.value) === String(driverId)) already = true;
-            });
-        }
-    }
-    var next = already ? count : count + 1;
-    var limit = bakeryRouteMaxStops();
-    if (next <= limit) return;
-    var name = bakeryDriverDisplayName(driverId);
-    var line = bakeryStandingStopLimit.pattern
-        ? String(bakeryStandingStopLimit.pattern)
-            .replace('__NAME__', name)
-            .replace('__STOPS__', String(next))
-            .replace('__LIMIT__', String(limit))
-        : name + ': ' + next + ' stops, limit ' + limit;
-    window.alert(line);
-}
-
-function bakeryPaintDriverLastUsed(drivers) {
-    if (!document.getElementById('driver-last-used-style')) {
-        var style = document.createElement('style');
-        style.id = 'driver-last-used-style';
-        style.textContent = '.driver-last-used{display:block;font-size:16px;font-weight:400;line-height:1.3;color:#334155}.driver-last-used.is-stale{color:#9a3412;font-weight:700}.sr-driver-select{font-size:16px;min-height:44px}';
-        document.head.appendChild(style);
-    }
-    (drivers || []).forEach(function (driver) {
-        if (!driver || !driver.text) return;
-        document.querySelectorAll('.day-cell[data-driver-id="' + driver.id + '"]').forEach(function (cell) {
-            var label = cell.parentElement && cell.parentElement.querySelector('.driver-label');
-            if (!label || label.querySelector('.driver-last-used')) return;
-            var span = document.createElement('span');
-            span.className = 'driver-last-used' + (driver.stale ? ' is-stale' : '');
-            span.textContent = driver.text;
-            label.appendChild(span);
+    function t(key, params) {
+        var text = Object.prototype.hasOwnProperty.call(T, key) ? String(T[key]) : key;
+        return text.replace(/:([a-z_]+)/g, function (whole, name) {
+            return params && Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : whole;
         });
-        document.querySelectorAll('.sr-driver-select option[value="' + driver.id + '"]').forEach(function (option) {
-            if (option.getAttribute('data-last-used') === '1') return;
-            if (!option.getAttribute('data-driver-name')) {
-                option.setAttribute('data-driver-name', option.textContent.trim());
-            }
-            option.setAttribute('data-last-used', '1');
-            if (option.textContent.indexOf(driver.text) === -1) {
-                option.textContent = option.textContent.trim() + ' — ' + driver.text;
-            }
-        });
-        document.querySelectorAll('.driver-icon-option[data-driver-id="' + driver.id + '"]').forEach(function (icon) {
-            if (icon.querySelector('.driver-last-used')) return;
-            var note = document.createElement('span');
-            note.className = 'driver-last-used' + (driver.stale ? ' is-stale' : '');
-            note.textContent = driver.text;
-            icon.appendChild(note);
-        });
-    });
-}
-
-function bakeryLoadDriverLastUsed() {
-    var body = 'action=driver_last_used';
-    fetch('driver_assignment.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body
-    }).then(function (response) {
-        return response.json();
-    }).then(function (data) {
-        if (data && data.success) {
-            if (parseInt(data.max_stops, 10) > 0) {
-                bakeryStandingStopLimit.maxStops = parseInt(data.max_stops, 10);
-            }
-            if (typeof data.stop_limit === 'string' && data.stop_limit.indexOf('__STOPS__') !== -1) {
-                bakeryStandingStopLimit.pattern = data.stop_limit;
-            }
-        }
-        if (data && data.success && data.drivers) {
-            bakeryPaintDriverLastUsed(data.drivers);
-        }
-    }).catch(function () {
-        // The assignment screen still shows the date when this read is unavailable.
-    });
-}
-
-document.addEventListener('DOMContentLoaded', function() {
-    bakeryLoadDriverLastUsed();
-    const storeBoard = document.getElementById('sr-store-board');
-    if (storeBoard) {
-        initStoreAnalysis(storeBoard);
-        return;
     }
 
-    let draggedCustomer = null;
-    let filteredDay = null;
-    const days = {
-        1: 'Monday',
-        2: 'Tuesday', 
-        3: 'Wednesday',
-        4: 'Thursday',
-        5: 'Friday',
-        6: 'Saturday',
-        7: 'Sunday'
+    function dayName(day) { return (T.days && T.days[day]) || String(day); }
+
+    function toast(message, tone) {
+        if (!toastEl) return;
+        toastEl.textContent = message;
+        toastEl.className = 'sr-toast' + (tone ? ' is-' + tone : '');
+        toastEl.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { toastEl.hidden = true; }, tone === 'error' ? 7000 : 3500);
+    }
+
+    // Kept as a named function: the stop limit (route settings, 15 by default) is
+    // an upper limit per driver per day. Shown as a toast, never a blocking alert.
+    window.bakeryWarnStandingStopLimit = function bakeryWarnStandingStopLimit(name, stops, limit) {
+        if (!name || stops <= limit) return;
+        toast(T.stop_limit
+            ? t('stop_limit', { name: name, stops: stops, limit: limit })
+            : name + ': ' + stops + ' stops, limit ' + limit, 'warn');
     };
-    
-    // Day filtering functionality
-    const dayHeaders = document.querySelectorAll('.clickable-day');
-    const clearFilterBtn = document.getElementById('clear-filter');
-    const filterStatus = document.getElementById('filter-status');
-    const routesContainer = document.querySelector('.routes-container');
-    const customerInstruction = document.getElementById('customer-instruction');
-    
-    dayHeaders.forEach(header => {
-        header.addEventListener('click', function() {
-            const day = this.getAttribute('data-day');
-            filterByDay(day);
-        });
-    });
-    
-    clearFilterBtn.addEventListener('click', function() {
-        clearDayFilter();
-    });
-    
-    function filterByDay(day) {
-        filteredDay = day;
-        
-        // Update visual state
-        dayHeaders.forEach(h => h.classList.remove('active-filter'));
-        document.querySelector(`[data-day="${day}"]`).classList.add('active-filter');
-        
-        // Hide/show appropriate cells
-        routesContainer.classList.add('filtered-view');
-        
-        const allDayCells = document.querySelectorAll('.day-cell');
-        allDayCells.forEach(cell => {
-            if (cell.getAttribute('data-day') === day) {
-                cell.classList.add('show-day');
-            } else {
-                cell.classList.remove('show-day');
-            }
-        });
-        
-        // Filter customers to show only unassigned ones for this day
-        filterUnassignedCustomers(day);
-        
-        // Add visual styling for filtered mode
-        document.querySelector('.customers-container').classList.add('filtered-mode');
-        document.querySelector('.filter-info').classList.add('active-filter');
-        
-        // Update filter status
-        filterStatus.textContent = `Showing: ${days[day]} (Unassigned Customers Only)`;
-        clearFilterBtn.style.display = 'inline-block';
-        
-        // Update customer instruction
-        customerInstruction.textContent = `Showing customers not assigned to any driver for ${days[day]}. Click to instantly assign or drag as usual. Click assigned customers to instantly reassign them.`;
-        
-        // Make customers clickable with special highlighting for filtered mode
-        updateCustomerInteraction();
-    }
-    
-    function filterUnassignedCustomers(day) {
-        // Get all customers assigned to any driver for this day
-        const assignedCustomerIds = new Set();
-        const dayCells = document.querySelectorAll(`.day-cell[data-day="${day}"]`);
-        
-        dayCells.forEach(cell => {
-            const assignedCustomers = cell.querySelectorAll('.assigned-customer');
-            assignedCustomers.forEach(customer => {
-                assignedCustomerIds.add(customer.getAttribute('data-customer-id'));
-            });
-        });
-        
-        // Show/hide customers based on assignment status
-        const customerItems = document.querySelectorAll('.customer-item');
-        customerItems.forEach(item => {
-            const customerId = item.getAttribute('data-customer-id');
-            
-            if (assignedCustomerIds.has(customerId)) {
-                // Customer is assigned - hide them
-                item.style.display = 'none';
-                item.classList.add('hidden-assigned');
-            } else {
-                // Customer is unassigned - show them
-                item.style.display = 'block';
-                item.classList.remove('hidden-assigned');
-            }
-        });
-    }
-    
-    function clearDayFilter() {
-        filteredDay = null;
-        
-        // Reset visual state
-        dayHeaders.forEach(h => h.classList.remove('active-filter'));
-        routesContainer.classList.remove('filtered-view');
-        
-        const allDayCells = document.querySelectorAll('.day-cell');
-        allDayCells.forEach(cell => {
-            cell.classList.remove('show-day');
-        });
-        
-        // Show all customers again
-        const customerItems = document.querySelectorAll('.customer-item');
-        customerItems.forEach(item => {
-            item.style.display = 'block';
-            item.classList.remove('hidden-assigned');
-        });
-        
-        // Remove visual styling for filtered mode
-        document.querySelector('.customers-container').classList.remove('filtered-mode');
-        document.querySelector('.filter-info').classList.remove('active-filter');
-        
-        // Update filter status
-        filterStatus.textContent = 'Showing: All Days';
-        clearFilterBtn.style.display = 'none';
-        
-        // Reset customer instruction
-        customerInstruction.textContent = 'Click a customer to instantly assign them to a driver and day, or drag them to specific driver/day cells. Click assigned customers to instantly reassign them. Customers are organized and color-coded by their delivery zone.';
-        
-        // Update customer interaction
-        updateCustomerInteraction();
-    }
-    
-    function updateCustomerInteraction() {
-        const customerItems = document.querySelectorAll('.customer-item');
-        customerItems.forEach(item => {
-            // Remove existing classes
-            item.classList.remove('filtered-clickable');
-            
-            if (filteredDay) {
-                item.classList.add('filtered-clickable');
-                item.title = `Click to assign to ${days[filteredDay]}`;
-            } else {
-                item.title = 'Click to assign to driver and day';
-            }
-        });
-    }
-    
-    // Modal functionality
-    const modal = document.getElementById('assignment-modal');
-    const modalCustomerName = document.getElementById('modal-customer-name');
-    const modalDayName = document.getElementById('modal-day-name');
-    const modalDayContext = document.getElementById('modal-day-context');
-    const daySelectionSection = document.getElementById('day-selection-section');
-    const driverSelectionSection = document.getElementById('driver-selection-section');
-    const driverClickSection = document.getElementById('driver-click-section');
-    
-    let currentCustomerId = null;
-    let currentDayOfWeek = null;
-    let selectedDriverId = null;
-    let selectedDayOfWeek = null;
-    
-    // Customer click functionality (works always now)
-    document.addEventListener('click', function(e) {
-        // Handle clicks on customer items in the customer list
-        const customerItem = e.target.closest('.customer-item');
-        if (customerItem && !e.target.closest('.zone-group-header')) {
-            e.preventDefault();
-            e.stopPropagation();
-            
-            currentCustomerId = customerItem.getAttribute('data-customer-id');
-            const customerName = customerItem.getAttribute('data-customer-name');
-            
-            // Update modal content
-            modalCustomerName.textContent = customerName;
-            
-            if (filteredDay) {
-                // Filtered mode - show clickable driver list, hide traditional controls
-                currentDayOfWeek = filteredDay;
-                modalDayName.textContent = days[filteredDay];
-                modalDayContext.style.display = 'inline';
-                daySelectionSection.style.display = 'none';
-                driverSelectionSection.style.display = 'none';
-                driverClickSection.style.display = 'block';
-                
-                // Update driver click list with current assignment status
-                updateDriverClickList(currentCustomerId, currentDayOfWeek);
-            } else {
-                // Non-filtered mode - show visual interface
-                currentDayOfWeek = null;
-                modalDayContext.style.display = 'none';
-                daySelectionSection.style.display = 'block';
-                driverSelectionSection.style.display = 'block';
-                driverClickSection.style.display = 'none';
-                
-                // Reset day selection to Monday (first option)
-                selectedDayOfWeek = '1';
-                const dayOptions = document.querySelectorAll('.day-icon-option');
-                dayOptions.forEach(option => {
-                    option.classList.remove('selected');
-                    if (option.getAttribute('data-day') === '1') {
-                        option.classList.add('selected');
-                    }
-                });
-                
-                // Reset driver selection
-                selectedDriverId = '0';
-                const driverOptions = document.querySelectorAll('#driver-selection-section .driver-icon-option');
-                driverOptions.forEach(option => {
-                    option.classList.remove('selected');
-                    if (option.getAttribute('data-driver-id') === '0') {
-                        option.classList.add('selected');
-                    }
-                });
-                
-                // Check for existing assignment for the default selected day
-                updateDriverSelectionForDay('1');
-            }
-            
-            // Show modal
-            modal.style.display = 'block';
-        }
-        
-        // Handle clicks on assigned customers to reassign them
-        const assignedCustomer = e.target.closest('.assigned-customer');
-        if (assignedCustomer && !e.target.classList.contains('delete-customer')) {
-            e.preventDefault();
-            e.stopPropagation();
-            
-            currentCustomerId = assignedCustomer.getAttribute('data-customer-id');
-            const customerName = assignedCustomer.getAttribute('data-customer-name');
-            const dayCell = assignedCustomer.closest('.day-cell');
-            const currentDay = dayCell.getAttribute('data-day');
-            
-            // Update modal content
-            modalCustomerName.textContent = customerName;
-            
-            if (filteredDay) {
-                // Filtered mode - show clickable driver list, hide traditional controls
-                currentDayOfWeek = filteredDay;
-                modalDayName.textContent = days[filteredDay];
-                modalDayContext.style.display = 'inline';
-                daySelectionSection.style.display = 'none';
-                driverSelectionSection.style.display = 'none';
-                driverClickSection.style.display = 'block';
-                
-                // Update driver click list with current assignment status
-                updateDriverClickList(currentCustomerId, currentDayOfWeek);
-            } else {
-                // Non-filtered mode - show visual interface
-                currentDayOfWeek = null;
-                modalDayContext.style.display = 'none';
-                daySelectionSection.style.display = 'block';
-                driverSelectionSection.style.display = 'block';
-                driverClickSection.style.display = 'none';
-                
-                // Set the day to the current assignment day
-                selectedDayOfWeek = currentDay;
-                const dayOptions = document.querySelectorAll('.day-icon-option');
-                dayOptions.forEach(option => {
-                    option.classList.remove('selected');
-                    if (option.getAttribute('data-day') === currentDay) {
-                        option.classList.add('selected');
-                    }
-                });
-                
-                // Set driver selection based on current assignment
-                updateDriverSelectionForDay(currentDay);
-            }
-            
-            // Show modal
-            modal.style.display = 'block';
-        }
-    });
-    
-    // Driver click functionality is now handled by the visual interface onclick handlers
-    
-    function updateDriverClickList(customerId, dayOfWeek) {
-        const existingAssignment = findExistingAssignment(customerId, dayOfWeek);
-        const driverItems = document.querySelectorAll('#driver-click-section .driver-icon-option');
-        
-        driverItems.forEach(item => {
-            const driverId = item.getAttribute('data-driver-id');
-            const statusSpan = item.querySelector('.driver-status');
-            
-            // Remove existing status classes
-            item.classList.remove('selected');
-            
-            if (driverId === existingAssignment) {
-                item.classList.add('selected');
-                statusSpan.textContent = '(Current)';
-            } else {
-                statusSpan.textContent = '';
-            }
-        });
-    }
-    
-    async function saveDriverAssignment(driverId, dayOfWeek) {
-        bakeryWarnStandingStopLimit(driverId, dayOfWeek, currentCustomerId);
-        // Store the current filter state before reload
-        if (filteredDay) {
-            localStorage.setItem('preserveFilterDay', filteredDay);
-        }
-        
-        try {
-            const response = await fetch('standing_routes.php', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                },
-                body: `action=save_route&driver_id=${driverId}&customer_id=${currentCustomerId}&day_of_week=${dayOfWeek}`
-            });
-            
-            const result = await response.json();
-            
-            if (result.success) {
-                modal.style.display = 'none';
-                // Reload the page to show updated routes
-                window.location.reload();
-            } else {
-                alert('Error saving assignment: ' + (result.error || 'Unknown error'));
-            }
-        } catch (error) {
-            console.error('Error:', error);
-            alert('Error saving assignment');
-        }
-    }
-    
-    function updateDriverSelectionForDay(dayOfWeek) {
-        if (currentCustomerId) {
-            const existingAssignment = findExistingAssignment(currentCustomerId, dayOfWeek);
-            selectedDriverId = existingAssignment || '0';
-            
-            const driverOptions = document.querySelectorAll('#driver-selection-section .driver-icon-option');
-            driverOptions.forEach(option => {
-                option.classList.remove('selected');
-                if (option.getAttribute('data-driver-id') === selectedDriverId) {
-                    option.classList.add('selected');
-                }
-            });
-        }
-    }
-    
-    function findExistingAssignment(customerId, dayOfWeek) {
-        const assignedCustomer = document.querySelector(
-            `.day-cell[data-day="${dayOfWeek}"] .assigned-customer[data-customer-id="${customerId}"]`
-        );
-        
-        if (assignedCustomer) {
-            const dayCell = assignedCustomer.closest('.day-cell');
-            return dayCell.getAttribute('data-driver-id');
-        }
-        
-        return null;
-    }
-    
-    // Close modal when clicking outside
-    window.addEventListener('click', function(e) {
-        if (e.target === modal) {
-            modal.style.display = 'none';
-        }
-    });
-    
-    // Note: Day selection change handling is now done via visual interface onclick handlers
-    
-    // Close modal when clicking the X button
-    const closeBtn = document.querySelector('.close');
-    closeBtn.addEventListener('click', function() {
-        modal.style.display = 'none';
-    });
-    
-    // Initialize customer interaction
-    updateCustomerInteraction();
-    
-    // Zone group toggle functionality
-    window.toggleZoneGroup = function(headerElement) {
-        const zoneGroup = headerElement.closest('.zone-group');
-        zoneGroup.classList.toggle('collapsed');
-    };
-    
-    // Visual driver selection functions
-    window.selectDriverInModal = function(driverId) {
-        selectedDriverId = driverId || '0';
-        
-        // Update visual selection
-        const driverOptions = document.querySelectorAll('#driver-selection-section .driver-icon-option');
-        driverOptions.forEach(option => {
-            option.classList.remove('selected');
-            if (option.getAttribute('data-driver-id') === selectedDriverId) {
-                option.classList.add('selected');
-            }
-        });
-        
-        // Automatically save the assignment
-        const dayOfWeek = filteredDay || selectedDayOfWeek || '1';
-        saveDriverAssignment(selectedDriverId, dayOfWeek);
-    };
-    
-    window.selectDriverFilteredMode = function(driverId) {
-        // Automatically save the assignment in filtered mode
-        saveDriverAssignment(driverId || '0', currentDayOfWeek);
-    };
-    
-    window.selectDayInModal = function(dayOfWeek) {
-        selectedDayOfWeek = dayOfWeek;
-        
-        // Update visual selection
-        const dayOptions = document.querySelectorAll('.day-icon-option');
-        dayOptions.forEach(option => {
-            option.classList.remove('selected');
-            if (option.getAttribute('data-day') === dayOfWeek) {
-                option.classList.add('selected');
-            }
-        });
-        
-        // Update driver selection based on current assignment for this day
-        updateDriverSelectionForDay(dayOfWeek);
-        
-        // If there's a current driver selection, automatically save the assignment
-        if (selectedDriverId && selectedDriverId !== '0') {
-            saveDriverAssignment(selectedDriverId, dayOfWeek);
-        }
-    };
-    
-    // Check for preserved filter on page load
-    const preservedFilterDay = localStorage.getItem('preserveFilterDay');
-    if (preservedFilterDay) {
-        localStorage.removeItem('preserveFilterDay');
-        // Apply the filter after a short delay to ensure everything is loaded
-        setTimeout(() => {
-            filterByDay(preservedFilterDay);
-        }, 100);
-    }
-    
-    // Make day cells droppable
-    const dayCells = document.querySelectorAll('.day-cell');
-    
-    // Make all customer items draggable
-    document.querySelectorAll('.customer-item').forEach(customerItem => {
-        customerItem.addEventListener('dragstart', function(e) {
-            // Only allow drag if in filtered mode or if we want to allow both
-            // For now, let's allow both drag and click functionality
-            
-            draggedCustomer = {
-                id: this.getAttribute('data-customer-id'),
-                name: this.getAttribute('data-customer-name'),
-                element: this
-            };
-            
-            // Add visual feedback
-            this.style.opacity = '0.4';
-            
-            // Set drag data
-            e.dataTransfer.effectAllowed = 'move';
-            e.dataTransfer.setData('text/plain', JSON.stringify({
-                customerId: draggedCustomer.id,
-                customerName: draggedCustomer.name
-            }));
-        });
-        
-        customerItem.addEventListener('dragend', function() {
-            this.style.opacity = '1';
-            draggedCustomer = null;
-        });
-    });
-    
-    // Handle drag over for day cells
-    dayCells.forEach(cell => {
-        cell.addEventListener('dragover', function(e) {
-            e.preventDefault();
-            this.classList.add('drag-over');
-        });
-        
-        cell.addEventListener('dragleave', function() {
-            this.classList.remove('drag-over');
-        });
-        
-        cell.addEventListener('drop', async function(e) {
-            e.preventDefault();
-            this.classList.remove('drag-over');
-            
-            if (!draggedCustomer) return;
-            
-            const driverId = this.getAttribute('data-driver-id');
-            const dayOfWeek = this.getAttribute('data-day');
-            bakeryWarnStandingStopLimit(driverId, dayOfWeek, draggedCustomer.id);
-            
-            // Store the current filter state before reload
-            if (filteredDay) {
-                localStorage.setItem('preserveFilterDay', filteredDay);
-            }
-            
-            try {
-                const response = await fetch('standing_routes.php', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                    },
-                    body: `action=save_route&driver_id=${driverId}&customer_id=${draggedCustomer.id}&day_of_week=${dayOfWeek}`
-                });
-                
-                const result = await response.json();
-                
-                if (result.success) {
-                    // Reload the page to show updated routes
-                    window.location.reload();
-                } else {
-                    alert('Error saving route: ' + (result.error || 'Unknown error'));
-                }
-            } catch (error) {
-                console.error('Error:', error);
-                alert('Error saving route');
-            }
-        });
-    });
-    
-    // Make assigned customer items draggable
-    function makeAssignedItemsDraggable() {
-        document.querySelectorAll('.assigned-customer').forEach(item => {
-            item.setAttribute('draggable', 'true');
-            
-            item.addEventListener('dragstart', function(e) {
-                draggedCustomer = {
-                    id: this.getAttribute('data-customer-id'),
-                    name: this.getAttribute('data-customer-name'),
-                    element: this
-                };
-                
-                this.style.opacity = '0.4';
-                
-                e.dataTransfer.effectAllowed = 'move';
-                e.dataTransfer.setData('text/plain', JSON.stringify({
-                    customerId: draggedCustomer.id,
-                    customerName: draggedCustomer.name
-                }));
-                
-                // Store the original location to handle reordering
-                this._originalParent = this.parentNode;
-            });
-            
-            item.addEventListener('dragend', function() {
-                this.style.opacity = '1';
-                draggedCustomer = null;
-                
-                // If the item was dragged but not dropped in a valid target, return it
-                if (this.parentNode !== this._originalParent) {
-                    this._originalParent.appendChild(this);
-                }
-            });
-        });
-    }
-    
-    // Initialize draggable items
-    makeAssignedItemsDraggable();
-    
-    // Handle customer deletion
-    document.addEventListener('click', async function(e) {
-        if (e.target.classList.contains('delete-customer')) {
-            e.stopPropagation();
-            const customerItem = e.target.closest('.assigned-customer');
-            const customerId = customerItem.getAttribute('data-customer-id');
-            const dayOfWeek = customerItem.closest('.day-cell').getAttribute('data-day');
-            
-            // Store the current filter state before reload
-            if (filteredDay) {
-                localStorage.setItem('preserveFilterDay', filteredDay);
-            }
-            
-            try {
-                const response = await fetch('standing_routes.php', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                    },
-                    body: `action=save_route&driver_id=0&customer_id=${customerId}&day_of_week=${dayOfWeek}`
-                });
-                
-                const result = await response.json();
-                
-                if (result.success) {
-                    // For deletion, we can just remove the element without full page reload
-                    // But to maintain consistency and ensure data integrity, let's reload
-                    window.location.reload();
-                } else {
-                    alert('Error removing customer: ' + (result.error || 'Unknown error'));
-                }
-            } catch (error) {
-                console.error('Error:', error);
-                alert('Error removing customer');
-            }
-        }
-    });
-});
 
-function initStoreAnalysis(board) {
-    const search = document.getElementById('sr-store-search');
-    const zoneFilter = document.getElementById('sr-filter-zone');
-    const statusFilter = document.getElementById('sr-filter-status');
-
-    function applyFilters() {
-        const q = (search && search.value ? search.value : '').trim().toLowerCase();
-        const zone = zoneFilter ? zoneFilter.value : '';
-        const status = statusFilter ? statusFilter.value : '';
-        board.querySelectorAll('.sr-store-row').forEach(function (row) {
-            const name = row.getAttribute('data-store-name') || '';
-            const rowZone = row.getAttribute('data-zone') || '';
-            const statuses = ' ' + (row.getAttribute('data-statuses') || '') + ' ';
-            const nameOk = !q || name.indexOf(q) !== -1;
-            const zoneOk = !zone || rowZone === zone;
-            const statusOk = !status || statuses.indexOf(' ' + status + ' ') !== -1;
-            row.hidden = !(nameOk && zoneOk && statusOk);
-        });
-    }
-
-    if (search) search.addEventListener('input', applyFilters);
-    if (zoneFilter) zoneFilter.addEventListener('change', applyFilters);
-    if (statusFilter) statusFilter.addEventListener('change', applyFilters);
-
-    async function postStanding(body) {
-        const response = await fetch('standing_routes.php?view=stores', {
+    function post(params) {
+        var body = new URLSearchParams();
+        Object.keys(params).forEach(function (k) { body.append(k, params[k]); });
+        return fetch('standing_routes.php', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: body
+            body: body.toString()
+        }).then(function (response) {
+            return response.json().catch(function () {
+                return { success: false, error: 'HTTP ' + response.status };
+            });
+        }).then(function (data) {
+            if (!data || !data.success) {
+                throw new Error((data && data.error) || 'Unknown error');
+            }
+            return data;
         });
-        const result = await response.json();
-        if (!result.success) {
-            throw new Error(result.error || 'Unknown error');
-        }
-        return result;
     }
 
-    board.addEventListener('change', async function (e) {
-        const select = e.target.closest('.sr-driver-select');
-        if (!select) return;
-        bakeryWarnStandingStopLimit(select.value, select.getAttribute('data-day'), select.getAttribute('data-customer-id'));
-        try {
-            await postStanding(
-                'action=save_route&driver_id=' + encodeURIComponent(select.value) +
-                '&customer_id=' + encodeURIComponent(select.getAttribute('data-customer-id')) +
-                '&day_of_week=' + encodeURIComponent(select.getAttribute('data-day'))
-            );
-            window.location.href = 'standing_routes.php?view=stores';
-        } catch (err) {
-            alert(err.message || 'Error saving standing route');
-        }
-    });
+    function lower(s) { return String(s || '').toLowerCase(); }
 
-    board.addEventListener('click', async function (e) {
-        const applyDay = e.target.closest('.sr-apply');
-        const applyStore = e.target.closest('.sr-apply-store');
-        try {
-            if (applyDay) {
-                await postStanding(
-                    'action=apply_suggested&customer_id=' + encodeURIComponent(applyDay.getAttribute('data-customer-id')) +
-                    '&day_of_week=' + encodeURIComponent(applyDay.getAttribute('data-day'))
-                );
-                window.location.href = 'standing_routes.php?view=stores';
+    if (root.getAttribute('data-view') === 'board') {
+        initBoard();
+    } else {
+        initStores();
+    }
+
+    /* ------------------------------------------------------------------ By store */
+
+    function initStores() {
+        var table = document.getElementById('sr-stores');
+        if (!table) return;
+        var search = document.getElementById('sr-store-search');
+        var zoneFilter = document.getElementById('sr-filter-zone');
+        var chips = Array.prototype.slice.call(document.querySelectorAll('.sr-chip'));
+        var shown = document.getElementById('sr-shown');
+        var empty = document.getElementById('sr-empty');
+        var chip = table.getAttribute('data-chip') || 'all';
+        var keepId = null;
+
+        function chipStatuses() {
+            var active = chips.filter(function (c) { return c.getAttribute('data-chip') === chip; })[0];
+            var raw = active ? active.getAttribute('data-statuses') : '';
+            return raw ? raw.split(' ') : [];
+        }
+
+        function applyFilters() {
+            var q = lower(search && search.value).trim();
+            var zone = zoneFilter ? zoneFilter.value : '';
+            var statuses = chipStatuses();
+            var total = 0;
+            var visible = 0;
+            table.querySelectorAll('tbody.sr-zone').forEach(function (group) {
+                var groupVisible = 0;
+                group.querySelectorAll('tr.sr-row').forEach(function (row) {
+                    total++;
+                    var rowStatuses = row.getAttribute('data-statuses') || '';
+                    var ok = (!q || (row.getAttribute('data-name') || '').indexOf(q) !== -1)
+                        && (!zone || row.getAttribute('data-zone') === zone)
+                        && (statuses.length === 0 || statuses.some(function (s) { return rowStatuses.indexOf(' ' + s + ' ') !== -1; }));
+                    if (keepId && row.getAttribute('data-customer-id') === keepId) ok = true;
+                    row.hidden = !ok;
+                    if (ok) groupVisible++;
+                });
+                group.hidden = groupVisible === 0;
+                visible += groupVisible;
+            });
+            table.setAttribute('data-chip', chip);
+            if (shown) shown.textContent = t('shown_count', { n: visible, total: total });
+            if (empty) empty.hidden = visible > 0;
+        }
+
+        function setChip(next) {
+            chip = next;
+            keepId = null;
+            chips.forEach(function (c) {
+                var on = c.getAttribute('data-chip') === chip;
+                c.classList.toggle('is-active', on);
+                c.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+            applyFilters();
+        }
+
+        chips.forEach(function (c) {
+            c.addEventListener('click', function () { setChip(c.getAttribute('data-chip')); });
+        });
+        if (search) {
+            search.addEventListener('input', function () {
+                // A name search looks at every store, whatever the chip.
+                if (search.value.trim() !== '' && chip !== 'all') {
+                    setChip('all');
+                } else {
+                    keepId = null;
+                    applyFilters();
+                }
+            });
+        }
+        if (zoneFilter) zoneFilter.addEventListener('change', function () { keepId = null; applyFilters(); });
+
+        function recount() {
+            var counts = { add: 0, change: 0, ask: 0, orders: 0, fill: 0, match: 0 };
+            var load = {};
+            table.querySelectorAll('.sr-cell').forEach(function (cell) {
+                var s = cell.getAttribute('data-status');
+                if (Object.prototype.hasOwnProperty.call(counts, s)) counts[s]++;
+                var sel = cell.querySelector('.sr-pill');
+                if (sel && sel.value !== '0') {
+                    var key = sel.value + '-' + cell.getAttribute('data-day');
+                    load[key] = (load[key] || 0) + 1;
+                }
+            });
+            counts.needs = counts.add + counts.change + counts.ask + counts.orders;
+            counts.all = table.querySelectorAll('tr.sr-row').length;
+            chips.forEach(function (c) {
+                var key = c.getAttribute('data-chip');
+                var n = counts[key] || 0;
+                var span = c.querySelector('.sr-chip-n');
+                if (span) span.textContent = String(n);
+                c.hidden = n === 0 && key !== 'needs' && key !== 'all' && key !== chip;
+            });
+            document.querySelectorAll('[data-load]').forEach(function (td) {
+                var n = load[td.getAttribute('data-load')] || 0;
+                td.textContent = n > 0 ? String(n) : '';
+                td.classList.toggle('is-over', n > LIMIT);
+            });
+            return load;
+        }
+
+        function driverName(id) {
+            var row = document.querySelector('.sr-load-table tr[data-driver-id="' + id + '"] th');
+            return row ? row.textContent.trim() : '';
+        }
+
+        function swapRow(oldRow, html) {
+            var customerId = oldRow.getAttribute('data-customer-id');
+            if (!html) {
+                oldRow.parentNode.removeChild(oldRow);
+                keepId = null;
+            } else {
+                var holder = document.createElement('tbody');
+                holder.innerHTML = html;
+                var fresh = holder.querySelector('tr');
+                oldRow.parentNode.replaceChild(fresh, oldRow);
+                // Keep the store you just changed on screen until the filters change.
+                keepId = customerId;
+                fresh.classList.add('is-saved');
+                setTimeout(function () { fresh.classList.remove('is-saved'); }, 1600);
+            }
+            var load = recount();
+            applyFilters();
+            return load;
+        }
+
+        function busy(row, on) {
+            row.classList.toggle('is-busy', on);
+            row.querySelectorAll('select, button').forEach(function (el) { el.disabled = on; });
+        }
+
+        function checkLimit(load, driverId, day) {
+            if (!driverId || driverId === '0') return;
+            var n = load[driverId + '-' + day] || 0;
+            window.bakeryWarnStandingStopLimit(driverName(driverId), n, LIMIT);
+        }
+
+        table.addEventListener('change', function (e) {
+            var select = e.target.closest('.sr-pill');
+            if (!select) return;
+            var row = select.closest('tr.sr-row');
+            var prev = select.getAttribute('data-prev') || '0';
+            var driverId = select.value;
+            var day = select.getAttribute('data-day');
+            busy(row, true);
+            post({
+                action: 'save_route',
+                customer_id: select.getAttribute('data-customer-id'),
+                driver_id: driverId,
+                day_of_week: day,
+                render: 'row'
+            }).then(function (data) {
+                var load = swapRow(row, data.row_html);
+                toast(t('saved'), 'ok');
+                checkLimit(load, driverId, day);
+            }).catch(function (err) {
+                busy(row, false);
+                select.value = prev;
+                toast(t('save_failed', { error: err.message }), 'error');
+            });
+        });
+
+        table.addEventListener('click', function (e) {
+            var btn = e.target.closest('.sr-apply, .sr-apply-store');
+            if (!btn) return;
+            var row = btn.closest('tr.sr-row');
+            var params = { action: 'apply_suggested', customer_id: btn.getAttribute('data-customer-id'), render: 'row' };
+            if (btn.classList.contains('sr-apply')) params.day_of_week = btn.getAttribute('data-day');
+            busy(row, true);
+            post(params).then(function (data) {
+                swapRow(row, data.row_html);
+                toast(t('saved'), 'ok');
+            }).catch(function (err) {
+                busy(row, false);
+                toast(t('save_failed', { error: err.message }), 'error');
+            });
+        });
+    }
+
+    /* -------------------------------------------------------------- Driver board */
+
+    function initBoard() {
+        var grid = document.getElementById('srb-grid');
+        if (!grid) return;
+        var dayButtons = Array.prototype.slice.call(document.querySelectorAll('.srb-day'));
+        var search = document.getElementById('srb-search');
+        var pool = document.getElementById('srb-pool-chips');
+        var poolDetails = document.getElementById('srb-pool-details');
+        var poolTitle = document.getElementById('srb-pool-title');
+        var poolEmpty = document.getElementById('srb-pool-empty');
+        var dialog = document.getElementById('srb-dialog');
+        var day = 0;
+        var drag = null;
+        var weekCustomer = null;
+
+        function cell(driverId, d) {
+            return grid.querySelector('.srb-cell[data-driver-id="' + driverId + '"][data-day="' + d + '"]');
+        }
+
+        function rowName(driverId) {
+            var row = grid.querySelector('tr[data-driver-id="' + driverId + '"]');
+            return row ? row.getAttribute('data-driver-name') : '';
+        }
+
+        function updateCount(td) {
+            if (!td) return;
+            var n = td.querySelectorAll('.srb-stop').length;
+            var box = td.querySelector('.srb-count');
+            box.setAttribute('data-n', String(n));
+            box.textContent = n > 0 ? t(n === 1 ? 'board_stop_one' : 'board_stops', { n: n }) : '';
+            if (n > LIMIT) {
+                var over = document.createElement('span');
+                over.className = 'srb-over';
+                over.textContent = t('board_over', { limit: LIMIT });
+                box.appendChild(document.createTextNode(' '));
+                box.appendChild(over);
+            }
+            td.classList.toggle('is-over', n > LIMIT);
+        }
+
+        function stopNode(info, driverName, d) {
+            var li = document.createElement('li');
+            li.className = 'srb-stop z-' + info.zoneKey + ' is-new';
+            li.draggable = true;
+            li.setAttribute('data-customer-id', info.id);
+            li.setAttribute('data-name', info.name);
+            li.setAttribute('data-zone', info.zone);
+            li.setAttribute('data-zone-key', info.zoneKey);
+            li.setAttribute('data-sort', info.sort);
+            var name = document.createElement('button');
+            name.type = 'button';
+            name.className = 'srb-stop-name';
+            name.title = info.zone;
+            name.textContent = info.name;
+            var x = document.createElement('button');
+            x.type = 'button';
+            x.className = 'srb-x';
+            x.setAttribute('aria-label', t('board_remove', { store: info.name, driver: driverName, day: dayName(d) }));
+            x.innerHTML = '&times;';
+            li.appendChild(name);
+            li.appendChild(x);
+            setTimeout(function () { li.classList.remove('is-new'); }, 1600);
+            return li;
+        }
+
+        function customerInfo(id) {
+            var chip = pool && pool.querySelector('.srb-chip[data-customer-id="' + id + '"]');
+            var src = chip || grid.querySelector('.srb-stop[data-customer-id="' + id + '"]');
+            if (!src) return null;
+            var zone = src.getAttribute('data-zone') || '';
+            var zoneKey = src.getAttribute('data-zone-key') || 'unzoned';
+            var name = src.getAttribute('data-name') || '';
+            return {
+                id: String(id),
+                name: name,
+                zone: zone,
+                zoneKey: zoneKey,
+                sort: ((zoneKey === 'unzoned' ? '~' : zone) + '|' + name).toLowerCase(),
+                orderDays: chip ? (chip.getAttribute('data-order-days') || '') : ''
+            };
+        }
+
+        // Mirror the server: one standing driver per store per day.
+        function place(info, driverId, d) {
+            var touched = [];
+            grid.querySelectorAll('.srb-cell[data-day="' + d + '"] .srb-stop[data-customer-id="' + info.id + '"]').forEach(function (li) {
+                touched.push(li.closest('.srb-cell'));
+                li.parentNode.removeChild(li);
+            });
+            if (driverId && driverId !== '0') {
+                var target = cell(driverId, d);
+                if (target) {
+                    var list = target.querySelector('.srb-stops');
+                    var node = stopNode(info, rowName(driverId), d);
+                    var before = null;
+                    list.querySelectorAll('.srb-stop').forEach(function (li) {
+                        if (!before && (li.getAttribute('data-sort') || '') > info.sort) before = li;
+                    });
+                    list.insertBefore(node, before);
+                    touched.push(target);
+                }
+            }
+            touched.forEach(updateCount);
+            refreshPool();
+            applySearch();
+        }
+
+        function setStanding(customerId, driverId, d) {
+            var info = customerInfo(customerId);
+            return post({ action: 'save_route', customer_id: customerId, driver_id: driverId, day_of_week: d }).then(function () {
+                if (info) place(info, String(driverId), String(d));
+                if (driverId && String(driverId) !== '0') {
+                    var n = cell(driverId, d) ? cell(driverId, d).querySelectorAll('.srb-stop').length : 0;
+                    toast(t('board_moved', { store: info ? info.name : '', driver: rowName(driverId), day: dayName(d) }), 'ok');
+                    window.bakeryWarnStandingStopLimit(rowName(driverId), n, LIMIT);
+                } else {
+                    toast(t('board_removed', { store: info ? info.name : '', day: dayName(d) }), 'ok');
+                }
+            }).catch(function (err) {
+                toast(t('save_failed', { error: err.message }), 'error');
+                throw err;
+            });
+        }
+
+        /* Day picker */
+        function setDay(next) {
+            day = String(next);
+            root.setAttribute('data-day', day);
+            dayButtons.forEach(function (b) {
+                var on = b.getAttribute('data-day') === day;
+                b.classList.toggle('is-active', on);
+                b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+            if (window.history && window.history.replaceState) {
+                var url = new URL(window.location.href);
+                if (day === '0') url.searchParams.delete('day'); else url.searchParams.set('day', day);
+                window.history.replaceState(null, '', url.toString());
+            }
+            if (poolDetails && day !== '0') poolDetails.open = true;
+            refreshPool();
+            applySearch();
+        }
+        dayButtons.forEach(function (b) {
+            b.addEventListener('click', function () { setDay(b.getAttribute('data-day')); });
+        });
+
+        /* Customer pool: in a day view it lists the stores with no driver that day,
+           standing-order stores first. */
+        function refreshPool() {
+            if (!pool) return;
+            var chips = pool.querySelectorAll('.srb-chip');
+            if (day === '0') {
+                chips.forEach(function (chip) {
+                    chip.classList.remove('has-orders', 'is-routed');
+                    chip.removeAttribute('data-off');
+                });
+                poolTitle.textContent = t('board_pool_all', { n: chips.length });
+                if (poolEmpty) poolEmpty.hidden = true;
                 return;
             }
-            if (applyStore) {
-                await postStanding(
-                    'action=apply_suggested&customer_id=' + encodeURIComponent(applyStore.getAttribute('data-customer-id'))
-                );
-                window.location.href = 'standing_routes.php?view=stores';
-            }
-        } catch (err) {
-            alert(err.message || 'Error applying standing route');
+            var routed = {};
+            grid.querySelectorAll('.srb-cell[data-day="' + day + '"] .srb-stop').forEach(function (li) {
+                routed[li.getAttribute('data-customer-id')] = true;
+            });
+            var open = 0;
+            chips.forEach(function (chip) {
+                var id = chip.getAttribute('data-customer-id');
+                var isRouted = !!routed[id];
+                chip.classList.toggle('is-routed', isRouted);
+                if (isRouted) chip.setAttribute('data-off', '1'); else chip.removeAttribute('data-off');
+                chip.classList.toggle('has-orders', !isRouted && (chip.getAttribute('data-order-days') || '').indexOf(' ' + day + ' ') !== -1);
+                if (!isRouted) open++;
+            });
+            poolTitle.textContent = t('board_pool_day', { day: dayName(day), n: open });
+            if (poolEmpty) poolEmpty.hidden = open > 0;
         }
-    });
-}
+
+        /* Find a store: matching stops stay bright, the pool narrows. */
+        function applySearch() {
+            var q = lower(search && search.value).trim();
+            grid.classList.toggle('is-searching', q !== '');
+            grid.querySelectorAll('.srb-stop').forEach(function (li) {
+                li.classList.toggle('is-match', q !== '' && lower(li.getAttribute('data-name')).indexOf(q) !== -1);
+            });
+            if (pool) {
+                pool.querySelectorAll('.srb-chip').forEach(function (chip) {
+                    var off = chip.getAttribute('data-off') === '1';
+                    chip.hidden = off || (q !== '' && lower(chip.getAttribute('data-name')).indexOf(q) === -1);
+                });
+            }
+            if (q !== '' && poolDetails) poolDetails.open = true;
+        }
+        if (search) search.addEventListener('input', applySearch);
+
+        /* Drag a pool store onto any driver and day. Drag a stop to another driver on the same day. */
+        document.addEventListener('dragstart', function (e) {
+            var src = e.target.closest && e.target.closest('.srb-chip, .srb-stop');
+            if (!src || !src.draggable) return;
+            var fromCell = src.closest('.srb-cell');
+            drag = {
+                id: src.getAttribute('data-customer-id'),
+                day: fromCell ? fromCell.getAttribute('data-day') : null,
+                driver: fromCell ? fromCell.getAttribute('data-driver-id') : null
+            };
+            src.classList.add('is-dragging');
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', drag.id);
+        });
+        document.addEventListener('dragend', function (e) {
+            var src = e.target.closest && e.target.closest('.srb-chip, .srb-stop');
+            if (src) src.classList.remove('is-dragging');
+            grid.querySelectorAll('.is-target').forEach(function (td) { td.classList.remove('is-target'); });
+            drag = null;
+        });
+        function dropAllowed(td) {
+            if (!drag || !td || td.getAttribute('data-archived') === '1') return false;
+            if (drag.day === null) return true;
+            return td.getAttribute('data-day') === drag.day && td.getAttribute('data-driver-id') !== drag.driver;
+        }
+        grid.addEventListener('dragover', function (e) {
+            var td = e.target.closest('.srb-cell');
+            if (!dropAllowed(td)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            td.classList.add('is-target');
+        });
+        grid.addEventListener('dragleave', function (e) {
+            var td = e.target.closest('.srb-cell');
+            if (td && !td.contains(e.relatedTarget)) td.classList.remove('is-target');
+        });
+        grid.addEventListener('drop', function (e) {
+            var td = e.target.closest('.srb-cell');
+            if (!dropAllowed(td)) return;
+            e.preventDefault();
+            td.classList.remove('is-target');
+            var id = drag.id;
+            drag = null;
+            setStanding(id, td.getAttribute('data-driver-id'), td.getAttribute('data-day')).catch(function () {});
+        });
+
+        /* Remove asks first: one click used to drop a store from the route with no way back. */
+        grid.addEventListener('click', function (e) {
+            var x = e.target.closest('.srb-x');
+            if (x) {
+                var li = x.closest('.srb-stop');
+                var td = x.closest('.srb-cell');
+                var question = t('board_remove_confirm', {
+                    store: li.getAttribute('data-name'),
+                    driver: rowName(td.getAttribute('data-driver-id')),
+                    day: dayName(td.getAttribute('data-day'))
+                });
+                if (window.confirm(question)) {
+                    setStanding(li.getAttribute('data-customer-id'), '0', td.getAttribute('data-day')).catch(function () {});
+                }
+                return;
+            }
+            var name = e.target.closest('.srb-stop-name');
+            if (name) openWeek(name.closest('.srb-stop').getAttribute('data-customer-id'));
+        });
+        if (pool) {
+            pool.addEventListener('click', function (e) {
+                var chip = e.target.closest('.srb-chip');
+                if (chip) openWeek(chip.getAttribute('data-customer-id'));
+            });
+        }
+
+        /* Week dialog: one dropdown per day, each change saves right away. Works on a phone. */
+        function openWeek(customerId) {
+            if (!dialog || typeof dialog.showModal !== 'function') return;
+            var info = customerInfo(customerId);
+            if (!info) return;
+            weekCustomer = info;
+            document.getElementById('srb-dialog-title').textContent = info.name;
+            document.getElementById('srb-dialog-record').href = 'customer_record.php?customer_id=' + encodeURIComponent(info.id);
+            dialog.querySelectorAll('select[data-day]').forEach(function (select) {
+                var d = select.getAttribute('data-day');
+                var here = grid.querySelector('.srb-cell[data-day="' + d + '"] .srb-stop[data-customer-id="' + info.id + '"]');
+                var driverId = here ? here.closest('.srb-cell').getAttribute('data-driver-id') : '0';
+                select.querySelectorAll('option[data-archived]').forEach(function (o) { o.parentNode.removeChild(o); });
+                if (driverId !== '0' && !select.querySelector('option[value="' + driverId + '"]')) {
+                    var o = document.createElement('option');
+                    o.value = driverId;
+                    o.disabled = true;
+                    o.setAttribute('data-archived', '1');
+                    o.textContent = t('archived', { driver: rowName(driverId) });
+                    select.appendChild(o);
+                }
+                select.value = driverId;
+                select.setAttribute('data-prev', driverId);
+                select.className = 'sr-pill sr-d' + slotOf(driverId);
+                var tr = select.closest('tr');
+                var state = tr.querySelector('.srb-week-state');
+                state.textContent = '';
+                state.className = 'srb-week-state';
+                var hasOrders = info.orderDays.indexOf(' ' + d + ' ') !== -1;
+                tr.querySelector('.srb-week-orders').hidden = !hasOrders;
+                tr.classList.toggle('needs-driver', hasOrders && driverId === '0');
+            });
+            dialog.showModal();
+        }
+
+        function slotOf(driverId) {
+            var dot = grid.querySelector('tr[data-driver-id="' + driverId + '"] .sr-dot');
+            var m = dot ? /sr-d(\d)/.exec(dot.className) : null;
+            return m ? m[1] : '0';
+        }
+
+        if (dialog) {
+            dialog.addEventListener('change', function (e) {
+                var select = e.target.closest('select[data-day]');
+                if (!select || !weekCustomer) return;
+                var d = select.getAttribute('data-day');
+                var prev = select.getAttribute('data-prev') || '0';
+                var next = select.value;
+                var state = select.closest('tr').querySelector('.srb-week-state');
+                select.disabled = true;
+                state.textContent = '…';
+                state.className = 'srb-week-state';
+                setStanding(weekCustomer.id, next, d).then(function () {
+                    select.setAttribute('data-prev', next);
+                    select.className = 'sr-pill sr-d' + slotOf(next);
+                    var tr = select.closest('tr');
+                    tr.classList.toggle('needs-driver', !tr.querySelector('.srb-week-orders').hidden && next === '0');
+                    state.textContent = t('saved');
+                    state.className = 'srb-week-state is-ok';
+                }).catch(function () {
+                    select.value = prev;
+                    state.textContent = t('board_not_moved');
+                    state.className = 'srb-week-state is-error';
+                }).then(function () {
+                    select.disabled = false;
+                });
+            });
+            dialog.addEventListener('click', function (e) {
+                // A click on the backdrop closes the dialog.
+                if (e.target === dialog) dialog.close();
+            });
+        }
+
+        var startDay = new URLSearchParams(window.location.search).get('day');
+        setDay(/^[1-7]$/.test(startDay || '') ? startDay : '0');
+    }
+})();
