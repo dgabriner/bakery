@@ -301,6 +301,15 @@ driver_photo_assert(
         && strpos($script, "if (!keepTyped || countRowsMissing('deliverySpecialCountList')) renderSpecialCounts();") !== false
 );
 driver_photo_assert(
+    'a message shows once when the camera frame holds only its hint',
+    preg_match('/#deliveryPhotoModal\.delivery-step-photo \.delivery-camera-frame\.is-camera-idle \.delivery-camera-status \{\s*display: none;/', $styles) === 1
+);
+driver_photo_assert(
+    'the button for the first photo calls it the arrival photo, like the heading and the messages',
+    strpos($script, "primaryBtn.textContent = i18n('take_arrival_photo');") !== false
+        && strpos($script, "primaryBtn.textContent = i18n(isFinalShot() ? 'take_photo' : 'take_arrival_photo');") !== false
+);
+driver_photo_assert(
     'the differs and well-over warnings sit below the count, so tapping - or + does not move the buttons',
     strpos($page, 'id="deliveryVarianceAlert"') > strpos($page, 'id="deliveryCreditsInput"')
         && strpos($page, 'id="deliveryWellOverWarning"') > strpos($page, 'id="deliveryCreditsInput"')

@@ -4648,6 +4648,13 @@ body.photo-mode-open {
         color: #fff;
     }
 
+    /* With no picture in the frame there is only the hint in it. The message
+       is already in the action bar; here it covered the hint and said the
+       same thing twice. */
+    #deliveryPhotoModal.delivery-step-photo .delivery-camera-frame.is-camera-idle .delivery-camera-status {
+        display: none;
+    }
+
     #deliveryPhotoModal.delivery-step-photo .delivery-camera-status.is-success {
         background: rgba(123, 69, 41, 0.92);
         color: #fff;

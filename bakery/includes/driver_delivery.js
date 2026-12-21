@@ -917,13 +917,15 @@
     primaryBtn.classList.remove('has-saved-photo');
     skipBtn.disabled = !!state.submitting;
     skipBtn.hidden = false;
+    // The heading and the messages call the first photo the arrival photo.
+    // The button said "delivery photo" for the same picture.
     if (step === 'arrive') {
-      primaryBtn.textContent = i18n('take_photo');
+      primaryBtn.textContent = i18n('take_arrival_photo');
       primaryBtn.setAttribute('data-wizard-action', 'photo');
       skipBtn.textContent = i18n('skip_to_amounts');
       skipBtn.setAttribute('data-wizard-action', 'skip-photo');
     } else if (step === 'photo') {
-      primaryBtn.textContent = i18n('take_photo');
+      primaryBtn.textContent = i18n(isFinalShot() ? 'take_photo' : 'take_arrival_photo');
       primaryBtn.setAttribute('data-wizard-action', 'shutter');
       skipBtn.textContent = i18n('skip_photo');
       skipBtn.setAttribute('data-wizard-action', 'skip-photo');
