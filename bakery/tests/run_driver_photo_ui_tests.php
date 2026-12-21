@@ -352,7 +352,9 @@ driver_photo_assert(
     'an empty order says what to do and offers to add products',
     strpos($page, 'id="deliveryEmptyAddBtn"') !== false
         && strpos($page, 'id="deliveryPiecesDerivedHint"') !== false
-        && strpos($script, "i18n(hasCountRows ? 'empty_order_type_each' : 'empty_order_call_office')") !== false
+        && strpos($script, "var emptyKey = hasCountRows ? 'empty_order_type_each'") !== false
+        && strpos($script, "(canAddProducts ? 'qty_empty_order' : 'empty_order_call_office')") !== false
+        && strpos($script, 'addBtn.hidden = !canAddProducts;') !== false
         && strpos($script, 'window.DriverRoute.openStopQuantities(') !== false
 );
 driver_photo_assert(
