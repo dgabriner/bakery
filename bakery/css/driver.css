@@ -8135,6 +8135,25 @@ body.driver-control-open {
     overflow: hidden;
 }
 
+/* "Quantities saved." was small grey text under the date strip. */
+body.driver-workflow-page .driver-saved-notice {
+    margin: 8px 0;
+    padding: 10px 14px;
+    border: 1px solid #9fd3b4;
+    border-radius: 12px;
+    background: #e9f7ef;
+    color: #0f5132;
+    font-size: 1rem;
+    font-weight: 750;
+    line-height: 1.3;
+}
+
+/* Like the More menu and the stop itself: the floating Photo button steps
+   aside. It sat under the backdrop but still read as a live button. */
+body.driver-control-open .sf-quick-photo-fab {
+    display: none !important;
+}
+
 .driver-control-sheet-bar {
     display: flex;
     flex: 0 0 auto;

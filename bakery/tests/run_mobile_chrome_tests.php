@@ -63,6 +63,7 @@ $assert((bool)preg_match('/\.now-card-head \.next-stop-phone \{[^}]*min-height:\
 $assert((bool)preg_match('/#deliveryPhotoModal \.photo-modal-close \{[^}]*min-width: 72px;[^}]*min-height: 44px;/', $driverCss), 'Cancel on the stop is a labelled 44px button at every width');
 $assert((bool)preg_match('/@media \(max-height: 500px\) \{\s*#deliveryPhotoModal\.photo-modal:not\(\.is-inline\) \{\s*padding: 0;/', $driverCss), 'a phone held sideways gets the whole height for the stop');
 $assert((bool)preg_match('/\n\.stop-row-actions \{\s*display: flex;\s*flex-wrap: wrap;/', $driverCss), 'stop buttons wrap at every width instead of squeezing the words on a narrow card');
+$assert((bool)preg_match('/body\.driver-control-open \.sf-quick-photo-fab \{\s*display: none !important;/', $driverCss), 'the floating Photo button steps aside while a driver sheet is open');
 
 // ---- Inputs that made iPhone Safari zoom (under 16px) ----------------------
 $dashboard = $read('css/dashboard.css');

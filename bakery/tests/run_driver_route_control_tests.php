@@ -436,6 +436,9 @@ control_assert(true, strpos($routeJs, 'id="driverControlAddPick"') !== false && 
 control_assert(true, strpos($routeJs, 'data-control-step') !== false && strpos($routeJs, 'inputmode="numeric"') !== false, 'each count has − and + and a number keypad');
 control_assert(true, strpos($routeJs, 'function driverControlButtonsHtml(') !== false, 'a stop card redrawn on the phone keeps Move stop and Change quantities');
 
+control_assert(true, strpos($driverPhp, 'name="return_view" id="driverControlReturnView"') !== false && strpos($driverPhp, "\$driverControlReturn['view'] = 'route';") !== false && strpos($routeJs, 'returnView.value = currentRouteView();') !== false, 'a save returns to the list it was made from, not to the Now card');
+control_assert(true, strpos($driverPhp, 'class="exception-desk__reported driver-saved-notice"') !== false && preg_match('/body\.driver-workflow-page \.driver-saved-notice \{[^}]*font-weight:\s*750/', $driverCss) === 1, 'the saved confirmation is a readable notice');
+
 // ---- The owner's "Drive as" phone is view-only ------------------------------
 control_assert(true, strpos($driverPhp, "\$driverPreviewControls = !\$isAuthenticatedDriver") !== false && strpos($driverPhp, "bakery_admin_craft_preview() === 'driver'") !== false, 'only the Drive as preview turns the view-only controls on');
 control_assert(true, strpos($driverPhp, "id=\"driverControlSubmit\"<?php echo \$driverPreviewControls ? ' disabled' : ''; ?>") !== false, 'Save is disabled in the preview');

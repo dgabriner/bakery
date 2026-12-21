@@ -111,10 +111,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 bakery_driver_route_control_save_quantities($db, (int)($_POST['daily_order_id'] ?? 0), $qty);
                 $driverControlNotice = bakery_t('driver.qty_done');
             }
-            header('Location: driver.php?' . http_build_query([
+            $driverControlReturn = [
                 'date' => $driverControlDate !== '' ? $driverControlDate : $selectedDate,
                 'notice' => $driverControlNotice,
-            ]));
+            ];
+            // Back to the list the driver saved from, not to the Now card.
+            if ((string)($_POST['return_view'] ?? '') === 'route') {
+                $driverControlReturn['view'] = 'route';
+            }
+            header('Location: driver.php?' . http_build_query($driverControlReturn));
             exit;
         } catch (Throwable $e) {
             $driverDeskError = $e->getMessage();
@@ -1378,7 +1383,7 @@ document.body.classList.add('driver-route-prep');
     <div class="empty-state" role="alert"><p><?php echo htmlspecialchars($driverDeskError, ENT_QUOTES, 'UTF-8'); ?></p></div>
     <?php endif; ?>
     <?php if (!empty($driverDeskNotice)): ?>
-    <p class="exception-desk__reported" role="status"><?php echo htmlspecialchars($driverDeskNotice, ENT_QUOTES, 'UTF-8'); ?></p>
+    <p class="exception-desk__reported driver-saved-notice" role="status"><?php echo htmlspecialchars($driverDeskNotice, ENT_QUOTES, 'UTF-8'); ?></p>
     <?php endif; ?>
     <?php
     if ($selectedDriverId > 0 && $driver && empty($showSelector) && (string)($_GET['closeout'] ?? '') === '1') {
@@ -1838,6 +1843,7 @@ document.body.classList.add('driver-route-prep');
         <input type="hidden" name="action" id="driverControlAction" value="">
         <input type="hidden" name="route_date" value="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>">
         <input type="hidden" name="daily_order_id" id="driverControlOrder" value="">
+        <input type="hidden" name="return_view" id="driverControlReturnView" value="">
         <div id="driverControlBody" class="driver-control-body"></div>
         <div class="driver-control-footer">
             <?php if ($driverPreviewControls): ?>

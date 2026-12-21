@@ -1542,6 +1542,8 @@
         }
         var action = document.getElementById('driverControlAction');
         var order = document.getElementById('driverControlOrder');
+        var returnView = document.getElementById('driverControlReturnView');
+        if (returnView) returnView.value = currentRouteView();
         var body = document.getElementById('driverControlBody');
         var title = document.getElementById('driverControlTitle');
         var store = document.getElementById('driverControlStore');
