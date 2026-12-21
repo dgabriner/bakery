@@ -1511,6 +1511,9 @@
         document.body.classList.remove('bakery-nav-more-open');
     }
 
+    // The open stop's usual products, so a product picked from them can be added.
+    var driverControlUsual = [];
+
     function driverControlCountField(fieldName, line, isNew) {
         var id = String(line.product_id);
         var value = line.quantity == null ? '' : String(line.quantity);
@@ -1568,23 +1571,45 @@
             if (title) title.textContent = labels.qty || '';
             if (submit) submit.textContent = labels.qtySubmit || '';
             var lines = [];
+            var usual = [];
             var stopEl = findRouteStop(order ? order.value : '');
             try { lines = JSON.parse((stopEl && stopEl.getAttribute('data-edit-lines')) || '[]'); } catch (err) { lines = []; }
+            try { usual = JSON.parse((stopEl && stopEl.getAttribute('data-usual-products')) || '[]'); } catch (err) { usual = []; }
             if (!Array.isArray(lines)) lines = [];
+            if (!Array.isArray(usual)) usual = [];
+            driverControlUsual = usual;
             var onOrder = {};
+            var rowsHtml = '';
             lines.forEach(function (line) {
                 onOrder[String(line.product_id)] = true;
-                html += driverControlCountField('qty', line, false);
+                rowsHtml += driverControlCountField('qty', line, false);
             });
-            // Today's pickup load is what the driver has on the van, so it is
-            // the list of products that can be added at the door.
-            var addable = (config.load || []).filter(function (line) {
-                return Number(line.product_id) > 0 && !onOrder[String(line.product_id)];
+            // An order with no lines still takes pieces: list what this store
+            // usually takes at 0, so the driver types what was left and saves.
+            var prefilled = 0;
+            if (!lines.length) {
+                usual.forEach(function (line) {
+                    var id = String(line.product_id);
+                    if (Number(line.product_id) <= 0 || onOrder[id]) return;
+                    onOrder[id] = true;
+                    prefilled++;
+                    rowsHtml += driverControlCountField('qty', { product_id: line.product_id, name: line.name, quantity: 0 }, false);
+                });
+            }
+            // Today's pickup load is what the driver has on the van, then the
+            // store's usual products: either can be added at the door.
+            var addable = [];
+            (config.load || []).concat(usual).forEach(function (line) {
+                var id = String(line.product_id);
+                if (Number(line.product_id) <= 0 || onOrder[id]) return;
+                onOrder[id] = true;
+                addable.push(line);
             });
             if (!lines.length) {
                 html += '<p class="driver-control-note">' +
-                    escapeHtml(addable.length ? (labels.qtyEmpty || '') : (labels.qtyNoProducts || '')) + '</p>';
+                    escapeHtml((prefilled || addable.length) ? (labels.qtyEmpty || '') : (labels.qtyNoProducts || '')) + '</p>';
             }
+            html += rowsHtml;
             if (addable.length) {
                 html += '<label class="driver-control-field driver-control-field--add" id="driverControlAddField">' +
                     escapeHtml(labels.qtyAdd || '') +
@@ -1594,7 +1619,7 @@
                 });
                 html += '</select></label>';
             }
-            canSave = lines.length > 0;
+            canSave = lines.length > 0 || prefilled > 0;
         } else {
             if (action) action.value = 'driver_save_load';
             if (title) title.textContent = labels.load || '';
@@ -1632,8 +1657,8 @@
         var productId = String(select.value || '');
         if (!productId) return;
         var line = null;
-        (config.load || []).forEach(function (row) {
-            if (String(row.product_id) === productId) line = row;
+        (config.load || []).concat(driverControlUsual).forEach(function (row) {
+            if (!line && String(row.product_id) === productId) line = row;
         });
         var option = select.querySelector('option[value="' + productId + '"]');
         var addField = document.getElementById('driverControlAddField');

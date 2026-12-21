@@ -553,6 +553,81 @@ function bakery_driver_route_stop_edit_lines(PDO $db, int $driverId, string $dat
 }
 
 /**
+ * Products each stop's customer usually takes: their standing order, then
+ * what their dated orders carried in the last eight weeks. Change quantities
+ * uses this when the dated order has no lines, so a driver who delivers to a
+ * store with no order can still type what was left. Today's pickup load is
+ * not enough on its own: an empty order puts nothing on the van list.
+ *
+ * @return array<int, list<array{product_id:int,name:string}>> keyed by daily_order_id
+ */
+function bakery_driver_route_stop_usual_products(PDO $db, int $driverId, string $date): array
+{
+    $byOrder = [];
+    if ($driverId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+        return $byOrder;
+    }
+    $stopStmt = $db->prepare(
+        'SELECT do.id AS daily_order_id, do.customer_id
+         FROM daily_orders do
+         INNER JOIN daily_order_assignments doa ON doa.daily_order_id = do.id
+         WHERE doa.driver_id = ? AND do.order_date = ?'
+    );
+    $stopStmt->execute([$driverId, $date]);
+    $customerByOrder = [];
+    foreach ($stopStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $customerId = (int)$row['customer_id'];
+        if ($customerId > 0) {
+            $customerByOrder[(int)$row['daily_order_id']] = $customerId;
+        }
+    }
+    if ($customerByOrder === []) {
+        return $byOrder;
+    }
+    $customerIds = array_values(array_unique($customerByOrder));
+    $marks = implode(',', array_fill(0, count($customerIds), '?'));
+    $activeSql = function_exists('column_exists') && column_exists($db, 'products', 'is_active')
+        ? ' AND COALESCE(p.is_active, 1) = 1'
+        : '';
+    $sinceDate = (new DateTimeImmutable($date))->modify('-56 days')->format('Y-m-d');
+    $parts = [];
+    $params = [];
+    if (function_exists('table_exists') ? table_exists($db, 'standing_orders') : true) {
+        $parts[] = 'SELECT so.customer_id, so.product_id
+                    FROM standing_orders so
+                    WHERE so.customer_id IN (' . $marks . ') AND so.quantity > 0';
+        $params = array_merge($params, $customerIds);
+    }
+    $parts[] = 'SELECT d.customer_id, di.product_id
+                FROM daily_order_items di
+                INNER JOIN daily_orders d ON d.id = di.daily_order_id
+                WHERE d.customer_id IN (' . $marks . ') AND di.quantity > 0
+                  AND d.order_date >= ? AND d.order_date < ?';
+    $params = array_merge($params, $customerIds, [$sinceDate, $date]);
+    $stmt = $db->prepare(
+        'SELECT DISTINCT u.customer_id, p.id AS product_id, p.name AS product_name
+         FROM (' . implode(' UNION ', $parts) . ') u
+         INNER JOIN products p ON p.id = u.product_id
+         WHERE 1 = 1' . $activeSql . '
+         ORDER BY u.customer_id, p.name'
+    );
+    $stmt->execute($params);
+    $byCustomer = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $byCustomer[(int)$row['customer_id']][] = [
+            'product_id' => (int)$row['product_id'],
+            'name' => (string)$row['product_name'],
+        ];
+    }
+    foreach ($customerByOrder as $orderId => $customerId) {
+        if (!empty($byCustomer[$customerId])) {
+            $byOrder[$orderId] = $byCustomer[$customerId];
+        }
+    }
+    return $byOrder;
+}
+
+/**
  * Compact JSON of a stop's lines for the Now card: dated items, then special-order lines.
  */
 function bakery_driver_stop_lines_json(array $stop, string $date): string
@@ -708,7 +783,8 @@ function bakery_render_driver_stop_item(
         data-maps-url="<?php echo htmlspecialchars($mapsHref, ENT_QUOTES, 'UTF-8'); ?>"
         data-assignment-id="<?php echo (int)($stop['assignment_id'] ?? 0); ?>"
         data-lines="<?php echo htmlspecialchars(bakery_driver_stop_lines_json($stop, $selectedDate), ENT_QUOTES, 'UTF-8'); ?>"
-        <?php if (!empty($GLOBALS['driverControlsShown'])): ?>data-edit-lines="<?php echo htmlspecialchars((string)json_encode(array_values($stop['edit_lines'] ?? []), JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>"<?php endif; ?>
+        <?php if (!empty($GLOBALS['driverControlsShown'])): ?>data-edit-lines="<?php echo htmlspecialchars((string)json_encode(array_values($stop['edit_lines'] ?? []), JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>"
+        data-usual-products="<?php echo htmlspecialchars((string)json_encode(array_values($stop['usual_products'] ?? []), JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>"<?php endif; ?>
 
         data-status="<?php echo htmlspecialchars($statusClass, ENT_QUOTES, 'UTF-8'); ?>"
         data-has-after="<?php echo !empty($stop['has_after_photo']) ? '1' : '0'; ?>">
@@ -992,6 +1068,9 @@ if ($selectedDriverId > 0 && $driver) {
         $routeEditLinesByOrder = $driverControlsShown
             ? bakery_driver_route_stop_edit_lines($db, (int)$selectedDriverId, $selectedDate)
             : [];
+        $routeUsualProductsByOrder = $driverControlsShown
+            ? bakery_driver_route_stop_usual_products($db, (int)$selectedDriverId, $selectedDate)
+            : [];
         $officeFlaggedOrders = function_exists('bakery_delivery_empty_flagged_order_ids')
             ? bakery_delivery_empty_flagged_order_ids($db, $selectedDate)
             : [];
@@ -1036,6 +1115,7 @@ if ($selectedDriverId > 0 && $driver) {
                 'has_proof' => false,
                 'lines' => $routeLinesByOrder[(int)$row['daily_order_id']] ?? [],
                 'edit_lines' => $routeEditLinesByOrder[(int)$row['daily_order_id']] ?? [],
+                'usual_products' => $routeUsualProductsByOrder[(int)$row['daily_order_id']] ?? [],
                 'order_notes' => trim((string)($row['order_notes'] ?? '')),
                 'assignment_notes' => trim((string)($row['assignment_notes'] ?? '')),
                 'driver_id' => $row['driver_id'],
@@ -2436,6 +2516,7 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'status_delivered' => bakery_t('driver.status_delivered'),
     'status_office_flag' => bakery_t('driver.status_office_flag'),
     'empty_order_call_office' => bakery_t('driver.empty_order_call_office'),
+    'qty_empty_order' => bakery_t('driver.qty_empty_order'),
     'empty_order_enter_qty' => bakery_t('driver.empty_order_enter_qty'),
     'empty_order_flagged' => bakery_t('driver.empty_order_flagged'),
     'special_order_heading' => bakery_t('driver.special_order_heading'),
