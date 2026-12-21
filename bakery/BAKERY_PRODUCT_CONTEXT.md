@@ -205,6 +205,13 @@ Violating these breaks operations even if the code "works."
    assignment delivered, and posts FG credit returns. Billable math stays
    `billable_pieces = delivered_pieces - credits_taken_back`. Obsolete delivery mutations
    were removed; callers use this one confirmation transaction.
+   **Pieces and the product split (#213):** pieces are pan dulce pieces. A total above or
+   below the order is split across the products in the order's own mix and marked
+   estimated, unless the driver types each product's count; every delivered piece lands on
+   a priced line. Products with `products.counted_separately = 1` (Barras, Bolillo; 128)
+   are not pieces: they stay out of the piece total, the piece price, the split and door
+   credits, and the driver counts each on its own line at its own price. A store with its
+   own price for one is asked for it at every stop; anywhere else one tap adds it.
 10. **Invoice identity is computed, not stored:** `INV-YYYYMMDD-{orderId padded 5}`, one
     invoice per confirmed delivery. Legacy period generators (`simple_invoice.php`,
     `generate_invoice_simple.php`, `generate_invoice.php`) redirect to Billing Center;
@@ -216,8 +223,9 @@ Violating these breaks operations even if the code "works."
     **computed-only** (Billing Center settlement row + COD turn-in via `cod_turnins`);
     no AR/payments ledger table and no weekly rollup invoices in this phase. COD cash is
     tracked on the order, turned in per driver/day, and summarized in Route Manager.
-12. **Pricing tiers:** zone pricing (Pan Dulce), per-customer overrides (`customer_pricing.php`,
-    tier `custom`), per-customer default Pan Dulce price. Snapshot at delivery time wins forever.
+12. **Pricing tiers:** zone pricing (Pan Dulce), per-customer store prices (`customer_pricing.php`,
+    any tier since 128), per-customer default Pan Dulce price. A counted-separately product
+    never takes the store's pan dulce piece price. Snapshot at delivery time wins forever.
 13. **Weekday encoding:** Sunday = `7` (legacy `0` readable via compat helpers). Use
     `bakery_standing_day_from_date()` / `bakery_standing_day_in_clause()`.
 14. **Zones have two sources of truth:** `zones` table (zones.php) vs hardcoded zone list in
