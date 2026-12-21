@@ -165,6 +165,7 @@ jobs:
           SFTP_USER: ${{ secrets.STAGING_SFTP_USER }}
           SFTP_PASSWORD: ${{ secrets.STAGING_SFTP_PASSWORD }}
           SFTP_REMOTE_ROOT: ${{ secrets.STAGING_SFTP_REMOTE_ROOT }}
+          STAGING_BUNDLE: ${{ secrets.STAGING }}
           SFTP_TARGET: dreamhost-stage
           SHA: ${{ steps.resolve.outputs.sha }}
           LABEL: ${{ steps.resolve.outputs.label }}
