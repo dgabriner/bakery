@@ -2404,49 +2404,14 @@
     return { ok: true, body: body };
   }
 
-  function updateVarianceUi() {
-    var alertEl = $('deliveryVarianceAlert');
-    var textEl = $('deliveryVarianceText');
-    var orderedRef = $('deliveryOrderedRef');
-    var piecesInput = $('deliveryPiecesInput');
-    var creditsInput = $('deliveryCreditsInput');
-    if (!alertEl || !piecesInput) return;
-
-    var wellOverEl = $('deliveryWellOverWarning');
-    var piecesParsed = bakeryParseDeliveryCount(piecesInput.value);
-    var creditsParsed = bakeryParseDeliveryCount(creditsInput && creditsInput.value);
-    if (piecesParsed.state !== 'ok' || creditsParsed.state !== 'ok') {
-      if (orderedRef) orderedRef.textContent = '';
-      if (wellOverEl) {
-        wellOverEl.hidden = true;
-        wellOverEl.textContent = '';
-      }
-      alertEl.hidden = true;
-      if (textEl) textEl.textContent = '';
-      return;
-    }
-    var pieces = piecesParsed.value;
-    var credits = creditsParsed.value;
-    var ordered = state.orderedPieces;
-    var diff = pieces - ordered;
-    // Until the order has loaded, "ordered" is not known. Comparing against 0
-    // warned the driver that a normal count was well over the order.
-    var orderKnown = state.summaryReady === true;
-
-    if (orderedRef) {
-      var creditText = bakeryCreditsBackSuffix(credits, i18n('credits_suffix_one'), i18n('credits_suffix'));
-      orderedRef.textContent = ordered > 0
-        ? i18n('ordered_recording').replace(':ordered', ordered).replace(':pieces', pieces).replace(':credits', creditText)
-        : '';
-    }
-
-    var countsPanel = $('deliveryProductCounts');
-    var countsPrompt = $('deliveryProductCountsPrompt');
+  // The empty-order notice and its buttons follow the order, not the count.
+  // A stop that has just opened, or one whose order could not load, has a
+  // blank count, and must not keep the last stop's "this order is empty".
+  function syncEmptyOrderUi() {
     var orderEmpty = state.orderEmpty === true;
-    var askForCounts = !orderEmpty && orderKnown && ordered >= 0 && pieces > ordered && (state.invoiceItems || []).length > 0;
     var hasCountRows = (state.invoiceItems || []).some(function (item) { return Number(item.id) > 0; });
+    var piecesInput = $('deliveryPiecesInput');
     if (piecesInput) piecesInput.readOnly = orderEmpty;
-    if (countsPanel) countsPanel.hidden = orderEmpty ? !hasCountRows : !askForCounts;
     var emptyNotice = $('deliveryEmptyOrderNotice');
     if (emptyNotice) {
       emptyNotice.hidden = !orderEmpty;
@@ -2474,6 +2439,52 @@
     var derivedHint = $('deliveryPiecesDerivedHint');
     if (derivedHint) derivedHint.hidden = !(orderEmpty && hasCountRows);
     syncCountLock();
+    return { orderEmpty: orderEmpty, hasCountRows: hasCountRows };
+  }
+
+  function updateVarianceUi() {
+    var alertEl = $('deliveryVarianceAlert');
+    var textEl = $('deliveryVarianceText');
+    var orderedRef = $('deliveryOrderedRef');
+    var piecesInput = $('deliveryPiecesInput');
+    var creditsInput = $('deliveryCreditsInput');
+    if (!alertEl || !piecesInput) return;
+
+    var emptyUi = syncEmptyOrderUi();
+    var orderEmpty = emptyUi.orderEmpty;
+    var countsPanel = $('deliveryProductCounts');
+    var wellOverEl = $('deliveryWellOverWarning');
+    var piecesParsed = bakeryParseDeliveryCount(piecesInput.value);
+    var creditsParsed = bakeryParseDeliveryCount(creditsInput && creditsInput.value);
+    if (piecesParsed.state !== 'ok' || creditsParsed.state !== 'ok') {
+      if (countsPanel) countsPanel.hidden = !(orderEmpty && emptyUi.hasCountRows);
+      if (orderedRef) orderedRef.textContent = '';
+      if (wellOverEl) {
+        wellOverEl.hidden = true;
+        wellOverEl.textContent = '';
+      }
+      alertEl.hidden = true;
+      if (textEl) textEl.textContent = '';
+      return;
+    }
+    var pieces = piecesParsed.value;
+    var credits = creditsParsed.value;
+    var ordered = state.orderedPieces;
+    var diff = pieces - ordered;
+    // Until the order has loaded, "ordered" is not known. Comparing against 0
+    // warned the driver that a normal count was well over the order.
+    var orderKnown = state.summaryReady === true;
+
+    if (orderedRef) {
+      var creditText = bakeryCreditsBackSuffix(credits, i18n('credits_suffix_one'), i18n('credits_suffix'));
+      orderedRef.textContent = ordered > 0
+        ? i18n('ordered_recording').replace(':ordered', ordered).replace(':pieces', pieces).replace(':credits', creditText)
+        : '';
+    }
+
+    var countsPrompt = $('deliveryProductCountsPrompt');
+    var askForCounts = !orderEmpty && orderKnown && ordered >= 0 && pieces > ordered && (state.invoiceItems || []).length > 0;
+    if (countsPanel) countsPanel.hidden = orderEmpty ? !emptyUi.hasCountRows : !askForCounts;
     if (askForCounts || orderEmpty) {
       var adjust = $('deliveryAdjustDetails');
       if (adjust) adjust.open = true;
@@ -3318,6 +3329,8 @@
     if (openCredits) openCredits.value = '0';
     var varianceAck = $('deliveryVarianceAck');
     if (varianceAck) varianceAck.checked = false;
+    // Clears the last stop's warnings and "this order is empty" before this stop's order arrives.
+    updateVarianceUi();
     state.confirmationSaved = false;
     state.proofAccepted = false;
     state.explicitProofSkip = false;

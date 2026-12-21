@@ -273,6 +273,14 @@ driver_photo_assert(
     strpos($styles, '#deliveryPhotoModal .quantity-stepper-btn:disabled') !== false
         && strpos($script, '(target.disabled || target.readOnly)') !== false
 );
+$varianceUiSection = driver_photo_section($script, 'function updateVarianceUi', 'function codCashBlocked');
+driver_photo_assert(
+    'the last stop\'s "this order is empty" is cleared when the next stop opens, with or without a signal',
+    strpos($script, 'function syncEmptyOrderUi()') !== false
+        && strpos($varianceUiSection, 'syncEmptyOrderUi()') !== false
+        && strpos($varianceUiSection, 'syncEmptyOrderUi()') < strpos($varianceUiSection, "piecesParsed.state !== 'ok'")
+        && strpos($openSection, 'updateVarianceUi();') !== false
+);
 driver_photo_assert(
     'an empty order says what to do and offers to add products',
     strpos($page, 'id="deliveryEmptyAddBtn"') !== false
