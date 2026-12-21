@@ -297,7 +297,8 @@ driver_photo_assert(
 );
 driver_photo_assert(
     'a count typed before the order arrived still gets this order\'s product rows',
-    strpos($script, "if (!keepTyped || countRowsMissing('deliveryProductCountList')) renderProductCounts();") !== false
+    strpos($script, "if (!keepTyped || countRowsMissing('deliveryProductCountList')) {") !== false
+        && strpos($script, 'renderProductCounts(savedCounts);') !== false
         && strpos($script, "if (!keepTyped || countRowsMissing('deliverySpecialCountList')) renderSpecialCounts();") !== false
 );
 $closeSection = driver_photo_section($script, 'function closeModal', 'async function onFileChosen');
@@ -333,7 +334,8 @@ driver_photo_assert(
     'a new count takes down a save-anyway question that no longer matches',
     strpos($countChangeSection, 'hideVarianceConfirm();') !== false
         && strpos($countChangeSection, 'state.countTouched = true;') !== false
-        && strpos($script, "$('deliveryPiecesInput').addEventListener('input', onDriverCountChange)") !== false
+        && strpos($script, "$('deliveryPiecesInput').addEventListener('input', onDriverPiecesChange)") !== false
+        && strpos(driver_photo_section($script, 'function onDriverPiecesChange', 'function onDriverCountChange'), 'onDriverCountChange();') !== false
 );
 $keepCountSection = driver_photo_section($script, 'function keepCountAboveQuestion', 'function hideVarianceConfirm');
 $askVarianceSection = driver_photo_section($script, 'function showVarianceConfirm', 'function keepCountAboveQuestion');
