@@ -7,10 +7,12 @@ define('ACCESS_ALLOWED', true);
 require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/sales_leads.php';
+require_once __DIR__ . '/includes/lead_signup.php';
 
 bakery_sales_leads_require_access();
 
 $ready = isset($db) && $db instanceof PDO && bakery_sales_leads_ready($db);
+$signupsWaiting = $ready ? bakery_lead_signup_waiting($db) : [];
 $salesToday = date('Y-m-d');
 $queryText = trim((string)($_GET['q'] ?? ''));
 $pipelineCounts = array_fill_keys(bakery_sales_leads_stages(), 0);
@@ -83,6 +85,27 @@ require_once __DIR__ . '/includes/nav.php';
                         <?php endforeach; ?>
                     </ul>
                 <?php endif; ?>
+            </section>
+        <?php endif; ?>
+        <?php if ($signupsWaiting !== []): ?>
+            <section class="sales-signup-waiting" data-signup-waiting="1">
+                <h2><?php echo $salesText(bakery_t(bakery_user_is_sales() ? 'signup.sales_waiting_title' : 'signup.waiting_title')); ?> (<?php echo count($signupsWaiting); ?>)</h2>
+                <ul class="sales-home__hits">
+                    <?php foreach ($signupsWaiting as $waitingRow): ?>
+                        <?php
+                        $waitingKey = trim((string)($waitingRow['external_id'] ?? ''));
+                        if ($waitingKey === '') {
+                            $waitingKey = (string)(int)$waitingRow['lead_id'];
+                        }
+                        ?>
+                        <li>
+                            <a href="<?php echo $salesText(BASE_URL . 'leads.php?lead=' . rawurlencode($waitingKey) . '#signup'); ?>">
+                                <?php echo $salesText((string)$waitingRow['name']); ?>
+                                <span><?php echo $salesText(bakery_lead_signup_date_label((string)$waitingRow['completed_at'])); ?></span>
+                            </a>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
             </section>
         <?php endif; ?>
         <section data-sales-pipeline="1">

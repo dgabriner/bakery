@@ -268,3 +268,238 @@
   min-height: var(--sf-touch-min, 44px);
   padding: 0 0.4rem;
 }
+
+/* Lead sign-up card (#229): QR and link for the prospect, manager confirm. */
+.sales-signup {
+  background: #fff;
+  border: 2px solid var(--sf-primary, #206e44);
+  border-radius: 16px;
+  margin: 0 0 1.25rem;
+  padding: 1rem;
+}
+
+.sales-signup h2 {
+  margin-top: 0;
+}
+
+.sales-signup h3 {
+  font-size: 1.2rem;
+  margin: 0;
+}
+
+.sales-signup__help,
+.sales-signup__hint,
+.sales-signup__lasts,
+.sales-signup__fact {
+  font-size: 1rem;
+  line-height: 1.45;
+  margin: 0 0 0.6rem;
+}
+
+.sales-signup__hint {
+  color: #6b5a4e;
+  font-weight: 400;
+}
+
+.sales-signup__state {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin: 0 0 0.75rem;
+}
+
+.sales-signup__make-btn {
+  background: var(--sf-primary, #206e44);
+  border: 0;
+  border-radius: 14px;
+  color: #fff;
+  cursor: pointer;
+  font-size: 1.2rem;
+  font-weight: 700;
+  min-height: 56px;
+  width: 100%;
+}
+
+.sales-signup__make-btn.is-secondary {
+  background: #fff;
+  border: 2px solid var(--sf-primary, #206e44);
+  color: var(--sf-primary, #206e44);
+  font-size: 1.05rem;
+  min-height: 48px;
+}
+
+.sales-signup__qr {
+  margin: 0.25rem 0 1rem;
+  text-align: center;
+}
+
+.sales-signup__qr-ready {
+  font-size: 1.1rem;
+  font-weight: 700;
+  margin: 0 0 0.5rem;
+}
+
+.sales-signup__qr-image {
+  display: flex;
+  justify-content: center;
+  margin: 0 auto 0.75rem;
+  min-height: 232px;
+}
+
+.sales-signup__qr-image img,
+.sales-signup__qr-image canvas {
+  display: block;
+  height: auto;
+  max-width: 100%;
+}
+
+.sales-signup__actions {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.sales-signup__btn {
+  align-items: center;
+  background: #fff;
+  border: 2px solid var(--sf-border, #d8b299);
+  border-radius: 12px;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  font-size: 1.05rem;
+  font-weight: 700;
+  justify-content: center;
+  min-height: 52px;
+  padding: 0.5rem 0.9rem;
+  text-decoration: none;
+}
+
+.sales-signup__btn--primary {
+  background: var(--sf-primary, #206e44);
+  border-color: transparent;
+  color: #fff;
+}
+
+.sales-signup__copied {
+  font-size: 0.95rem;
+  margin: 0.4rem 0 0;
+  min-height: 1.2em;
+  overflow-wrap: anywhere;
+}
+
+.sales-signup__customer a {
+  align-items: center;
+  display: inline-flex;
+  font-size: 1.05rem;
+  font-weight: 700;
+  min-height: var(--sf-touch-min, 44px);
+}
+
+.sales-signup__items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sales-signup__items li {
+  border-bottom: 1px solid var(--sf-border, #e8dcc5);
+  display: flex;
+  justify-content: space-between;
+  padding: 0.4rem 0;
+}
+
+.sales-signup__confirm {
+  border-top: 1px solid var(--sf-border, #e8dcc5);
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+}
+
+.sales-signup__confirm label {
+  display: grid;
+  font-size: 1.05rem;
+  font-weight: 700;
+  gap: 0.35rem;
+}
+
+.sales-signup__confirm select,
+.sales-signup__confirm input[type="text"],
+.sales-signup__confirm input[type="number"] {
+  border: 2px solid var(--sf-border, #d8b299);
+  border-radius: 12px;
+  font-size: 1.05rem;
+  min-height: 48px;
+  padding: 0.5rem 0.75rem;
+  width: 100%;
+}
+
+.sales-signup__days,
+.sales-signup__qty {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.sales-signup__days legend,
+.sales-signup__qty legend {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin-bottom: 0.4rem;
+}
+
+.sales-signup__days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.sales-signup__days label {
+  align-items: center;
+  border: 2px solid var(--sf-border, #d8b299);
+  border-radius: 12px;
+  display: inline-flex;
+  gap: 0.35rem;
+  min-height: 44px;
+  padding: 0 0.75rem;
+}
+
+.sales-signup__qty {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.sales-signup__qty label {
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 6.5rem;
+}
+
+.sales-signup-waiting {
+  background: #fff8e6;
+  border: 1px solid #f1dfb0;
+  border-radius: 14px;
+  margin: 0 0 1.25rem;
+  padding: 0.75rem 1rem;
+}
+
+.sales-signup-waiting ul:not(.sales-home__hits) {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.sales-signup-waiting ul:not(.sales-home__hits) a {
+  display: inline-flex;
+  min-height: var(--sf-touch-min, 44px);
+  align-items: center;
+}
+
+@media (min-width: 800px) {
+  .sales-signup__actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .sales-signup__make-btn {
+    width: auto;
+    padding: 0 1.5rem;
+  }
+}

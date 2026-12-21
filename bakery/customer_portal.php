@@ -4,6 +4,7 @@ define('ACCESS_ALLOWED', true);
 require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/portal_command_center.php';
+require_once __DIR__ . '/includes/lead_signup_request.php';
 
 $customer = bakery_portal_require_customer($db);
 bakery_portal_handle_sfb_bridge_post($db);
@@ -14,6 +15,14 @@ $upcoming = [];
 $recentDelivery = null;
 $attention = [];
 $homeError = '';
+$signupWelcome = null;
+
+try {
+    // A new customer from a sales sign-up link, until a manager confirms deliveries (#229).
+    $signupWelcome = bakery_lead_signup_waiting_for_customer($db, $customerId);
+} catch (Throwable $e) {
+    error_log('customer_portal sign-up welcome: ' . $e->getMessage());
+}
 
 try {
     $homeDeliveries = bakery_portal_cmd_home_deliveries($db, $customerId);
@@ -73,6 +82,37 @@ $portalCustomerName = $customer['name'];
           <p style="margin:4px 0 0;font-size:.9rem;color:var(--muted)"><?php bakery_te('portal.tip_error_body'); ?></p>
         </div>
       </div>
+    <?php endif; ?>
+    <?php if ($signupWelcome !== null): ?>
+      <?php $signupWindow = bakery_lead_signup_window_label($signupWelcome['deliver_after'], $signupWelcome['deliver_by']); ?>
+      <section class="card" data-signup-welcome="1" style="border-left:4px solid var(--ok,#16a258)">
+        <div class="card-body">
+          <h2 style="margin:0 0 4px;font-size:1.15rem"><?php bakery_te('signup.welcome_title'); ?></h2>
+          <p class="delivery-card-summary"><?php bakery_te('signup.welcome_body'); ?></p>
+          <?php if ($signupWelcome['days'] !== [] || $signupWelcome['items'] !== [] || $signupWindow !== ''): ?>
+            <p class="hero-label" style="margin-top:12px"><?php bakery_te('signup.welcome_asked'); ?></p>
+            <?php if ($signupWelcome['days'] !== []): ?>
+              <p class="delivery-card-summary"><?php bakery_te('signup.welcome_days', ['days' => bakery_lead_signup_days_label($signupWelcome['days'])]); ?></p>
+            <?php endif; ?>
+            <?php if ($signupWindow !== ''): ?>
+              <p class="delivery-card-summary"><?php bakery_te('signup.welcome_window', ['window' => $signupWindow]); ?></p>
+            <?php endif; ?>
+            <?php if ($signupWelcome['items'] !== []): ?>
+              <ul class="line-list">
+                <?php foreach ($signupWelcome['items'] as $signupItem): ?>
+                  <li>
+                    <span><?php echo htmlspecialchars((string)$signupItem['name']); ?></span>
+                    <span class="line-qty"><?php echo (int)$signupItem['quantity']; ?></span>
+                  </li>
+                <?php endforeach; ?>
+              </ul>
+            <?php endif; ?>
+          <?php endif; ?>
+          <div class="btn-row">
+            <a class="btn btn-secondary btn-block" href="customer_catalog.php"><?php bakery_te('signup.welcome_browse'); ?></a>
+          </div>
+        </div>
+      </section>
     <?php endif; ?>
     <section class="card hero-card">
       <div class="card-body">

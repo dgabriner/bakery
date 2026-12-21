@@ -83,13 +83,47 @@ def warn(message: str) -> None:
 # ---------------------------------------------------------------- guard
 
 
+def staging_bundle() -> dict[str, str]:
+    """Parse the one-secret form: STAGING holds KEY=value lines.
+
+    Keys may be SFTP_HOST or STAGING_SFTP_HOST (and the same for USER,
+    PASSWORD, REMOTE_ROOT). Blank lines, # comments, "export " and quotes
+    are ignored, so a pasted .env block works.
+    """
+    parsed: dict[str, str] = {}
+    for line in (os.environ.get("STAGING_BUNDLE") or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        key, value = line.split("=", 1)
+        key = key.strip().upper()
+        if key.startswith("STAGING_"):
+            key = key[8:]
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        parsed[key] = value
+    return parsed
+
+
 def staging_env() -> dict[str, str]:
-    """Read the Staging secrets and refuse anything that is not Staging."""
+    """Read the Staging secrets and refuse anything that is not Staging.
+
+    Either four secrets (STAGING_SFTP_HOST, _USER, _PASSWORD, _REMOTE_ROOT)
+    or one STAGING secret with KEY=value lines. Separate secrets win.
+    """
+    bundle = staging_bundle()
     values = {}
     for name in ("SFTP_HOST", "SFTP_USER", "SFTP_PASSWORD", "SFTP_REMOTE_ROOT"):
-        value = (os.environ.get(name) or "").strip()
+        value = (os.environ.get(name) or "").strip() or bundle.get(name, "").strip()
         if not value:
-            fail(f"Missing {name}. Add the Staging secrets to the repository (see bakery/AGENTS.md).")
+            fail(
+                f"Missing {name}. Add the Staging secrets to the repository: four secrets "
+                f"(STAGING_SFTP_HOST, STAGING_SFTP_USER, STAGING_SFTP_PASSWORD, STAGING_SFTP_REMOTE_ROOT), "
+                f"or one secret named STAGING with one KEY=value line each (see bakery/AGENTS.md)."
+            )
         values[name] = value
     target = (os.environ.get("SFTP_TARGET") or "").strip()
     root = values["SFTP_REMOTE_ROOT"].strip("/").replace("\\", "/")
