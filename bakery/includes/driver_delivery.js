@@ -2705,10 +2705,27 @@
     // The question in the action bar says the same thing as the note by the count. Show it once.
     var modal = $('deliveryPhotoModal');
     if (modal) modal.classList.add('has-variance-confirm');
+    keepCountAboveQuestion();
     var okBtn = $('deliveryVarianceOkBtn');
     if (okBtn && typeof okBtn.focus === 'function') {
       okBtn.focus({ preventScroll: false });
     }
+  }
+
+  // The question makes the action bar taller. On a short phone the bar then
+  // covered the lower half of the count it asks about, and of its - and +.
+  function keepCountAboveQuestion() {
+    var pieces = $('deliveryPiecesInput');
+    var row = pieces && pieces.closest ? pieces.closest('.quantity-stepper') : null;
+    var body = row ? row.closest('.photo-modal-body') : null;
+    if (!row || !body || !row.offsetParent) return;
+    var rowBox = row.getBoundingClientRect();
+    var bodyBox = body.getBoundingClientRect();
+    var overBar = rowBox.bottom - bodyBox.bottom;
+    if (overBar <= 0) return;
+    // Never push the top of the count out of view to show its bottom.
+    var room = Math.floor(rowBox.top - bodyBox.top);
+    body.scrollTop += Math.max(0, Math.min(Math.ceil(overBar) + 8, room));
   }
 
   function hideVarianceConfirm() {
@@ -2736,6 +2753,7 @@
     if (textEl) textEl.textContent = i18n('pieces_empty_confirm');
     state.pendingVarianceConfirm = onConfirm;
     panel.hidden = false;
+    keepCountAboveQuestion();
     var okBtn = $('deliveryVarianceOkBtn');
     if (okBtn && typeof okBtn.focus === 'function') {
       okBtn.focus({ preventScroll: false });

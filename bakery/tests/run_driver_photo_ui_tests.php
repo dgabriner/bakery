@@ -335,6 +335,19 @@ driver_photo_assert(
         && strpos($countChangeSection, 'state.countTouched = true;') !== false
         && strpos($script, "$('deliveryPiecesInput').addEventListener('input', onDriverCountChange)") !== false
 );
+$keepCountSection = driver_photo_section($script, 'function keepCountAboveQuestion', 'function hideVarianceConfirm');
+$askVarianceSection = driver_photo_section($script, 'function showVarianceConfirm', 'function keepCountAboveQuestion');
+$askEmptySection = driver_photo_section($script, 'function showEmptyPiecesConfirm', 'function showNoPhotoReasons');
+driver_photo_assert(
+    'the save-anyway question scrolls the count it asks about clear of the taller action bar',
+    strpos($askVarianceSection, 'keepCountAboveQuestion();') !== false
+        && strpos($askEmptySection, 'keepCountAboveQuestion();') !== false
+        && strpos($askVarianceSection, 'keepCountAboveQuestion();') > strpos($askVarianceSection, 'panel.hidden = false;')
+        && strpos($keepCountSection, "pieces.closest('.quantity-stepper')") !== false
+        && strpos($keepCountSection, "row.closest('.photo-modal-body')") !== false
+        && strpos($keepCountSection, 'rowBox.bottom - bodyBox.bottom') !== false
+        && strpos($keepCountSection, 'body.scrollTop += Math.max(0, Math.min(Math.ceil(overBar) + 8, room));') !== false
+);
 driver_photo_assert(
     'an empty order says what to do and offers to add products',
     strpos($page, 'id="deliveryEmptyAddBtn"') !== false
