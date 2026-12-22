@@ -23,7 +23,7 @@ function bakery_baker_day_zone(): DateTimeZone
 
 /**
  * Use the language key when it exists. Until the integrator adds the key,
- * show the plain fallback so bakers still see the time, the short word, and the holiday name.
+ * show the plain fallback so bakers still see the time, the short word, and the refusal.
  *
  * @param array<string,string> $replace
  */
@@ -1338,6 +1338,19 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
     ];
 }
 
+/**
+ * Plan edits on Baker Day stay with the administrator, same as Publish.
+ * Managers do not open this screen. A baker POST is refused before any plan row is written.
+ */
+function bakery_baker_day_require_plan_editor(): void
+{
+    $user = function_exists('bakery_current_user') ? bakery_current_user() : null;
+    $role = is_array($user) ? (string)($user['role_slug'] ?? '') : '';
+    if ($role !== 'administrator') {
+        throw new RuntimeException(bakery_baker_day_label('baker_day.plan_admin_only', [], 'Changing the bake stays with the admin.', 'Cambiar el horneado se queda con el admin.'));
+    }
+}
+
 function bakery_baker_day_guard_products(array $productIds, ?array $allowedProductIds): void
 {
     if ($allowedProductIds === null) {
@@ -1353,6 +1366,7 @@ function bakery_baker_day_guard_products(array $productIds, ?array $allowedProdu
 
 function bakery_baker_day_apply_batches(PDO $db, string $date, int $doughTypeId, float $newBatches, ?int $userId, ?array $allowedProductIds = null): void
 {
+    bakery_baker_day_require_plan_editor();
     if ($doughTypeId <= 0) {
         throw new InvalidArgumentException(bakery_t('baker_day.error_choose_dough'));
     }
@@ -1386,6 +1400,7 @@ function bakery_baker_day_apply_batches(PDO $db, string $date, int $doughTypeId,
 
 function bakery_baker_day_apply_shape(PDO $db, string $date, int $productId, int $quantity, ?int $userId, ?array $allowedProductIds = null): void
 {
+    bakery_baker_day_require_plan_editor();
     if ($productId <= 0 || $quantity < 0) {
         throw new InvalidArgumentException(bakery_t('baker_day.error_piece_counts'));
     }
@@ -1395,6 +1410,7 @@ function bakery_baker_day_apply_shape(PDO $db, string $date, int $productId, int
 
 function bakery_baker_day_add_dough(PDO $db, string $date, int $doughTypeId, ?int $userId, ?array $allowedProductIds = null): void
 {
+    bakery_baker_day_require_plan_editor();
     $quantities = bakery_baker_day_standard_batch_quantities($db, $doughTypeId);
     if ($quantities === []) {
         throw new InvalidArgumentException(bakery_t('baker_day.error_dough_no_products'));
@@ -1891,15 +1907,11 @@ function bakery_baker_day_by_when(PDO $db, string $deliveryDate): ?array
         : sprintf('%d:%02d', intdiv($median, 60), $median % 60);
 
     $routeLabel = '';
-    if (function_exists('table_exists') && table_exists($db, 'route_load_settings')
-        && function_exists('column_exists') && column_exists($db, 'route_load_settings', 'route_start')) {
-        $savedRoute = $db->query('SELECT route_start FROM route_load_settings WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
-        $routeStart = is_array($savedRoute) ? trim((string)($savedRoute['route_start'] ?? '')) : '';
-        if ($routeStart !== '') {
-            $routeLabel = function_exists('bakery_locale_time')
-                ? bakery_locale_time('2000-01-01 ' . $routeStart)
-                : $routeStart;
-        }
+    $routeStart = bakery_baker_day_saved_route_start($db);
+    if ($routeStart !== '') {
+        $routeLabel = function_exists('bakery_locale_time')
+            ? bakery_locale_time('2000-01-01 ' . $routeStart)
+            : $routeStart;
     }
 
     return [
@@ -1908,6 +1920,32 @@ function bakery_baker_day_by_when(PDO $db, string $deliveryDate): ?array
         'sample_days' => $count,
         'median_minutes' => $median,
     ];
+}
+
+/**
+ * Saved route start, or empty when no person-set time is stored.
+ * Schema and fixtures seed 08:00:00, so that default is not shown.
+ */
+function bakery_baker_day_saved_route_start(PDO $db): string
+{
+    if (!table_exists($db, 'route_load_settings') || !column_exists($db, 'route_load_settings', 'route_start')) {
+        return '';
+    }
+    $row = $db->query('SELECT route_start FROM route_load_settings WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        return '';
+    }
+    $routeStart = trim((string)($row['route_start'] ?? ''));
+    if ($routeStart === '') {
+        return '';
+    }
+    $normalized = function_exists('bakery_route_load_normalize_time')
+        ? bakery_route_load_normalize_time($routeStart, '')
+        : $routeStart;
+    if ($normalized === '' || $normalized === '08:00:00') {
+        return '';
+    }
+    return $normalized;
 }
 
 /**
