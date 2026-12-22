@@ -634,13 +634,14 @@ function bakery_portal_cmd_history_items_by_order(PDO $db, array $orderIds) {
     $hasDeliveredQty = column_exists($db, 'daily_order_items', 'delivered_quantity');
     $deliveredSelect = $hasDeliveredQty ? 'doi.delivered_quantity' : 'NULL AS delivered_quantity';
     $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
 
     $stmt = $db->prepare(
         "SELECT doi.daily_order_id, doi.product_id, doi.quantity, {$deliveredSelect},
                 p.name AS product_name
          FROM daily_order_items doi
          JOIN products p ON p.id = doi.product_id
-         WHERE doi.daily_order_id IN ({$placeholders})
+         WHERE doi.daily_order_id IN ({$placeholders}){$goodsSql}
          ORDER BY doi.daily_order_id, p.name"
     );
     $stmt->execute($orderIds);
@@ -718,6 +719,7 @@ function bakery_portal_cmd_history_search(PDO $db, $customerId, array $filters =
         $extraCols .= ', do.delivery_order_total';
     }
 
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $deliveredUnitsSql = column_exists($db, 'daily_order_items', 'delivered_quantity')
         ? 'COALESCE(SUM(COALESCE(doi.delivered_quantity, doi.quantity)), 0)'
         : 'COALESCE(SUM(doi.quantity), 0)';
@@ -732,11 +734,11 @@ function bakery_portal_cmd_history_search(PDO $db, $customerId, array $filters =
                    doa.delivery_status AS assignment_delivery_status,
                    (
                        SELECT COALESCE(SUM(doi.quantity), 0)
-                       FROM daily_order_items doi WHERE doi.daily_order_id = do.id
+                       FROM daily_order_items doi WHERE doi.daily_order_id = do.id{$goodsSql}
                    ) AS ordered_units,
                    (
                        SELECT {$deliveredUnitsSql}
-                       FROM daily_order_items doi WHERE doi.daily_order_id = do.id
+                       FROM daily_order_items doi WHERE doi.daily_order_id = do.id{$goodsSql}
                    ) AS delivered_units
             FROM daily_orders do
             LEFT JOIN daily_order_assignments doa ON doa.daily_order_id = do.id
@@ -863,7 +865,7 @@ function bakery_portal_cmd_apply_reorder(PDO $db, array $customer, $sourceOrderI
 
     $itemsStmt = $db->prepare(
         'SELECT product_id, quantity FROM daily_order_items
-         WHERE daily_order_id = ? AND quantity > 0'
+         WHERE daily_order_id = ? AND quantity > 0' . bakery_order_goods_only_sql($db)
     );
     $itemsStmt->execute([(int)$sourceOrderId]);
     $items = $itemsStmt->fetchAll(PDO::FETCH_ASSOC);
@@ -902,12 +904,13 @@ function bakery_portal_cmd_apply_reorder(PDO $db, array $customer, $sourceOrderI
  * @return array<int, array{id:int,name:string}>
  */
 function bakery_portal_cmd_history_product_options(PDO $db, $customerId) {
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $stmt = $db->prepare(
         'SELECT DISTINCT p.id, p.name
          FROM daily_order_items doi
          JOIN daily_orders do ON do.id = doi.daily_order_id
          JOIN products p ON p.id = doi.product_id
-         WHERE do.customer_id = ?
+         WHERE do.customer_id = ?' . $goodsSql . '
          ORDER BY p.name'
     );
     $stmt->execute([(int)$customerId]);

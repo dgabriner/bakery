@@ -946,6 +946,7 @@ function bakery_production_route_desired_vs_bake(PDO $db, string $date, array $b
     }
     $productIds = array_keys($bakeByProduct);
     $placeholders = implode(',', array_fill(0, count($productIds), '?'));
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $sql = "
         SELECT doa.driver_id,
                COALESCE(d.name, CONCAT('Driver #', doa.driver_id)) AS driver_name,
@@ -960,6 +961,7 @@ function bakery_production_route_desired_vs_bake(PDO $db, string $date, array $b
         WHERE doa.delivery_date = ? AND do.order_date = doa.delivery_date
           AND doa.delivery_status <> 'cancelled'
           AND p.id IN ($placeholders)
+          {$goodsSql}
         GROUP BY doa.driver_id, d.name, p.id, p.name
         ORDER BY driver_name, p.name
     ";

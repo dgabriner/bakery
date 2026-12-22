@@ -7,6 +7,8 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/driver_assignments.php';
+require_once __DIR__ . '/order_goods.php';
+require_once __DIR__ . '/customer_portal.php';
 
 /**
  * @return array{
@@ -25,7 +27,15 @@ function bakery_driver_plan_search(PDO $db, int $driverId, string $deliveryDate,
     $query = trim(preg_replace('/[%_]+/', ' ', $query) ?? '');
     $query = trim(preg_replace('/\s+/', ' ', $query) ?? '');
     $origin = bakery_sfb_ops_origin_clause('c', $db);
-    $pieceSelect = '(SELECT COALESCE(SUM(doi.quantity), 0) FROM daily_order_items doi WHERE doi.daily_order_id = do.id)';
+    $pieceSelect = '(SELECT COALESCE(SUM(doi.quantity), 0) FROM daily_order_items doi WHERE doi.daily_order_id = do.id'
+        . bakery_order_goods_only_sql($db, 'doi');
+    $separateProductIds = function_exists('bakery_counted_separately_products')
+        ? array_keys(bakery_counted_separately_products($db))
+        : [];
+    if ($separateProductIds !== []) {
+        $pieceSelect .= ' AND doi.product_id NOT IN (' . implode(',', array_map('intval', $separateProductIds)) . ')';
+    }
+    $pieceSelect .= ')';
     $takeApproval = bakery_driver_plan_take_policy($db);
 
     $unassigned = [];

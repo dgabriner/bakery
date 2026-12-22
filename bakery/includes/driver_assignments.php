@@ -9,6 +9,7 @@ if (!defined('ACCESS_ALLOWED')) {
 require_once __DIR__ . '/operational_timeline.php';
 require_once __DIR__ . '/sfb_origin.php';
 require_once __DIR__ . '/daily_order_generation.php';
+require_once __DIR__ . '/order_goods.php';
 
 /**
  * Reject malformed delivery dates before they reach a query or strtotime().
@@ -1212,7 +1213,7 @@ function bakery_dated_order_has_no_positive_quantity(PDO $db, int $dailyOrderId)
     $stmt = $db->prepare(
         'SELECT COALESCE(SUM(CASE WHEN quantity > 0 THEN quantity ELSE 0 END), 0)
          FROM daily_order_items
-         WHERE daily_order_id = ?'
+         WHERE daily_order_id = ?' . bakery_order_goods_only_sql($db)
     );
     $stmt->execute([$dailyOrderId]);
     if ((int)$stmt->fetchColumn() > 0) {
@@ -2057,7 +2058,8 @@ function bakery_unassigned_for_date(PDO $db, string $date): array
         : '';
     $pieces = '0';
     if (table_exists($db, 'daily_order_items')) {
-        $pieces = '(SELECT COALESCE(SUM(doi.quantity), 0) FROM daily_order_items doi WHERE doi.daily_order_id = do.id)';
+        $pieces = '(SELECT COALESCE(SUM(doi.quantity), 0) FROM daily_order_items doi WHERE doi.daily_order_id = do.id'
+            . bakery_order_goods_only_sql($db, 'doi') . ')';
     }
     $assignmentGuard = '';
     if (table_exists($db, 'daily_order_assignments')) {

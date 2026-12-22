@@ -12,6 +12,7 @@ if (!defined('ACCESS_ALLOWED')) {
 require_once __DIR__ . '/formula_structure.php';
 require_once __DIR__ . '/ingredient_prices.php';
 require_once __DIR__ . '/ingredient_units.php';
+require_once __DIR__ . '/order_goods.php';
 
 function bakery_cost_margin_loss_grams(): float
 {
@@ -552,6 +553,7 @@ function bakery_cost_margin_delivered_map(PDO $db, string $start, string $end): 
     if (!function_exists('table_exists') || !table_exists($db, 'daily_order_items') || !table_exists($db, 'daily_orders')) {
         return [];
     }
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $stmt = $db->prepare(
         "SELECT doi.product_id,
                 SUM(COALESCE(doi.delivered_quantity, doi.quantity)) AS units
@@ -560,6 +562,7 @@ function bakery_cost_margin_delivered_map(PDO $db, string $start, string $end): 
          WHERE o.status IN ('delivered', 'invoiced')
            AND o.order_date >= ?
            AND o.order_date <= ?
+           {$goodsSql}
          GROUP BY doi.product_id"
     );
     $stmt->execute([$start, $end]);

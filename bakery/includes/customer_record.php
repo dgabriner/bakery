@@ -331,6 +331,7 @@ function bakery_customer_record_date_context(PDO $db, $customerId, $date, $dayOf
         $unallocatedSelect = column_exists($db, 'daily_orders', 'unallocated_delivered_pieces')
             ? 'do.unallocated_delivered_pieces'
             : '0 AS unallocated_delivered_pieces';
+        $goodsJoin = bakery_order_goods_only_sql($db, 'doi');
         $dailyStmt = $db->prepare("
             SELECT do.id AS daily_order_id, do.status, do.total_amount, do.notes,
                    do.delivery_confirmed_at, do.delivery_order_total,
@@ -340,7 +341,7 @@ function bakery_customer_record_date_context(PDO $db, $customerId, $date, $dayOf
                    doi.delivered_quantity, {$estimatedSelect}, doi.unit_price,
                    p.name AS product_name
             FROM daily_orders do
-            LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id
+            LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id{$goodsJoin}
             LEFT JOIN products p ON p.id = doi.product_id
             WHERE do.customer_id = ? AND do.order_date = ?
             ORDER BY p.name
@@ -527,6 +528,7 @@ function bakery_customer_record_dated_route(PDO $db, $dailyOrderId, $date) {
  * @return array<int, array>
  */
 function bakery_customer_record_recent_orders(PDO $db, $customerId, $limit = 12) {
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $stmt = $db->prepare("
         SELECT do.id, do.order_date, do.status, do.total_amount,
                do.delivery_confirmed_at, do.delivery_order_total,
@@ -534,12 +536,12 @@ function bakery_customer_record_recent_orders(PDO $db, $customerId, $limit = 12)
                (
                    SELECT COALESCE(SUM(doi.quantity), 0)
                    FROM daily_order_items doi
-                   WHERE doi.daily_order_id = do.id
+                   WHERE doi.daily_order_id = do.id{$goodsSql}
                ) AS ordered_units,
                (
                    SELECT COALESCE(SUM(COALESCE(doi.delivered_quantity, doi.quantity)), 0)
                    FROM daily_order_items doi
-                   WHERE doi.daily_order_id = do.id
+                   WHERE doi.daily_order_id = do.id{$goodsSql}
                ) AS line_delivered_units
         FROM daily_orders do
         WHERE do.customer_id = ?

@@ -206,6 +206,12 @@ function bakery_demand_review_build(PDO $db, $date, array $filters = []) {
     // piece join; the order header (and its money) still comes through.
     $goodsDoi = bakery_order_goods_only_sql($db, 'doi');
     $goodsDoi2 = bakery_order_goods_only_sql($db, 'doi2');
+    $creditFlagSelect = (function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_store_credit'))
+        ? '(SELECT 1 FROM daily_order_items doi_credit
+            WHERE doi_credit.daily_order_id = do.id
+              AND COALESCE(doi_credit.is_store_credit, 0) = 1
+            LIMIT 1) AS has_credit_line'
+        : '0 AS has_credit_line';
     $dailySql = "
         SELECT do.id AS daily_order_id, do.customer_id, do.status, do.total_amount,
                {$fillBlockSelect},
@@ -213,6 +219,7 @@ function bakery_demand_review_build(PDO $db, $date, array $filters = []) {
                c.is_active,
                c.name AS customer_name, c.address, c.zone, c.zone_id,
                {$zoneSelect},
+               {$creditFlagSelect},
                doi.id AS item_id, doi.product_id, doi.quantity, doi.delivered_quantity,
                doi.unit_price, doi.line_total,
                p.name AS product_name,
@@ -372,6 +379,9 @@ function bakery_demand_review_build(PDO $db, $date, array $filters = []) {
             $customers[$cid]['assignment_driver_id'] = (int)$row['assignment_driver_id'];
         }
         $customers[$cid]['has_daily'] = true;
+        if (!empty($row['has_credit_line'])) {
+            $customers[$cid]['has_credit_line'] = true;
+        }
         if (!empty($row['standing_fill_blocked'])) {
             $customers[$cid]['standing_fill_blocked'] = 1;
         }
@@ -692,6 +702,7 @@ function bakery_demand_review_empty_customer(array $row, $standingRoute = null) 
         'assignment_driver_id' => isset($standingRoute['driver_id']) ? (int)$standingRoute['driver_id'] : (isset($row['assignment_driver_id']) ? (int)$row['assignment_driver_id'] : null),
         'has_standing' => false,
         'has_daily' => false,
+        'has_credit_line' => false,
         'standing_fill_blocked' => 0,
         'paused' => false,
         'standing_items' => [],
@@ -737,6 +748,9 @@ function bakery_demand_review_classify_customer(array $customer) {
         return bakery_demand_review_state_when_special($customer, $hasBillable ? 'one_off' : 'empty_daily');
     }
     if (!empty($customer['has_daily']) && empty($customer['line_map'])) {
+        if (!empty($customer['has_credit_line'])) {
+            return !empty($customer['has_standing']) ? 'changed' : bakery_demand_review_state_when_special($customer, 'empty_daily');
+        }
         return bakery_demand_review_state_when_special($customer, 'empty_daily');
     }
 
@@ -765,6 +779,10 @@ function bakery_demand_review_classify_customer(array $customer) {
         // A manager emptied this order on purpose. It is a dated decision, not a missing shell.
         if (!empty($customer['standing_fill_blocked']) && !empty($customer['has_standing']) && !$hasDailyItems) {
             return 'changed';
+        }
+        // A dated order whose only remaining line is a door credit is a dated zero for goods.
+        if (!empty($customer['has_credit_line']) && !$hasDailyItems) {
+            return !empty($customer['has_standing']) ? 'changed' : bakery_demand_review_state_when_special($customer, 'empty_daily');
         }
         return bakery_demand_review_state_when_special($customer, 'empty_daily');
     }
@@ -1046,8 +1064,9 @@ function bakery_operating_demand_lines(PDO $db, string $date, array $filters = [
                 }
             }
             // A $0.00 line is still pieces to bake. Only a shell with no quantity
-            // falls back to standing.
-            if (!$hasDailyQty) {
+            // falls back to standing. A credit-only dated order is a dated zero:
+            // dated beats standing, so it does not fall back.
+            if (!$hasDailyQty && empty($customer['has_credit_line'])) {
                 $useDaily = false;
             }
         }

@@ -27,8 +27,20 @@ function bakery_kitchen_segment_for_page(?string $page = null): string
 
 function bakery_baker_home_delivery_date(?string $today = null): string
 {
-    $today = $today ?? date('Y-m-d');
-    return date('Y-m-d', strtotime($today . ' +1 day'));
+    if ($today === null || $today === '') {
+        if (!function_exists('bakery_operating_today_date')) {
+            require_once __DIR__ . '/operating_today.php';
+        }
+        $today = bakery_operating_today_date();
+    }
+    $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $today);
+    if (!$dt || $dt->format('Y-m-d') !== $today) {
+        if (!function_exists('bakery_operating_today_date')) {
+            require_once __DIR__ . '/operating_today.php';
+        }
+        $dt = DateTimeImmutable::createFromFormat('!Y-m-d', bakery_operating_today_date());
+    }
+    return $dt->modify('+1 day')->format('Y-m-d');
 }
 
 function bakery_staff_selected_date(?string $raw, string $fallback): string
@@ -46,6 +58,12 @@ function bakery_staff_selected_date(?string $raw, string $fallback): string
 
 function bakery_baker_nav_workspace_date(?string $requestedDate, ?string $today = null): string
 {
+    if ($today === null || $today === '') {
+        if (!function_exists('bakery_operating_today_date')) {
+            require_once __DIR__ . '/operating_today.php';
+        }
+        $today = bakery_operating_today_date();
+    }
     return bakery_staff_selected_date($requestedDate, bakery_baker_home_delivery_date($today));
 }
 
@@ -87,8 +105,9 @@ function bakery_driver_nav_pack_href(string $baseUrl, ?string $requestedDate, ?s
 
 function bakery_kitchen_segment_date(?string $date = null): string
 {
-    $raw = $date ?? ($_GET['date'] ?? bakery_baker_home_delivery_date());
-    return bakery_staff_selected_date($raw, bakery_baker_home_delivery_date());
+    $fallback = bakery_baker_home_delivery_date();
+    $raw = $date ?? ($_GET['date'] ?? $fallback);
+    return bakery_staff_selected_date($raw, $fallback);
 }
 
 /**

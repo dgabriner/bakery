@@ -234,13 +234,14 @@ try {
         }
 
         // Scope-independent: positive daily order lines make that date "committed" (matches production.php).
+        $goodsSql = bakery_order_goods_only_sql($db, 'doi');
         $actualDayStmt = $db->prepare(
             'SELECT DISTINCT do.order_date
              FROM daily_orders do
              JOIN daily_order_items doi ON doi.daily_order_id = do.id
              WHERE do.order_date BETWEEN ? AND ?
                AND doi.quantity > 0
-               AND do.status <> \'cancelled\''
+               AND do.status <> \'cancelled\'' . $goodsSql
         );
         $actualDayStmt->execute([$weekStart, $weekEnd]);
         foreach ($actualDayStmt->fetchAll(PDO::FETCH_COLUMN) as $actualDate) $actualDayExists[$actualDate] = true;
@@ -249,7 +250,7 @@ try {
             "SELECT do.order_date, doi.product_id, SUM(doi.quantity) AS quantity
              FROM daily_orders do
              JOIN daily_order_items doi ON doi.daily_order_id = do.id
-             WHERE do.order_date BETWEEN ? AND ? AND doi.product_id IN ({$placeholders})
+             WHERE do.order_date BETWEEN ? AND ? AND doi.product_id IN ({$placeholders}){$goodsSql}
              GROUP BY do.order_date, doi.product_id"
         );
         $actualStmt->execute(array_merge([$weekStart, $weekEnd], $productIds));

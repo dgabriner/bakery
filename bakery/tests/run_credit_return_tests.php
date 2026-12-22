@@ -299,6 +299,105 @@ assert_eq(0, credit_loaded($db, $date, $productA), 'external source closeout nev
 
 credit_wipe_date($db, $date);
 
+echo "\n=== Goods counts ignore a door-credit line ===\n";
+require_once $root . '/includes/order_goods.php';
+require_once $root . '/includes/route_manager.php';
+require_once $root . '/includes/account_health.php';
+require_once $root . '/includes/daily_brief.php';
+require_once $root . '/includes/portal_command_center.php';
+require_once $root . '/includes/customer_order_mutations.php';
+
+$goodsDate = '2099-09-23';
+$reorderDate = date('Y-m-d', strtotime('+21 days'));
+credit_wipe_date($db, $goodsDate);
+$db->prepare("INSERT INTO customers (name, address, is_active, sfb_origin) VALUES ('Goods Count Cafe', '23 Goods Lane', 1, 'human')")
+    ->execute();
+$goodsCustomerId = (int)$db->lastInsertId();
+$goodsCustomer = $db->query('SELECT * FROM customers WHERE id = ' . $goodsCustomerId)->fetch(PDO::FETCH_ASSOC);
+$creditProductId = (int)$db->query("SELECT id FROM products WHERE name = 'Store credit' LIMIT 1")->fetchColumn();
+if ($creditProductId <= 0) {
+    $db->prepare("INSERT INTO products (name, price, description) VALUES ('Store credit', 0.00, ?)")
+        ->execute(['Negative line for credits taken back at the door']);
+    $creditProductId = (int)$db->lastInsertId();
+}
+$goodsOrderId = credit_make_order($db, $goodsCustomerId, $goodsDate, [
+    ['product_id' => $productA, 'qty' => 10, 'price' => $priceA],
+]);
+$db->prepare(
+    'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_store_credit)
+     VALUES (?, ?, ?, ?, ?, 1)'
+)->execute([$goodsOrderId, $creditProductId, 4, $priceA, round(-4 * $priceA, 2)]);
+credit_assign($db, $goodsOrderId, $driverId, $goodsDate, 1);
+
+$deliveries = route_manager_fetch_deliveries($db, $goodsDate, [$driverId]);
+$gotItemCount = null;
+foreach ($deliveries as $driverBlock) {
+    foreach ($driverBlock['deliveries'] ?? [] as $delivery) {
+        if ((int)($delivery['daily_order_id'] ?? 0) === $goodsOrderId) {
+            $gotItemCount = (int)$delivery['item_count'];
+        }
+    }
+}
+assert_eq(10, $gotItemCount, 'route manager item_count is the 10 goods pieces, not 14');
+
+$loadGoodsSql = bakery_order_goods_only_sql($db, 'doi');
+$loadStmt = $db->prepare(
+    "SELECT COALESCE(SUM(doi.quantity), 0) AS required_quantity
+     FROM daily_order_assignments doa
+     JOIN daily_orders do ON do.id = doa.daily_order_id
+     JOIN daily_order_items doi ON doi.daily_order_id = do.id
+     WHERE doa.delivery_date = ? AND do.order_date = doa.delivery_date
+       AND doa.delivery_status <> 'cancelled'
+       AND doi.product_id = ?" . $loadGoodsSql
+);
+$loadStmt->execute([$goodsDate, $productA]);
+assert_eq(10, (int)$loadStmt->fetchColumn(), 'driver load required_quantity is the 10 goods pieces');
+
+$healthRows = bakery_account_health_rows($db, $goodsDate);
+$healthOrdered = null;
+foreach ($healthRows as $healthRow) {
+    if ((int)($healthRow['customer_id'] ?? 0) === $goodsCustomerId) {
+        $healthOrdered = (int)($healthRow['share_ordered_units'] ?? 0);
+    }
+}
+assert_eq(10, $healthOrdered, 'account health ordered units ignore the door-credit quantity');
+
+$brief = bakery_daily_brief_drivers($db, $goodsDate, ['links' => []], ['available' => false]);
+$briefUnits = null;
+foreach ($brief['routes'] as $route) {
+    if ((int)$route['driver_id'] === $driverId) {
+        $briefUnits = (int)$route['units'];
+    }
+}
+assert_eq(10, $briefUnits, 'daily brief units per driver ignore door credits');
+
+$reorderWeekday = bakery_standing_day_from_date($reorderDate);
+$db->prepare(
+    'INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)'
+)->execute([$goodsCustomerId, $productA, $reorderWeekday, 6]);
+bakery_portal_cmd_apply_reorder($db, $goodsCustomer, $goodsOrderId, $reorderDate);
+$reorderOrder = $db->prepare('SELECT id FROM daily_orders WHERE customer_id = ? AND order_date = ?');
+$reorderOrder->execute([$goodsCustomerId, $reorderDate]);
+$reorderOrderId = (int)$reorderOrder->fetchColumn();
+$reorderCredit = $db->prepare(
+    'SELECT COUNT(*) FROM daily_order_items WHERE daily_order_id = ? AND COALESCE(is_store_credit, 0) = 1'
+);
+$reorderCredit->execute([$reorderOrderId]);
+assert_eq(0, (int)$reorderCredit->fetchColumn(), 'portal reorder copies no credit line');
+$reorderGoods = $db->prepare(
+    'SELECT quantity FROM daily_order_items WHERE daily_order_id = ? AND product_id = ? AND COALESCE(is_store_credit, 0) = 0'
+);
+$reorderGoods->execute([$reorderOrderId, $productA]);
+assert_eq(10, (int)$reorderGoods->fetchColumn(), 'portal reorder copies the 10 goods pieces');
+
+if ($reorderOrderId > 0) {
+    $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id = ?')->execute([$reorderOrderId]);
+    $db->prepare('DELETE FROM daily_orders WHERE id = ?')->execute([$reorderOrderId]);
+}
+$db->prepare('DELETE FROM standing_orders WHERE customer_id = ?')->execute([$goodsCustomerId]);
+credit_wipe_date($db, $goodsDate);
+$db->prepare('DELETE FROM customers WHERE id = ?')->execute([$goodsCustomerId]);
+
 echo "\n=== Summary ===\n";
 echo "Passed: {$GLOBALS['TEST_PASS']}\n";
 echo "Failed: {$GLOBALS['TEST_FAIL']}\n";

@@ -5,6 +5,7 @@ define('ACCESS_ALLOWED', true);
 require_once 'includes/config.php';
 require_once 'includes/database.php';
 require_once 'includes/driver_assignments.php';
+require_once 'includes/order_goods.php';
 
 header('Content-Type: application/json');
 
@@ -52,11 +53,24 @@ try {
         INNER JOIN products p ON doi.product_id = p.id
         INNER JOIN dough_types dt ON p.dough_type_id = dt.id
         INNER JOIN product_lines pl ON dt.product_line_id = pl.id
-        WHERE doi.daily_order_id = ?
+        WHERE doi.daily_order_id = ?" . bakery_order_goods_only_sql($db, 'doi') . "
         ORDER BY pl.name, dt.name, p.name
     ");
     $stmt->execute([$dailyOrderId]);
     $items = $stmt->fetchAll();
+
+    $creditLines = [];
+    if (function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_store_credit')) {
+        $creditStmt = $db->prepare("
+            SELECT doi.quantity, doi.unit_price, doi.line_total AS total_price, p.name AS product_name
+            FROM daily_order_items doi
+            INNER JOIN products p ON doi.product_id = p.id
+            WHERE doi.daily_order_id = ? AND COALESCE(doi.is_store_credit, 0) = 1
+            ORDER BY doi.id
+        ");
+        $creditStmt->execute([$dailyOrderId]);
+        $creditLines = $creditStmt->fetchAll();
+    }
 
     $specialLines = [];
     $specialInclude = __DIR__ . '/includes/special_orders.php';
@@ -87,7 +101,7 @@ try {
     // Generate HTML
     $html = '<div class="order-details-content">';
     
-    if (empty($groupedItems) && $specialLines === []) {
+    if (empty($groupedItems) && $specialLines === [] && $creditLines === []) {
         $html .= '<div style="text-align: center; color: #807165; font-style: italic; padding: 20px;">No products found for this order.</div>';
     } else {
         foreach ($groupedItems as $productLine => $doughTypes) {
@@ -109,6 +123,26 @@ try {
             
             $html .= '</div>';
         }
+    }
+
+    if ($creditLines !== []) {
+        $creditLabel = function_exists('bakery_t') ? bakery_t('order.store_credit_label') : 'Store credit';
+        if ($creditLabel === 'order.store_credit_label') {
+            $creditLabel = 'Store credit';
+        }
+        $html .= '<div class="product-line-group store-credit-stop">';
+        $html .= '<div class="product-line-header">' . htmlspecialchars($creditLabel, ENT_QUOTES, 'UTF-8') . '</div>';
+        foreach ($creditLines as $creditLine) {
+            $html .= '<div class="product-item">';
+            $html .= '<div class="product-info">';
+            $html .= '<div class="product-name">' . htmlspecialchars($creditLabel, ENT_QUOTES, 'UTF-8') . '</div>';
+            $html .= '<div class="product-meta">$' . number_format((float)($creditLine['unit_price'] ?? 0), 2) . ' each</div>';
+            $html .= '</div>';
+            $html .= '<div class="product-quantity">' . (int)$creditLine['quantity'] . '</div>';
+            $html .= '<div class="product-total">$' . number_format((float)($creditLine['total_price'] ?? 0), 2) . '</div>';
+            $html .= '</div>';
+        }
+        $html .= '</div>';
     }
 
     if ($specialLines !== []) {

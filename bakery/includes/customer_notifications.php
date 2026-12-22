@@ -10,6 +10,7 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/brand.php';
+require_once __DIR__ . '/order_goods.php';
 
 define('BAKERY_CN_ORDER_STANDING_CHANGED', 'order_standing_changed');
 define('BAKERY_CN_ORDER_DAILY_CHANGED', 'order_daily_changed');
@@ -643,10 +644,11 @@ function bakery_customer_notify_issue_resolved(PDO $db, array $customer, $issueI
 }
 
 function bakery_customer_notification_order_context(PDO $db, $dailyOrderId) {
+    $goodsSql = bakery_order_goods_only_sql($db);
     $stmt = $db->prepare(
         'SELECT do.id, do.customer_id, do.order_date, do.status,
                 do.delivery_confirmed_at, do.delivered_pieces,
-                (SELECT COALESCE(SUM(quantity), 0) FROM daily_order_items WHERE daily_order_id = do.id) AS ordered_pieces
+                (SELECT COALESCE(SUM(quantity), 0) FROM daily_order_items WHERE daily_order_id = do.id' . $goodsSql . ') AS ordered_pieces
          FROM daily_orders do
          WHERE do.id = ?
          LIMIT 1'

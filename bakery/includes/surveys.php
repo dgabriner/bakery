@@ -603,7 +603,8 @@ function bakery_survey_send(PDO $db, array $survey, int $staffUserId): array
 function bakery_survey_route_review_data(PDO $db, int $driverId, string $deliveryDate): array
 {
     $origin = bakery_sfb_ops_origin_clause('c', $db);
-    $pieceSelect = '(SELECT COALESCE(SUM(doi.quantity), 0) FROM daily_order_items doi WHERE doi.daily_order_id = do.id)';
+    $pieceSelect = '(SELECT COALESCE(SUM(doi.quantity), 0) FROM daily_order_items doi WHERE doi.daily_order_id = do.id'
+        . bakery_order_goods_only_sql($db, 'doi') . ')';
     $stopsStmt = $db->prepare(
         "SELECT doa.id AS assignment_id, doa.daily_order_id, doa.delivery_status,
                 doa.notes AS stop_notes,

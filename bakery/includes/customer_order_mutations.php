@@ -11,6 +11,7 @@ if (!defined('ACCESS_ALLOWED')) {
 
 require_once __DIR__ . '/audit_log.php';
 require_once __DIR__ . '/billing_header.php';
+require_once __DIR__ . '/order_goods.php';
 
 /**
  * Single write path for standing_orders rows. Quantity ≤ 0 deletes the row.
@@ -432,12 +433,13 @@ function bakery_customer_daily_order_row(PDO $db, $customerId, $date) {
 }
 
 function bakery_customer_daily_items(PDO $db, $dailyOrderId) {
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $stmt = $db->prepare(
         'SELECT doi.id AS item_id, doi.product_id, doi.quantity, doi.unit_price, doi.line_total,
                 p.name AS product_name
          FROM daily_order_items doi
          JOIN products p ON p.id = doi.product_id
-         WHERE doi.daily_order_id = ?
+         WHERE doi.daily_order_id = ?' . $goodsSql . '
          ORDER BY p.name'
     );
     $stmt->execute([(int)$dailyOrderId]);
@@ -540,11 +542,7 @@ function bakery_daily_order_block_standing_fill_if_empty(PDO $db, int $orderId):
     if ($orderId <= 0 || !bakery_daily_order_standing_fill_column_ready($db)) {
         return;
     }
-    $stmt = $db->prepare(
-        'SELECT COUNT(*) FROM daily_order_items WHERE daily_order_id = ? AND quantity > 0'
-    );
-    $stmt->execute([$orderId]);
-    if ((int)$stmt->fetchColumn() === 0) {
+    if (!bakery_dated_order_has_positive_goods($db, $orderId)) {
         bakery_daily_order_set_standing_fill_blocked($db, $orderId, true, true);
     }
 }
@@ -828,7 +826,7 @@ function bakery_customer_fill_empty_dated_order_from_standard(
             $itemCount++;
         }
     }
-    if ($itemCount > 0) {
+    if ($itemCount > 0 || bakery_dated_order_has_credit_line($db, $dailyOrderId)) {
         $result['source'] = 'existing';
         $result['item_count'] = $itemCount;
         return $result;

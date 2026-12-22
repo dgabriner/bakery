@@ -9,6 +9,7 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/billing.php';
+require_once __DIR__ . '/order_goods.php';
 
 /**
  * Customer-safe lifecycle keys derived from operational state.
@@ -172,13 +173,39 @@ function bakery_customer_delivery_by_date(PDO $db, int $customerId, string $date
  * @return array<int, array<string, mixed>>
  */
 function bakery_customer_delivery_items(PDO $db, int $dailyOrderId) {
+    $creditSelect = (function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_store_credit'))
+        ? 'doi.is_store_credit'
+        : '0 AS is_store_credit';
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $stmt = $db->prepare(
         'SELECT doi.id, doi.product_id, doi.quantity, doi.delivered_quantity,
-                doi.unit_price, doi.line_total, p.name AS product_name
+                doi.unit_price, doi.line_total, ' . $creditSelect . ', p.name AS product_name
          FROM daily_order_items doi
          JOIN products p ON p.id = doi.product_id
-         WHERE doi.daily_order_id = ?
+         WHERE doi.daily_order_id = ?' . $goodsSql . '
          ORDER BY p.name'
+    );
+    $stmt->execute([$dailyOrderId]);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/**
+ * Store-credit lines for a delivery, kept off the product list.
+ *
+ * @return list<array<string, mixed>>
+ */
+function bakery_customer_delivery_credit_lines(PDO $db, int $dailyOrderId): array
+{
+    if (!function_exists('column_exists') || !column_exists($db, 'daily_order_items', 'is_store_credit')) {
+        return [];
+    }
+    $stmt = $db->prepare(
+        'SELECT doi.id, doi.product_id, doi.quantity, doi.delivered_quantity,
+                doi.unit_price, doi.line_total, doi.is_store_credit, p.name AS product_name
+         FROM daily_order_items doi
+         JOIN products p ON p.id = doi.product_id
+         WHERE doi.daily_order_id = ? AND COALESCE(doi.is_store_credit, 0) = 1
+         ORDER BY doi.id'
     );
     $stmt->execute([$dailyOrderId]);
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -355,6 +382,7 @@ function bakery_customer_delivery_card(PDO $db, array $order) {
 function bakery_customer_delivery_detail(PDO $db, int $customerId, int $dailyOrderId) {
     $order = bakery_customer_delivery_assert_ownership($db, $customerId, $dailyOrderId);
     $items = bakery_customer_delivery_items($db, $dailyOrderId);
+    $creditLines = bakery_customer_delivery_credit_lines($db, $dailyOrderId);
 
     $billingOrder = [
         'status' => $order['status'],
@@ -364,8 +392,9 @@ function bakery_customer_delivery_detail(PDO $db, int $customerId, int $dailyOrd
         'delivery_order_total' => $order['delivery_order_total'] ?? null,
         'delivery_pricing_label' => $order['delivery_pricing_label'] ?? '',
         'assignment_delivery_status' => $order['assignment_delivery_status'] ?? '',
+        'total_amount' => $order['total_amount'] ?? null,
     ];
-    $classification = bakery_billing_classify_order($billingOrder, $items);
+    $classification = bakery_billing_classify_order($billingOrder, array_merge($items, $creditLines));
 
     $assignment = [
         'delivery_status' => $order['assignment_delivery_status'] ?? null,
@@ -414,7 +443,12 @@ function bakery_customer_delivery_detail(PDO $db, int $customerId, int $dailyOrd
     }
 
     $lineItems = [];
+    $creditAmount = 0.0;
     foreach ($classification['items'] as $item) {
+        if ((int)($item['is_store_credit'] ?? 0) === 1) {
+            $creditAmount += (float)($item['line_total'] ?? 0);
+            continue;
+        }
         $lineItems[] = [
             'product_id' => (int)$item['product_id'],
             'product_name' => $item['product_name'],
@@ -423,6 +457,10 @@ function bakery_customer_delivery_detail(PDO $db, int $customerId, int $dailyOrd
             'variance' => $item['variance'],
             'has_variance' => $item['variance'] !== null && $item['variance'] !== 0,
         ];
+    }
+    $creditLabel = function_exists('bakery_t') ? bakery_t('order.store_credit_label') : 'Store credit';
+    if ($creditLabel === 'order.store_credit_label') {
+        $creditLabel = 'Store credit';
     }
 
     return [
@@ -435,6 +473,8 @@ function bakery_customer_delivery_detail(PDO $db, int $customerId, int $dailyOrd
         'delivered_time_label' => $deliveredTimeLabel,
         'driver_name' => !empty($order['driver_name']) ? (string)$order['driver_name'] : null,
         'items' => $lineItems,
+        'credit_amount' => round($creditAmount, 2),
+        'credit_label' => $creditAmount < 0 ? $creditLabel : '',
         'has_quantity_variance' => !empty($classification['has_quantity_variance']),
         'invoice_number' => $invoiceNumber,
         'location_summary' => $locationSummary,

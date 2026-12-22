@@ -17,6 +17,7 @@ if (!defined('ACCESS_ALLOWED')) {
 
 require_once __DIR__ . '/common_functions.php';
 require_once __DIR__ . '/sfb_origin.php';
+require_once __DIR__ . '/order_goods.php';
 
 function bakery_operating_timezone(): DateTimeZone
 {
@@ -365,6 +366,7 @@ function bakery_operating_load_unassigned(PDO $db, string $date, string $origin)
     if (!table_exists($db, 'daily_orders') || !table_exists($db, 'daily_order_items') || !table_exists($db, 'customers')) {
         return $empty;
     }
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $sql = "SELECT do.id AS daily_order_id, c.name AS customer_name,
                    COALESCE(NULLIF(c.zone, ''), 'Unzoned') AS zone
             FROM daily_orders do
@@ -373,7 +375,7 @@ function bakery_operating_load_unassigned(PDO $db, string $date, string $origin)
               {$origin}
               AND EXISTS (
                   SELECT 1 FROM daily_order_items doi
-                  WHERE doi.daily_order_id = do.id AND doi.quantity > 0
+                  WHERE doi.daily_order_id = do.id AND doi.quantity > 0{$goodsSql}
               )
               AND NOT EXISTS (
                   SELECT 1 FROM daily_order_assignments doa
