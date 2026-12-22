@@ -542,13 +542,32 @@ if (!isset($en['page.planning_console'])) {
         sort($p);
         return $p;
     };
+    // Remove this list after loop 12 adds the keys. Only these may be absent.
+    $pendingLoop08Keys = [
+        'planning_console.gaps_title', 'planning_console.gaps_note', 'planning_console.gaps_order_no_driver',
+        'planning_console.gaps_driver_no_order', 'planning_console.gaps_none', 'planning_console.gaps_dated_driver',
+        'planning_console.gaps_open_today', 'planning_console.action_route_it', 'planning_console.action_drop',
+        'planning_console.confirm_drop_standing', 'planning_console.lapse_last', 'planning_console.lapse_never',
+        'planning_console.lapse_standing', 'planning_console.keep_title', 'planning_console.keep_note',
+        'planning_console.keep_none', 'planning_console.keep_customer', 'planning_console.keep_day',
+        'planning_console.keep_ordered', 'planning_console.keep_kept', 'planning_console.keep_credited',
+        'planning_console.keep_rate', 'planning_console.keep_few', 'planning_console.genweek_title',
+        'planning_console.genweek_day', 'planning_console.genweek_expected', 'planning_console.genweek_generated',
+        'planning_console.genweek_missing', 'planning_console.genweek_missing_flag', 'planning_console.genweek_not_yet',
+        'planning_console.quality_open_list', 'planning_console.quality_route_order', 'planning_console.quality_location',
+        'planning_console.quality_inactive', 'planning_console.quality_dups', 'planning_console.quality_none',
+        'planning_console.carry_real_miss_note',
+    ];
     foreach ($usedKeys as $k) {
         $ok = isset($en[$k]) && isset($es[$k]);
-        if (!$ok) {
+        if (!$ok && in_array($k, $pendingLoop08Keys, true)) {
             echo "NOTE  key $k pending until the lang block lands\n";
             continue;
         }
-        assert_eq($placeholders($en[$k]), $placeholders($es[$k]), "placeholders match for $k");
+        assert_true($ok, "key $k exists in en and es");
+        if ($ok) {
+            assert_eq($placeholders($en[$k]), $placeholders($es[$k]), "placeholders match for $k");
+        }
     }
     foreach ([$en, $es] as $i => $cat) {
         foreach ($cat as $k => $v) {
@@ -2538,6 +2557,16 @@ for ($k = 1; $k <= 3; $k++) {
 $NoGeo = $mkCustomer('PC Test NoGeo', ['lat' => null, 'lng' => null, 'zone_id' => null]);
 $mkStanding($NoGeo, $P1, 2, 5);
 $mkRoute($NoGeo, 2, $SERGIO, 981);
+$NoHist = $mkCustomer('PC Test NoHist');
+$mkStanding($NoHist, $P1, 2, 10);
+$mkRoute($NoHist, 2, $MARCOS, 982);
+$NullOrd = $mkCustomer('PC Test NullOrd');
+$mkStanding($NullOrd, $P1, 2, 6);
+$mkRoute($NullOrd, 2, $JUAN, null);
+$DupR = $mkCustomer('PC Test DupR');
+$mkStanding($DupR, $P1, 2, 6);
+$mkRoute($DupR, 2, $MARCOS, 983);
+$mkRoute($DupR, 2, $SERGIO, 984);
 
 // Carry fragment stops on today.
 $carryFx = null;
@@ -2549,13 +2578,13 @@ if ($PAN > 0 && $hasCarry) {
     $S5 = $mkCustomer('PC Test S5');
     $S6 = $mkCustomer('PC Test S6');
     $S7 = $mkCustomer('PC Test S7');
-    $mkAssign($mkDatedOrder($S1, $T, [[$PAN, 10, 1.5]]), $SERGIO, $T, 'pending', "Skipped: closed\n");
-    $mkAssign($mkDatedOrder($S2, $T, [[$PAN, 11, 1.5]]), $SERGIO, $T, 'pending');
+    $mkAssign($mkDatedOrder($S1, $T, [[$PAN, 10, 1.5]]), $SERGIO, $T, 'failed', "Skipped: closed\n");
+    $mkAssign($mkDatedOrder($S2, $T, [[$PAN, 11, 1.5]]), $SERGIO, $T, 'failed');
     if ($hasRemovals) {
         $db->prepare('INSERT INTO dated_route_removals (delivery_date, customer_id, driver_id, removed_by_user_id) VALUES (?, ?, ?, ?)')->execute([$T, $S2, $SERGIO, 1]);
     }
-    $mkAssign($mkDatedOrder($S3, $T, [[$P1, 9, 2.0]]), $SERGIO, $T, 'pending');
-    $mkAssign($mkDatedOrder($S4, $T, [[$PAN, 12, 1.5]]), $SERGIO, $T, 'pending');
+    $mkAssign($mkDatedOrder($S3, $T, [[$P1, 9, 2.0]]), $SERGIO, $T, 'failed');
+    $mkAssign($mkDatedOrder($S4, $T, [[$PAN, 12, 1.5]]), $SERGIO, $T, 'failed');
     $mkAssign($mkDatedOrder($S5, $T, [[$PAN, 15, 1.5]]), $SERGIO, $T, 'pending');
     $S6a = $mkAssign($mkDatedOrder($S6, $T, [[$PAN, 15, 1.5]]), $SERGIO, $T, 'failed');
     $S7o = $mkDatedOrder($S7, $T, [[$PAN, 15, 1.5]]);
@@ -2766,6 +2795,8 @@ if ($carryFx !== null) {
     }
     assert_true(!in_array($carryFx['S3'], $ids, true), 'a stop with no pan dulce is excluded');
     assert_true(!in_array($carryFx['S4'], $ids, true), 'a stop already holding pan dulce on the target day is deduped');
+    assert_true((int)($exp['deduped'] ?? 0) >= 1, 'the carry estimate counts at least one deduped stop');
+    assert_true(bakery_pan_carry_only_real_misses($db) === true, 'the real-miss carry rule is on');
     assert_true(!in_array($carryFx['S5'], $ids, true), 'an open pending stop is not counted under the real-miss rule');
     assert_true(in_array($carryFx['S6'], $ids, true), 'a not-delivered stop is counted');
     assert_true(in_array($carryFx['S7'], $ids, true), 'a manager-requested stop is counted even when a carry row already exists');
@@ -3167,11 +3198,12 @@ assert_eq($otherDriver, (int)($movedCell['driver_id'] ?? 0), 'the grid shows the
 $routeHtml = bakery_planning_today_render_road($routeModel, bakery_planning_today_road($routeModel, $routeDate));
 assert_true(strpos($routeHtml, bakery_planning_h(bakery_planning_n('stops', $mgrN))) !== false, 'the route card shows Manager\'s stop count');
 
-echo "\n=== B12 planning gaps ===\n";
+echo "\n=== B14 planning gaps ===\n";
 $planM = bakery_planning_build($db, bakery_planning_parse_request(['date' => $T, 'lens' => 'plan'], $T), $T);
 $gaps = bakery_planning_gaps_model($planM);
 $gapU = null;
 $gapI = null;
+$gapH = null;
 $gapDrow = null;
 foreach ($gaps['order_no_driver'] as $g) {
     if ((int)$g['customer_id'] === $GapU && $g['date'] === '2099-03-16') {
@@ -3179,6 +3211,9 @@ foreach ($gaps['order_no_driver'] as $g) {
     }
     if ((int)$g['customer_id'] === $I && (int)$g['dow'] === 4) {
         $gapI = $g;
+    }
+    if ((int)$g['customer_id'] === $H && (int)$g['dow'] === 3) {
+        $gapH = $g;
     }
 }
 foreach ($gaps['driver_no_order'] as $g) {
@@ -3188,10 +3223,37 @@ foreach ($gaps['driver_no_order'] as $g) {
 }
 assert_true($gapU !== null, 'gaps list includes a dated order with no driver');
 assert_true($gapI !== null && is_array($gapI['action']) && ($gapI['action']['kind'] ?? '') === 'save_route' && (int)$gapI['action']['payload']['driver_id'] === $SERGIO, 'Route it posts save_route with the usual driver');
-assert_true($gapDrow !== null && $gapDrow['drops'] !== [] && ($gapDrow['drops'][0]['payload']['action'] ?? '') === 'save_order' && (int)$gapDrow['drops'][0]['payload']['quantity'] === 0, 'Drop posts save_order with quantity 0');
+assert_true($gapH !== null && ($gapH['kind'] ?? '') === 'drop' && $gapH['drops'] !== [], 'an R3a drop row gets Drop payloads');
+$dropProducts = [];
+foreach ($gapH['drops'] as $drop) {
+    assert_true(($drop['payload']['action'] ?? '') === 'save_order' && (int)($drop['payload']['quantity'] ?? -1) === 0, 'Drop posts save_order with quantity 0');
+    $dropProducts[] = (int)$drop['payload']['product_id'];
+}
+assert_true(in_array($P1, $dropProducts, true), 'Drop zeros each standing product of that weekday');
+assert_true($gapDrow !== null && $gapDrow['drops'] === [] && !empty($gapDrow['dated_zero']), 'a hand-zeroed dated order gets no Drop');
 $planHtml = bakery_planning_render_page($planM, null, []);
 assert_true(strpos($planHtml, 'data-pc-drop=') !== false, 'Plan lens renders a Drop button');
-assert_true(strpos($planHtml, 'driver_assignment.php') !== false || strpos($planHtml, 'data-pc-action="save_route"') !== false, 'Plan lens offers Route it or a Driver Assignment link');
+assert_true(strpos($planHtml, 'driver_assignment.php') !== false, 'Plan lens links a dated gap to Driver Assignment');
+assert_true(strpos($planHtml, 'data-pc-action="save_route"') !== false, 'Plan lens offers Route it');
+assert_true(strpos($planHtml, 'return=planning') !== false, 'the Driver Assignment link returns to planning');
+preg_match('/data-confirm="([^"]*)"/', $planHtml, $dropConfirm);
+$confirmText = html_entity_decode($dropConfirm[1] ?? '', ENT_QUOTES, 'UTF-8');
+assert_true($confirmText !== '', 'Drop has a confirm');
+if (isset($en['planning_console.confirm_drop_standing'])) {
+    assert_true(strpos($confirmText, 'PC Test H') !== false, 'Drop confirm names the store');
+    assert_true(stripos($confirmText, 'Wednesday') !== false || stripos($confirmText, bakery_planning_day_param(3)) !== false, 'Drop confirm names the weekday');
+    assert_true(strpos($confirmText, '12') !== false, 'Drop confirm names the pieces');
+} else {
+    assert_eq('PC Test H', $gapH['name'], 'Drop row names the store while the confirm key is pending');
+    assert_eq(3, (int)$gapH['dow'], 'Drop row names the weekday while the confirm key is pending');
+    assert_eq(12, (int)$gapH['pieces'], 'Drop row names the pieces while the confirm key is pending');
+}
+$pastPlan = bakery_planning_build($db, bakery_planning_parse_request(['date' => bakery_planning_add_days($T, -1), 'lens' => 'plan'], $T), $T);
+$pastGaps = bakery_planning_gaps_model($pastPlan);
+$pastHtml = bakery_planning_render_gaps($pastPlan);
+assert_true(!empty($pastGaps['before_today']), 'a D before today does not pretend the gaps window was read');
+assert_true(strpos($pastHtml, 'planning_console.gaps_none') === false && strpos($pastHtml, bakery_t('planning_console.gaps_none')) === false, 'a D before today does not say None');
+assert_true(strpos($pastHtml, 'lens=plan') !== false && strpos($pastHtml, 'date=' . $T) !== false, 'a D before today links to Plan at today');
 preg_match_all('/data-pc-drop="([^"]*)"/', $planHtml, $dropM);
 $dropOk = $dropM[1] !== [];
 foreach ($dropM[1] as $raw) {
@@ -3209,12 +3271,18 @@ assert_true(strpos($jsSrcGaps, 'driver_assignment') === false, 'JS still never p
 
 $weekM = bakery_planning_build($db, bakery_planning_parse_request(['date' => $T, 'lens' => 'week'], $T), $T);
 assert_true(!empty($weekM['rows'][$K]['lapse']), 'lapsed customer K carries the lapsed flag on the row');
+assert_true(empty($weekM['rows'][$NoHist]['lapse']), 'standing with no routed history is not a lapse on the row');
 $weekHtml = bakery_planning_render_page($weekM, null, []);
 assert_true(strpos($weekHtml, 'pc-lapse') !== false, 'the customer row shows the last confirmed delivery line');
 $dK = bakery_planning_drawer($db, $K, $T, $T);
 $dKhtml = bakery_planning_render_drawer($dK, []);
 assert_true(strpos($dKhtml, 'pc-lapse') !== false, 'the drawer shows the last confirmed delivery line');
 assert_true(($dK['standing_week'] ?? 0) === 50, 'the drawer standing pieces a week match the books');
+$dNoHist = bakery_planning_drawer($db, $NoHist, $T, $T);
+assert_true(empty($dNoHist['lapse']), 'standing with no routed history is not a lapse in the drawer');
+assert_true(strpos(bakery_planning_render_drawer($dNoHist, []), 'pc-lapse') === false, 'the drawer hides the lapse line when the R5 test fails');
+$t10Html = bakery_planning_lapse_html(['rule' => 'T10'], null, 0);
+assert_true(strpos($t10Html, '0') === false, 'a T10 lapse line does not print 0 standing pieces');
 
 $resM = bakery_planning_build($db, bakery_planning_parse_request(['date' => $T, 'lens' => 'results'], $T), $T);
 $keep = bakery_planning_keep_table($resM);
@@ -3242,14 +3310,49 @@ assert_true(strpos($resHtml, 'pc-keep') !== false && strpos($resHtml, 'pc-keep--
 
 $gen = bakery_planning_generation_week($planM);
 assert_eq(7, count($gen), 'the generation check covers 7 days');
-assert_true(isset($gen[0]['expected'], $gen[0]['generated'], $gen[0]['missing']), 'each generation day has expected, generated and missing counts');
-$called = false;
+$day0 = $gen[0];
+$series0 = $planM['core']['series'][$day0['date']] ?? [];
+assert_eq((int)($series0['expected_customers'] ?? -1), (int)$day0['expected'], 'generation check expected matches the series');
+assert_eq((int)($series0['expected_with_order'] ?? -1), (int)$day0['generated'], 'generation check generated matches the series');
+assert_eq(max(0, (int)$day0['expected'] - (int)$day0['generated']), (int)$day0['missing'], 'generation check missing is expected minus generated');
+$full = null;
 foreach ($gen as $gd) {
-    if (!empty($gd['called_out'])) {
-        $called = true;
+    if ((int)$gd['expected'] > 0 && (int)$gd['generated'] === (int)$gd['expected'] && empty($gd['not_generated'])) {
+        $full = $gd;
+        break;
     }
 }
-assert_true($called, 'a day with missing generated stops is called out');
+if ($full === null) {
+    // Make one horizon day fully generated without touching the not-generated fixture date 2099-03-12.
+    foreach ($planM['core']['customers'] as $cid => $cust) {
+        if ((int)($cust['is_active'] ?? 0) !== 1) {
+            continue;
+        }
+        if ((int)($planM['core']['standing']['pcs'][$cid][5] ?? 0) > 0 && empty($planM['core']['orders_idx'][$cid]['2099-03-13'])) {
+            $mkDatedOrder((int)$cid, '2099-03-13', [[$P1, 1, 2.0]]);
+        }
+    }
+    $planM = bakery_planning_build($db, bakery_planning_parse_request(['date' => $T, 'lens' => 'plan'], $T), $T);
+    $gen = bakery_planning_generation_week($planM);
+    foreach ($gen as $gd) {
+        if ($gd['date'] === '2099-03-13') {
+            $full = $gd;
+        }
+    }
+}
+assert_true($full !== null && empty($full['called_out']) && (int)$full['missing'] === 0, 'a fully generated day is not called out');
+$ahead = bakery_planning_build($db, bakery_planning_parse_request(['date' => bakery_planning_add_days($T, 3), 'lens' => 'plan'], $T), $T);
+$aheadGen = bakery_planning_generation_week($ahead);
+$after = null;
+foreach ($aheadGen as $gd) {
+    if ($gd['date'] > (string)$ahead['horizon_end']) {
+        $after = $gd;
+        break;
+    }
+}
+assert_true($after !== null && !empty($after['not_generated_yet']) && (int)$after['missing'] === 0 && empty($after['called_out']), 'a date after the horizon is not called missing');
+$aheadHtml = bakery_planning_render_generation_week($ahead);
+assert_true(strpos($aheadHtml, bakery_t('planning_console.genweek_not_yet')) !== false || strpos($aheadHtml, 'planning_console.genweek_not_yet') !== false, 'a date after the horizon reads not generated yet');
 assert_true(strpos($planHtml, 'pc-genweek') !== false, 'Plan lens renders the 7-day generation check');
 $counts = bakery_planning_date_generation_counts($db, '2099-03-11', $T, bakery_planning_add_days($T, 6));
 assert_true(isset($counts['expected'], $counts['with_order'], $counts['not_generated']), 'date generation counts expose expected and with_order');
@@ -3257,10 +3360,18 @@ assert_true(isset($counts['expected'], $counts['with_order'], $counts['not_gener
 $quality = bakery_planning_quality_lists($planM);
 $locIds = array_column($quality['location'], 'customer_id');
 $inactIds = array_column($quality['inactive'], 'customer_id');
+$nullIds = array_column($quality['route_order'], 'customer_id');
+$dupIds = array_column($quality['dups'], 'customer_id');
 assert_true(in_array($NoGeo, $locIds, true), 'quality list names a routed store with no map point');
 assert_true(in_array($C, $inactIds, true), 'quality list names an inactive store that still has standing');
+assert_true(in_array($NullOrd, $nullIds, true), 'quality list names a standing route with no stop order');
+assert_true(in_array($DupR, $dupIds, true), 'quality list names a duplicate standing route');
+$planHtml = bakery_planning_render_page($planM, null, []);
 assert_true(strpos($planHtml, 'id="pc-dq-location"') !== false && strpos($planHtml, 'id="pc-dq-inactive"') !== false, 'Plan lens renders clickable data-quality lists');
+assert_true(strpos($planHtml, 'id="pc-dq-route-order"') !== false && strpos($planHtml, 'id="pc-dq-dups"') !== false, 'Plan lens renders route-order and duplicate-route lists');
+assert_true(strpos($planHtml, '<details class="pc-quality__block" id="pc-dq-location" open') === false, 'data-quality lists start closed');
 assert_true(strpos($planHtml, 'customers.php') !== false, 'a no-map-point row links to Customers');
+assert_true(strpos($planHtml, 'standing_routes.php') !== false, 'a route-order row links to Standing Routes');
 
 $db->exec('SET SESSION TRANSACTION READ ONLY');
 $db->exec('START TRANSACTION READ ONLY');

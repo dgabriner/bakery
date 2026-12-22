@@ -511,7 +511,7 @@
         if (res.ok && json && json.success === true) {
           var noneText = btn.getAttribute('data-pc-none-text');
           toast(noneText && json.added === 0 ? noneText : (t.saved || ''), 'ok');
-          var item = btn.closest('[data-pc-insight]');
+          var item = btn.closest('[data-pc-insight]') || btn.closest('.pc-gaps__row');
           if (item) {
             item.classList.add('pc-ins--done');
           } else {
@@ -775,12 +775,16 @@
       });
     });
     chain.then(function (allOk) {
+      var row = btn.closest('.pc-gaps__row');
       if (!allOk) {
         btn.disabled = false;
-        return;
+        // Some products may already be 0. Refresh so the row shows what was saved.
+        return refreshAfterSave(customerId, date);
       }
       toast(t.saved || '', 'ok');
-      btn.closest('.pc-gaps__row') && btn.closest('.pc-gaps__row').classList.add('pc-ins--done');
+      if (row) {
+        row.classList.add('pc-ins--done');
+      }
       return refreshAfterSave(customerId, date);
     });
   });
@@ -825,6 +829,16 @@
           out.textContent = btn.getAttribute('data-tpl-unavailable') || '';
           return;
         }
+        var note = box.querySelector('[data-pc-carry-note]');
+        if (note) {
+          if (json.real_miss_note) {
+            note.textContent = String(json.real_miss_note);
+            note.hidden = false;
+          } else {
+            note.textContent = '';
+            note.hidden = true;
+          }
+        }
         if (!json.stops) {
           out.textContent = btn.getAttribute('data-tpl-none') || '';
           return;
@@ -861,6 +875,19 @@
       d.removeAttribute('open');
     });
   }
+
+  function openQualityHash() {
+    var id = String(window.location.hash || '').replace(/^#/, '');
+    if (!/^pc-dq-[a-z-]+$/.test(id)) {
+      return;
+    }
+    var block = document.getElementById(id);
+    if (block && block.tagName === 'DETAILS') {
+      block.open = true;
+    }
+  }
+  openQualityHash();
+  window.addEventListener('hashchange', openQualityHash);
 
   // A drawer rendered on the server (deep link) is already bound by delegation.
   if (drawerEl && !drawerEl.hidden && drawerEl.querySelector('[data-pc-drawer-body]')) {

@@ -69,8 +69,8 @@ Below 1024 px the rail follows the lens.
 Carries are left out of every one of these reads. The B7 test holds every lens to 20 queries. Measured on the 2 Dec mirror: Week 16, Today 17, Plan 18, Kitchen 19, Results 18.
 
 **Plan lens work lists (loop 08).** The Plan lens opens with three lists built from data the page already loaded, so they add no query:
-- **Gaps, next 7 days.** "Order, no driver" offers Route it (`save_route` with the usual driver) or, when the dated order is already generated, a link to Driver Assignment. "Driver, no order" offers Drop (`save_order` quantity 0) behind one confirm that names the store, the day and the pieces.
-- **7-day generation check.** Standing customers expected vs dated orders generated. A day with missing stops is called out. The drawer still uses `bakery_planning_date_not_generated`, now backed by `bakery_planning_date_generation_counts`.
+- **Gaps, next 7 days.** Dates before today are not listed; a past D links to Plan at today. "Order, no driver" follows R3a: kind `route` offers Route it, kind `drop` offers Drop (`save_order` quantity 0 for every standing product that weekday). A dated order already generated, or a dated order set to 0, links to Driver Assignment. "Driver, no order" keeps Standing Routes and Standing Orders links only.
+- **7-day generation check.** Standing customers expected vs dated orders generated. A day with missing stops is called out. A date after the horizon reads "not generated yet", never missing. The drawer still uses `bakery_planning_date_not_generated`, now backed by `bakery_planning_date_generation_counts`.
 - **Data to fix.** R11 counts open lists of standing routes with no stop order, stores with no map point or zone, inactive stores with standing, and duplicate routes. Each row links to Standing Routes, Customers, Zones or Standing Orders.
 
 The Week customer row and the drawer show "Last confirmed delivery" for a lapsed store, with the standing pieces a week still on the books. Results adds an ordered / kept / credited table per customer and weekday, sorted by the lowest keep rate; fewer than 8 closed stops is marked "few deliveries".
