@@ -558,8 +558,19 @@ function bakery_portal_cmd_customer_range_pause_dates(PDO $db, $customerId, $sta
     return $dates;
 }
 
+function &bakery_portal_cmd_delivery_cache() {
+    static $cache = ['schedule' => [], 'home' => []];
+    return $cache;
+}
+
+function bakery_portal_cmd_cache_forget() {
+    $cache = &bakery_portal_cmd_delivery_cache();
+    $cache = ['schedule' => [], 'home' => []];
+}
+
 function bakery_portal_cmd_schedule_deliveries(PDO $db, $customerId, $daysAhead = 28, $limit = 12) {
-    static $cache = [];
+    $cacheStore = &bakery_portal_cmd_delivery_cache();
+    $cache = &$cacheStore['schedule'];
     $cacheKey = (int)$customerId . ':' . (int)$daysAhead . ':' . (int)$limit;
     if (isset($cache[$cacheKey])) {
         return $cache[$cacheKey];
@@ -601,8 +612,9 @@ function bakery_portal_cmd_schedule_deliveries(PDO $db, $customerId, $daysAhead 
         $hasStanding = ($standingByDay[$dow]['total_units'] ?? 0) > 0;
         $dailyOrder = $dailyByDate[$date] ?? null;
         $hasDaily = $dailyOrder !== null;
+        $hasRoute = isset($standingRoutes[$dow]);
 
-        if (!$hasStanding && !$hasDaily) {
+        if (!$hasDaily && (!$hasStanding || !$hasRoute)) {
             continue;
         }
 
@@ -667,7 +679,8 @@ function bakery_portal_cmd_next_delivery(PDO $db, $customerId) {
  * @return array{next: ?array, upcoming: array<int, array>}
  */
 function bakery_portal_cmd_home_deliveries(PDO $db, $customerId) {
-    static $cache = [];
+    $cacheStore = &bakery_portal_cmd_delivery_cache();
+    $cache = &$cacheStore['home'];
     $customerId = (int)$customerId;
     if (isset($cache[$customerId])) {
         return $cache[$customerId];
@@ -693,6 +706,13 @@ function bakery_portal_cmd_home_deliveries(PDO $db, $customerId) {
     $upcoming = [];
     foreach ($cards as $card) {
         if ($next && $card['date'] === $next['date']) {
+            continue;
+        }
+        $statusKey = (string)($card['status']['key'] ?? '');
+        if (in_array($statusKey, ['skipped', 'paused'], true)) {
+            continue;
+        }
+        if (!empty($card['paused']) && empty($card['daily_order_id'])) {
             continue;
         }
         $upcoming[] = $card;

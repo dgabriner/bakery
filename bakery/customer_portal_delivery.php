@@ -183,6 +183,9 @@ $portalCustomerName = $customer['name'];
           <?php if (!empty($card['status_message'])): ?>
             <p class="delivery-card-summary"><?php echo htmlspecialchars($card['status_message']); ?></p>
           <?php endif; ?>
+          <?php if (($card['status']['key'] ?? '') === 'failed' && function_exists('bakery_portal_contact_links_html')): ?>
+            <?php echo bakery_portal_contact_links_html(true); ?>
+          <?php endif; ?>
           <?php if (!empty($card['progress'])): ?>
             <p class="delivery-progress"><?php echo htmlspecialchars($card['progress']); ?></p>
           <?php endif; ?>
@@ -310,8 +313,9 @@ $portalCustomerName = $customer['name'];
             <?php if ($photos): ?>
               <div class="photo-grid" style="display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));margin-top:12px">
                 <?php foreach ($photos as $photo): ?>
+                  <?php $thumbUrl = (string)($photo['thumb_url'] ?? $photo['url']); ?>
                   <a href="<?php echo htmlspecialchars($photo['url']); ?>" target="_blank" rel="noopener">
-                    <img src="<?php echo htmlspecialchars($photo['url']); ?>" alt="<?php echo htmlspecialchars($photo['photo_type']); ?>" style="width:100%;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--border)">
+                    <img src="<?php echo htmlspecialchars($thumbUrl); ?>" alt="<?php echo htmlspecialchars($photo['photo_type']); ?>" style="width:100%;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--border)">
                   </a>
                 <?php endforeach; ?>
               </div>

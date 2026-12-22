@@ -323,6 +323,9 @@ function &bakery_customer_delivery_blocks_cache(): array {
 function bakery_customer_delivery_blocks_forget(): void {
     $cache = &bakery_customer_delivery_blocks_cache();
     $cache = [];
+    if (function_exists('bakery_portal_cmd_cache_forget')) {
+        bakery_portal_cmd_cache_forget();
+    }
 }
 
 /**
@@ -1311,16 +1314,23 @@ function bakery_customer_skip_delivery(PDO $db, array $customer, $date, $note = 
 
     $daily = bakery_customer_daily_order_row($db, $customerId, $date);
     if ($daily && !$state['locked']) {
-        $skippedLines = $db->prepare('SELECT id, quantity, unit_price FROM daily_order_items WHERE daily_order_id = ?');
+        $goodsOnly = bakery_order_goods_only_sql($db);
+        $skippedLines = $db->prepare(
+            'SELECT id, quantity, unit_price FROM daily_order_items WHERE daily_order_id = ?' . $goodsOnly
+        );
         $skippedLines->execute([(int)$daily['id']]);
         $skippedRows = $skippedLines->fetchAll(PDO::FETCH_ASSOC);
-        $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id = ?')->execute([(int)$daily['id']]);
+        $db->prepare(
+            'DELETE FROM daily_order_items WHERE daily_order_id = ?' . $goodsOnly
+        )->execute([(int)$daily['id']]);
         foreach ($skippedRows as $skippedRow) {
             bakery_audit_daily_line_diff($db, $skippedRow, null);
         }
+        bakery_customer_update_daily_total($db, (int)$daily['id']);
         $db->prepare(
-            'UPDATE daily_orders SET total_amount = 0, notes = ? WHERE id = ?'
+            'UPDATE daily_orders SET notes = ? WHERE id = ?'
         )->execute(['Customer skipped delivery', (int)$daily['id']]);
+        bakery_daily_order_block_standing_fill_if_empty($db, (int)$daily['id']);
     }
 
     bakery_portal_record_event($db, BAKERY_OP_PORTAL_DELIVERY_SKIPPED,

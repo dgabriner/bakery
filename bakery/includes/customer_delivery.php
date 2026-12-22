@@ -10,6 +10,7 @@ if (!defined('ACCESS_ALLOWED')) {
 
 require_once __DIR__ . '/billing.php';
 require_once __DIR__ . '/order_goods.php';
+require_once __DIR__ . '/photo_handler.php';
 
 /**
  * Customer-safe lifecycle keys derived from operational state.
@@ -402,11 +403,27 @@ function bakery_customer_delivery_photos(PDO $db, int $customerId, int $dailyOrd
 
     $photos = [];
     foreach ($rows as $row) {
+        $stored = (string)($row['file_path'] ?? '');
+        if ($stored === '' && !empty($row['filename'])) {
+            $stored = (string)$row['filename'];
+        }
+        $diskPath = '';
+        if (function_exists('bakery_driver_photo_disk_path')) {
+            $diskPath = bakery_driver_photo_disk_path($stored);
+        } else {
+            $candidate = dirname(__DIR__) . '/uploads/driver_photos/' . ltrim($stored, '/');
+            $diskPath = is_file($candidate) ? $candidate : '';
+        }
+        if ($diskPath === '') {
+            continue;
+        }
+        $photoUrl = BASE_URL . 'customer_portal_delivery_photo.php?id=' . (int)$row['id'];
         $photos[] = [
             'id' => (int)$row['id'],
             'photo_type' => (string)($row['photo_type'] ?? 'After'),
             'created_at' => (string)($row['created_at'] ?? ''),
-            'url' => BASE_URL . 'customer_portal_delivery_photo.php?id=' . (int)$row['id'],
+            'url' => $photoUrl,
+            'thumb_url' => $photoUrl . '&size=thumb',
             'has_location' => bakery_customer_delivery_gps_summary($row) !== null,
         ];
     }

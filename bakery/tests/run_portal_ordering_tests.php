@@ -337,15 +337,179 @@ portal_order_assert(bakery_customer_week_is_paused($db, $customerId, $pauseWeek)
 bakery_customer_unpause_week($db, $customer, $pauseWeek);
 portal_order_assert(!bakery_customer_week_is_paused($db, $customerId, $pauseWeek), 'Checked week unpause removes the pause');
 
+$creditSkipDate = date('Y-m-d', strtotime($openDate . ' +14 days'));
+while (!bakery_portal_order_is_open($creditSkipDate)) {
+    $creditSkipDate = date('Y-m-d', strtotime($creditSkipDate . ' +1 day'));
+}
+$creditProductId = 0;
+if (function_exists('bakery_billing_store_credit_product_id')) {
+    require_once $root . '/includes/billing_header.php';
+    $creditProductId = bakery_billing_store_credit_product_id($db);
+} else {
+    $creditProductId = (int)$db->query("SELECT id FROM products WHERE name = 'Store credit' LIMIT 1")->fetchColumn();
+}
+$creditColumnReady = column_exists($db, 'daily_order_items', 'is_store_credit');
+portal_order_assert($creditColumnReady && $creditProductId > 0, 'Fixture can write a store-credit line');
+bakery_customer_save_standing_line($db, $customer, $productId, bakery_standing_day_from_date($creditSkipDate), 20);
+$creditOrderId = bakery_customer_ensure_daily_order($db, $customer, $creditSkipDate);
+bakery_customer_save_daily_line($db, $customer, $creditSkipDate, $productId, 12);
+$db->prepare('DELETE FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?')->execute([$creditOrderId, $creditProductId]);
+$db->prepare(
+    'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_store_credit)
+     VALUES (?, ?, 2, -2.00, -4.00, 1)'
+)->execute([$creditOrderId, $creditProductId]);
+bakery_customer_skip_delivery($db, $customer, $creditSkipDate, 'store credit skip test');
+$goodsAfterSkip = 0;
+$creditAfterSkip = 0;
+$creditQtyAfterSkip = 0;
+foreach ($db->query('SELECT product_id, quantity, COALESCE(is_store_credit, 0) AS is_store_credit FROM daily_order_items WHERE daily_order_id = ' . (int)$creditOrderId)->fetchAll(PDO::FETCH_ASSOC) as $skipLine) {
+    if ((int)$skipLine['is_store_credit'] === 1) {
+        $creditAfterSkip++;
+        $creditQtyAfterSkip = (int)$skipLine['quantity'];
+    } elseif ((int)$skipLine['quantity'] > 0) {
+        $goodsAfterSkip++;
+    }
+}
+portal_order_assert($goodsAfterSkip === 0, 'Skip removes dated goods lines');
+portal_order_assert($creditAfterSkip === 1 && $creditQtyAfterSkip === 2, 'Skip keeps the store-credit line');
+bakery_customer_unskip_delivery($db, $customer, $creditSkipDate);
+$creditAfterUnskip = (int)$db->query(
+    'SELECT COUNT(*) FROM daily_order_items WHERE daily_order_id = ' . (int)$creditOrderId . ' AND COALESCE(is_store_credit, 0) = 1'
+)->fetchColumn();
+portal_order_assert($creditAfterUnskip === 1, 'Unskip still keeps the store-credit line');
+
+$routeCustomerName = 'Portal Route Filter Cafe';
+$db->prepare('DELETE FROM customers WHERE name = ?')->execute([$routeCustomerName]);
+$db->prepare(
+    "INSERT INTO customers (name, address, is_active) VALUES (?, '9 Route Lane', 1)"
+)->execute([$routeCustomerName]);
+$routeCustomerId = (int)$db->lastInsertId();
+if (column_exists($db, 'customers', 'portal_enabled')) {
+    $db->prepare('UPDATE customers SET portal_enabled = 1 WHERE id = ?')->execute([$routeCustomerId]);
+}
+portal_order_assert($routeCustomerId > 0, 'Route-filter customer was created');
+$routeCustomer = $db->prepare('SELECT id, name, pricing_tier, default_pan_dulce_price FROM customers WHERE id = ?');
+$routeCustomer->execute([$routeCustomerId]);
+$routeCustomerRow = $routeCustomer->fetch(PDO::FETCH_ASSOC);
+portal_order_assert(is_array($routeCustomerRow), 'Route-filter customer can be reloaded');
+$noRouteDate = date('Y-m-d', strtotime('+12 days'));
+$noRouteDay = bakery_standing_day_from_date($noRouteDate);
+$routeDay = $noRouteDay === 7 ? 1 : $noRouteDay + 1;
+$routeDate = $noRouteDate;
+while (bakery_standing_day_from_date($routeDate) !== $routeDay) {
+    $routeDate = date('Y-m-d', strtotime($routeDate . ' +1 day'));
+}
+bakery_customer_save_standing_line($db, $routeCustomerRow, $productId, $noRouteDay, 8);
+bakery_customer_save_standing_line($db, $routeCustomerRow, $productId, $routeDay, 8);
+$driverIdForRoute = (int)$db->query('SELECT id FROM drivers ORDER BY id LIMIT 1')->fetchColumn();
+if ($driverIdForRoute > 0 && table_exists($db, 'standing_routes')) {
+    $db->prepare('DELETE FROM standing_routes WHERE customer_id = ?')->execute([$routeCustomerId]);
+    $db->prepare(
+        'INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, 1)'
+    )->execute([$routeDay, $driverIdForRoute, $routeCustomerId]);
+}
+$routeHome = bakery_portal_cmd_home_deliveries($db, $routeCustomerId);
+$routeHomeDates = [];
+if (!empty($routeHome['next']['date'])) {
+    $routeHomeDates[] = $routeHome['next']['date'];
+}
+foreach ($routeHome['upcoming'] as $routeCard) {
+    $routeHomeDates[] = $routeCard['date'];
+}
+portal_order_assert(!in_array($noRouteDate, $routeHomeDates, true), 'Home hides a standing weekday with no route');
+portal_order_assert(in_array($routeDate, $routeHomeDates, true), 'Home still lists a standing weekday that has a route');
+$db->prepare('DELETE FROM standing_orders WHERE customer_id = ?')->execute([$routeCustomerId]);
+if (table_exists($db, 'standing_routes')) {
+    $db->prepare('DELETE FROM standing_routes WHERE customer_id = ?')->execute([$routeCustomerId]);
+}
+$db->prepare('DELETE FROM daily_order_items WHERE daily_order_id IN (SELECT id FROM daily_orders WHERE customer_id = ?)')->execute([$routeCustomerId]);
+$db->prepare('DELETE FROM daily_orders WHERE customer_id = ?')->execute([$routeCustomerId]);
+$db->prepare('DELETE FROM customers WHERE id = ?')->execute([$routeCustomerId]);
+
+$deliverySrc = (string)file_get_contents($root . '/customer_portal_delivery.php');
+$homeSrc = (string)file_get_contents($root . '/customer_portal.php');
+portal_order_assert(
+    strpos($deliverySrc, "function_exists('bakery_portal_contact_links_html')") !== false
+        && strpos($deliverySrc, 'bakery_portal_contact_links_html(true)') !== false,
+    'Delivery page calls the contact snippet on a failed delivery when it exists'
+);
+portal_order_assert(
+    strpos($homeSrc, "function_exists('bakery_portal_contact_links_html')") !== false,
+    'Home calls the contact snippet on a failed delivery when it exists'
+);
+portal_order_assert(
+    strpos($deliverySrc, "thumb_url") !== false,
+    'Delivery page renders proof thumbnails'
+);
+
+$photoDate = '2026-08-04';
+$photoOrder = bakery_customer_daily_order_row($db, $customerId, $photoDate);
+$createdPhotoOrder = false;
+if (!$photoOrder) {
+    $db->prepare(
+        'INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, \'delivered\', 10.00)'
+    )->execute([$customerId, $photoDate]);
+    $photoOrder = bakery_customer_daily_order_row($db, $customerId, $photoDate);
+    $createdPhotoOrder = true;
+}
+$photoDriverId = (int)$db->query('SELECT id FROM drivers ORDER BY id LIMIT 1')->fetchColumn();
+$photoDir = $root . '/uploads/driver_photos/portal-ordering-test';
+$presentName = 'portal-ordering-present.jpg';
+$missingName = 'portal-ordering-missing.jpg';
+$createdPhotoIds = [];
+if ($photoDriverId > 0 && table_exists($db, 'driver_photos') && !empty($photoOrder['id'])) {
+    if (!is_dir($photoDir) && !mkdir($photoDir, 0755, true) && !is_dir($photoDir)) {
+        portal_order_assert(false, 'Could not create a photo test folder');
+    } else {
+        file_put_contents($photoDir . '/' . $presentName, 'present-photo');
+        $insertPhoto = $db->prepare(
+            'INSERT INTO driver_photos (driver_id, customer_id, delivery_date, filename, original_filename, file_path, file_size, mime_type, photo_type)
+             VALUES (?, ?, ?, ?, ?, ?, 12, \'image/jpeg\', ?)'
+        );
+        $insertPhoto->execute([$photoDriverId, $customerId, $photoDate, $presentName, $presentName, 'portal-ordering-test/' . $presentName, 'After']);
+        $createdPhotoIds[] = (int)$db->lastInsertId();
+        $insertPhoto->execute([$photoDriverId, $customerId, $photoDate, $missingName, $missingName, 'portal-ordering-test/' . $missingName, 'Before']);
+        $createdPhotoIds[] = (int)$db->lastInsertId();
+        $listedPhotos = bakery_customer_delivery_photos($db, $customerId, (int)$photoOrder['id'], $photoDate);
+        $listedIds = array_map(static function ($photo) {
+            return (int)$photo['id'];
+        }, $listedPhotos);
+        portal_order_assert(in_array($createdPhotoIds[0], $listedIds, true), 'Proof list includes a photo whose file exists');
+        portal_order_assert(!in_array($createdPhotoIds[1], $listedIds, true), 'Proof list hides a photo whose file is missing');
+        $presentPhoto = null;
+        foreach ($listedPhotos as $listedPhoto) {
+            if ((int)$listedPhoto['id'] === $createdPhotoIds[0]) {
+                $presentPhoto = $listedPhoto;
+            }
+        }
+        portal_order_assert(
+            is_array($presentPhoto) && strpos((string)($presentPhoto['thumb_url'] ?? ''), 'size=thumb') !== false,
+            'Existing proof photo includes a thumbnail URL'
+        );
+    }
+} else {
+    echo "SKIP  proof photo file check (no driver or photo table)\n";
+}
+
 // Cleanup test artifacts created on future dates.
-foreach ([$openDate, $skipDate, $closedCustomerDate] as $cleanDate) {
+foreach ([$openDate, $skipDate, $closedCustomerDate, $creditSkipDate] as $cleanDate) {
     $row = bakery_customer_daily_order_row($db, $customerId, $cleanDate);
     if ($row && $cleanDate !== '2026-08-03') {
         $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id = ?')->execute([(int)$row['id']]);
         $db->prepare('DELETE FROM daily_orders WHERE id = ?')->execute([(int)$row['id']]);
     }
 }
-$db->prepare('DELETE FROM customer_delivery_skips WHERE customer_id = ? AND skip_date = ?')->execute([$customerId, $skipDate]);
+$db->prepare('DELETE FROM customer_delivery_skips WHERE customer_id = ? AND skip_date IN (?, ?)')->execute([$customerId, $skipDate, $creditSkipDate]);
+if (!empty($createdPhotoIds)) {
+    $photoPlaceholders = implode(',', array_fill(0, count($createdPhotoIds), '?'));
+    $db->prepare("DELETE FROM driver_photos WHERE id IN ($photoPlaceholders)")->execute($createdPhotoIds);
+}
+if (!empty($createdPhotoOrder) && !empty($photoOrder['id'])) {
+    $db->prepare('DELETE FROM daily_orders WHERE id = ?')->execute([(int)$photoOrder['id']]);
+}
+if (isset($photoDir) && is_file($photoDir . '/' . $presentName)) {
+    unlink($photoDir . '/' . $presentName);
+}
 if ($originalStanding > 0) {
     bakery_customer_save_standing_line($db, $customer, $productId, $standingDay, $originalStanding);
 }

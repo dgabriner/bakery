@@ -137,6 +137,9 @@ $portalCustomerName = $customer['name'];
           <?php if (!empty($nextDelivery['status_message'])): ?>
             <p class="delivery-card-summary"><?php echo htmlspecialchars($nextDelivery['status_message']); ?></p>
           <?php endif; ?>
+          <?php if (($nextDelivery['status']['key'] ?? '') === 'failed' && function_exists('bakery_portal_contact_links_html')): ?>
+            <?php echo bakery_portal_contact_links_html(true); ?>
+          <?php endif; ?>
           <?php if (!empty($nextDelivery['progress'])): ?>
             <p class="delivery-progress" style="font-weight:600;margin-top:8px"><?php echo htmlspecialchars($nextDelivery['progress']); ?></p>
           <?php endif; ?>
