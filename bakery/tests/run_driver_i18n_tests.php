@@ -3,9 +3,11 @@
  * Driver phone dictionary: every di / i18n / t() key used by includes/driver_*.js
  * must exist in window.__DRIVER_PAGE_I18N__ in driver.php.
  *
- * Loop 01 adds prep_removed and prep_added to that dictionary. Until that loop
- * merges, those two keys are expected to be missing. fail_reason_required is a
- * fallback after problem_reason_required, which is already in the dictionary.
+ * Loop 01 adds prep_removed and prep_added to that dictionary. Those two keys
+ * are allowed to be missing only while they are absent from driver.php. Once
+ * both are present, this suite fails until the allow-list is removed.
+ * fail_reason_required is satisfied when problem_reason_required is in the
+ * dictionary, because the route script uses it only as a fallback.
  *
  * Usage: php tests/run_driver_i18n_tests.php
  */
@@ -72,13 +74,13 @@ foreach ($jsFiles as $path) {
 }
 driver_i18n_assert('driver JS reads dictionary keys', $used !== []);
 
-// Loop 01 adds prep_removed and prep_added to driver.php. Keep them expected
-// until that loop merges. fail_reason_required is only a fallback.
-$expectedMissingUntilLoop01 = [
-    'prep_removed' => true,
-    'prep_added' => true,
-    'fail_reason_required' => true,
-];
+$loop01Landed = isset($dict['prep_removed'], $dict['prep_added']);
+driver_i18n_assert(
+    $loop01Landed
+        ? 'loop 01 has landed: remove the allow-list'
+        : 'prep_removed and prep_added may stay missing until loop 01 lands',
+    !$loop01Landed
+);
 
 $missing = [];
 $unexpectedMissing = [];
@@ -86,8 +88,12 @@ foreach ($used as $key => $files) {
     if (isset($dict[$key])) {
         continue;
     }
+    if ($key === 'fail_reason_required' && isset($dict['problem_reason_required'])) {
+        continue;
+    }
     $missing[$key] = array_keys($files);
-    if (!isset($expectedMissingUntilLoop01[$key])) {
+    $allowedWhileAbsent = ($key === 'prep_removed' || $key === 'prep_added') && !isset($dict[$key]);
+    if (!$allowedWhileAbsent) {
         $unexpectedMissing[$key] = array_keys($files);
     }
 }
@@ -95,19 +101,14 @@ ksort($missing);
 ksort($unexpectedMissing);
 
 driver_i18n_assert(
-    'every driver JS dictionary key exists in driver.php, except keys loop 01 still has to add'
+    'every driver JS dictionary key exists in driver.php, except prep keys still waiting on loop 01'
         . ($unexpectedMissing === [] ? '' : ' (missing: ' . implode(', ', array_keys($unexpectedMissing)) . ')'),
     $unexpectedMissing === []
 );
-if (!isset($dict['prep_removed']) || !isset($dict['prep_added'])) {
-    echo "NOTE  prep_removed and prep_added are expected missing until loop 01 merges and adds them to driver.php.\n";
-}
-
 if ($missing !== []) {
-    echo "Expected missing until loop 01 merges:\n";
+    echo "Allowed missing while absent from driver.php:\n";
     foreach ($missing as $key => $files) {
-        $mark = isset($expectedMissingUntilLoop01[$key]) ? 'expected' : 'UNEXPECTED';
-        echo '  ' . $mark . '  ' . $key . '  (' . implode(', ', $files) . ")\n";
+        echo '  ' . $key . '  (' . implode(', ', $files) . ")\n";
     }
 }
 

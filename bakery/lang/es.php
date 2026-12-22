@@ -8128,7 +8128,7 @@ return [
     'driver.unknown_action' => 'Acción desconocida',
     'driver.invalid_driver_id' => 'El repartidor no es válido',
     'driver.delivery_already_confirmed' => 'Esta entrega ya estaba confirmada.',
-    'driver.photo_post_required' => 'Esta foto solo se puede enviar desde la app',
+    'driver.photo_post_required' => 'Solicitud no válida',
     'driver.photo_driver_required' => 'Falta el repartidor',
     'driver.photo_no_driver_profile' => 'No hay un perfil de repartidor para guardar la foto de la tienda',
     'driver.photo_driver_customer_required' => 'Faltan el repartidor y la tienda',
