@@ -65,6 +65,45 @@ assert_eq('standing_routes.reason_zone', $sun['reason_key'], 'zone fallback reas
 $mon = bakery_standing_route_decide(null, [], 1, 'East Bay', true, 7, $names);
 assert_eq(4, $mon['suggest_driver_id'], 'Monday East Bay is Marcos not Sergio');
 
+echo "\n=== Decide: zone fallback only where there is demand ===\n";
+$quiet = bakery_standing_route_decide(null, [], 7, 'Centro', false, 7, $names);
+assert_eq('empty', $quiet['status'], 'no orders and no deliveries that day: no zone suggestion');
+assert_eq(null, $quiet['suggest_driver_id'], 'quiet day suggests nobody');
+assert_true(!$quiet['applyable'], 'quiet day is not applyable');
+
+$quietStanding = bakery_standing_route_decide(4, [], 7, 'Centro', false, 7, $names);
+assert_eq('keep', $quietStanding['status'], 'standing on a quiet day is kept, not switched by zone');
+
+$oneVisit = bakery_standing_route_decide(null, [['driver_id' => 2, 'name' => 'Laura', 'visits' => 1]], 1, 'Centro', false, 7, $names);
+assert_eq('add', $oneVisit['status'], 'one delivery that day still lets the zone suggest');
+assert_eq(4, $oneVisit['suggest_driver_id'], 'Monday Centro zone is Marcos');
+
+echo "\n=== Decide: a standing driver who delivers is not overruled by zone ===\n";
+$splitStanding = bakery_standing_route_decide(1, [
+    ['driver_id' => 1, 'name' => 'Sergio', 'visits' => 3],
+    ['driver_id' => 7, 'name' => 'Juan', 'visits' => 3],
+], 3, 'Centro', true, 7, $names);
+assert_eq('keep', $splitStanding['status'], 'standing Sergio drove half the visits: keep, no zone switch to Marcos');
+assert_true(!$splitStanding['applyable'], 'no switch offered');
+
+$zoneAgrees = bakery_standing_route_decide(4, [
+    ['driver_id' => 4, 'name' => 'Marcos', 'visits' => 1],
+    ['driver_id' => 2, 'name' => 'Laura', 'visits' => 1],
+], 3, 'Centro', true, 7, $names);
+assert_eq('match', $zoneAgrees['status'], 'zone agrees with a standing driver who delivers: match');
+
+echo "\n=== Decide: archived drivers are never suggested ===\n";
+$active = ['marcos' => 4, 'sergio' => 1, 'laura' => 2, 'marisol' => 6];
+$archivedUsual = bakery_standing_route_decide(null, [['driver_id' => 7, 'name' => 'Juan', 'visits' => 3]], 3, 'Mission', true, null, $active);
+assert_true($archivedUsual['usual_archived'], 'usual driver flagged archived');
+assert_true((int)$archivedUsual['suggest_driver_id'] !== 7, 'archived usual driver is not suggested');
+assert_eq(1, $archivedUsual['suggest_driver_id'], 'Wednesday Mission falls to the zone driver instead');
+
+$archivedNoZone = bakery_standing_route_decide(null, [['driver_id' => 7, 'name' => 'Juan', 'visits' => 3]], 2, 'Mission', false, null, $active);
+assert_eq('ask', $archivedNoZone['status'], 'archived usual with no zone answer asks a person');
+assert_eq('standing_routes.reason_usual_archived', $archivedNoZone['reason_key'], 'reason names the archived driver');
+assert_true(!$archivedNoZone['applyable'], 'nothing to apply');
+
 echo "\n=== Save standing route ===\n";
 $stamp = 'SRAnal ' . substr(bin2hex(random_bytes(4)), 0, 8);
 $db->prepare('INSERT INTO customers (name, zone, is_active) VALUES (?, ?, 1)')->execute([$stamp, 'Centro']);
@@ -82,6 +121,30 @@ assert_eq($driverId, (int)$stmt->fetchColumn(), 'Monday standing saved');
 bakery_standing_route_save($db, $customerId, 0, 1);
 $stmt->execute([$customerId]);
 assert_eq(false, $stmt->fetchColumn(), 'clearing driver removes standing row');
+
+echo "\n=== Store analysis: one store, archived standing driver ===\n";
+if (bakery_drivers_support_archive_column($db)) {
+    $db->prepare('INSERT INTO drivers (name, archived) VALUES (?, 1)')->execute(['Gone ' . $stamp]);
+    $goneId = (int)$db->lastInsertId();
+    $db->prepare('INSERT INTO standing_routes (driver_id, customer_id, day_of_week) VALUES (?, ?, 2)')->execute([$goneId, $customerId]);
+    $one = bakery_standing_route_store_analysis($db, $customerId);
+    assert_eq(1, count($one['stores']), 'scoped analysis returns just that store');
+    assert_eq($customerId, (int)($one['stores'][0]['id'] ?? 0), 'scoped analysis is the requested store');
+    $cell = $one['stores'][0]['days'][2] ?? [];
+    assert_true(!empty($cell['standing_archived']), 'standing on an archived driver is flagged');
+    assert_eq('change', $cell['status'] ?? '', 'archived standing needs a new driver');
+    assert_eq('standing_routes.reason_standing_archived', $cell['reason_key'] ?? '', 'reason says the driver is archived');
+    assert_eq('Gone ' . $stamp, $one['driver_names'][$goneId] ?? null, 'archived driver keeps its name');
+    $offered = array_map(static function ($d) { return (int)$d['id']; }, $one['drivers']);
+    assert_true(!in_array($goneId, $offered, true), 'archived driver is not offered in the dropdown list');
+    assert_eq(0, bakery_standing_route_apply_suggestions($db, $customerId), 'apply never writes an archived driver');
+    $db->prepare('DELETE FROM standing_routes WHERE customer_id = ?')->execute([$customerId]);
+    $db->prepare('DELETE FROM drivers WHERE id = ?')->execute([$goneId]);
+    $gone = bakery_standing_route_store_analysis($db, $customerId);
+    assert_eq(0, count($gone['stores']), 'a store with no standing, orders or history drops out of the scoped analysis');
+} else {
+    echo "SKIP  drivers.archived column missing\n";
+}
 
 $src = (string)file_get_contents($root . '/standing_routes.php');
 assert_true(strpos(ltrim($src), '<?php') === 0, 'standing_routes.php starts with PHP so POST JSON is clean');
@@ -101,7 +164,15 @@ $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$customerId]);
 $standingJs = (string)file_get_contents($root . '/includes/standing_routes.js');
 assert_true(strpos($standingJs, 'function bakeryWarnStandingStopLimit') !== false, 'standing routes warn before saving an over-limit day');
 assert_true(strpos($standingJs, 'stops, limit ') !== false, 'the standing-route warning names the stop limit');
-assert_true(strpos($standingJs, 'bakeryLoadDriverLastUsed') !== false, 'standing routes ask for each driver\'s last app use');
+assert_true(strpos($src, 'bakery_driver_last_app_use(') !== false, 'standing routes show each driver\'s last app use');
+assert_true(strpos($src, "(string)(\$_POST['render'] ?? '') === 'row'") !== false, 'a By store save returns just the re-rendered row');
+assert_true(strpos($standingJs, "render: 'row'") !== false, 'By store saves ask for the row instead of reloading the page');
+assert_true(strpos($standingJs, 'window.location.reload') === false, 'no full-page reload after a save');
+assert_true(strpos($standingJs, 'window.confirm(') !== false, 'removing a stop on the Driver board asks first');
+assert_true(strpos($standingJs, 'window.alert(') === false, 'stop-limit warning no longer blocks with an alert');
+assert_true(strpos($src, 'onclick=') === false, 'no inline click handlers on the page');
+assert_true(strpos($src, 'standing_orders_manager.php?customer_id=') !== false, 'a store links to its own standing orders');
+assert_true(strpos($src, 'standing_routes.archived') !== false, 'an archived standing driver is shown by name');
 
 echo "\n{$GLOBALS['TEST_PASS']} passed, {$GLOBALS['TEST_FAIL']} failed\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);
