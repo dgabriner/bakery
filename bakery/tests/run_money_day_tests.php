@@ -143,7 +143,14 @@ $insertStop = static function (
     return $orderId;
 };
 
+$createdOrders = [];
+$createdCustomers = [$cashStore, $openCashStore, $invoiceStore, $unconfirmedStore, $prepaidStore, $southStore];
+$createdUsers = [$driverUserId, $managerUserId];
+$createdDrivers = [$northId, $southId];
+
+try {
 $cashOrder = $insertStop($cashStore, $northId, 4, 5.00, 16.00, 16.00, true, 'delivered');
+$createdOrders[] = $cashOrder;
 $db->prepare('UPDATE daily_orders SET credits_taken_back = 2 WHERE id = ?')->execute([$cashOrder]);
 $db->prepare(
     'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_store_credit)
@@ -157,6 +164,7 @@ $prepaidOrder = $insertStop($prepaidStore, $northId, 2, 5.00, 10.00, null, true,
 $db->prepare('UPDATE daily_orders SET square_invoice_id = ?, square_status = ? WHERE id = ?')
     ->execute(['sq_money_day_prepaid', 'PAID', $prepaidOrder]);
 $southOrder = $insertStop($southStore, $southId, 4, 5.00, 20.00, 20.00, true, 'delivered');
+array_push($createdOrders, $openCashOrder, $invoiceOrder, $unconfirmedOrder, $prepaidOrder, $southOrder);
 
 bakery_cod_turnin_record($db, $northId, $date, 16.00, $driverUserId);
 bakery_cod_turnin_record($db, $southId, $date, 18.00, $managerUserId);
@@ -251,6 +259,71 @@ money_float(36.00, $day['collected_recorded'], 'day collected recorded');
 money_float(48.00, $day['cod_expected'], 'day expected cash');
 assert_eq(1, (int)$day['unconfirmed'], 'day unconfirmed count');
 
+$db->prepare('UPDATE daily_orders SET amount_collected = 8.00 WHERE id = ?')->execute([$unconfirmedOrder]);
+$db->prepare('UPDATE daily_orders SET amount_collected = 10.00 WHERE id = ?')->execute([$prepaidOrder]);
+$afterCash = bakery_money_day($db, $date);
+money_float(36.00, $afterCash['collected_recorded'], 'cash typed on an unconfirmed stop and a prepaid stop does not change collected');
+money_float(48.00, $afterCash['cod_expected'], 'cash typed on an unconfirmed stop and a prepaid stop does not change expected cash');
+$afterNorth = null;
+foreach ($afterCash['drivers'] as $row) {
+    if ((int)$row['driver_id'] === $northId) {
+        $afterNorth = $row;
+        break;
+    }
+}
+$afterStores = $storeByOrder($afterNorth);
+money_float(null, $afterStores[$unconfirmedOrder]['collected_recorded'], 'unconfirmed cash stays excluded');
+money_float(null, $afterStores[$prepaidOrder]['collected_recorded'], 'prepaid cash stays excluded');
+
+$overrideStore = $insertCustomer('Override Prepaid ' . $suffix, 'cod');
+$unpricedStore = $insertCustomer('Unpriced Stop ' . $suffix, 'cod');
+$emptyStore = $insertCustomer('Empty Unconfirmed ' . $suffix, 'cod');
+$switchedStore = $insertCustomer('Switched Terms ' . $suffix, 'cod');
+$failedStore = $insertCustomer('Failed Stop ' . $suffix, 'cod');
+array_push($createdCustomers, $overrideStore, $unpricedStore, $emptyStore, $switchedStore, $failedStore);
+
+$overrideOrder = $insertStop($overrideStore, $northId, 2, 5.00, 10.00, 10.00, true, 'delivered');
+$db->prepare('UPDATE daily_orders SET square_invoice_id = ?, square_status = ?, cod_square_override_reason = ? WHERE id = ?')
+    ->execute(['sq_money_day_override', 'PAID', 'Cash after the Square link failed', $overrideOrder]);
+$unpricedOrder = $insertStop($unpricedStore, $northId, 2, 0.00, 0.00, null, true, 'delivered');
+$db->prepare('UPDATE daily_order_items SET unit_price = 0, line_total = 0 WHERE daily_order_id = ?')->execute([$unpricedOrder]);
+$db->prepare(
+    'INSERT INTO daily_orders (customer_id, order_date, status, total_amount, driver_id)
+     VALUES (?, ?, ?, 0, ?)'
+)->execute([$emptyStore, $date, 'pending', $northId]);
+$emptyOrder = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+     VALUES (?, ?, ?, 20, ?)'
+)->execute([$emptyOrder, $northId, $date, 'pending']);
+$switchedOrder = $insertStop($switchedStore, $northId, 2, 7.00, 14.00, 14.00, true, 'delivered');
+$db->prepare("UPDATE customers SET payment_terms = 'invoice', payment_collection = 'signature' WHERE id = ?")->execute([$switchedStore]);
+$failedOrder = $insertStop($failedStore, $northId, 2, 6.00, 12.00, 12.00, true, 'delivered');
+$db->prepare("UPDATE daily_order_assignments SET delivery_status = 'failed' WHERE daily_order_id = ?")->execute([$failedOrder]);
+array_push($createdOrders, $overrideOrder, $unpricedOrder, $emptyOrder, $switchedOrder, $failedOrder);
+
+$extra = bakery_money_day($db, $date);
+$extraNorth = null;
+foreach ($extra['drivers'] as $row) {
+    if ((int)$row['driver_id'] === $northId) {
+        $extraNorth = $row;
+        break;
+    }
+}
+$extraStores = $storeByOrder($extraNorth);
+money_float(10.00, $extraStores[$overrideOrder]['collected_recorded'], 'a prepaid stop with an override and cash counts');
+money_float(10.00, $extraStores[$overrideOrder]['cod_expected'], 'a prepaid override still has expected cash');
+money_float(null, $extraStores[$unpricedOrder]['ordered'], 'an unpriced stop has no ordered amount');
+assert_true(!isset($extraStores[$emptyOrder]), 'an unconfirmed stop with no pieces is left off the day');
+money_float(14.00, $extraStores[$switchedOrder]['collected_recorded'], 'cash recorded at confirm still counts after the store moves to invoice');
+assert_true(!empty($extraStores[$switchedOrder]['terms_changed']), 'the later terms change is flagged');
+assert_true(!empty($extraStores[$failedOrder]['failed']), 'a failed stop stays on the driver');
+money_float(null, $extraStores[$failedOrder]['billed'], 'a failed stop is kept out of billed');
+money_float(null, $extraStores[$failedOrder]['collected_recorded'], 'a failed stop is kept out of cash');
+assert_eq(1, (int)$extraNorth['failed'], 'north counts the failed stop');
+assert_eq(1, (int)$extraNorth['unconfirmed'], 'the empty unconfirmed stop is not counted as not closed');
+money_float(40.00, $extraNorth['collected_recorded'], 'north collected adds the override cash and the switched-terms cash');
+
 $one = bakery_cod_turnin_get_with_recorder($db, $northId, $date);
 assert_true(is_array($one), 'turn-in helper returns the north row');
 assert_eq('driver', (string)$one['recorded_by_role'], 'turn-in helper returns the recorder role');
@@ -267,24 +340,36 @@ assert_true(strpos($html, bakery_t('billing.money_not_recorded')) !== false, 'pa
 assert_true(strpos($html, 'bc-variance-alert') !== false, 'panel paints the real variance');
 assert_true(strpos($html, 'North Driver User') !== false, 'panel shows who recorded the driver turn-in');
 assert_true(strpos($html, 'South Manager User') !== false, 'panel shows who recorded the manager turn-in');
+assert_true(strpos($html, bakery_t('billing.money_expected')) !== false, 'panel shows expected cash');
+assert_true(strpos($html, bakery_t('ux.manager.cash_unrecorded_stops', ['n' => '1'])) !== false || strpos($html, 'billing.money_not_recorded') !== false, 'panel names stops whose cash was not recorded');
+assert_true(strpos($html, bakery_t('billing.money_collected') . ': ' . bakery_t('billing.money_not_recorded')) === false, 'panel does not say collected and not recorded together');
 assert_true(strpos($html, 'name="cod_date"') !== false, 'panel keeps the date picker');
-assert_true(preg_match('/Pine Open Cash ' . preg_quote($suffix, '/') . '[\\s\\S]{0,400}' . preg_quote(bakery_t('billing.money_not_recorded'), '/') . '/', $html) === 1, 'the COD store with no cash shows not recorded');
+assert_true(preg_match('/Pine Open Cash ' . preg_quote($suffix, '/') . '[\\s\\S]{0,900}' . preg_quote(bakery_t('billing.money_not_recorded'), '/') . '/', $html) === 1, 'the COD store with no cash shows not recorded');
+assert_true(strpos($html, (string)$extraNorth['turnin']['recorded_at']) === false, 'panel shows the turn-in as a clock time');
 
 $panelSrc = (string)file_get_contents($root . '/includes/billing_panel_cod_day.php');
 assert_true(strpos($panelSrc, 'bakery_money_day') !== false, 'COD panel reads the money day helper');
 assert_true(strpos($panelSrc, 'UPDATE ') === false, 'COD panel does not write');
 
-$orderIds = [$cashOrder, $openCashOrder, $invoiceOrder, $unconfirmedOrder, $prepaidOrder, $southOrder];
-$in = implode(',', array_map('intval', $orderIds));
-$db->exec("DELETE FROM daily_order_assignments WHERE daily_order_id IN ({$in})");
-$db->exec("DELETE FROM daily_order_items WHERE daily_order_id IN ({$in})");
-$db->exec("DELETE FROM daily_orders WHERE id IN ({$in})");
-$db->prepare('DELETE FROM cod_turnins WHERE turnin_date = ? AND driver_id IN (?, ?)')->execute([$date, $northId, $southId]);
-$db->prepare('DELETE FROM customers WHERE id IN (?, ?, ?, ?, ?, ?)')->execute([
-    $cashStore, $openCashStore, $invoiceStore, $unconfirmedStore, $prepaidStore, $southStore,
-]);
-$db->prepare('DELETE FROM users WHERE id IN (?, ?)')->execute([$driverUserId, $managerUserId]);
-$db->prepare('DELETE FROM drivers WHERE id IN (?, ?)')->execute([$northId, $southId]);
+} finally {
+    $orderIds = array_values(array_filter(array_map('intval', $createdOrders)));
+    if ($orderIds !== []) {
+        $in = implode(',', $orderIds);
+        $db->exec("DELETE FROM daily_order_assignments WHERE daily_order_id IN ({$in})");
+        $db->exec("DELETE FROM daily_order_items WHERE daily_order_id IN ({$in})");
+        $db->exec("DELETE FROM daily_orders WHERE id IN ({$in})");
+    }
+    $db->prepare('DELETE FROM cod_turnins WHERE turnin_date = ? AND driver_id IN (?, ?)')->execute([$date, $northId, $southId]);
+    foreach ($createdCustomers as $customerId) {
+        $db->prepare('DELETE FROM customers WHERE id = ?')->execute([(int)$customerId]);
+    }
+    foreach ($createdUsers as $userId) {
+        $db->prepare('DELETE FROM users WHERE id = ?')->execute([(int)$userId]);
+    }
+    foreach ($createdDrivers as $driverId) {
+        $db->prepare('DELETE FROM drivers WHERE id = ?')->execute([(int)$driverId]);
+    }
+}
 
 echo "\n{$GLOBALS['TEST_PASS']} passed, {$GLOBALS['TEST_FAIL']} failed\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);

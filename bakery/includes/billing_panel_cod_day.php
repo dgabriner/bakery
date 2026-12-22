@@ -1,8 +1,7 @@
 <?php
 /**
- * Daily money by driver: ordered, billed, and cash recorded.
- * Read only. Invoice and check accounts stay on the invoice list for sending,
- * and still show here so the day's billed total is complete.
+ * Daily money by driver: ordered, billed, expected cash, and cash recorded.
+ * Read only.
  */
 if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
@@ -17,39 +16,51 @@ if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $codDate)) {
 $moneyDay = bakery_money_day($db, $codDate);
 $codRows = $moneyDay['drivers'];
 
-$moneyLabel = static function ($amount): string {
+$moneyLabel = static function ($amount, bool $partial = false): string {
     if ($amount === null || $amount === '') {
         return bakery_t('billing.money_not_recorded');
     }
-    return '$' . number_format((float)$amount, 2);
+    $text = '$' . number_format((float)$amount, 2);
+    if ($partial) {
+        $text .= ' ' . bakery_t('billing.money_ordered_partial');
+    }
+    return $text;
 };
-$cashLabel = static function (array $row) use ($moneyLabel): string {
-    $state = (string)($row['cash_state'] ?? '');
+$stateLabel = static function (array $row, string $stateKey, string $amountKey) use ($moneyLabel): string {
+    $state = (string)($row[$stateKey] ?? '');
     if ($state === 'not_cash') {
         return bakery_t('billing.money_not_cash');
     }
-    if ($state === 'not_recorded' || ($row['collected_recorded'] ?? null) === null) {
+    if ($state === 'not_recorded' || ($row[$amountKey] ?? null) === null) {
         return bakery_t('billing.money_not_recorded');
     }
-    return $moneyLabel($row['collected_recorded']);
+    return $moneyLabel($row[$amountKey]);
 };
 $roleLabel = static function (string $role): string {
-    if ($role === 'driver' || $role === 'driver_assistant') {
-        $label = bakery_t('billing.money_role_driver');
-        return $label === 'billing.money_role_driver' ? $role : $label;
+    if ($role === '') {
+        return '';
     }
-    if ($role === 'manager' || $role === 'administrator') {
-        $label = bakery_t('billing.money_role_manager');
-        return $label === 'billing.money_role_manager' ? $role : $label;
-    }
-    return $role;
+    return bakery_t('role.' . $role);
 };
-$recordedBy = static function (string $name, string $role): string {
-    $translated = bakery_t('billing.money_recorded_by', ['name' => $name, 'role' => $role]);
-    if ($translated === 'billing.money_recorded_by' || strpos($translated, $name) === false) {
-        return trim($name . ($role !== '' ? ' (' . $role . ')' : ''));
+$clockLabel = static function (string $when): string {
+    $ts = strtotime($when);
+    if ($ts === false) {
+        return $when;
     }
-    return $translated;
+    return date('g:i A', $ts);
+};
+$varianceLabel = static function (?float $variance): string {
+    if ($variance === null) {
+        return '';
+    }
+    $amount = '$' . number_format(abs($variance), 2);
+    if ($variance > 0) {
+        return bakery_t('billing.money_short', ['amount' => $amount]);
+    }
+    if ($variance < 0) {
+        return bakery_t('billing.money_over', ['amount' => $amount]);
+    }
+    return bakery_t('billing.money_variance_even');
 };
 ?>
 <style>
@@ -81,7 +92,7 @@ $recordedBy = static function (string $name, string $role): string {
 }
 </style>
 <section class="bc-panel" id="cod-day-report">
-    <h2 style="margin:0 0 8px;font-size:1.1rem"><?php echo htmlspecialchars(bakery_t('billing.cod_day_title')); ?></h2>
+    <h2 style="margin:0 0 8px;font-size:1.1rem"><?php echo htmlspecialchars(bakery_t('billing.money_day_title')); ?></h2>
     <p class="bc-note"><?php echo htmlspecialchars(bakery_t('billing.money_day_note')); ?></p>
     <form class="bc-form" method="get">
         <input type="hidden" name="panel" value="cod">
@@ -91,18 +102,13 @@ $recordedBy = static function (string $name, string $role): string {
         <button class="bc-btn bc-btn-primary" type="submit"><?php echo htmlspecialchars(bakery_t('billing.cod_day_show')); ?></button>
     </form>
     <div class="bc-grid">
-        <div class="bc-metric"><strong><?php echo htmlspecialchars($moneyLabel($moneyDay['ordered'])); ?></strong><span><?php echo htmlspecialchars(bakery_t('billing.money_ordered')); ?></span></div>
+        <div class="bc-metric"><strong><?php echo htmlspecialchars($moneyLabel($moneyDay['ordered'], !empty($moneyDay['ordered_partial']))); ?></strong><span><?php echo htmlspecialchars(bakery_t('billing.money_ordered')); ?></span></div>
         <div class="bc-metric"><strong><?php echo htmlspecialchars($moneyLabel($moneyDay['billed'])); ?></strong><span><?php echo htmlspecialchars(bakery_t('billing.money_billed')); ?></span></div>
+        <div class="bc-metric"><strong><?php echo htmlspecialchars($moneyDay['cod_expected'] === null ? bakery_t('billing.money_not_recorded') : $moneyLabel($moneyDay['cod_expected'])); ?></strong><span><?php echo htmlspecialchars(bakery_t('billing.money_expected')); ?></span></div>
         <div class="bc-metric"><strong><?php echo htmlspecialchars($moneyDay['collected_recorded'] === null ? bakery_t('billing.money_not_recorded') : $moneyLabel($moneyDay['collected_recorded'])); ?></strong><span><?php echo htmlspecialchars(bakery_t('billing.money_collected')); ?></span></div>
     </div>
     <?php if ($codRows === []): ?>
-        <?php
-        $emptyText = bakery_t('billing.money_day_empty');
-        if ($emptyText === 'billing.money_day_empty') {
-            $emptyText = bakery_t('billing.cod_day_empty');
-        }
-        ?>
-        <p><?php echo htmlspecialchars($emptyText); ?></p>
+        <p><?php echo htmlspecialchars(bakery_t('billing.money_day_empty')); ?></p>
     <?php else: ?>
         <table class="bc-table">
             <thead>
@@ -110,6 +116,7 @@ $recordedBy = static function (string $name, string $role): string {
                     <th><?php echo htmlspecialchars(bakery_t('billing.cod_driver')); ?></th>
                     <th class="num"><?php echo htmlspecialchars(bakery_t('billing.money_ordered')); ?></th>
                     <th class="num"><?php echo htmlspecialchars(bakery_t('billing.money_billed')); ?></th>
+                    <th class="num"><?php echo htmlspecialchars(bakery_t('billing.money_expected')); ?></th>
                     <th class="num"><?php echo htmlspecialchars(bakery_t('billing.money_collected')); ?></th>
                 </tr>
             </thead>
@@ -117,47 +124,45 @@ $recordedBy = static function (string $name, string $role): string {
             <?php foreach ($codRows as $row): ?>
                 <?php
                 $turnin = is_array($row['turnin'] ?? null) ? $row['turnin'] : null;
-                $driverCashState = ($row['collected_recorded'] ?? null) === null ? 'not_recorded' : 'recorded';
                 $driverHasCashStop = false;
-                $driverMissingCash = false;
                 foreach ($row['stores'] as $storeRow) {
-                    if (($storeRow['cash_state'] ?? '') !== 'not_cash') {
+                    if (($storeRow['cash_state'] ?? '') !== 'not_cash' || ($storeRow['expected_state'] ?? '') !== 'not_cash') {
                         $driverHasCashStop = true;
-                    }
-                    if (($storeRow['cash_state'] ?? '') === 'not_recorded') {
-                        $driverMissingCash = true;
+                        break;
                     }
                 }
-                if (!$driverHasCashStop) {
-                    $driverCashState = 'not_cash';
-                }
+                $driverCollected = $row['collected_recorded'];
+                $driverExpected = $row['cod_expected'];
                 ?>
                 <tr class="bc-driver">
                     <td data-label="<?php echo htmlspecialchars(bakery_t('billing.cod_driver')); ?>">
                         <?php echo htmlspecialchars((string)$row['driver_name']); ?>
-                        <?php if (!empty($driverMissingCash)): ?>
-                            <div class="bc-turnin"><?php echo htmlspecialchars(bakery_t('billing.money_collected')); ?>: <?php echo htmlspecialchars(bakery_t('billing.money_not_recorded')); ?></div>
+                        <?php if ((int)($row['cash_unrecorded'] ?? 0) > 0): ?>
+                            <div class="bc-turnin"><?php echo htmlspecialchars(bakery_t('ux.manager.cash_unrecorded_stops', ['n' => (string)(int)$row['cash_unrecorded']])); ?></div>
                         <?php endif; ?>
                         <?php if ((int)$row['unconfirmed'] > 0): ?>
-                            <?php
-                            $unconfirmedText = bakery_t('billing.money_unconfirmed', ['n' => (string)(int)$row['unconfirmed']]);
-                            if ($unconfirmedText === 'billing.money_unconfirmed' || strpos($unconfirmedText, (string)(int)$row['unconfirmed']) === false) {
-                                $unconfirmedText = (string)(int)$row['unconfirmed'] . ' ' . $unconfirmedText;
-                            }
-                            ?>
-                            <div class="bc-turnin"><?php echo htmlspecialchars($unconfirmedText); ?></div>
+                            <div class="bc-turnin"><?php echo htmlspecialchars(bakery_t('billing.money_not_closed', ['n' => (string)(int)$row['unconfirmed']])); ?></div>
+                        <?php endif; ?>
+                        <?php if ((int)($row['failed'] ?? 0) > 0): ?>
+                            <div class="bc-turnin"><?php echo htmlspecialchars(bakery_t('billing.money_failed', ['n' => (string)(int)$row['failed']])); ?></div>
                         <?php endif; ?>
                         <?php if ($turnin !== null): ?>
                             <?php
                             $who = trim((string)($turnin['recorded_by_name'] ?? ''));
                             $role = $roleLabel((string)($turnin['recorded_by_role'] ?? ''));
-                            $when = trim((string)($turnin['recorded_at'] ?? ''));
-                            $turninText = bakery_t('billing.money_turnin') . ' $' . number_format((float)$turnin['amount'], 2);
+                            $when = $clockLabel(trim((string)($turnin['recorded_at'] ?? '')));
+                            $amount = number_format((float)$turnin['amount'], 2);
                             if ($who !== '') {
-                                $turninText .= ' · ' . $recordedBy($who, $role);
-                            }
-                            if ($when !== '') {
-                                $turninText .= ' · ' . $when;
+                                $turninText = bakery_t('billing.money_turnin') . ' · ' . bakery_t('ux.manager.turnin_recorded_by', [
+                                    'time' => $when,
+                                    'name' => $who . ($role !== '' ? ' (' . $role . ')' : ''),
+                                    'amount' => $amount,
+                                ]);
+                            } else {
+                                $turninText = bakery_t('billing.money_turnin') . ' · ' . bakery_t('ux.manager.turnin_recorded', [
+                                    'time' => $when,
+                                    'amount' => $amount,
+                                ]);
                             }
                             ?>
                             <div class="bc-turnin"><?php echo htmlspecialchars($turninText); ?></div>
@@ -166,19 +171,29 @@ $recordedBy = static function (string $name, string $role): string {
                         <?php endif; ?>
                         <?php if (($row['variance'] ?? null) !== null): ?>
                             <?php $varianceClass = !empty($row['variance_alert']) ? 'bc-turnin bc-variance-alert' : 'bc-turnin'; ?>
-                            <div class="<?php echo $varianceClass; ?>"><?php echo htmlspecialchars(bakery_t('billing.money_variance')); ?> $<?php echo number_format((float)$row['variance'], 2); ?></div>
+                            <div class="<?php echo $varianceClass; ?>"><?php echo htmlspecialchars($varianceLabel((float)$row['variance'])); ?></div>
                         <?php endif; ?>
                     </td>
-                    <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_ordered')); ?>"><?php echo htmlspecialchars($moneyLabel($row['ordered'])); ?></td>
+                    <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_ordered')); ?>"><?php echo htmlspecialchars($moneyLabel($row['ordered'], !empty($row['ordered_partial']))); ?></td>
                     <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_billed')); ?>"><?php echo htmlspecialchars($moneyLabel($row['billed'])); ?></td>
-                    <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_collected')); ?>"><?php echo htmlspecialchars($cashLabel(['cash_state' => $driverCashState, 'collected_recorded' => $row['collected_recorded']])); ?></td>
+                    <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_expected')); ?>"><?php echo htmlspecialchars($driverExpected === null ? ($driverHasCashStop ? bakery_t('billing.money_not_recorded') : bakery_t('billing.money_not_cash')) : $moneyLabel($driverExpected)); ?></td>
+                    <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_collected')); ?>"><?php echo htmlspecialchars($driverCollected === null ? ($driverHasCashStop ? bakery_t('billing.money_not_recorded') : bakery_t('billing.money_not_cash')) : $moneyLabel($driverCollected)); ?></td>
                 </tr>
                 <?php foreach ($row['stores'] as $store): ?>
                     <tr class="bc-store">
-                        <td data-label="<?php echo htmlspecialchars(bakery_t('billing.money_store')); ?>"><?php echo htmlspecialchars((string)$store['store_name']); ?></td>
-                        <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_ordered')); ?>"><?php echo htmlspecialchars($moneyLabel($store['ordered'])); ?></td>
-                        <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_billed')); ?>"><?php echo htmlspecialchars($moneyLabel($store['billed'])); ?></td>
-                        <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_collected')); ?>"><?php echo htmlspecialchars($cashLabel($store)); ?></td>
+                        <td data-label="<?php echo htmlspecialchars(bakery_t('billing.money_store')); ?>">
+                            <?php echo htmlspecialchars((string)$store['store_name']); ?>
+                            <?php if (!empty($store['terms_changed'])): ?>
+                                <div class="bc-turnin"><?php echo htmlspecialchars(bakery_t('billing.money_terms_changed')); ?></div>
+                            <?php endif; ?>
+                            <?php if (!empty($store['failed'])): ?>
+                                <div class="bc-turnin"><?php echo htmlspecialchars(bakery_t('billing.money_failed_stop')); ?></div>
+                            <?php endif; ?>
+                        </td>
+                        <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_ordered')); ?>"><?php echo htmlspecialchars($moneyLabel($store['ordered'], !empty($store['ordered_partial']))); ?></td>
+                        <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_billed')); ?>"><?php echo htmlspecialchars(!empty($store['failed']) ? bakery_t('billing.money_not_recorded') : $moneyLabel($store['billed'])); ?></td>
+                        <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_expected')); ?>"><?php echo htmlspecialchars($stateLabel($store, 'expected_state', 'cod_expected')); ?></td>
+                        <td class="num" data-label="<?php echo htmlspecialchars(bakery_t('billing.money_collected')); ?>"><?php echo htmlspecialchars($stateLabel($store, 'cash_state', 'collected_recorded')); ?></td>
                     </tr>
                 <?php endforeach; ?>
             <?php endforeach; ?>

@@ -1,10 +1,14 @@
 <?php
 /**
- * One day's money, per driver and per store: ordered, billed, cash recorded.
+ * One day's money, per driver and per store: ordered, billed, expected cash,
+ * and cash recorded.
  *
  * Ordered is quantity times the booked unit price on non-credit lines.
+ * An unpriced chargeable line is not a $0 line.
  * Billed is the delivery snapshot, and only after delivery_confirmed_at.
- * Collected is amount_collected on COD stops that are confirmed.
+ * Expected cash is that billed amount on a delivered cash stop.
+ * Collected is amount_collected once a stop is confirmed. A later switch
+ * away from COD does not erase cash that was recorded at confirm.
  * A pending or unconfirmed stop is not cash. Square-prepaid stops stay out
  * of cash unless a COD override reason is set. Catalog prices are never read.
  *
@@ -14,6 +18,7 @@ if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . '/billing.php';
 require_once __DIR__ . '/billing_header.php';
 require_once __DIR__ . '/cod_square_guard.php';
 require_once __DIR__ . '/payment_terms.php';
@@ -35,10 +40,12 @@ function bakery_money_day_variance_is_real(?float $collectedRecorded, ?float $tu
  * @return array{
  *   date:string,
  *   ordered:?float,
+ *   ordered_partial:bool,
  *   billed:?float,
  *   collected_recorded:?float,
  *   cod_expected:?float,
  *   unconfirmed:int,
+ *   failed:int,
  *   drivers:list<array<string,mixed>>
  * }
  */
@@ -47,10 +54,12 @@ function bakery_money_day(PDO $db, string $date): array
     $empty = [
         'date' => $date,
         'ordered' => null,
+        'ordered_partial' => false,
         'billed' => null,
         'collected_recorded' => null,
         'cod_expected' => null,
         'unconfirmed' => 0,
+        'failed' => 0,
         'drivers' => [],
     ];
     $parsed = DateTime::createFromFormat('!Y-m-d', $date);
@@ -74,26 +83,25 @@ function bakery_money_day(PDO $db, string $date): array
     $overrideSql = $has('daily_orders', 'cod_square_override_reason')
         ? 'do.cod_square_override_reason'
         : 'NULL AS cod_square_override_reason';
-    $termsSql = $has('customers', 'payment_terms') ? 'c.payment_terms' : 'NULL';
     $collectionSql = bakery_payment_terms_pan_dulce_collection_sql($db);
     $origin = bakery_sfb_ops_origin_clause('c', $db);
     $creditPred = $has('daily_order_items', 'is_store_credit')
         ? 'COALESCE(i.is_store_credit, 0) = 0'
         : '1=1';
+    $noChargeSql = $has('daily_order_items', 'is_no_charge')
+        ? 'COALESCE(i.is_no_charge, 0)'
+        : '0';
 
     $orderStmt = $db->prepare(
-        "SELECT do.id, do.customer_id, do.status, do.total_amount,
+        "SELECT do.id, do.customer_id, do.order_date, do.status, do.total_amount,
                 {$snapshotSql} AS delivery_order_total,
                 {$confirmedSql} AS delivery_confirmed_at,
                 {$cashSql} AS amount_collected,
                 {$squareSql},
                 {$overrideSql},
-                {$termsSql} AS payment_terms,
-                c.payment_collection,
                 c.name AS customer_name,
                 c.email AS customer_email,
                 {$collectionSql} AS effective_collection,
-                asn.driver_id AS assigned_driver_id,
                 asn.delivery_status AS assignment_delivery_status,
                 COALESCE(asn_drv.name, legacy_drv.name, '') AS driver_name,
                 COALESCE(asn.driver_id, do.driver_id, 0) AS driver_id
@@ -119,8 +127,10 @@ function bakery_money_day(PDO $db, string $date): array
 
     $lineStmt = $db->prepare(
         "SELECT i.daily_order_id,
+                SUM(CASE WHEN {$creditPred} THEN i.quantity ELSE 0 END) AS pieces,
                 SUM(CASE WHEN {$creditPred} THEN i.quantity * COALESCE(i.unit_price, 0) ELSE 0 END) AS ordered_value,
-                SUM(CASE WHEN {$creditPred} THEN 1 ELSE 0 END) AS n_lines
+                SUM(CASE WHEN {$creditPred} THEN 1 ELSE 0 END) AS n_lines,
+                SUM(CASE WHEN {$creditPred} AND {$noChargeSql} = 0 AND i.quantity > 0 AND COALESCE(i.unit_price, 0) <= 0 THEN 1 ELSE 0 END) AS unpriced_lines
          FROM daily_order_items i
          INNER JOIN daily_orders o ON o.id = i.daily_order_id
          WHERE o.order_date = ?
@@ -133,76 +143,88 @@ function bakery_money_day(PDO $db, string $date): array
     }
 
     $turnins = bakery_cod_turnins_with_recorder_for_date($db, $date);
-    $driverNames = [];
-    if (table_exists($db, 'drivers')) {
-        foreach ($db->query('SELECT id, name FROM drivers') as $driverRow) {
-            $driverNames[(int)$driverRow['id']] = trim((string)$driverRow['name']);
-        }
-    }
 
     $drivers = [];
     foreach ($orders as $order) {
-        $email = strtolower((string)($order['customer_email'] ?? ''));
-        if ($email !== '' && (strpos($email, 'example.invalid') !== false || strpos($email, 'invoice-send-') !== false)) {
+        if (bakery_billing_is_fixture_noise($order)) {
             continue;
         }
         $assignmentStatus = strtolower(trim((string)($order['assignment_delivery_status'] ?? '')));
-        $orderStatus = strtolower(trim((string)($order['status'] ?? '')));
-        if ($assignmentStatus === 'cancelled' || $assignmentStatus === 'failed' || $orderStatus === 'cancelled') {
+        if ($assignmentStatus === 'cancelled') {
             continue;
         }
 
         $orderId = (int)$order['id'];
         $line = $linesByOrder[$orderId] ?? null;
-        $ordered = null;
-        if (is_array($line) && (int)($line['n_lines'] ?? 0) > 0) {
-            $ordered = round((float)$line['ordered_value'], 2);
-        }
-
+        $pieces = is_array($line) ? (int)($line['pieces'] ?? 0) : 0;
         $confirmedAt = trim((string)($order['delivery_confirmed_at'] ?? ''));
         $confirmed = $confirmedAt !== '';
+        $failed = $assignmentStatus === 'failed';
+
+        if (!$confirmed && !$failed && $pieces <= 0) {
+            continue;
+        }
+
+        $ordered = null;
+        $orderedPartial = false;
+        if (is_array($line) && (int)($line['n_lines'] ?? 0) > 0) {
+            $ordered = round((float)$line['ordered_value'], 2);
+            $unpriced = (int)($line['unpriced_lines'] ?? 0);
+            if ($unpriced > 0) {
+                if ($ordered <= 0) {
+                    $ordered = null;
+                } else {
+                    $orderedPartial = true;
+                }
+            }
+        }
+
         $billed = null;
-        if ($confirmed) {
+        if ($confirmed && !$failed) {
             $snapshot = $order['delivery_order_total'] ?? null;
-            if ($snapshot !== null && $snapshot !== '') {
-                $billed = bakery_billing_stored_header_amount($order);
-            } elseif (($order['total_amount'] ?? null) !== null && $order['total_amount'] !== '') {
+            $header = ($snapshot !== null && $snapshot !== '') ? $snapshot : ($order['total_amount'] ?? null);
+            if ($header !== null && $header !== '') {
                 $billed = bakery_billing_stored_header_amount($order);
             }
         }
 
-        $unconfirmed = !$confirmed;
+        $unconfirmed = !$confirmed && !$failed;
         $effective = strtolower(trim((string)($order['effective_collection'] ?? '')));
         $isCod = $effective === 'cod';
         $prepaid = bakery_stop_square_prepaid($order);
         $override = trim((string)($order['cod_square_override_reason'] ?? ''));
         $prepaidExcluded = $prepaid && $override === '';
+        $rawCash = $order['amount_collected'] ?? null;
+        $cashRecorded = $confirmed && !$failed && $rawCash !== null && $rawCash !== '';
+        $termsChanged = $cashRecorded && !$isCod;
 
         $collected = null;
         $cashState = 'not_cash';
-        if ($isCod && !$prepaidExcluded) {
+        $expectedState = 'not_cash';
+        if (!$failed && !$prepaidExcluded && ($isCod || $cashRecorded)) {
             if (!$confirmed) {
                 $cashState = 'not_recorded';
+                $expectedState = 'not_recorded';
             } else {
-                $rawCash = $order['amount_collected'] ?? null;
-                if ($rawCash === null || $rawCash === '') {
-                    $cashState = 'not_recorded';
-                } else {
+                $expectedState = $billed === null ? 'not_recorded' : 'recorded';
+                if ($cashRecorded) {
                     $collected = round((float)$rawCash, 2);
                     $cashState = 'recorded';
+                } else {
+                    $cashState = 'not_recorded';
                 }
             }
         }
 
         $codExpected = null;
-        if ($isCod && !$prepaidExcluded && $confirmed && $billed !== null) {
+        if ($expectedState === 'recorded' && $billed !== null && ($isCod || $termsChanged) && !$prepaidExcluded && !$failed) {
             $codExpected = $billed;
         }
 
         $driverId = (int)($order['driver_id'] ?? 0);
         $driverName = trim((string)($order['driver_name'] ?? ''));
-        if ($driverName === '' && isset($driverNames[$driverId])) {
-            $driverName = $driverNames[$driverId];
+        if ($driverName === '' && isset($turnins[$driverId]['driver_name'])) {
+            $driverName = trim((string)$turnins[$driverId]['driver_name']);
         }
         if ($driverName === '') {
             $driverName = function_exists('bakery_t') ? bakery_t('billing.cod_unassigned') : 'Unassigned';
@@ -216,13 +238,18 @@ function bakery_money_day(PDO $db, string $date): array
             'customer_id' => (int)($order['customer_id'] ?? 0),
             'store_name' => (string)($order['customer_name'] ?? ''),
             'ordered' => $ordered,
+            'ordered_partial' => $orderedPartial,
             'billed' => $billed,
             'collected_recorded' => $collected,
             'cash_state' => $cashState,
+            'expected_state' => $expectedState,
             'cod_expected' => $codExpected,
             'unconfirmed' => $unconfirmed,
+            'failed' => $failed,
             'is_cod' => $isCod,
+            'terms_changed' => $termsChanged,
             'square_prepaid_excluded' => $prepaidExcluded,
+            'pieces' => $pieces,
         ];
         $drivers[$driverId]['stores'][] = $store;
         bakery_money_day_add_store($drivers[$driverId], $store);
@@ -231,7 +258,7 @@ function bakery_money_day(PDO $db, string $date): array
     foreach ($turnins as $driverId => $turnin) {
         $driverId = (int)$driverId;
         if (!isset($drivers[$driverId])) {
-            $driverName = $driverNames[$driverId] ?? '';
+            $driverName = trim((string)($turnin['driver_name'] ?? ''));
             if ($driverName === '') {
                 $driverName = function_exists('bakery_t') ? bakery_t('billing.cod_unassigned') : 'Unassigned';
             }
@@ -253,6 +280,10 @@ function bakery_money_day(PDO $db, string $date): array
         $drivers[$driverId] = $driver;
 
         $day['unconfirmed'] += (int)$driver['unconfirmed'];
+        $day['failed'] += (int)$driver['failed'];
+        if (!empty($driver['ordered_partial'])) {
+            $day['ordered_partial'] = true;
+        }
         bakery_money_day_add_nullable($day['ordered'], $driver['ordered']);
         bakery_money_day_add_nullable($day['billed'], $driver['billed']);
         bakery_money_day_add_nullable($day['collected_recorded'], $driver['collected_recorded']);
@@ -276,10 +307,13 @@ function bakery_money_day_blank_driver(int $driverId, string $driverName): array
         'driver_id' => $driverId,
         'driver_name' => $driverName,
         'ordered' => null,
+        'ordered_partial' => false,
         'billed' => null,
         'collected_recorded' => null,
         'cod_expected' => null,
         'unconfirmed' => 0,
+        'failed' => 0,
+        'cash_unrecorded' => 0,
         'turnin' => null,
         'variance' => null,
         'variance_alert' => false,
@@ -295,6 +329,15 @@ function bakery_money_day_add_store(array &$driver, array $store): void
 {
     if (!empty($store['unconfirmed'])) {
         $driver['unconfirmed']++;
+    }
+    if (!empty($store['failed'])) {
+        $driver['failed']++;
+    }
+    if (($store['cash_state'] ?? '') === 'not_recorded') {
+        $driver['cash_unrecorded']++;
+    }
+    if (!empty($store['ordered_partial'])) {
+        $driver['ordered_partial'] = true;
     }
     bakery_money_day_add_nullable($driver['ordered'], $store['ordered']);
     bakery_money_day_add_nullable($driver['billed'], $store['billed']);

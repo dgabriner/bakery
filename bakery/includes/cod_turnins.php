@@ -100,7 +100,7 @@ function bakery_cod_turnins_for_date(PDO $db, string $date): array
 /**
  * One turn-in row, with the recorder's name and role. Read only.
  *
- * @return array{id:int,driver_id:int,turnin_date:string,amount:float,recorded_by_user_id:?int,recorded_at:string,recorded_by_name:string,recorded_by_role:string}|null
+ * @return array{id:int,driver_id:int,turnin_date:string,amount:float,recorded_by_user_id:?int,recorded_at:string,recorded_by_name:string,recorded_by_role:string,driver_name:string}|null
  */
 function bakery_cod_turnin_get_with_recorder(PDO $db, int $driverId, string $date): ?array
 {
@@ -114,7 +114,7 @@ function bakery_cod_turnin_get_with_recorder(PDO $db, int $driverId, string $dat
 /**
  * Every turn-in for a date, with the recorder's name and role. One query.
  *
- * @return array<int, array{id:int,driver_id:int,turnin_date:string,amount:float,recorded_by_user_id:?int,recorded_at:string,recorded_by_name:string,recorded_by_role:string}>
+ * @return array<int, array{id:int,driver_id:int,turnin_date:string,amount:float,recorded_by_user_id:?int,recorded_at:string,recorded_by_name:string,recorded_by_role:string,driver_name:string}>
  */
 function bakery_cod_turnins_with_recorder_for_date(PDO $db, string $date): array
 {
@@ -125,18 +125,23 @@ function bakery_cod_turnins_with_recorder_for_date(PDO $db, string $date): array
 }
 
 /**
- * @return array<int, array{id:int,driver_id:int,turnin_date:string,amount:float,recorded_by_user_id:?int,recorded_at:string,recorded_by_name:string,recorded_by_role:string}>
+ * @return array<int, array{id:int,driver_id:int,turnin_date:string,amount:float,recorded_by_user_id:?int,recorded_at:string,recorded_by_name:string,recorded_by_role:string,driver_name:string}>
  */
 function bakery_cod_turnin_recorder_rows(PDO $db, string $date, int $driverId): array
 {
     $usersReady = function_exists('table_exists') && table_exists($db, 'users') && table_exists($db, 'roles');
+    $driversReady = function_exists('table_exists') && table_exists($db, 'drivers');
     $nameSql = $usersReady ? "COALESCE(u.display_name, '')" : "''";
     $roleSql = $usersReady ? "COALESCE(r.slug, '')" : "''";
+    $driverSql = $driversReady ? "COALESCE(d.name, '')" : "''";
     $joinSql = $usersReady
         ? 'LEFT JOIN users u ON u.id = ct.recorded_by_user_id LEFT JOIN roles r ON r.id = u.role_id'
         : '';
+    if ($driversReady) {
+        $joinSql .= ' LEFT JOIN drivers d ON d.id = ct.driver_id';
+    }
     $sql = "SELECT ct.id, ct.driver_id, ct.turnin_date, ct.amount, ct.recorded_by_user_id, ct.recorded_at,
-                   {$nameSql} AS recorded_by_name, {$roleSql} AS recorded_by_role
+                   {$nameSql} AS recorded_by_name, {$roleSql} AS recorded_by_role, {$driverSql} AS driver_name
             FROM cod_turnins ct
             {$joinSql}
             WHERE ct.turnin_date = ?";
@@ -160,6 +165,7 @@ function bakery_cod_turnin_recorder_rows(PDO $db, string $date, int $driverId): 
             'recorded_at' => (string)($row['recorded_at'] ?? ''),
             'recorded_by_name' => (string)($row['recorded_by_name'] ?? ''),
             'recorded_by_role' => (string)($row['recorded_by_role'] ?? ''),
+            'driver_name' => (string)($row['driver_name'] ?? ''),
         ];
     }
     return $out;
