@@ -63,6 +63,12 @@ function notify_apply_delivery_schema(PDO $db) {
         bakery_forget_table_exists('customer_notifications');
         bakery_forget_table_exists('customer_notification_preferences');
     }
+    if (function_exists('bakery_forget_column_exists')) {
+        bakery_forget_column_exists('customer_notifications', 'email_attempts');
+        bakery_forget_column_exists('customer_notifications', 'email_error');
+        bakery_forget_column_exists('customer_notifications', 'email_status');
+        bakery_forget_column_exists('customer_notification_preferences', 'locale');
+    }
 }
 
 notify_apply_delivery_schema($db);

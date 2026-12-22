@@ -93,23 +93,25 @@ function bakery_customer_notice_delivery_schema_ready(PDO $db) {
     if (array_key_exists('bakery_customer_notice_schema_ready_override', $GLOBALS)) {
         return (bool)$GLOBALS['bakery_customer_notice_schema_ready_override'];
     }
-    static $ready = null;
-    if ($ready !== null) {
-        return $ready;
+    // Cache only a ready schema. A miss must be rechecked so migration 134
+    // applied later in the same process is visible.
+    static $ready = false;
+    if ($ready) {
+        return true;
     }
     if (!table_exists($db, 'customer_notifications') || !function_exists('column_exists')) {
-        $ready = false;
         return false;
     }
+    if (function_exists('bakery_forget_column_exists')) {
+        bakery_forget_column_exists('customer_notifications', 'email_attempts');
+    }
     if (!column_exists($db, 'customer_notifications', 'email_attempts')) {
-        $ready = false;
         return false;
     }
     try {
         $col = $db->query("SHOW COLUMNS FROM customer_notifications LIKE 'email_status'")->fetch(PDO::FETCH_ASSOC);
         $type = (string)($col['Type'] ?? '');
     } catch (Throwable $e) {
-        $ready = false;
         return false;
     }
     $ready = stripos($type, 'queued') !== false;
@@ -120,9 +122,18 @@ function bakery_customer_notice_locale_column_ready(PDO $db) {
     if (array_key_exists('bakery_customer_notice_locale_ready_override', $GLOBALS)) {
         return (bool)$GLOBALS['bakery_customer_notice_locale_ready_override'];
     }
-    return table_exists($db, 'customer_notification_preferences')
-        && function_exists('column_exists')
-        && column_exists($db, 'customer_notification_preferences', 'locale');
+    static $ready = false;
+    if ($ready) {
+        return true;
+    }
+    if (!table_exists($db, 'customer_notification_preferences') || !function_exists('column_exists')) {
+        return false;
+    }
+    if (function_exists('bakery_forget_column_exists')) {
+        bakery_forget_column_exists('customer_notification_preferences', 'locale');
+    }
+    $ready = column_exists($db, 'customer_notification_preferences', 'locale');
+    return $ready;
 }
 
 /**
