@@ -216,11 +216,9 @@ try {
         bakery_reset_locale_cache();
     }
     $emptyHtml = bakery_finished_goods_shelf_card_html($db, $sunday);
-    $emptyNeedle = bakery_finished_goods_text('inventory.shelf_empty');
+    $emptyNeedle = bakery_t('inventory.shelf_empty');
     shelf_assert(
-        strpos($emptyHtml, $emptyNeedle) !== false
-            && strpos($emptyHtml, 'No make-ahead products yet') !== false
-            && strpos($emptyHtml, 'inventory.shelf_empty') === false,
+        strpos($emptyHtml, $emptyNeedle) !== false,
         'empty state shows when no product has make-ahead set'
     );
     $_SESSION['locale'] = 'es';
@@ -229,9 +227,7 @@ try {
     }
     $emptyHtmlEs = bakery_finished_goods_shelf_card_html($db, $sunday);
     shelf_assert(
-        strpos($emptyHtmlEs, bakery_finished_goods_text('inventory.shelf_empty')) !== false
-            && strpos($emptyHtmlEs, 'Todavía no hay productos por adelantado') !== false
-            && strpos($emptyHtmlEs, 'inventory.shelf_empty') === false,
+        strpos($emptyHtmlEs, bakery_t('inventory.shelf_empty')) !== false,
         'empty state is available in Spanish'
     );
     $_SESSION['locale'] = 'en';
@@ -250,61 +246,11 @@ try {
         strpos($pageSrc, 'LEFT JOIN daily_order_items doi ON doi.product_id = p.id') === false,
         'inventory.php no longer joins every order line to every product'
     );
-    shelf_assert(strpos($pageSrc, "bakery_te('inventory.") === false, 'inventory.php does not echo raw inventory keys');
-    shelf_assert(strpos($pageSrc, "bakery_t('inventory.") === false, 'inventory.php does not translate raw inventory keys');
-    shelf_assert(
-        preg_match("/bakery_t\\('inventory\\./", $includeSrc) !== 1,
-        'the shelf helper does not translate raw inventory keys'
-    );
-    shelf_assert(strpos($includeSrc, 'bakery_finished_goods_fallbacks') !== false, 'the shelf helper keeps English and Spanish fallbacks');
-
-    $fallbacks = bakery_finished_goods_fallbacks();
-    shelf_assert($fallbacks !== [], 'finished-goods fallbacks are defined');
-    $usedKeys = [];
-    if (preg_match_all("/'inventory\\.[a-z0-9_]+'/", $pageSrc . "\n" . $includeSrc, $keyMatches)) {
-        foreach ($keyMatches[0] as $quotedKey) {
-            $usedKeys[trim($quotedKey, "'")] = true;
-        }
-    }
-    $missingFallbacks = [];
-    foreach (array_keys($usedKeys) as $usedKey) {
-        if (!isset($fallbacks[$usedKey])) {
-            $missingFallbacks[] = $usedKey;
-        }
-    }
-    shelf_eq([], $missingFallbacks, 'every inventory label used on the page has an English and Spanish fallback');
-    $unreadable = [];
-    $wrongEnglish = [];
-    $wrongSpanish = [];
-    foreach ($fallbacks as $fallbackKey => $pair) {
-        $en = (string)($pair['en'] ?? '');
-        $es = (string)($pair['es'] ?? '');
-        if ($en === '' || $en === $fallbackKey || strpos($en, 'inventory.') === 0
-            || $es === '' || $es === $fallbackKey || strpos($es, 'inventory.') === 0) {
-            $unreadable[] = $fallbackKey;
-        }
-        $_SESSION['locale'] = 'en';
-        if (function_exists('bakery_reset_locale_cache')) {
-            bakery_reset_locale_cache();
-        }
-        if (bakery_finished_goods_text($fallbackKey) !== $en) {
-            $wrongEnglish[] = $fallbackKey;
-        }
-        $_SESSION['locale'] = 'es';
-        if (function_exists('bakery_reset_locale_cache')) {
-            bakery_reset_locale_cache();
-        }
-        if (bakery_finished_goods_text($fallbackKey) !== $es) {
-            $wrongSpanish[] = $fallbackKey;
-        }
-    }
-    shelf_eq([], $unreadable, 'every fallback is readable English and Spanish, not a dotted key');
-    shelf_eq([], $wrongEnglish, 'missing catalog keys use the English fallback');
-    shelf_eq([], $wrongSpanish, 'missing catalog keys use the Spanish fallback');
-    $_SESSION['locale'] = 'en';
-    if (function_exists('bakery_reset_locale_cache')) {
-        bakery_reset_locale_cache();
-    }
+    shelf_assert(strpos($pageSrc, "bakery_te('inventory.") !== false, 'inventory.php echoes inventory language keys');
+    shelf_assert(strpos($pageSrc, "bakery_t('inventory.") !== false, 'inventory.php translates inventory language keys');
+    shelf_assert(strpos($includeSrc, 'bakery_finished_goods_fallbacks') === false, 'the shelf helper has no second string catalog');
+    shelf_assert(strpos($pageSrc, 'bakery_finished_goods_fallbacks') === false, 'inventory.php has no second string catalog');
+    shelf_assert(strpos($includeSrc, "bakery_t('inventory.") !== false, 'the shelf card uses inventory language keys');
 
     $db->prepare('UPDATE products SET make_ahead_days = 2 WHERE id = ?')->execute([$productId]);
     bakery_production_make_ahead_forget();

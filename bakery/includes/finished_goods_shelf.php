@@ -19,90 +19,6 @@ if (!function_exists('bakery_operating_demand_by_product')) {
 }
 
 /**
- * Readable English and Spanish copy for inventory.* keys until the
- * integrator adds them to lang/en.php and lang/es.php.
- *
- * @return array<string, array{en:string, es:string}>
- */
-function bakery_finished_goods_fallbacks(): array
-{
-    return [
-        'inventory.title' => ['en' => 'Finished goods', 'es' => 'Producto terminado'],
-        'inventory.lead' => ['en' => 'See what is on the make-ahead shelf, then count what is there.', 'es' => 'Mira el pan hecho por adelantado y cuenta lo que queda.'],
-        'inventory.pickup_link' => ['en' => 'Assign driver pickups', 'es' => 'Asignar cargas de repartidores'],
-        'inventory.date_label' => ['en' => 'Day', 'es' => 'Día'],
-        'inventory.view_day' => ['en' => 'View day', 'es' => 'Ver día'],
-        'inventory.shelf_heading' => ['en' => 'Make-ahead shelf', 'es' => 'Pan hecho por adelantado'],
-        'inventory.shelf_empty' => ['en' => 'No make-ahead products yet. Set them in Products.', 'es' => 'Todavía no hay productos por adelantado. Configúralos en Productos.'],
-        'inventory.shelf_empty_link' => ['en' => 'Open Products', 'es' => 'Abrir Productos'],
-        'inventory.shelf_none_today' => ['en' => 'No make-ahead products sit on the shelf for this day.', 'es' => 'Hoy no hay productos por adelantado en el estante.'],
-        'inventory.made' => ['en' => 'Made', 'es' => 'Hecho'],
-        'inventory.made_planned' => ['en' => 'Made (planned)', 'es' => 'Hecho (planeado)'],
-        'inventory.delivered' => ['en' => 'Delivered so far', 'es' => 'Entregado hasta ahora'],
-        'inventory.today_orders' => ['en' => "Today's orders", 'es' => 'Pedidos de hoy'],
-        'inventory.left_after_today' => ['en' => 'Left after today', 'es' => 'Queda después de hoy'],
-        'inventory.covers_through' => ['en' => 'Covers through :day', 'es' => 'Alcanza hasta el :day'],
-        'inventory.count_shelf' => ['en' => 'Count the shelf', 'es' => 'Contar el estante'],
-        'inventory.count_shelf_for' => ['en' => 'Shelf count for :product', 'es' => 'Conteo del estante de :product'],
-        'inventory.count_save' => ['en' => 'Save count', 'es' => 'Guardar conteo'],
-        'inventory.last_count' => ['en' => 'Last count :qty by :who, :when', 'es' => 'Último conteo :qty, :who, :when'],
-        'inventory.last_count_none' => ['en' => 'No shelf count yet', 'es' => 'Todavía no hay conteo del estante'],
-        'inventory.last_count_someone' => ['en' => 'staff', 'es' => 'el personal'],
-        'inventory.other_heading' => ['en' => 'Other products this week', 'es' => 'Otros productos de esta semana'],
-        'inventory.other_empty' => ['en' => 'No other products had orders or counts in the last 7 days.', 'es' => 'Ningún otro producto tuvo pedidos o conteos en los últimos 7 días.'],
-        'inventory.orders' => ['en' => 'Orders', 'es' => 'Pedidos'],
-        'inventory.produced' => ['en' => 'Made', 'es' => 'Hecho'],
-        'inventory.loaded' => ['en' => 'Loaded', 'es' => 'Cargado'],
-        'inventory.available' => ['en' => 'Available now', 'es' => 'Disponible ahora'],
-        'inventory.set_available' => ['en' => 'Set available', 'es' => 'Anotar disponible'],
-        'inventory.count_for' => ['en' => 'Available count for :product', 'es' => 'Conteo disponible de :product'],
-        'inventory.short' => ['en' => ':qty short', 'es' => 'Faltan :qty'],
-        'inventory.covered' => ['en' => 'Covered', 'es' => 'Alcanza'],
-        'inventory.count_saved' => ['en' => 'Count saved.', 'es' => 'Conteo guardado.'],
-        'inventory.count_unavailable' => ['en' => 'Finished-goods inventory is not set up yet.', 'es' => 'El inventario de producto terminado todavía no está listo.'],
-        'inventory.count_invalid' => ['en' => 'Enter a whole number of zero or more.', 'es' => 'Escribe un número entero de cero o más.'],
-        'inventory.count_failed' => ['en' => 'The count could not be saved.', 'es' => 'No se pudo guardar el conteo.'],
-        'inventory.shelf_count_note' => ['en' => 'Shelf count', 'es' => 'Conteo del estante'],
-        'inventory.admin_count_note' => ['en' => 'Admin count', 'es' => 'Conteo de admin'],
-        'inventory.attention_shortfall' => ['en' => 'Showing products that are short for this day', 'es' => 'Mostrando productos que no alcanzan para este día'],
-        'inventory.card_heading' => ['en' => 'Shelf', 'es' => 'Estante'],
-        'inventory.saving' => ['en' => 'Saving…', 'es' => 'Guardando…'],
-    ];
-}
-
-/**
- * Catalog string when the key exists; otherwise the locale fallback.
- *
- * @param array<string, scalar|null> $params
- */
-function bakery_finished_goods_text(string $key, array $params = []): string
-{
-    if (function_exists('bakery_t')) {
-        $text = bakery_t($key, $params);
-        if ($text !== '' && $text !== $key) {
-            return $text;
-        }
-    }
-    $fallbacks = bakery_finished_goods_fallbacks();
-    $locale = (function_exists('bakery_locale') && bakery_locale() === 'es') ? 'es' : 'en';
-    $text = (string)($fallbacks[$key][$locale] ?? $fallbacks[$key]['en'] ?? $key);
-    foreach ($params as $name => $value) {
-        $token = ltrim((string)$name, ':');
-        if ($token === '') {
-            continue;
-        }
-        $text = str_replace(':' . $token, (string)$value, $text);
-    }
-    return $text;
-}
-
-/** Echo a finished-goods label (HTML-escaped). */
-function bakery_finished_goods_te(string $key, array $params = []): void
-{
-    echo bakery_ui_h(bakery_finished_goods_text($key, $params));
-}
-
-/**
  * Active make-ahead window for a product on $date.
  * A delivery day uses the window that contains it. The bake day uses the
  * window that starts the next morning.
@@ -247,9 +163,9 @@ function bakery_finished_goods_shelf_count(
     ?string $notes = null
 ): void {
     if (!bakery_inventory_ready($db)) {
-        throw new RuntimeException(bakery_finished_goods_text('inventory.count_unavailable'));
+        throw new RuntimeException(bakery_t('inventory.count_unavailable'));
     }
-    $notes = ($notes !== null && trim($notes) !== '') ? trim($notes) : bakery_finished_goods_text('inventory.shelf_count_note');
+    $notes = ($notes !== null && trim($notes) !== '') ? trim($notes) : bakery_t('inventory.shelf_count_note');
     bakery_inventory_set_count($db, $date, $productId, $quantity, $notes);
 }
 
@@ -328,24 +244,24 @@ function bakery_finished_goods_shelf_card_html(PDO $db, string $date): string
         return '';
     }
     $rows = bakery_finished_goods_shelf($db, $date);
-    $html = '<section class="fg-shelf-card" aria-label="' . bakery_ui_h(bakery_finished_goods_text('inventory.card_heading')) . '">';
-    $html .= '<h2 class="fg-shelf-card__title">' . bakery_ui_h(bakery_finished_goods_text('inventory.card_heading')) . '</h2>';
+    $html = '<section class="fg-shelf-card" aria-label="' . bakery_ui_h(bakery_t('inventory.card_heading')) . '">';
+    $html .= '<h2 class="fg-shelf-card__title">' . bakery_ui_h(bakery_t('inventory.card_heading')) . '</h2>';
     if ($rows === []) {
-        $html .= '<p class="fg-shelf-card__empty">' . bakery_ui_h(bakery_finished_goods_text('inventory.shelf_empty')) . '</p>';
+        $html .= '<p class="fg-shelf-card__empty">' . bakery_ui_h(bakery_t('inventory.shelf_empty')) . '</p>';
         $html .= '</section>';
         return $html;
     }
     $html .= '<ul class="fg-shelf-card__list">';
     foreach ($rows as $row) {
         $madeLabel = !empty($row['made_is_planned'])
-            ? bakery_finished_goods_text('inventory.made_planned')
-            : bakery_finished_goods_text('inventory.made');
+            ? bakery_t('inventory.made_planned')
+            : bakery_t('inventory.made');
         $through = bakery_finished_goods_day_label((string)$row['covers_through']);
         $html .= '<li class="fg-shelf-card__item">';
         $html .= '<strong>' . bakery_ui_h((string)$row['name']) . '</strong>';
         $html .= '<span>' . bakery_ui_h($madeLabel) . ' ' . bakery_ui_h((string)(int)$row['made']) . '</span>';
-        $html .= '<span>' . bakery_ui_h(bakery_finished_goods_text('inventory.left_after_today')) . ' ' . bakery_ui_h((string)(int)$row['left_after_today']) . '</span>';
-        $html .= '<span>' . bakery_ui_h(bakery_finished_goods_text('inventory.covers_through', ['day' => $through])) . '</span>';
+        $html .= '<span>' . bakery_ui_h(bakery_t('inventory.left_after_today')) . ' ' . bakery_ui_h((string)(int)$row['left_after_today']) . '</span>';
+        $html .= '<span>' . bakery_ui_h(bakery_t('inventory.covers_through', ['day' => $through])) . '</span>';
         $html .= '</li>';
     }
     $html .= '</ul></section>';
