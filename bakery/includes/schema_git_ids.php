@@ -132,4 +132,5 @@ return [
     '130_delivery_manager_routes',
     '131_product_make_ahead',
     '132_driver_photo_date_index',
+    '135_lead_activity_kind',
 ];
