@@ -91,6 +91,19 @@ if (!function_exists('bakery_portal_public_phone')) {
     }
 }
 
+if (!function_exists('bakery_portal_contact_label')) {
+    function bakery_portal_contact_label(string $key, string $english, string $spanish): string
+    {
+        if (function_exists('bakery_t') && bakery_t($key) !== $key) {
+            return bakery_t($key);
+        }
+        if (function_exists('bakery_locale') && bakery_locale() === 'es') {
+            return $spanish;
+        }
+        return $english;
+    }
+}
+
 /**
  * Call and text links for a failed delivery or any portal surface.
  * Call uses the staffed line. Text uses the Twilio number.
@@ -104,8 +117,8 @@ if (!function_exists('bakery_portal_contact_links_html')) {
         if ($callHref === '' && $textHref === '') {
             return '';
         }
-        $call = function_exists('bakery_t') ? bakery_t('portal.contact_call') : 'Call us';
-        $text = function_exists('bakery_t') ? bakery_t('portal.contact_text') : 'Text us';
+        $call = bakery_portal_contact_label('portal.contact_call', 'Call', 'Llamar');
+        $text = bakery_portal_contact_label('portal.contact_text', 'Text', 'Mensaje');
         $class = 'portal-contact-links' . ($prominent ? ' portal-contact-links--prominent' : '');
         $esc = static function (string $value): string {
             return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
@@ -222,10 +235,10 @@ if (isset($db) && function_exists('bakery_portal_customer_id')) {
   ?>
   <span class="portal-top__contacts">
     <?php if ($portalCallHref !== ''): ?>
-    <a class="portal-top__contact" href="tel:<?php echo htmlspecialchars($portalCallHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('portal.contact_call'); ?></a>
+    <a class="portal-top__contact" href="tel:<?php echo htmlspecialchars($portalCallHref, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars(bakery_portal_contact_label('portal.contact_call', 'Call', 'Llamar'), ENT_QUOTES, 'UTF-8'); ?></a>
     <?php endif; ?>
     <?php if ($portalTextHref !== ''): ?>
-    <a class="portal-top__contact" href="sms:<?php echo htmlspecialchars($portalTextHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('portal.contact_text'); ?></a>
+    <a class="portal-top__contact" href="sms:<?php echo htmlspecialchars($portalTextHref, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars(bakery_portal_contact_label('portal.contact_text', 'Text', 'Mensaje'), ENT_QUOTES, 'UTF-8'); ?></a>
     <?php endif; ?>
   </span>
   <?php endif; ?>

@@ -122,33 +122,33 @@ require_once __DIR__ . '/includes/nav.php';
   <?php if ($flash === 'resolved'): ?>
     <div class="flash-ok"><?php bakery_te('issue.manager_resolved_flash'); ?></div>
   <?php elseif ($flash === 'request_done'): ?>
-    <div class="flash-ok"><?php bakery_te('issue.request_done_flash'); ?></div>
+    <div class="flash-ok"><?php bakery_service_issues_te('issue.request_done_flash', 'Request marked done. The store was notified.', 'Solicitud marcada como hecha. Se avisó a la tienda.'); ?></div>
   <?php elseif ($flash === 'request_declined'): ?>
-    <div class="flash-ok"><?php bakery_te('issue.request_declined_flash'); ?></div>
+    <div class="flash-ok"><?php bakery_service_issues_te('issue.request_declined_flash', 'Request closed. The store was notified.', 'Solicitud cerrada. Se avisó a la tienda.'); ?></div>
   <?php elseif ($flash === 'stop_removed'): ?>
-    <div class="flash-ok"><?php bakery_te('issue.skip_stop_removed_flash'); ?></div>
+    <div class="flash-ok"><?php bakery_service_issues_te('issue.skip_stop_removed_flash', 'Stop removed from the route.', 'Parada quitada de la ruta.'); ?></div>
   <?php elseif ($flash === 'error'): ?>
     <div class="flash-error"><?php bakery_te('issue.manager_error_flash'); ?></div>
   <?php endif; ?>
 
   <nav class="service-tabs" aria-label="<?php echo bakery_ui_h(bakery_t('page.service_issues')); ?>">
-    <a href="service_issues.php?view=issues&amp;status=<?php echo urlencode($statusFilter); ?>" class="<?php echo $view === 'issues' ? 'is-active' : ''; ?>"><?php bakery_te('issue.tab_issues'); ?></a>
-    <a href="service_issues.php?view=requests&amp;status=<?php echo urlencode($statusFilter); ?>" class="<?php echo $view === 'requests' ? 'is-active' : ''; ?>"><?php bakery_te('issue.tab_requests'); ?> (<?php echo (int)bakery_change_requests_open_count($db); ?>)</a>
-    <a href="service_issues.php?view=stops" class="<?php echo $view === 'stops' ? 'is-active' : ''; ?>"><?php bakery_te('issue.tab_stops'); ?> (<?php echo count($skipStops); ?>)</a>
+    <a href="service_issues.php?view=issues&amp;status=<?php echo urlencode($statusFilter); ?>" class="<?php echo $view === 'issues' ? 'is-active' : ''; ?>"><?php bakery_service_issues_te('issue.tab_issues', 'Issues', 'Problemas'); ?></a>
+    <a href="service_issues.php?view=requests&amp;status=<?php echo urlencode($statusFilter); ?>" class="<?php echo $view === 'requests' ? 'is-active' : ''; ?>"><?php bakery_service_issues_te('issue.tab_requests', 'Requests', 'Solicitudes'); ?> (<?php echo (int)bakery_change_requests_open_count($db); ?>)</a>
+    <a href="service_issues.php?view=stops" class="<?php echo $view === 'stops' ? 'is-active' : ''; ?>"><?php bakery_service_issues_te('issue.tab_stops', 'Stops still on a route', 'Paradas que siguen en la ruta'); ?> (<?php echo count($skipStops); ?>)</a>
   </nav>
 
   <?php if ($view === 'requests'): ?>
   <div class="service-issues__grid">
     <div>
-      <h2><?php bakery_te('issue.requests_heading'); ?></h2>
-      <p class="issue-meta"><?php bakery_te('issue.requests_intro'); ?></p>
+      <h2><?php bakery_service_issues_te('issue.requests_heading', 'Store requests', 'Solicitudes de tiendas'); ?></h2>
+      <p class="issue-meta"><?php bakery_service_issues_te('issue.requests_intro', 'Stores asked for a change. Mark each one done, or say you cannot do it.', 'Una tienda pidió un cambio. Márcala como hecha, o di que no se puede.'); ?></p>
       <div style="margin:12px 0">
         <a href="service_issues.php?view=requests&amp;status=open"<?php echo $statusFilter !== 'all' ? ' style="font-weight:600"' : ''; ?>><?php bakery_te('issue.filter_open'); ?></a>
         &nbsp;|&nbsp;
         <a href="service_issues.php?view=requests&amp;status=all"<?php echo $statusFilter === 'all' ? ' style="font-weight:600"' : ''; ?>><?php bakery_te('issue.filter_all'); ?></a>
       </div>
       <?php if (!$requestQueue): ?>
-        <p class="issue-meta"><?php bakery_te('issue.requests_empty'); ?></p>
+        <p class="issue-meta"><?php bakery_service_issues_te('issue.requests_empty', 'No open requests. When a store asks for a change, it will show up here.', 'No hay solicitudes abiertas. Cuando una tienda pida un cambio, aparecerá aquí.'); ?></p>
       <?php else: ?>
         <?php foreach ($requestQueue as $item): ?>
           <a href="service_issues.php?view=requests&amp;request_id=<?php echo (int)$item['id']; ?>&amp;status=<?php echo urlencode($statusFilter); ?>"
@@ -167,16 +167,16 @@ require_once __DIR__ . '/includes/nav.php';
     </div>
     <div>
       <?php if ($requestDetail): ?>
-        <h2><?php bakery_te('issue.request_detail_heading'); ?></h2>
+        <h2><?php bakery_service_issues_te('issue.request_detail_heading', 'Request', 'Solicitud'); ?></h2>
         <div class="issue-detail">
           <dl>
             <dt><?php bakery_te('issue.customer'); ?></dt>
             <dd><a href="<?php echo bakery_ui_h($requestDetail['customer_url']); ?>"><?php echo bakery_ui_h($requestDetail['customer_name']); ?></a></dd>
             <dt><?php bakery_te('issue.delivery_date'); ?></dt>
             <dd><?php echo bakery_ui_h(bakery_service_issues_date_label((string)$requestDetail['order_date'], true, true)); ?></dd>
-            <dt><?php bakery_te('issue.request_asked_label'); ?></dt>
+            <dt><?php bakery_service_issues_te('issue.request_asked_label', 'What they asked', 'Lo que pidieron'); ?></dt>
             <dd><?php echo nl2br(bakery_ui_h($requestDetail['message'])); ?></dd>
-            <dt><?php bakery_te('issue.request_when_label'); ?></dt>
+            <dt><?php bakery_service_issues_te('issue.request_when_label', 'When they asked', 'Cuándo lo pidieron'); ?></dt>
             <dd><?php echo bakery_ui_h($requestDetail['created_at_label']); ?></dd>
             <dt><?php bakery_te('issue.status_label'); ?></dt>
             <dd><?php echo bakery_ui_h($requestDetail['status_label']); ?></dd>
@@ -189,46 +189,52 @@ require_once __DIR__ . '/includes/nav.php';
               <input type="hidden" name="action" value="request_done">
               <input type="hidden" name="request_id" value="<?php echo (int)$requestDetail['id']; ?>">
               <input type="hidden" name="redirect" value="service_issues.php?view=requests&amp;request_id=<?php echo (int)$requestDetail['id']; ?>&amp;flash=request_done">
-              <label><?php bakery_te('issue.request_done_note_label'); ?></label>
+              <label><?php bakery_service_issues_te('issue.request_done_note_label', 'Note to the store (optional)', 'Nota para la tienda (opcional)'); ?></label>
               <textarea name="note" rows="3" style="width:100%;margin:8px 0 10px"></textarea>
-              <button type="submit" class="btn"><?php bakery_te('issue.request_done'); ?></button>
+              <button type="submit" class="btn"><?php bakery_service_issues_te('issue.request_done', 'Done', 'Hecho'); ?></button>
             </form>
             <form method="post" action="service_issues_api.php" class="request-form">
               <input type="hidden" name="csrf_token" value="<?php echo bakery_ui_h(bakery_csrf_token()); ?>">
               <input type="hidden" name="action" value="request_decline">
               <input type="hidden" name="request_id" value="<?php echo (int)$requestDetail['id']; ?>">
               <input type="hidden" name="redirect" value="service_issues.php?view=requests&amp;request_id=<?php echo (int)$requestDetail['id']; ?>&amp;flash=request_declined">
-              <label><?php bakery_te('issue.request_decline_reason_label'); ?></label>
+              <label><?php bakery_service_issues_te('issue.request_decline_reason_label', 'Why you cannot do it', 'Por qué no se puede'); ?></label>
               <textarea name="reason" required rows="3" style="width:100%;margin:8px 0 10px"></textarea>
-              <button type="submit" class="btn btn-secondary"><?php bakery_te('issue.request_decline'); ?></button>
+              <button type="submit" class="btn btn-secondary"><?php bakery_service_issues_te('issue.request_decline', 'Can\'t do it', 'No se puede'); ?></button>
             </form>
           </div>
         <?php elseif ($requestDetail['staff_note'] !== ''): ?>
           <p><?php echo nl2br(bakery_ui_h($requestDetail['staff_note'])); ?></p>
         <?php endif; ?>
       <?php else: ?>
-        <p class="issue-meta"><?php bakery_te('issue.request_select'); ?></p>
+        <p class="issue-meta"><?php bakery_service_issues_te('issue.request_select', 'Select a request from the list.', 'Elige una solicitud de la lista.'); ?></p>
       <?php endif; ?>
     </div>
   </div>
 
   <?php elseif ($view === 'stops'): ?>
-  <h2><?php bakery_te('issue.stops_heading'); ?></h2>
-  <p class="issue-meta"><?php bakery_te('issue.stops_intro'); ?></p>
+  <h2><?php bakery_service_issues_te('issue.stops_heading', 'Stops still on a route', 'Paradas que siguen en la ruta'); ?></h2>
+  <p class="issue-meta"><?php bakery_service_issues_te('issue.stops_intro', 'A store skipped or paused, but the driver still has the stop. Remove it so the driver does not go.', 'Una tienda saltó o pausó, pero el repartidor todavía tiene la parada. Quítala para que no vaya.'); ?></p>
   <?php if (!$skipStops): ?>
-    <p class="issue-meta"><?php bakery_te('issue.stops_empty'); ?></p>
+    <p class="issue-meta"><?php bakery_service_issues_te('issue.stops_empty', 'No leftover stops. A skip or pause with a stop still on a route will show up here.', 'No hay paradas de más. Si un salto o una pausa deja una parada en la ruta, aparecerá aquí.'); ?></p>
   <?php else: ?>
     <?php foreach ($skipStops as $stopRow): ?>
       <div class="skip-stop-card<?php echo $stopDetail && (int)$stopDetail['daily_order_id'] === (int)$stopRow['daily_order_id'] ? ' is-active' : ''; ?>">
         <strong><?php echo bakery_ui_h($stopRow['customer_name']); ?></strong>
         <div class="issue-meta">
-          <?php echo bakery_ui_h(bakery_t(
+          <?php echo bakery_ui_h(bakery_service_issues_text(
               $stopRow['kind'] === 'pause' ? 'issue.stop_pause_detail' : 'issue.stop_skip_detail',
               [
                   'store' => $stopRow['customer_name'],
                   'day' => bakery_service_issues_date_label((string)$stopRow['delivery_date'], true, false),
                   'driver' => $stopRow['driver_name'],
-              ]
+              ],
+              $stopRow['kind'] === 'pause'
+                  ? ':store paused :day; the stop is still on :driver\'s route'
+                  : ':store skipped :day; the stop is still on :driver\'s route',
+              $stopRow['kind'] === 'pause'
+                  ? ':store pausó el :day; la parada sigue en la ruta de :driver'
+                  : ':store saltó el :day; la parada sigue en la ruta de :driver'
           )); ?>
         </div>
         <form method="post" action="service_issues_api.php" class="stop-remove-form" style="margin-top:10px">
@@ -236,7 +242,7 @@ require_once __DIR__ . '/includes/nav.php';
           <input type="hidden" name="action" value="remove_stop">
           <input type="hidden" name="daily_order_id" value="<?php echo (int)$stopRow['daily_order_id']; ?>">
           <input type="hidden" name="redirect" value="service_issues.php?view=stops&amp;flash=stop_removed">
-          <button type="submit" class="btn"><?php bakery_te('issue.remove_stop'); ?></button>
+          <button type="submit" class="btn"><?php bakery_service_issues_te('issue.remove_stop', 'Remove stop', 'Quitar parada'); ?></button>
         </form>
       </div>
     <?php endforeach; ?>

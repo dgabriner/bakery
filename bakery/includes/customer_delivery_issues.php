@@ -639,7 +639,7 @@ function bakery_change_requests_open_count(PDO $db): int
 function bakery_change_request_get_manager(PDO $db, int $requestId): array
 {
     if ($requestId <= 0 || !function_exists('table_exists') || !table_exists($db, 'customer_change_requests')) {
-        throw new RuntimeException(bakery_t('issue.request_not_found'));
+        throw new RuntimeException(bakery_service_issues_text('issue.request_not_found', [], 'Request not found.', 'No se encontró la solicitud.'));
     }
     $stmt = $db->prepare(
         'SELECT r.*, c.name AS customer_name
@@ -651,7 +651,7 @@ function bakery_change_request_get_manager(PDO $db, int $requestId): array
     $stmt->execute([$requestId]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$row) {
-        throw new RuntimeException(bakery_t('issue.request_not_found'));
+        throw new RuntimeException(bakery_service_issues_text('issue.request_not_found', [], 'Request not found.', 'No se encontró la solicitud.'));
     }
     return bakery_change_request_format_row($row);
 }
@@ -685,10 +685,20 @@ function bakery_change_request_format_row(array $row): array
         'order_date' => (string)$row['order_date'],
         'daily_order_id' => $row['daily_order_id'] !== null ? (int)$row['daily_order_id'] : null,
         'request_type' => $type,
-        'request_type_label' => bakery_t($typeKey),
+        'request_type_label' => bakery_service_issues_text(
+            $typeKey,
+            [],
+            $type === 'account_change' ? 'Account change' : 'Delivery change',
+            $type === 'account_change' ? 'Cambio de cuenta' : 'Cambio de entrega'
+        ),
         'message' => (string)$row['message'],
         'status' => $status,
-        'status_label' => bakery_t($statusKey),
+        'status_label' => bakery_service_issues_text(
+            $statusKey,
+            [],
+            $status === 'resolved' ? 'Done' : ($status === 'declined' ? "Can't do it" : 'Open'),
+            $status === 'resolved' ? 'Hecha' : ($status === 'declined' ? 'No se puede' : 'Abierta')
+        ),
         'is_open' => $status === 'pending',
         'staff_note' => isset($meta['staff_note']) ? (string)$meta['staff_note'] : '',
         'created_at' => (string)$row['created_at'],
@@ -709,16 +719,16 @@ function bakery_change_request_close(PDO $db, int $requestId, string $outcome, s
 {
     $request = bakery_change_request_get_manager($db, $requestId);
     if (!$request['is_open']) {
-        throw new RuntimeException(bakery_t('issue.request_already_closed'));
+        throw new RuntimeException(bakery_service_issues_text('issue.request_already_closed', [], 'This request is already closed.', 'Esta solicitud ya está cerrada.'));
     }
 
     $outcome = $outcome === 'declined' ? 'declined' : 'done';
     $note = trim($note);
     if ($outcome === 'declined' && $note === '') {
-        throw new InvalidArgumentException(bakery_t('issue.request_reason_required'));
+        throw new InvalidArgumentException(bakery_service_issues_text('issue.request_reason_required', [], 'Please say why you cannot do it.', 'Di por qué no se puede.'));
     }
     if (strlen($note) > 500) {
-        throw new InvalidArgumentException(bakery_t('issue.request_note_too_long'));
+        throw new InvalidArgumentException(bakery_service_issues_text('issue.request_note_too_long', [], 'That note is too long.', 'Esa nota es demasiado larga.'));
     }
 
     $status = $outcome === 'declined' ? 'declined' : 'resolved';
@@ -739,7 +749,7 @@ function bakery_change_request_close(PDO $db, int $requestId, string $outcome, s
         $requestId,
     ]);
     if ($stmt->rowCount() === 0) {
-        throw new RuntimeException(bakery_t('issue.request_already_closed'));
+        throw new RuntimeException(bakery_service_issues_text('issue.request_already_closed', [], 'This request is already closed.', 'Esta solicitud ya está cerrada.'));
     }
 
     bakery_change_request_notify_customer($db, $request, $outcome, $note);
@@ -763,6 +773,37 @@ function bakery_change_request_close(PDO $db, int $requestId, string $outcome, s
     }
 
     return bakery_change_request_get_manager($db, $requestId);
+}
+
+/**
+ * Translate a loop 05 string. bakery_t returns the key when the catalog
+ * has no entry, so a short fallback is used only in that case.
+ *
+ * @param array<string, scalar|null> $params
+ */
+function bakery_service_issues_text(string $key, array $params = [], string $english = '', string $spanish = ''): string
+{
+    if (function_exists('bakery_t') && bakery_t($key) !== $key) {
+        return bakery_t($key, $params);
+    }
+    $fallback = $english !== '' ? $english : $key;
+    if ($spanish !== '' && function_exists('bakery_locale') && bakery_locale() === 'es') {
+        $fallback = $spanish;
+    }
+    foreach ($params as $name => $value) {
+        $token = ltrim((string)$name, ':');
+        if ($token === '') {
+            continue;
+        }
+        $fallback = str_replace(':' . $token, (string)$value, $fallback);
+    }
+    return $fallback;
+}
+
+/** Echo a loop 05 string, escaped, with the same missing-key fallback. */
+function bakery_service_issues_te(string $key, string $english, string $spanish = '', array $params = []): void
+{
+    echo htmlspecialchars(bakery_service_issues_text($key, $params, $english, $spanish), ENT_QUOTES, 'UTF-8');
 }
 
 /** Localized calendar label for a Y-m-d or datetime value. */
@@ -803,16 +844,41 @@ function bakery_change_request_notify_customer(PDO $db, array $request, string $
         $dateLabel = bakery_service_issues_date_label((string)$request['order_date'], true, false);
         if ($outcome === 'declined') {
             return [
-                bakery_t('portal.notify_change_declined_title', ['date' => $dateLabel]),
-                bakery_t('portal.notify_change_declined_message', ['reason' => $note]),
+                bakery_service_issues_text(
+                    'portal.notify_change_declined_title',
+                    ['date' => $dateLabel],
+                    'We could not make the change for :date',
+                    'No pudimos hacer el cambio del :date'
+                ),
+                bakery_service_issues_text(
+                    'portal.notify_change_declined_message',
+                    ['reason' => $note],
+                    'The bakery could not do this: :reason',
+                    'La panadería no pudo hacerlo: :reason'
+                ),
                 'change_request_declined:' . (int)$request['id'],
             ];
         }
         $message = $note !== ''
-            ? bakery_t('portal.notify_change_done_message_note', ['note' => $note])
-            : bakery_t('portal.notify_change_done_message');
+            ? bakery_service_issues_text(
+                'portal.notify_change_done_message_note',
+                ['note' => $note],
+                'The bakery took care of your request. :note',
+                'La panadería atendió su solicitud. :note'
+            )
+            : bakery_service_issues_text(
+                'portal.notify_change_done_message',
+                [],
+                'The bakery took care of your request.',
+                'La panadería atendió su solicitud.'
+            );
         return [
-            bakery_t('portal.notify_change_done_title', ['date' => $dateLabel]),
+            bakery_service_issues_text(
+                'portal.notify_change_done_title',
+                ['date' => $dateLabel],
+                'Your request for :date is done',
+                'Ya atendimos su solicitud del :date'
+            ),
             $message,
             'change_request_done:' . (int)$request['id'],
         ];
@@ -984,7 +1050,7 @@ function bakery_portal_skip_stops_still_on_route(PDO $db, ?string $today = null)
 function bakery_portal_skip_remove_stop(PDO $db, int $dailyOrderId): void
 {
     if ($dailyOrderId <= 0) {
-        throw new InvalidArgumentException(bakery_t('issue.skip_stop_missing'));
+        throw new InvalidArgumentException(bakery_service_issues_text('issue.skip_stop_missing', [], 'That stop could not be found.', 'No se encontró esa parada.'));
     }
 
     $stillOpen = false;
@@ -995,13 +1061,17 @@ function bakery_portal_skip_remove_stop(PDO $db, int $dailyOrderId): void
         }
     }
     if (!$stillOpen) {
-        throw new RuntimeException(bakery_t('issue.skip_stop_already_gone'));
+        throw new RuntimeException(bakery_service_issues_text('issue.skip_stop_already_gone', [], 'That stop is no longer waiting on a route.', 'Esa parada ya no está esperando en una ruta.'));
     }
 
     require_once __DIR__ . '/delivery_skip.php';
     try {
-        bakery_skip_delivery_stop($db, $dailyOrderId, bakery_t('issue.skip_stop_reason'));
+        bakery_skip_delivery_stop(
+            $db,
+            $dailyOrderId,
+            bakery_service_issues_text('issue.skip_stop_reason', [], 'Store asked to skip this delivery', 'La tienda pidió saltar esta entrega')
+        );
     } catch (Throwable $e) {
-        throw new RuntimeException($e->getMessage() !== '' ? $e->getMessage() : bakery_t('issue.skip_stop_failed'));
+        throw new RuntimeException($e->getMessage() !== '' ? $e->getMessage() : bakery_service_issues_text('issue.skip_stop_failed', [], 'Could not remove that stop.', 'No se pudo quitar esa parada.'));
     }
 }

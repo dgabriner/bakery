@@ -147,6 +147,17 @@ try {
     );
     $noticeStmt->execute([$customerId, 'change_request_done:' . $requestId]);
     $assert((int)$noticeStmt->fetchColumn() === 1, 'Done writes exactly one customer notice');
+    $noticeTextStmt = $db->prepare(
+        'SELECT title, message FROM customer_notifications WHERE customer_id = ? AND dedupe_key = ? LIMIT 1'
+    );
+    $noticeTextStmt->execute([$customerId, 'change_request_done:' . $requestId]);
+    $noticeRow = $noticeTextStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    $noticeTitle = (string)($noticeRow['title'] ?? '');
+    $noticeMessage = (string)($noticeRow['message'] ?? '');
+    $expectedDate = bakery_service_issues_date_label($requestDate, true, false);
+    $assert($noticeTitle !== '' && strpos($noticeTitle, 'portal.notify_change_done_title') === false, 'Done notice title is not a raw language key');
+    $assert(strpos($noticeTitle, $expectedDate) !== false, 'Done notice date uses the localized date label');
+    $assert($noticeMessage !== '' && strpos($noticeMessage, 'portal.notify_change_done_message') === false, 'Done notice message is not a raw language key');
 
     $openAfter = bakery_change_requests_open_count($db);
     $assert($openAfter === $openBefore - 1, 'Done drops the open request count by one');
@@ -187,8 +198,10 @@ try {
     }
     $summaryAlerts = bakery_staff_alerts_change_requests($db, date('Y-m-d'));
     $assert(count($summaryAlerts) === 1, 'Three open requests produce exactly one bell alert');
-    $assert((int)($summaryAlerts[0]['count'] ?? 0) === $beforeWaiting + 3, 'The summary alert counts the three new requests');
+    $assert($beforeWaiting === 0, 'No other recent open requests are waiting before the three test requests');
+    $assert((int)($summaryAlerts[0]['count'] ?? 0) === 3, 'The summary alert count is 3');
     $assert(($summaryAlerts[0]['href'] ?? '') !== '' && strpos((string)$summaryAlerts[0]['href'], 'view=requests') !== false, 'The summary alert opens the Requests tab');
+    $assert(strpos((string)($summaryAlerts[0]['title'] ?? ''), 'alerts.change_requests_title') === false, 'The summary alert title is not a raw language key');
 
     $oldDate = date('Y-m-d', strtotime('-40 days'));
     $insertRequest->execute([
@@ -199,7 +212,7 @@ try {
     ]);
     $createdRequestIds[] = (int)$db->lastInsertId();
     $afterOld = bakery_staff_alerts_change_requests($db, date('Y-m-d'));
-    $assert(count($afterOld) === 1 && (int)($afterOld[0]['count'] ?? 0) === $beforeWaiting + 3, 'A request for last month adds nothing to the bell');
+    $assert(count($afterOld) === 1 && (int)($afterOld[0]['count'] ?? 0) === 3, 'A request for last month adds nothing to the bell');
 
     foreach ($summaryIds as $summaryId) {
         bakery_change_request_close($db, $summaryId, 'done', '', $adminId);
@@ -227,6 +240,9 @@ try {
     $assert(($declined['status'] ?? '') === 'declined', 'Can\'t do it marks the request declined');
     $noticeStmt->execute([$customerId, 'change_request_declined:' . $declineId]);
     $assert((int)$noticeStmt->fetchColumn() === 1, 'Can\'t do it writes exactly one customer notice');
+    $noticeTextStmt->execute([$customerId, 'change_request_declined:' . $declineId]);
+    $declinedNotice = $noticeTextStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    $assert(strpos((string)($declinedNotice['title'] ?? ''), 'portal.notify_change_declined_title') === false, 'Can\'t do it notice title is not a raw language key');
 
     // ── Skip with a route stop raises one alert; Remove stop clears it ──
     $otherBeforeStmt = $db->prepare(
@@ -254,6 +270,9 @@ try {
     }
     $assert(count($matching) === 1, 'A skip on a date with a route stop raises exactly one alert');
     $assert(($matching[0]['action'] ?? '') === 'remove_stop', 'The skip alert carries a Remove stop action');
+    $skipDay = bakery_service_issues_date_label($skipDate, true, false);
+    $assert(strpos((string)($matching[0]['title'] ?? ''), $skipDay) !== false, 'The skip alert date uses the localized date label');
+    $assert(strpos((string)($matching[0]['title'] ?? ''), 'alerts.portal_skip_title') === false, 'The skip alert title is not a raw language key');
 
     bakery_portal_skip_remove_stop($db, $skipOrderId);
     $statusStmt = $db->prepare(
@@ -309,17 +328,25 @@ try {
         }
     }
     $assert(count($pauseMatching) === 1, 'A pause on a date with a route stop raises exactly one alert');
+    $pauseDay = bakery_service_issues_date_label($pauseDate, true, false);
+    $assert(strpos((string)($pauseMatching[0]['title'] ?? ''), $pauseDay) !== false, 'The pause alert date uses the localized date label');
 
-    // ── Portal contact snippet: hidden, call-only staff line, and text number ──
+    // ── Portal contact snippet: hidden, text-only, and shown ──
     $GLOBALS['bakery_portal_staff_phone_override'] = '';
     $GLOBALS['bakery_portal_text_phone_override'] = '';
     $assert(bakery_portal_contact_links_html(true) === '', 'Contact links hide when no staffed line or text number is configured');
+    $GLOBALS['bakery_portal_staff_phone_override'] = '';
+    $GLOBALS['bakery_portal_text_phone_override'] = '+15555550199';
+    $textOnly = bakery_portal_contact_links_html(true);
+    $assert(strpos($textOnly, 'sms:+15555550199') !== false, 'Text stays shown when no staffed line is configured');
+    $assert(strpos($textOnly, 'tel:') === false, 'Call stays hidden when no staffed line is configured');
     $GLOBALS['bakery_portal_staff_phone_override'] = '+15555550100';
     $GLOBALS['bakery_portal_text_phone_override'] = '+15555550199';
     $snippet = bakery_portal_contact_links_html(true);
     $assert(strpos($snippet, 'tel:+15555550100') !== false, 'Call uses the staffed line');
     $assert(strpos($snippet, 'sms:+15555550199') !== false, 'Text uses the Twilio number');
     $assert(strpos($snippet, 'tel:+15555550199') === false, 'Call does not dial the texting number');
+    $assert(strpos($snippet, 'portal.contact_call') === false && strpos($snippet, 'portal.contact_text') === false, 'Call and Text labels are not raw language keys');
     unset($GLOBALS['bakery_portal_staff_phone_override'], $GLOBALS['bakery_portal_text_phone_override']);
     $headerSrc = (string)file_get_contents($root . '/includes/portal_header.php');
     $assert(strpos($headerSrc, 'bakery_portal_contact_links_html') !== false, 'Header file defines the reusable contact snippet');
@@ -359,6 +386,60 @@ try {
     $apiPage = (string)file_get_contents($root . '/service_issues_api.php');
     $assert(strpos($apiPage, 'bakery_require_csrf') !== false, 'Service Issues API still requires CSRF');
     $assert(strpos($apiPage, 'remove_stop') !== false, 'Service Issues API can remove a leftover stop');
+
+    $recentOpen = [
+        'status' => 'pending',
+        'order_date' => $requestDate,
+        'created_at' => date('Y-m-d H:i:s'),
+    ];
+    $assert(bakery_change_request_needs_staff_alert($recentOpen, date('Y-m-d')) === true, 'Without the cut-off helper, a recent open request still alerts');
+    $oldOpen = $recentOpen;
+    $oldOpen['order_date'] = date('Y-m-d', strtotime('-40 days'));
+    $assert(bakery_change_request_needs_staff_alert($oldOpen, date('Y-m-d')) === false, 'A last-month request does not alert');
+
+    if (!function_exists('bakery_portal_order_cutoff')) {
+        function bakery_portal_order_cutoff(string $deliveryDate): DateTimeImmutable
+        {
+            unset($deliveryDate);
+            return $GLOBALS['bakery_test_order_cutoff'] ?? new DateTimeImmutable('-1 hour');
+        }
+    }
+    $GLOBALS['bakery_test_order_cutoff'] = new DateTimeImmutable('-1 hour');
+    $afterCutoff = $recentOpen;
+    $afterCutoff['created_at'] = date('Y-m-d H:i:s');
+    $assert(bakery_change_request_needs_staff_alert($afterCutoff, date('Y-m-d')) === true, 'A request created after the cut-off alerts');
+    $beforeCutoff = $recentOpen;
+    $beforeCutoff['created_at'] = date('Y-m-d H:i:s', strtotime('-2 hours'));
+    $assert(bakery_change_request_needs_staff_alert($beforeCutoff, date('Y-m-d')) === false, 'A request created before the cut-off does not alert');
+
+    $insertRequest->execute([
+        $customerId,
+        $requestDate,
+        'Spanish notice request',
+        json_encode(['requested_at' => date('c')], JSON_UNESCAPED_UNICODE),
+    ]);
+    $spanishId = (int)$db->lastInsertId();
+    $createdRequestIds[] = $spanishId;
+    $createdNoticeKeys[] = 'change_request_done:' . $spanishId;
+    $previousLocale = $_SESSION['locale'] ?? null;
+    $_SESSION['locale'] = 'es';
+    if (function_exists('bakery_locale')) {
+        bakery_locale(true);
+    }
+    bakery_change_request_close($db, $spanishId, 'done', '', $adminId);
+    $noticeTextStmt->execute([$customerId, 'change_request_done:' . $spanishId]);
+    $spanishNotice = $noticeTextStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    $spanishTitle = (string)($spanishNotice['title'] ?? '');
+    $assert(strpos($spanishTitle, 'solicitud') !== false || strpos($spanishTitle, 'Ya atendimos') !== false, 'A Spanish notice uses the store language');
+    $assert(strpos($spanishTitle, 'Thursday') === false && strpos($spanishTitle, 'Monday') === false, 'A Spanish notice date is not an English weekday');
+    if ($previousLocale === null) {
+        unset($_SESSION['locale']);
+    } else {
+        $_SESSION['locale'] = $previousLocale;
+    }
+    if (function_exists('bakery_locale')) {
+        bakery_locale(true);
+    }
 } finally {
     $cleanup();
 }

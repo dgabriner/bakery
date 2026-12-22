@@ -377,7 +377,8 @@ function bakery_staff_alerts_new_customers_off_route(PDO $db, string $today): ar
  */
 function bakery_staff_alerts_portal_skip_stops(PDO $db, string $today): array
 {
-    if (!function_exists('bakery_portal_skip_stops_still_on_route')) {
+    if (!function_exists('bakery_portal_skip_stops_still_on_route')
+        || !function_exists('bakery_service_issues_text')) {
         require_once __DIR__ . '/customer_delivery_issues.php';
     }
     if (!function_exists('bakery_portal_skip_stops_still_on_route')) {
@@ -388,16 +389,24 @@ function bakery_staff_alerts_portal_skip_stops(PDO $db, string $today): array
         $day = function_exists('bakery_service_issues_date_label')
             ? bakery_service_issues_date_label((string)$row['delivery_date'], true, false)
             : (string)$row['delivery_date'];
-        $title = function_exists('bakery_t')
-            ? (string)bakery_t(
-                ((string)$row['kind'] === 'pause') ? 'alerts.portal_pause_title' : 'alerts.portal_skip_title',
-                [
-                    'store' => (string)$row['customer_name'],
-                    'day' => $day,
-                    'driver' => (string)$row['driver_name'],
-                ]
+        $isPause = (string)$row['kind'] === 'pause';
+        $titleParams = [
+            'store' => (string)$row['customer_name'],
+            'day' => $day,
+            'driver' => (string)$row['driver_name'],
+        ];
+        $title = function_exists('bakery_service_issues_text')
+            ? bakery_service_issues_text(
+                $isPause ? 'alerts.portal_pause_title' : 'alerts.portal_skip_title',
+                $titleParams,
+                $isPause
+                    ? ':store paused :day; the stop is still on :driver\'s route'
+                    : ':store skipped :day; the stop is still on :driver\'s route',
+                $isPause
+                    ? ':store pausó el :day; la parada sigue en la ruta de :driver'
+                    : ':store saltó el :day; la parada sigue en la ruta de :driver'
             )
-            : ((string)$row['customer_name'] . ' skipped ' . $day . '; the stop is still on ' . (string)$row['driver_name'] . '\'s route');
+            : ((string)$row['customer_name'] . ($isPause ? ' paused ' : ' skipped ') . $day . '; the stop is still on ' . (string)$row['driver_name'] . '\'s route');
         $alerts[] = [
             'key' => 'portal_skip_stop:' . (int)$row['daily_order_id'],
             'type' => 'portal_skip_stop',
@@ -405,8 +414,13 @@ function bakery_staff_alerts_portal_skip_stops(PDO $db, string $today): array
             'day_label' => bakery_staff_alerts_day_label((string)$row['delivery_date'], $today),
             'severity' => 'warning',
             'title' => $title,
-            'detail' => function_exists('bakery_t')
-                ? (string)bakery_t('alerts.portal_skip_detail')
+            'detail' => function_exists('bakery_service_issues_text')
+                ? bakery_service_issues_text(
+                    'alerts.portal_skip_detail',
+                    [],
+                    'Remove the stop so the driver does not go.',
+                    'Quita la parada para que el repartidor no vaya.'
+                )
                 : 'Remove the stop so the driver does not go.',
             'count' => null,
             'href' => (defined('BASE_URL') ? BASE_URL : '') . 'service_issues.php?view=stops&order_id=' . (int)$row['daily_order_id'],
@@ -416,7 +430,9 @@ function bakery_staff_alerts_portal_skip_stops(PDO $db, string $today): array
             'due_at' => '',
             'due_label' => '',
             'action' => 'remove_stop',
-            'action_label' => function_exists('bakery_t') ? (string)bakery_t('issue.remove_stop') : 'Remove stop',
+            'action_label' => function_exists('bakery_service_issues_text')
+                ? bakery_service_issues_text('issue.remove_stop', [], 'Remove stop', 'Quitar parada')
+                : 'Remove stop',
             'daily_order_id' => (int)$row['daily_order_id'],
         ];
     }
@@ -434,7 +450,8 @@ function bakery_staff_alerts_change_requests(PDO $db, string $today): array
     if (!function_exists('table_exists') || !table_exists($db, 'customer_change_requests')) {
         return [];
     }
-    if (!function_exists('bakery_change_request_needs_staff_alert')) {
+    if (!function_exists('bakery_change_request_needs_staff_alert')
+        || !function_exists('bakery_service_issues_text')) {
         require_once __DIR__ . '/customer_delivery_issues.php';
     }
     $from = date('Y-m-d', strtotime($today . ' -1 day'));
@@ -467,11 +484,21 @@ function bakery_staff_alerts_change_requests(PDO $db, string $today): array
         'date' => $today,
         'day_label' => bakery_staff_alerts_day_label($today, $today),
         'severity' => 'warning',
-        'title' => function_exists('bakery_t')
-            ? (string)bakery_t('alerts.change_requests_title', ['count' => $waiting])
+        'title' => function_exists('bakery_service_issues_text')
+            ? bakery_service_issues_text(
+                'alerts.change_requests_title',
+                ['count' => $waiting],
+                ':count store requests waiting',
+                ':count solicitudes de tiendas esperando'
+            )
             : ($waiting . ' store requests waiting'),
-        'detail' => function_exists('bakery_t')
-            ? (string)bakery_t('alerts.change_requests_detail')
+        'detail' => function_exists('bakery_service_issues_text')
+            ? bakery_service_issues_text(
+                'alerts.change_requests_detail',
+                [],
+                'Open the requests list.',
+                'Abre la lista de solicitudes.'
+            )
             : 'Open the requests list.',
         'count' => $waiting,
         'href' => (defined('BASE_URL') ? BASE_URL : '') . 'service_issues.php?view=requests',
