@@ -364,5 +364,105 @@ foreach ($review['customers'] as $customer) {
 assert_eq('empty_daily', $states[$zeroId] ?? '', 'demand review counts a $0.00 order as empty');
 assert_eq('matches', $states[$shellId] ?? '', 'a standing-route visit with no lines is not an empty order');
 
+echo "\n=== Build-from-standing keeps one-off and carried stops ===\n";
+$buildDate = $friday->modify('+28 days')->format('Y-m-d');
+$buildWeekday = bakery_standing_day_from_date($buildDate);
+$insertCustomer->execute([$prefix . ' Standing', '7 Integrity Way']);
+$standingBuildId = (int)$db->lastInsertId();
+$insertCustomer->execute([$prefix . ' OneOff', '8 Integrity Way']);
+$oneOffId = (int)$db->lastInsertId();
+$insertCustomer->execute([$prefix . ' Carry', '9 Integrity Way']);
+$carryId = (int)$db->lastInsertId();
+$customerIds[] = $standingBuildId;
+$customerIds[] = $oneOffId;
+$customerIds[] = $carryId;
+standing_save($db, $standingBuildId, $productId, $buildWeekday, 2);
+$db->prepare(
+    'INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, 1)'
+)->execute([$buildWeekday, $driverId, $standingBuildId]);
+$oneOffOrder = route_integrity_order($db, $oneOffId, $buildDate);
+$carryOrder = route_integrity_order($db, $carryId, $buildDate);
+$db->prepare(
+    'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+     VALUES (?, ?, ?, 1, \'pending\')'
+)->execute([$oneOffOrder, $otherDriverId, $buildDate]);
+$db->prepare(
+    'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+     VALUES (?, ?, ?, 2, \'pending\')'
+)->execute([$carryOrder, $otherDriverId, $buildDate]);
+if (table_exists($db, 'route_carry_forwards')) {
+    $db->prepare(
+        'INSERT INTO route_carry_forwards (
+            source_date, customer_id, driver_id, route_order, target_date,
+            target_daily_order_id, outcome, status
+         ) VALUES (?, ?, ?, 2, ?, ?, \'carried\', \'active\')'
+    )->execute([$fridayDate, $carryId, $otherDriverId, $buildDate, $carryOrder]);
+}
+$insertCustomer->execute([$prefix . ' Tombstone', '10 Integrity Way']);
+$removedStandingCustomer = (int)$db->lastInsertId();
+$customerIds[] = $removedStandingCustomer;
+$db->prepare(
+    'INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, 2)'
+)->execute([$buildWeekday, $driverId, $removedStandingCustomer]);
+standing_save($db, $removedStandingCustomer, $productId, $buildWeekday, 2);
+bakery_dated_route_removals_ready($db);
+bakery_dated_route_removal_record($db, $buildDate, $removedStandingCustomer, $driverId);
+$built = bakery_driver_assign_from_standing_routes($db, $buildDate);
+assert_true((int)($built['stop_count'] ?? 0) >= 3, 'rebuild keeps standing plus the one-off and carried stops');
+$oneOffDriver = $db->prepare(
+    'SELECT doa.driver_id FROM daily_order_assignments doa
+     JOIN daily_orders do ON do.id = doa.daily_order_id
+     WHERE do.customer_id = ? AND do.order_date = ?'
+);
+$oneOffDriver->execute([$oneOffId, $buildDate]);
+assert_eq($otherDriverId, (int)$oneOffDriver->fetchColumn(), 'one-off stop stays on its driver');
+$carryDriver = $db->prepare(
+    'SELECT doa.driver_id FROM daily_order_assignments doa
+     JOIN daily_orders do ON do.id = doa.daily_order_id
+     WHERE do.customer_id = ? AND do.order_date = ?'
+);
+$carryDriver->execute([$carryId, $buildDate]);
+assert_eq($otherDriverId, (int)$carryDriver->fetchColumn(), 'carried stop stays on its driver');
+$standingDriver = $db->prepare(
+    'SELECT COUNT(*) FROM daily_order_assignments doa
+     JOIN daily_orders do ON do.id = doa.daily_order_id
+     WHERE do.customer_id = ? AND do.order_date = ? AND doa.driver_id = ?'
+);
+$standingDriver->execute([$standingBuildId, $buildDate, $driverId]);
+assert_eq(1, (int)$standingDriver->fetchColumn(), 'standing stop is rebuilt onto its driver');
+$tombLeft = $db->prepare('SELECT COUNT(*) FROM dated_route_removals WHERE delivery_date = ? AND customer_id = ?');
+$tombLeft->execute([$buildDate, $removedStandingCustomer]);
+assert_eq(1, (int)$tombLeft->fetchColumn(), 'rebuild keeps the removal tombstone');
+$removedAssigned = $db->prepare(
+    'SELECT COUNT(*) FROM daily_order_assignments doa
+     JOIN daily_orders do ON do.id = doa.daily_order_id
+     WHERE do.customer_id = ? AND do.order_date = ?'
+);
+$removedAssigned->execute([$removedStandingCustomer, $buildDate]);
+assert_eq(0, (int)$removedAssigned->fetchColumn(), 'tombstoned standing stop stays off the rebuilt route');
+if (table_exists($db, 'route_carry_forwards')) {
+    $db->prepare('DELETE FROM route_carry_forwards WHERE customer_id = ? AND target_date = ?')
+        ->execute([$carryId, $buildDate]);
+}
+$cleanupIds = [$standingBuildId, $oneOffId, $carryId, $removedStandingCustomer];
+$cleanupIn = implode(',', array_map('intval', $cleanupIds));
+$db->exec(
+    "DELETE doa FROM daily_order_assignments doa
+     JOIN daily_orders do ON do.id = doa.daily_order_id
+     WHERE do.customer_id IN ($cleanupIn)"
+);
+$db->exec(
+    "DELETE doi FROM daily_order_items doi
+     JOIN daily_orders do ON do.id = doi.daily_order_id
+     WHERE do.customer_id IN ($cleanupIn)"
+);
+$db->exec("DELETE FROM daily_orders WHERE customer_id IN ($cleanupIn)");
+$db->exec("DELETE FROM standing_routes WHERE customer_id IN ($cleanupIn)");
+$db->exec("DELETE FROM standing_orders WHERE customer_id IN ($cleanupIn)");
+if (table_exists($db, 'dated_route_removals')) {
+    $db->exec("DELETE FROM dated_route_removals WHERE customer_id IN ($cleanupIn)");
+}
+$db->exec("DELETE FROM customers WHERE id IN ($cleanupIn)");
+
 echo "\n" . $GLOBALS['TEST_PASS'] . " passed, " . $GLOBALS['TEST_FAIL'] . " failed\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);

@@ -94,13 +94,26 @@ function bakery_date_has_unassigned_standing_route_stops(PDO $db, string $date):
         )';
         $pauseParams[] = $date;
     }
+    // Archived drivers never receive a generated stop, so those stores stay
+    // unassigned on purpose. Counting them as missing would re-run generation
+    // on every self-heal.
+    $driverJoin = '';
+    $driverActiveSql = '';
+    if (table_exists($db, 'drivers')) {
+        $driverJoin = ' JOIN drivers d ON d.id = sr.driver_id';
+        if (function_exists('bakery_drivers_support_archive_column') && bakery_drivers_support_archive_column($db)) {
+            $driverActiveSql = ' AND COALESCE(d.archived, 0) = 0';
+        }
+    }
 
     $stmt = $db->prepare(
         'SELECT 1
          FROM standing_routes sr
          JOIN customers c ON c.id = sr.customer_id AND c.is_active = 1
          ' . bakery_sfb_ops_origin_clause('c', $db) . '
+         ' . $driverJoin . '
          WHERE sr.day_of_week ' . $dayClause['sql'] . '
+           ' . $driverActiveSql . '
            AND NOT EXISTS (
                SELECT 1
                FROM daily_orders do
@@ -453,7 +466,9 @@ function bakery_dated_route_customers_for_orders(PDO $db, array $orderIds): arra
  *
  * @return array{db_day:int, standing_rows:int, orders_created:int, items_created:int,
  *               items_updated:int, items_preserved:int, overwrite_changed:bool,
- *               drivers_assigned:int, routes_preserved:int, orders_without_route:int, message:string}
+ *               drivers_assigned:int, routes_preserved:int, orders_without_route:int,
+ *               orders_without_route_stores:list<array{customer_id:int,customer_name:string}>,
+ *               message:string}
  * @throws Exception on invalid date or database failure (transaction rolled back)
  */
 function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array $options = []): array
@@ -508,16 +523,36 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
         $standingOrders = $stmt->fetchAll();
 
         $standingRouteByCustomer = [];
+        $archivedStandingCustomerIds = [];
         if ($assignRoutes && table_exists($db, 'standing_routes')) {
             // Load the recurring driver plan once. A customer must have at
             // most one standing-route driver for a weekday; otherwise there
             // is no safe way to decide which driver is correct.
+            // Archived drivers are left out of the assignable map so their
+            // stores stay visibly unassigned. They are never moved to someone else.
+            $driverArchiveSelect = '0 AS driver_archived';
+            $driverJoin = '';
+            if (table_exists($db, 'drivers')) {
+                $driverJoin = ' LEFT JOIN drivers d ON d.id = sr.driver_id';
+                if (function_exists('bakery_drivers_support_archive_column') && bakery_drivers_support_archive_column($db)) {
+                    $driverArchiveSelect = 'COALESCE(d.archived, 0) AS driver_archived';
+                }
+            }
+            $customerArchiveSql = '';
+            if (function_exists('bakery_customer_not_archived_sql')) {
+                $notArchived = bakery_customer_not_archived_sql($db, 'c');
+                if ($notArchived !== '') {
+                    $customerArchiveSql = ' AND ' . $notArchived;
+                }
+            }
             $routeStmt = $db->prepare("
-                SELECT sr.customer_id, sr.driver_id, sr.route_order
+                SELECT sr.customer_id, sr.driver_id, sr.route_order, {$driverArchiveSelect}
                 FROM standing_routes sr
                 JOIN customers c ON c.id = sr.customer_id AND c.is_active = 1
                     " . bakery_sfb_ops_origin_clause('c', $db) . "
+                {$driverJoin}
                 WHERE sr.day_of_week {$dayClause['sql']}
+                {$customerArchiveSql}
                 ORDER BY sr.driver_id, COALESCE(sr.route_order, 2147483647), sr.id
             ");
             $routeStmt->execute($dayClause['values']);
@@ -525,6 +560,10 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
             foreach ($routeStmt->fetchAll() as $route) {
                 $customerId = (int)$route['customer_id'];
                 $driverId = (int)$route['driver_id'];
+                if ((int)($route['driver_archived'] ?? 0) === 1) {
+                    $archivedStandingCustomerIds[$customerId] = true;
+                    continue;
+                }
                 if (isset($standingRouteByCustomer[$customerId])) {
                     // During the Sunday 0 -> 7 migration, the same stop can
                     // temporarily exist under both encodings. Treat an exact
@@ -584,6 +623,7 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
         $driversAssigned = 0;
         $routesPreserved = 0;
         $ordersWithoutRoute = 0;
+        $ordersWithoutRouteIds = [];
         $standingRoutePlaced = [];
         $maxRouteOrderByDriver = [];
         $usedRouteOrdersByDriver = [];
@@ -780,6 +820,7 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
                         $standingRoutePlaced[(int)$customerId] = true;
                     } elseif ($assignRoutes) {
                         $ordersWithoutRoute++;
+                        $ordersWithoutRouteIds[(int)$customerId] = true;
                     }
                 }
             }
@@ -858,10 +899,71 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
             }
         }
 
+        // A standing-route visit whose driver is archived still needs a dated
+        // order, with no stop, so the store shows in every "no driver" list.
+        if ($assignRoutes && $archivedStandingCustomerIds !== []) {
+            $archivedWeekStart = bakery_week_start_monday($date);
+            $archivedOrderExists = $db->prepare(
+                'SELECT id FROM daily_orders WHERE customer_id = ? AND order_date = ? LIMIT 1'
+            );
+            foreach ($archivedStandingCustomerIds as $archivedCustomerId => $_unused) {
+                $archivedCustomerId = (int)$archivedCustomerId;
+                if (isset($standingRouteByCustomer[$archivedCustomerId])
+                    || isset($standingRoutePlaced[$archivedCustomerId])
+                    || isset($ordersWithoutRouteIds[$archivedCustomerId])
+                ) {
+                    continue;
+                }
+                if ($onlyCustomerId > 0 && $archivedCustomerId !== $onlyCustomerId) {
+                    continue;
+                }
+                if (bakery_customer_week_is_paused($db, $archivedCustomerId, $archivedWeekStart)
+                    || bakery_customer_delivery_is_skipped($db, $archivedCustomerId, $date)
+                    || bakery_customer_delivery_in_pause_range($db, $archivedCustomerId, $date)
+                ) {
+                    continue;
+                }
+                $archivedOrderExists->execute([$archivedCustomerId, $date]);
+                $archivedExistedBefore = (int)$archivedOrderExists->fetchColumn() > 0;
+                $archivedOrderId = bakery_daily_order_find_or_create($db, $archivedCustomerId, $date);
+                if (!$archivedExistedBefore) {
+                    $ordersCreated++;
+                }
+                $existingAssignmentStmt->execute([$archivedOrderId, $date]);
+                $archivedAssignments = $existingAssignmentStmt->fetchAll();
+                if ($archivedAssignments !== []) {
+                    $datedDriverId = (int)$archivedAssignments[0]['driver_id'];
+                    $updateLegacyDriverStmt->execute([$datedDriverId, $archivedOrderId]);
+                    $routesPreserved++;
+                    continue;
+                }
+                if (!isset($ordersWithoutRouteIds[$archivedCustomerId])) {
+                    $ordersWithoutRoute++;
+                    $ordersWithoutRouteIds[$archivedCustomerId] = true;
+                }
+            }
+        }
+
         $db->commit();
 
         if ($assignRoutes) {
             bakery_dated_route_morning_capture($db, $date);
+        }
+
+        $ordersWithoutRouteStores = [];
+        if ($ordersWithoutRouteIds !== []) {
+            $gapIds = array_map('intval', array_keys($ordersWithoutRouteIds));
+            $gapPlaceholders = implode(',', array_fill(0, count($gapIds), '?'));
+            $gapNameStmt = $db->prepare(
+                "SELECT id, name FROM customers WHERE id IN ($gapPlaceholders) ORDER BY name, id"
+            );
+            $gapNameStmt->execute($gapIds);
+            foreach ($gapNameStmt->fetchAll(PDO::FETCH_ASSOC) as $gapRow) {
+                $ordersWithoutRouteStores[] = [
+                    'customer_id' => (int)$gapRow['id'],
+                    'customer_name' => (string)$gapRow['name'],
+                ];
+            }
         }
 
         if ($recordEvent) {
@@ -875,6 +977,8 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
                     'overwrite_changed' => $overwriteChanged,
                     'drivers_assigned' => $driversAssigned,
                     'routes_preserved' => $routesPreserved,
+                    'orders_without_route' => $ordersWithoutRoute,
+                    'orders_without_route_stores' => $ordersWithoutRouteStores,
                 ],
             ]);
         }
@@ -892,6 +996,9 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
         if ($routesPreserved > 0) {
             $message .= " Preserved $routesPreserved dated route stop(s).";
         }
+        if ($ordersWithoutRoute > 0) {
+            $message .= " $ordersWithoutRoute order(s) have no driver.";
+        }
 
         return [
             'db_day' => $dbDayOfWeek,
@@ -904,6 +1011,7 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
             'drivers_assigned' => $driversAssigned,
             'routes_preserved' => $routesPreserved,
             'orders_without_route' => $ordersWithoutRoute,
+            'orders_without_route_stores' => $ordersWithoutRouteStores,
             'message' => $message,
         ];
     } catch (Exception $e) {
