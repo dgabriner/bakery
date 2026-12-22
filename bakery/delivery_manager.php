@@ -26,7 +26,7 @@ $nowAt = new DateTimeImmutable('now', new DateTimeZone('America/Los_Angeles'));
 $today = $nowAt->format('Y-m-d');
 $tomorrow = $nowAt->modify('+1 day')->format('Y-m-d');
 $yesterday = $nowAt->modify('-1 day')->format('Y-m-d');
-$view = bakery_dm_parse_view((string)($_GET['view'] ?? 'today'));
+$view = bakery_dm_parse_view((string)($_GET['view'] ?? $_GET['tab'] ?? 'today'));
 $date = bakery_dm_parse_date((string)($_GET['date'] ?? ''), $today);
 $routeDay = bakery_dm_parse_day($_GET['day'] ?? '', bakery_dm_day_of_date($tomorrow));
 $weeks = bakery_dm_parse_weeks($_GET['weeks'] ?? '');
@@ -48,6 +48,7 @@ $safeError = static function (Throwable $e): string {
 };
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    bakery_require_csrf();
     $action = (string)($_POST['action'] ?? '');
     $postView = bakery_dm_parse_view((string)($_POST['view'] ?? $view));
     $postDate = bakery_dm_parse_date((string)($_POST['date'] ?? ''), $date);
@@ -125,6 +126,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
                 $flash['text'] = bakery_t('delivery_manager.flash.day_reordered');
                 break;
+            case 'assign_unassigned':
+                $assigned = bakery_dm_assign_unassigned(
+                    $db,
+                    (int)($_POST['daily_order_id'] ?? 0),
+                    (int)($_POST['driver_id'] ?? 0),
+                    $postDate,
+                    $userId
+                );
+                $flash['text'] = bakery_t('delivery_manager.flash.assigned', [
+                    'count' => (int)$assigned['stop_count'],
+                    'limit' => (int)$assigned['max_stops'],
+                ]);
+                break;
+            case 'refresh_background':
+                $result = bakery_dm_suggestions_refresh($db, $today, 'page');
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode([
+                    'ok' => empty($result['locked']),
+                    'locked' => !empty($result['locked']),
+                    'open' => (int)$result['open'],
+                    'new' => (int)$result['new'],
+                ]);
+                exit;
             case 'save_rule':
                 bakery_dm_rule_save($db, $_POST, $userId);
                 $flash['text'] = bakery_t('delivery_manager.flash.rule_saved');
@@ -155,12 +179,11 @@ $customers = $model['customers'];
 $loadError = null;
 
 $liveOnly = false;
+$needsRefresh = false;
 if (in_array($view, ['today', 'suggestions'], true)) {
     try {
         if ($ready['suggestions']) {
-            if (bakery_dm_needs_refresh($db, $today)) {
-                bakery_dm_suggestions_refresh($db, $today, 'page');
-            }
+            $needsRefresh = bakery_dm_needs_refresh($db, $today);
         } else {
             $liveOnly = true;
         }
@@ -182,6 +205,7 @@ $openCount = $liveOnly || in_array($view, ['today', 'suggestions'], true) ? coun
 $lastRefresh = bakery_dm_last_refresh($db);
 
 $report = null;
+$dispatch = null;
 $dailyRun = null;
 $history = null;
 $changes = [];
@@ -196,15 +220,9 @@ $suggestedDriver = [];
 if ($view === 'today') {
     try {
         $report = bakery_dm_day_report($db, $date, $today, $model, $standing, $driverNames, $nowAt->format('H:i:s'));
+        $dispatch = bakery_dm_dispatch_board($db, $date, $today, $model, $standing, $driverNames, $report, $nowAt->format('H:i:s'));
     } catch (Throwable $e) {
         $loadError = $safeError($e);
-    }
-    try {
-        require_once __DIR__ . '/includes/daily_run.php';
-        $dailyRun = bakery_daily_run_build($db, $date);
-    } catch (Throwable $e) {
-        error_log('delivery manager daily run: ' . $e->getMessage());
-        $dailyRun = null;
     }
 } elseif ($view === 'routes') {
     try {
@@ -264,6 +282,17 @@ if ($view === 'today') {
 } elseif ($view === 'knowledge') {
     $rules = bakery_dm_rules_load($db);
     $closedSuggestions = bakery_dm_suggestions_list($db, ['dismissed', 'snoozed']);
+}
+
+if ($view === 'today' && (string)($_GET['format'] ?? '') === 'json') {
+    header('Content-Type: application/json; charset=utf-8');
+    if (!is_array($dispatch)) {
+        http_response_code(500);
+        echo json_encode(['ok' => false, 'error' => $loadError ?? bakery_t('delivery_manager.error.generic')]);
+        exit;
+    }
+    echo json_encode(bakery_dm_dispatch_json($dispatch));
+    exit;
 }
 
 $base = defined('BASE_URL') ? (string)BASE_URL : '';
@@ -338,6 +367,12 @@ $tabs = [
             'when' => date('n/j g:i A', strtotime((string)$lastRefresh['refreshed_at']) ?: time()),
             'source' => bakery_t('delivery_manager.refresh_source.' . (in_array((string)$lastRefresh['source'], ['page', 'manual', 'cron', 'change'], true) ? (string)$lastRefresh['source'] : 'page')),
         ]); ?></p>
+      <?php endif; ?>
+      <?php if ($needsRefresh): ?>
+        <p class="dm-muted" data-dm-refreshing><?php echo $t('refreshing'); ?></p>
+      <?php endif; ?>
+      <?php if ($view === 'today'): ?>
+        <p class="dm-muted" data-dm-updated data-dm-age="<?php echo $t('updated_ago', ['sec' => ':sec']); ?>" data-dm-updated-at="<?php echo $h(is_array($dispatch) ? (string)$dispatch['updated_at'] : ''); ?>"><?php echo $t('updated_now'); ?></p>
       <?php endif; ?>
       <?php if ($ready['suggestions']): ?>
         <form method="post" action="<?php echo $h(bakery_dm_href(['view' => $view])); ?>" class="dm-inline-form">
@@ -515,23 +550,111 @@ $renderSuggestion = static function (array $s, bool $compact = false) use ($h, $
     <strong class="dm-datebar__label"><?php echo $h(bakery_dm_day_name(bakery_dm_day_of_date($date)) . ' ' . date('n/j/Y', strtotime($date))); ?></strong>
   </section>
 
-  <?php if (is_array($dailyRun) && !empty($dailyRun['stages'])): ?>
-    <section class="dm-spine" aria-label="<?php echo $t('spine_aria'); ?>">
-      <ol class="dm-spine__list">
-        <?php foreach ($dailyRun['stages'] as $stage):
-          $state = (string)($stage['ui_state'] ?? 'not_started');
-        ?>
-          <li class="dm-spine__stage is-<?php echo $h($state); ?><?php echo in_array((string)($stage['key'] ?? ''), ['dispatch', 'deliver', 'closeout'], true) ? ' is-delivery' : ''; ?>">
-            <a href="<?php echo $h((string)($stage['href'] ?? '#')); ?>">
-              <span class="dm-spine__step"><?php echo (int)($stage['step'] ?? 0); ?></span>
-              <span class="dm-spine__label"><?php echo $h((string)($stage['label'] ?? '')); ?></span>
-              <span class="dm-spine__state"><?php echo $t('stage_state.' . (in_array($state, ['complete', 'empty', 'needs_attention', 'in_progress', 'not_started', 'unavailable'], true) ? $state : 'not_started')); ?></span>
-            </a>
-          </li>
-        <?php endforeach; ?>
-      </ol>
-      <?php if (is_array($dailyRun['next_action'] ?? null) && (string)($dailyRun['next_action']['href'] ?? '') !== ''): ?>
-        <a class="sf-btn sf-btn--primary sf-btn--sm dm-spine__next" href="<?php echo $h((string)$dailyRun['next_action']['href']); ?>"><?php echo $t('next_step', ['step' => (string)($dailyRun['next_action']['label'] ?? '')]); ?></a>
+  <?php if (is_array($dispatch)):
+    $counts = $dispatch['counts'];
+  ?>
+    <section class="dm-dispatch" aria-label="<?php echo $t('dispatch_aria'); ?>"
+      data-dm-dispatch
+      data-count-unassigned="<?php echo (int)$counts['unassigned']; ?>"
+      data-count-over-limit="<?php echo (int)$counts['over_limit']; ?>"
+      data-count-archived="<?php echo (int)$counts['archived']; ?>"
+      data-count-not-started="<?php echo (int)$counts['not_started']; ?>"
+      data-count-silent="<?php echo (int)$counts['silent']; ?>"
+      data-count-late-risk="<?php echo (int)$counts['late_risk']; ?>"
+      data-dm-needs-refresh="<?php echo !empty($dispatch['needs_refresh']) || $needsRefresh ? '1' : '0'; ?>"
+      data-dm-json="<?php echo $h(bakery_dm_href(['tab' => 'today', 'date' => $date === $today ? null : $date, 'format' => 'json'])); ?>"
+      data-dm-csrf="<?php echo $h(bakery_csrf_token()); ?>">
+      <div class="dm-section__head">
+        <h2><?php echo $t('dispatch_title'); ?></h2>
+        <p class="dm-muted"><?php echo $t('dispatch_body'); ?></p>
+      </div>
+      <?php if ((int)$counts['unassigned'] + (int)$counts['over_limit'] + (int)$counts['archived'] + (int)$counts['not_started'] + (int)$counts['silent'] === 0): ?>
+        <p class="dm-dispatch__clear"><?php echo $t('dispatch_clear'); ?></p>
+      <?php endif; ?>
+
+      <?php if ($dispatch['unassigned'] !== []): ?>
+        <div class="dm-dispatch__block is-warn">
+          <h3><?php echo $t('dispatch.unassigned', ['count' => count($dispatch['unassigned'])]); ?></h3>
+          <ul class="dm-dispatch__list">
+            <?php foreach ($dispatch['unassigned'] as $row): ?>
+              <li>
+                <div>
+                  <a href="<?php echo $h($hubLink((int)$row['customer_id'])); ?>"><?php echo $h($row['name']); ?></a>
+                  <p class="dm-muted"><?php echo $t('dispatch.reason.' . (in_array((string)$row['reason'], ['no_stop', 'no_standing', 'archived_standing', 'route_not_built'], true) ? (string)$row['reason'] : 'no_stop')); ?></p>
+                  <?php if ((int)$row['driver_id'] > 0): ?>
+                    <p class="dm-muted"><?php echo $t('dispatch.assign_preview', [
+                        'driver' => (string)$row['driver_name'],
+                        'count' => (int)$row['after_count'],
+                        'limit' => (int)$row['max_stops'],
+                    ]); ?></p>
+                  <?php endif; ?>
+                </div>
+                <?php if ((int)$row['driver_id'] > 0): ?>
+                  <form method="post" action="" class="dm-inline-form">
+                    <?php echo $csrf; ?><?php echo $hidden(['action' => 'assign_unassigned', 'view' => 'today', 'date' => $date, 'daily_order_id' => (int)$row['daily_order_id'], 'driver_id' => (int)$row['driver_id']]); ?>
+                    <button type="submit" class="sf-btn sf-btn--primary dm-tap"><?php echo $t('dispatch.assign'); ?></button>
+                  </form>
+                <?php endif; ?>
+              </li>
+            <?php endforeach; ?>
+          </ul>
+        </div>
+      <?php endif; ?>
+
+      <?php if ($dispatch['over_limit'] !== []): ?>
+        <div class="dm-dispatch__block is-warn">
+          <h3><?php echo $t('dispatch.over_limit', ['count' => count($dispatch['over_limit'])]); ?></h3>
+          <ul class="dm-dispatch__list">
+            <?php foreach ($dispatch['over_limit'] as $row): ?>
+              <li>
+                <strong><?php echo $h($row['name']); ?></strong>
+                <span><?php echo $t('dispatch.over_limit_detail', ['count' => (int)$row['stops'], 'limit' => (int)$row['max_stops']]); ?></span>
+              </li>
+            <?php endforeach; ?>
+          </ul>
+        </div>
+      <?php endif; ?>
+
+      <?php if ($dispatch['archived_routes'] !== []): ?>
+        <div class="dm-dispatch__block is-warn">
+          <h3><?php echo $t('dispatch.archived', ['count' => count($dispatch['archived_routes'])]); ?></h3>
+          <ul class="dm-dispatch__list">
+            <?php foreach ($dispatch['archived_routes'] as $row): ?>
+              <li>
+                <strong><?php echo $h($row['name']); ?></strong>
+                <span><?php echo $t('dispatch.archived_detail', ['count' => (int)$row['stops']]); ?></span>
+              </li>
+            <?php endforeach; ?>
+          </ul>
+        </div>
+      <?php endif; ?>
+
+      <?php if ($dispatch['not_started'] !== []): ?>
+        <div class="dm-dispatch__block is-warn">
+          <h3><?php echo $t('dispatch.not_started', ['count' => count($dispatch['not_started'])]); ?></h3>
+          <ul class="dm-dispatch__list">
+            <?php foreach ($dispatch['not_started'] as $row): ?>
+              <li>
+                <strong><?php echo $h($row['name']); ?></strong>
+                <span><?php echo $t('dispatch.not_started_detail', ['time' => $clock((int)$row['usual_start'])]); ?></span>
+              </li>
+            <?php endforeach; ?>
+          </ul>
+        </div>
+      <?php endif; ?>
+
+      <?php if ($dispatch['silent'] !== []): ?>
+        <div class="dm-dispatch__block is-warn">
+          <h3><?php echo $t('dispatch.silent', ['count' => count($dispatch['silent'])]); ?></h3>
+          <ul class="dm-dispatch__list">
+            <?php foreach ($dispatch['silent'] as $row): ?>
+              <li>
+                <strong><?php echo $h($row['name']); ?></strong>
+                <span><?php echo $t('dispatch.silent_detail', ['min' => (int)$row['silent_minutes'], 'open' => (int)$row['open']]); ?></span>
+              </li>
+            <?php endforeach; ?>
+          </ul>
+        </div>
       <?php endif; ?>
     </section>
   <?php endif; ?>
@@ -588,6 +711,24 @@ $renderSuggestion = static function (array $s, bool $compact = false) use ($h, $
         <section class="dm-driver" aria-labelledby="dm-driver-<?php echo (int)$driver['driver_id']; ?>">
           <header class="dm-driver__head">
             <h2 id="dm-driver-<?php echo (int)$driver['driver_id']; ?>"><?php echo $h($driver['name']); ?></h2>
+            <?php
+              $silentHere = false;
+              foreach ((array)($dispatch['silent'] ?? []) as $silentRow) {
+                  if ((int)$silentRow['driver_id'] === (int)$driver['driver_id']) {
+                      $silentHere = true;
+                      break;
+                  }
+              }
+              $notStartedHere = false;
+              foreach ((array)($dispatch['not_started'] ?? []) as $nsRow) {
+                  if ((int)$nsRow['driver_id'] === (int)$driver['driver_id']) {
+                      $notStartedHere = true;
+                      break;
+                  }
+              }
+            ?>
+            <?php if ($silentHere): ?><span class="sf-badge sf-badge--warning"><?php echo $t('flag.silent'); ?></span><?php endif; ?>
+            <?php if ($notStartedHere): ?><span class="sf-badge sf-badge--warning"><?php echo $t('flag.not_started'); ?></span><?php endif; ?>
             <p class="dm-driver__counts">
               <?php echo $t('driver_counts', [
                   'delivered' => (int)$driver['counts']['delivered'],
@@ -673,6 +814,28 @@ $renderSuggestion = static function (array $s, bool $compact = false) use ($h, $
                             }
                           ?></span>
                         <?php endforeach; ?>
+                        <?php
+                          $etaRow = null;
+                          foreach ((array)($dispatch['etas'][(int)$driver['driver_id']] ?? []) as $etaCandidate) {
+                              if ((int)$etaCandidate['daily_order_id'] === (int)$stop['daily_order_id']) {
+                                  $etaRow = $etaCandidate;
+                                  break;
+                              }
+                          }
+                        ?>
+                        <?php if (is_array($etaRow) && $etaRow['eta_minutes'] !== null): ?>
+                          <span class="dm-chip"><?php echo $t('eta', ['time' => $clock((int)$etaRow['eta_minutes'])]); ?></span>
+                          <?php if (!empty($etaRow['late_risk'])): ?>
+                            <span class="dm-flag dm-flag--late"><?php echo $t('flag.late_risk'); ?></span>
+                          <?php endif; ?>
+                        <?php endif; ?>
+                        <?php if (is_array($etaRow) && is_array($etaRow['late_note'] ?? null)): ?>
+                          <div class="dm-late-note">
+                            <p><?php echo $h((string)$etaRow['late_note']['es']); ?></p>
+                            <p><?php echo $h((string)$etaRow['late_note']['en']); ?></p>
+                            <button type="button" class="sf-btn sf-btn--outline dm-tap" data-dm-copy="<?php echo $h((string)$etaRow['late_note']['es'] . "\n" . (string)$etaRow['late_note']['en']); ?>"><?php echo $t('copy_note'); ?></button>
+                          </div>
+                        <?php endif; ?>
                       </td>
                       <td><span class="dm-status dm-status--<?php echo $h($stop['status']); ?>"><?php echo $t('status.' . (in_array($stop['status'], ['delivered', 'failed', 'cancelled', 'pending', 'in_transit', 'rescheduled'], true) ? $stop['status'] : 'pending')); ?></span></td>
                       <td class="dm-stops__time"><?php echo $stop['arrival_minutes'] !== null ? $h($clock((int)$stop['arrival_minutes'])) : '—'; ?></td>
@@ -1239,5 +1402,6 @@ $renderSuggestion = static function (array $s, bool $compact = false) use ($h, $
   </section>
 <?php endif; ?>
 </main>
+<?php require_once __DIR__ . '/includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script defer src="<?php echo bakery_asset_href('includes/delivery_manager.js'); ?>"></script>
 <?php require_once __DIR__ . '/includes/footer.php'; ?>
