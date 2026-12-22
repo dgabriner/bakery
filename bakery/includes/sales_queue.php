@@ -377,8 +377,21 @@ function bakery_sales_queue_plan(PDO $db, string $today, bool $showLong = false)
 }
 
 /**
+ * Next date after a snooze: 7 days after the later of today and the
+ * lead's current next date. An overdue lead moves to today + 7.
+ */
+function bakery_sales_queue_snooze_date(?string $current, string $today): string
+{
+    $base = $today;
+    if ($current !== null && bakery_sales_queue_date_ok($current) && $current > $today) {
+        $base = $current;
+    }
+    return bakery_sales_queue_shift($base, BAKERY_SALES_QUEUE_SNOOZE_DAYS);
+}
+
+/**
  * Move one lead's next action out by the snooze window and write one activity row.
- * Changes only the follow-up date. Never updates a batch of leads.
+ * Updates only next_action_date and last_updated. Never updates a batch of leads.
  *
  * @return array{ok:bool,error?:string,next_action_date?:string}
  */
@@ -399,24 +412,34 @@ function bakery_sales_queue_snooze(PDO $db, int $leadId, int $userId, string $to
         return ['ok' => false, 'error' => 'not_found'];
     }
     $current = bakery_sales_leads_date_only($lead['next_action_date'] ?? null);
-    $base = ($current !== null && $current > $today) ? $current : $today;
-    $next = bakery_sales_queue_shift($base, BAKERY_SALES_QUEUE_SNOOZE_DAYS);
+    $next = bakery_sales_queue_snooze_date($current, $today);
     $note = bakery_t('sales_home.snooze_note', [
         'days' => (string)BAKERY_SALES_QUEUE_SNOOZE_DAYS,
         'date' => $next,
     ]);
-    $db->beginTransaction();
+    $started = false;
+    if (!$db->inTransaction()) {
+        $db->beginTransaction();
+        $started = true;
+    }
     try {
-        $upd = $db->prepare('UPDATE leads SET next_action_date = ?, last_updated = ? WHERE id = ?');
-        $upd->execute([$next, $today, $leadId]);
-        if ($upd->rowCount() !== 1) {
-            $db->rollBack();
+        $lock = $db->prepare('SELECT id, stage FROM leads WHERE id = ? FOR UPDATE');
+        $lock->execute([$leadId]);
+        $locked = $lock->fetch(PDO::FETCH_ASSOC);
+        if (!$locked || (string)($locked['stage'] ?? '') === 'Lost') {
+            if ($started && $db->inTransaction()) {
+                $db->rollBack();
+            }
             return ['ok' => false, 'error' => 'not_found'];
         }
+        $upd = $db->prepare('UPDATE leads SET next_action_date = ?, last_updated = ? WHERE id = ?');
+        $upd->execute([$next, $today, $leadId]);
         bakery_sales_leads_log($db, $leadId, $userId, $note, null, null, $today);
-        $db->commit();
+        if ($started) {
+            $db->commit();
+        }
     } catch (Throwable $e) {
-        if ($db->inTransaction()) {
+        if ($started && $db->inTransaction()) {
             $db->rollBack();
         }
         error_log('sales queue snooze: ' . $e->getMessage());
