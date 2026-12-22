@@ -303,7 +303,7 @@ $viewHelpKeys = [
     'followups' => 'leads.view_followups_help',
     'won' => 'leads.view_won_help',
 ];
-$duplicateIndex = $ready ? bakery_sales_leads_duplicate_index($db) : [];
+$duplicateIndex = ($ready && ($editing || $_SERVER['REQUEST_METHOD'] === 'POST' || (string)($_GET['cleanup'] ?? '') === '1')) ? bakery_sales_leads_duplicate_index($db) : [];
 $recordWonReadOnly = $salesUser && is_array($lead) && (string)($lead['stage'] ?? '') === 'Won';
 $showWriterTools = !$salesUser || in_array($view, ['leads', 'prospects'], true);
 $canMerge = bakery_sales_leads_can_merge();
@@ -849,11 +849,18 @@ $exportQuery = http_build_query(array_filter([
                     <?php foreach ($duplicateIndex as $leadId => $others): ?>
                         <?php if ($others === []) { continue; } ?>
                         <?php
+                        $pairOthers = [];
+                        foreach ($others as $otherDup) {
+                            if ((int)($otherDup['id'] ?? 0) > (int)$leadId) {
+                                $pairOthers[] = $otherDup;
+                            }
+                        }
+                        if ($pairOthers === []) { continue; }
                         $dupLead = $cleanupLeadById[(int)$leadId] ?? null;
                         $dupName = is_array($dupLead) ? (string)$dupLead['customer_name'] : (string)$leadId;
                         $dupKey = is_array($dupLead) && trim((string)($dupLead['external_id'] ?? '')) !== '' ? (string)$dupLead['external_id'] : (string)(int)$leadId;
                         $otherNames = [];
-                        foreach ($others as $otherDup) {
+                        foreach ($pairOthers as $otherDup) {
                             $otherNames[] = (string)($otherDup['customer_name'] ?? '');
                         }
                         ?>
@@ -1029,7 +1036,11 @@ $exportQuery = http_build_query(array_filter([
         </form>
 
         <?php
-        $leads = bakery_sales_leads_list($db, $filters);
+        if (is_array($salesBoard) && isset($salesBoard['lead_rows']) && is_array($salesBoard['lead_rows'])) {
+            $leads = bakery_sales_board_filter_rows($salesBoard['lead_rows'], $filters, $zones);
+        } else {
+            $leads = bakery_sales_leads_list($db, $filters);
+        }
         if (!empty($staleOnly)) {
             $kept = [];
             foreach ($leads as $staleRow) {
@@ -1080,9 +1091,6 @@ $exportQuery = http_build_query(array_filter([
                                 ?>
                                 <tr>
                                     <td><a href="<?php echo bakery_sales_leads_h($href); ?>"><?php echo bakery_sales_leads_h((string)$item['customer_name']); ?></a>
-                                        <?php if (!empty($duplicateIndex[(int)$item['id']])): ?>
-                                            <strong class="sales-leads-duplicate"><?php echo bakery_sales_leads_h(bakery_t('leads.duplicate_flag')); ?></strong>
-                                        <?php endif; ?>
                                     </td>
                                     <td><?php echo bakery_sales_leads_h(bakery_t('leads.stage.' . (string)($item['stage'] ?? ''))); ?></td>
                                     <td><?php echo bakery_sales_leads_h((string)($item['next_action'] ?? '')); ?></td>
@@ -1126,9 +1134,6 @@ $exportQuery = http_build_query(array_filter([
                         <tr>
                             <td><a href="<?php echo bakery_sales_leads_h($href); ?>"><?php echo bakery_sales_leads_h($publicId); ?></a></td>
                             <td><?php echo bakery_sales_leads_h((string)$item['customer_name']); ?>
-                                <?php if (!empty($duplicateIndex[(int)$item['id']])): ?>
-                                    <strong class="sales-leads-duplicate"><?php echo bakery_sales_leads_h(bakery_t('leads.duplicate_flag')); ?></strong>
-                                <?php endif; ?>
                             </td>
                             <td><?php echo bakery_sales_leads_h((string)($item['priority'] ?? '')); ?></td>
                             <td><?php

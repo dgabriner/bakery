@@ -1776,28 +1776,47 @@ function bakery_sales_leads_normalize_match_text(?string $value): string
 }
 
 /**
- * The manager list does not need the duplicate scan. Direct callers, a lead
- * that is open, a save, and the clean-up view still run it.
+ * SQL condition for a human contact touch. Loop 07 calls this when it exists.
+ * A touch is a signed-in person's contact row. Creation rows, import rows,
+ * and clean-up rows are not touches. When lead_activity.kind exists, a
+ * one-tap kind counts even if the note is empty.
  */
-function bakery_sales_leads_duplicate_scan_needed(): bool
+function bakery_sales_touch_where_sql(string $alias = 'a', ?PDO $db = null): string
 {
-    $script = basename((string)($_SERVER['SCRIPT_NAME'] ?? $_SERVER['PHP_SELF'] ?? ''));
-    if (PHP_SAPI === 'cli' && $script !== 'leads.php') {
-        return true;
+    $alias = preg_replace('/[^A-Za-z0-9_]/', '', $alias) ?? 'a';
+    if ($alias === '') {
+        $alias = 'a';
     }
-    if ($script !== 'leads.php') {
-        return true;
+    $system = [
+        $alias . ".note NOT LIKE 'Merged lead %'",
+        $alias . ".note NOT LIKE 'Se unió el lead %'",
+        $alias . ".note NOT LIKE 'Linked to customer %'",
+        $alias . ".note NOT LIKE 'Ligado al cliente %'",
+        $alias . ".note NOT LIKE 'Zone set to %'",
+        $alias . ".note NOT LIKE 'Zona puesta en %'",
+        $alias . ".note NOT LIKE 'Marked lost:%'",
+        $alias . ".note NOT LIKE 'Marcado perdido:%'",
+        $alias . ".note NOT LIKE 'Converted to customer %'",
+        $alias . ".note NOT LIKE 'Convertido al cliente %'",
+        $alias . ".note NOT LIKE 'Sample drop order %'",
+        $alias . ".note NOT LIKE 'Pedido de muestra %'",
+    ];
+    $humanNote = '(' . $alias . '.note IS NOT NULL AND ' . $alias . ".note <> '' AND " . implode(' AND ', $system) . ')';
+    $contact = $humanNote;
+    $hasKind = false;
+    if ($db instanceof PDO && function_exists('bakery_schema_table_columns')) {
+        $columns = bakery_schema_table_columns($db, 'lead_activity');
+        $hasKind = is_array($columns) && isset($columns['kind']);
+    } elseif ($db instanceof PDO && function_exists('column_exists')) {
+        $hasKind = column_exists($db, 'lead_activity', 'kind');
     }
-    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
-        return true;
+    if ($hasKind) {
+        $kinds = "'visit','call','text','email','sample','no_answer','not_interested'";
+        $contact = '(' . $alias . '.kind IN (' . $kinds . ') OR ((' . $alias . '.kind IS NULL OR ' . $alias . ".kind = '') AND " . $humanNote . '))';
     }
-    if ((string)($_GET['cleanup'] ?? '') === '1') {
-        return true;
-    }
-    if (array_key_exists('lead', $_GET)) {
-        return true;
-    }
-    return false;
+    return $alias . '.user_id IS NOT NULL'
+        . ' AND NOT (' . $alias . '.note IS NULL AND ' . $alias . '.stage_from IS NULL)'
+        . ' AND ' . $contact;
 }
 
 /**
@@ -1827,9 +1846,6 @@ function bakery_sales_leads_phone_keys(array $row): array
  */
 function bakery_sales_leads_duplicate_index(PDO $db): array
 {
-    if (!bakery_sales_leads_duplicate_scan_needed()) {
-        return [];
-    }
     $rows = $db->query(
         'SELECT id, external_id, customer_name, address, phone, contact_channel FROM leads'
     )->fetchAll(PDO::FETCH_ASSOC) ?: [];
