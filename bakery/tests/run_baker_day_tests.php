@@ -595,14 +595,22 @@ try {
     assert_true(strpos((string)($split['text'] ?? ''), 'Sat') !== false && strpos((string)$split['text'], 'Sun') !== false && strpos((string)$split['text'], 'Mon') !== false, 'the bake split text shows Sat + Sun + Mon');
     assert_true(strpos((string)$split['text'], (string)$sum) !== false, 'the bake split text ends with the bake total');
     $shapeText = '';
+    $conchaShort = null;
+    $conchaNeeded = 0;
+    $conchaMade = 0;
     foreach ($fridayView['batches'] as $batch) {
         foreach ($batch['products'] as $product) {
             if ((int)$product['product_id'] === $conchaId) {
                 $shapeText = (string)($product['bake_split_text'] ?? '');
+                $conchaShort = !empty($product['short_flag']);
+                $conchaNeeded = max(0, (int)($product['planned_quantity'] ?? 0));
+                $conchaMade = max(0, (int)($product['made_quantity'] ?? 0));
             }
         }
     }
     assert_eq((string)$split['text'], $shapeText, 'Mix and Shape read the same bake split');
+    assert_true($conchaNeeded > 0 && $conchaMade < $conchaNeeded, 'Friday concha is below the bake target before anything is marked made');
+    assert_true($conchaShort === true, 'Baker Day sets short_flag when made is below the bake target');
     $christmasView = bakery_baker_day_view($db, '2026-12-26', null, false);
     $holidayNames = array_column($christmasView['holidays'] ?? [], 'name');
     assert_true(in_array('Christmas', $holidayNames, true) || in_array('Navidad', $holidayNames, true), 'a Friday Christmas bake shows a holiday chip on Saturday');
@@ -610,29 +618,67 @@ try {
     $fridayCleanup();
 }
 
-$driverUserId = (int)$db->query("SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id WHERE r.slug = 'driver' ORDER BY u.id LIMIT 1")->fetchColumn();
-assert_true($driverUserId > 0, 'a driver user exists for the by-when median');
+$driverEmail = 'loop12-driver@example.test';
+$driverRoleId = (int)$db->query("SELECT id FROM roles WHERE slug = 'driver' LIMIT 1")->fetchColumn();
+$driverRowId = (int)$db->query('SELECT id FROM drivers ORDER BY id LIMIT 1')->fetchColumn();
+if (table_exists($db, 'time_clock_punches')) {
+    $db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (SELECT id FROM users WHERE email = ?)')->execute([$driverEmail]);
+}
+$db->prepare('DELETE FROM users WHERE email = ?')->execute([$driverEmail]);
+$createdDriverUserId = 0;
+if ($driverRoleId > 0) {
+    try {
+        if (column_exists($db, 'users', 'driver_id') && $driverRowId > 0) {
+            $db->prepare('INSERT INTO users (email, password_hash, login_code, display_name, role_id, driver_id, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)')
+                ->execute([$driverEmail, 'x', '9913', 'Loop Driver', $driverRoleId, $driverRowId]);
+        } else {
+            $db->prepare('INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active) VALUES (?, ?, ?, ?, ?, 1)')
+                ->execute([$driverEmail, 'x', '9913', 'Loop Driver', $driverRoleId]);
+        }
+        $createdDriverUserId = (int)$db->lastInsertId();
+    } catch (Throwable $e) {
+        $createdDriverUserId = 0;
+        finding('error', 'Baker Day suite could not create its driver user: ' . $e->getMessage());
+    }
+}
+$driverUserId = $createdDriverUserId;
+assert_true($driverUserId > 0, 'the suite created its own driver user for the by-when median');
 $clockDays = ['2026-11-14', '2026-11-21', '2026-11-28', '2026-12-05'];
 $clockTimes = ['05:00:00', '05:10:00', '05:20:00', '05:40:00'];
 $clockCleanup = static function () use ($db, $driverUserId, $clockDays): void {
+    if ($driverUserId <= 0 || !table_exists($db, 'time_clock_punches')) {
+        return;
+    }
     foreach ($clockDays as $clockDay) {
         $db->prepare('DELETE FROM time_clock_punches WHERE user_id = ? AND clock_in_at >= ? AND clock_in_at < ?')
             ->execute([$driverUserId, $clockDay . ' 00:00:00', $clockDay . ' 23:59:59']);
     }
 };
 try {
-    $clockCleanup();
-    foreach ($clockDays as $index => $clockDay) {
-        $db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
-            ->execute([$driverUserId, $clockDay . ' ' . $clockTimes[$index], $clockDay . ' 12:00:00']);
+    if ($driverUserId > 0) {
+        $clockCleanup();
+        foreach ($clockDays as $index => $clockDay) {
+            $db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
+                ->execute([$driverUserId, $clockDay . ' ' . $clockTimes[$index], $clockDay . ' 12:00:00']);
+        }
+        $byWhen = bakery_baker_day_by_when($db, '2026-12-12');
+        assert_true(is_array($byWhen), 'the by-when line appears when driver clock-ins exist');
+        assert_eq(315, (int)($byWhen['median_minutes'] ?? -1), 'the by-when median of 5:00, 5:10, 5:20, and 5:40 is 5:15');
+        $emptyWhen = bakery_baker_day_by_when($db, '2026-12-16');
+        assert_true($emptyWhen === null, 'a weekday with no driver clock-ins shows no by-when line');
+    } else {
+        assert_true(false, 'the by-when median needs the suite driver user');
     }
-    $byWhen = bakery_baker_day_by_when($db, '2026-12-12');
-    assert_true(is_array($byWhen), 'the by-when line appears when driver clock-ins exist');
-    assert_eq(315, (int)($byWhen['median_minutes'] ?? -1), 'the by-when median of 5:00, 5:10, 5:20, and 5:40 is 5:15');
-    $emptyWhen = bakery_baker_day_by_when($db, '2026-12-16');
-    assert_true($emptyWhen === null, 'a weekday with no driver clock-ins shows no by-when line');
+} catch (Throwable $e) {
+    assert_true(false, 'the by-when clock-in probe stayed runnable: ' . $e->getMessage());
 } finally {
     $clockCleanup();
+    if ($createdDriverUserId > 0) {
+        if (table_exists($db, 'time_clock_punches')) {
+            $db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$createdDriverUserId]);
+        }
+        $db->prepare('DELETE FROM users WHERE id = ?')->execute([$createdDriverUserId]);
+    }
 }
 
 $standingCustomer = (int)$db->query('SELECT id FROM customers WHERE COALESCE(is_active, 1) = 1 ORDER BY id LIMIT 1')->fetchColumn();
@@ -721,12 +767,37 @@ assert_true(strpos($pageSource, '// inventory-tab: post') !== false, 'Baker Day 
 assert_true(strpos($pageSource, "\$craftRole !== 'administrator'") !== false, 'plan edits check the administrator role');
 
 $roleBaker = (int)$db->query("SELECT id FROM roles WHERE slug = 'baker' LIMIT 1")->fetchColumn();
-$db->prepare('DELETE FROM baker_product_lines WHERE baker_user_id IN (SELECT id FROM users WHERE email = ?)')->execute(['loop12-baker@example.test']);
+if ($roleBaker <= 0) {
+    try {
+        $db->exec(
+            "INSERT INTO roles (slug, name, description) VALUES
+             ('baker', 'Baker', 'Production and pack list only')
+             ON DUPLICATE KEY UPDATE name = VALUES(name), description = VALUES(description)"
+        );
+        $roleBaker = (int)$db->query("SELECT id FROM roles WHERE slug = 'baker' LIMIT 1")->fetchColumn();
+    } catch (Throwable $e) {
+        $roleBaker = 0;
+        finding('error', 'Baker Day suite could not create the baker role: ' . $e->getMessage());
+    }
+}
+assert_true($roleBaker > 0, 'the suite created the baker role for its own baker user');
+if (table_exists($db, 'baker_product_lines')) {
+    $db->prepare('DELETE FROM baker_product_lines WHERE baker_user_id IN (SELECT id FROM users WHERE email = ?)')->execute(['loop12-baker@example.test']);
+}
 $db->prepare('DELETE FROM users WHERE email = ?')->execute(['loop12-baker@example.test']);
-$db->prepare('INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active) VALUES (?, ?, ?, ?, ?, 1)')
-    ->execute(['loop12-baker@example.test', 'x', '9912', 'Loop Baker', $roleBaker]);
-$bakerUserId = (int)$db->lastInsertId();
-if (table_exists($db, 'baker_product_lines') && table_exists($db, 'product_lines')) {
+$bakerUserId = 0;
+if ($roleBaker > 0) {
+    try {
+        $db->prepare('INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active) VALUES (?, ?, ?, ?, ?, 1)')
+            ->execute(['loop12-baker@example.test', 'x', '9912', 'Loop Baker', $roleBaker]);
+        $bakerUserId = (int)$db->lastInsertId();
+    } catch (Throwable $e) {
+        $bakerUserId = 0;
+        finding('error', 'Baker Day suite could not create its baker user: ' . $e->getMessage());
+    }
+}
+assert_true($bakerUserId > 0, 'the suite created its own baker user');
+if ($bakerUserId > 0 && table_exists($db, 'baker_product_lines') && table_exists($db, 'product_lines')) {
     foreach ($db->query('SELECT id FROM product_lines') as $lineRow) {
         $db->prepare('INSERT INTO baker_product_lines (baker_user_id, product_line_id) VALUES (?, ?)')
             ->execute([$bakerUserId, (int)$lineRow['id']]);
