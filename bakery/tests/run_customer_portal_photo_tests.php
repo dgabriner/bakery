@@ -146,7 +146,12 @@ try {
     }
     photo_assert(!$missingShown, 'History hides a thumbnail when the file is missing');
 
-    $port = 8096;
+    $port = 8106;
+    $probe = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
+    if (is_resource($probe)) {
+        fclose($probe);
+        throw new RuntimeException('Port ' . $port . ' is already answering; refusing to start php -S');
+    }
     $env = [
         'PATH' => (string)getenv('PATH'),
         'HOME' => (string)getenv('HOME'),
@@ -274,19 +279,24 @@ try {
     if (is_resource($server)) {
         $status = proc_get_status($server);
         $pid = (int)($status['pid'] ?? 0);
-        if ($pid > 0 && function_exists('posix_kill')) {
-            $childFile = '/proc/' . $pid . '/task/' . $pid . '/children';
-            if (is_readable($childFile)) {
-                $raw = trim((string)file_get_contents($childFile));
-                foreach ($raw === '' ? [] : preg_split('/\s+/', $raw) as $child) {
-                    $childPid = (int)$child;
-                    if ($childPid > 0) {
-                        posix_kill($childPid, 15);
+        if ($pid > 0) {
+            if (stripos(PHP_OS, 'WIN') === 0) {
+                @exec('taskkill /F /T /PID ' . $pid . ' 2>NUL');
+            } elseif (function_exists('posix_kill')) {
+                $childFile = '/proc/' . $pid . '/task/' . $pid . '/children';
+                if (is_readable($childFile)) {
+                    $raw = trim((string)file_get_contents($childFile));
+                    foreach ($raw === '' ? [] : preg_split('/\s+/', $raw) as $child) {
+                        $childPid = (int)$child;
+                        if ($childPid > 0) {
+                            posix_kill($childPid, 15);
+                        }
                     }
                 }
+                posix_kill($pid, 15);
             }
-            posix_kill($pid, 15);
         }
+        proc_terminate($server);
         proc_close($server);
     }
     if ($photoIds) {

@@ -556,18 +556,25 @@ try {
         $byId[(int)$inv['id']] = $inv;
     }
     assert_true(isset($byId[$codCollectedId]), 'COD collected delivery stays on the billing list');
+    bakery_set_locale('en', false);
     assert_true(
-        ($byId[$codCollectedId]['customer_payment']['label'] ?? '') === 'COD collected $42.50',
+        ($byId[$codCollectedId]['customer_payment']['label'] ?? '') === bakery_t('portal.billing_status_cod_collected', ['amount' => '$42.50']),
         'COD collected $42.50 label'
     );
+    if (bakery_t('portal.billing_status_cod_collected') !== 'portal.billing_status_cod_collected') {
+        assert_true(
+            ($byId[$codCollectedId]['customer_payment']['label'] ?? '') === 'COD collected $42.50',
+            'COD collected label uses the catalog phrase'
+        );
+    }
     assert_true(abs((float)$byId[$codCollectedId]['display_total'] - 42.50) < 0.001, 'COD collected row uses snapshot 42.50');
     assert_true(isset($byId[$codDueId]), 'COD due delivery stays on the billing list');
     assert_true(
-        strpos((string)($byId[$codDueId]['customer_payment']['label'] ?? ''), 'COD due') !== false,
+        ($byId[$codDueId]['customer_payment']['key'] ?? '') === 'cod_due',
         'COD with nothing recorded shows COD due'
     );
     assert_true(
-        strpos((string)($byId[$codDueId]['customer_payment']['label'] ?? ''), '42.50') !== false,
+        ($byId[$codDueId]['customer_payment']['label'] ?? '') === bakery_t('portal.billing_status_cod_due', ['amount' => '$42.50']),
         'COD due label includes the snapshot total 42.50'
     );
 
@@ -591,7 +598,7 @@ try {
         $mixedById[(int)$inv['id']] = $inv;
     }
     assert_true(($mixedById[$paidId]['customer_payment']['key'] ?? '') === 'paid', 'Paid Square invoice shows Paid');
-    assert_true(($mixedById[$paidId]['customer_payment']['label'] ?? '') === 'Paid', 'Paid Square invoice label is Paid');
+    assert_true(($mixedById[$paidId]['customer_payment']['label'] ?? '') === bakery_t('portal.billing_status_paid'), 'Paid Square invoice label is Paid');
     assert_true(($mixedById[$unpaidId]['customer_payment']['key'] ?? '') === 'pay_now', 'Unpaid Square invoice shows Pay now');
     assert_true(
         ($mixedById[$unpaidId]['customer_payment']['pay_url'] ?? '') === 'https://squareup.com/pay/UNPAID',
@@ -626,18 +633,43 @@ try {
         $zeroById[(int)$inv['id']] = $inv;
     }
     assert_true(isset($zeroById[$zeroId]), '$0 delivery stays on the billing list');
-    assert_true(($zeroById[$zeroId]['customer_payment']['label'] ?? '') === 'Being checked', '$0 line shows Being checked');
+    assert_true(($zeroById[$zeroId]['customer_payment']['key'] ?? '') === 'being_checked', '$0 line shows Being checked');
+    assert_true(($zeroById[$zeroId]['customer_payment']['label'] ?? '') === bakery_t('portal.billing_status_being_checked'), '$0 line uses the Being checked label');
     assert_true(isset($zeroById[$issueId]), 'Pricing-issue delivery stays on the billing list');
-    assert_true(($zeroById[$issueId]['customer_payment']['label'] ?? '') === 'Being checked', 'Pricing-issue line shows Being checked');
+    assert_true(($zeroById[$issueId]['customer_payment']['key'] ?? '') === 'being_checked', 'Pricing-issue line shows Being checked');
+    assert_true(abs((float)$zeroAccount['period_total'] - (float)$zeroAccount['delivered_total']) < 0.001, 'Billing period total matches statement delivered total');
+    assert_true(abs((float)$zeroAccount['delivered_total'] - 0.00) < 0.001, 'Being checked rows stay out of the delivered total');
 
     bakery_set_locale('es', false);
     $esLabel = bakery_portal_billing_payment_label($mixedById[$paidId], ['payment_terms' => 'invoice']);
-    assert_true($esLabel['label'] === 'Pagado', 'Spanish Paid label');
+    assert_true($esLabel['label'] === bakery_t('portal.billing_status_paid'), 'Spanish Paid label');
     $esDate = bakery_portal_format_date($d1, true);
     foreach (['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] as $enMonth) {
         assert_true(preg_match('/\b' . $enMonth . '\b/', $esDate) !== 1, 'Spanish date has no English month ' . $enMonth);
     }
     assert_true(strpos($esDate, ' de ') !== false, 'Spanish date uses day de month wording');
+    $partialCustomer = $mkCustomer($db, '__portal_partial_' . uniqid(), 'cod');
+    $partialDate = (new DateTimeImmutable('-7 days'))->format('Y-m-d');
+    $partialId = $mkOrder($db, $partialCustomer, $partialDate, 30.00, 20.00, null, null, 6.00, 5);
+    $partialAccount = bakery_portal_billing_account($db, $partialCustomer, $partialDate, $partialDate);
+    $partialStatement = bakery_portal_billing_statement($db, $partialCustomer, $partialDate, $partialDate, $partialDate);
+    assert_true(($partialAccount['invoices'][0]['customer_payment']['key'] ?? '') === 'cod_partial', 'Partial COD shows collected and due');
+    assert_true(abs((float)$partialStatement['delivered_total'] - 30.00) < 0.001, 'Partial COD delivered is 30.00');
+    assert_true(abs((float)$partialStatement['collected_total'] - 20.00) < 0.001, 'Partial COD collected is 20.00');
+    assert_true(abs((float)$partialStatement['open_total'] - 10.00) < 0.001, 'Partial COD open is 10.00');
+    assert_true((int)$partialId > 0, 'Partial COD fixture order exists');
+
+    $paidIssueCustomer = $mkCustomer($db, '__portal_paid_issue_' . uniqid(), 'invoice');
+    $paidIssueDate = (new DateTimeImmutable('-8 days'))->format('Y-m-d');
+    $paidIssueId = $mkOrder($db, $paidIssueCustomer, $paidIssueDate, 15.00, null, 'PAID', 'https://squareup.com/pay/PAID-ISSUE', 0.00, 2);
+    $paidIssueAccount = bakery_portal_billing_account($db, $paidIssueCustomer, $paidIssueDate, $paidIssueDate);
+    $paidIssueStatement = bakery_portal_billing_statement($db, $paidIssueCustomer, $paidIssueDate, $paidIssueDate, $paidIssueDate);
+    assert_true(($paidIssueAccount['invoices'][0]['customer_payment']['key'] ?? '') === 'paid', 'Paid Square row with a pricing flag still shows Paid');
+    assert_true(abs((float)$paidIssueStatement['collected_total'] - 15.00) < 0.001, 'Paid Square row with a pricing flag counts as collected 15.00');
+    assert_true(abs((float)$paidIssueStatement['delivered_total'] - 15.00) < 0.001, 'Paid Square row with a pricing flag stays in delivered');
+    assert_true((int)$paidIssueStatement['invoice_count'] === 1, 'Statement invoice count matches the delivered rows');
+    assert_true((int)$paidIssueId > 0, 'Paid pricing-flag fixture order exists');
+
     bakery_set_locale('en', false);
 } catch (Throwable $e) {
     assert_true(false, 'Portal owe fixture: ' . $e->getMessage());

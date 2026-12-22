@@ -31,17 +31,13 @@ try {
     $account = bakery_portal_billing_account($db, $customerId, $startDate, $endDate, $searchQ);
 } catch (Throwable $e) {
     error_log('customer_portal_billing: ' . $e->getMessage());
-    $loadError = bakery_portal_copy(
-        'portal.billing_load_error',
-        [],
-        'We could not load your billing right now. Please try again.',
-        'No pudimos cargar su facturación. Inténtelo de nuevo.'
-    );
+    $loadError = bakery_t('portal.billing_load_error');
     $account = [
         'invoices' => [],
         'invoice_count' => 0,
         'open_invoice_count' => 0,
         'period_total' => 0,
+        'delivered_total' => 0,
         'statements' => [],
         'payment_note' => '',
     ];
@@ -116,15 +112,15 @@ $portalCustomerName = $customer['name'];
 
       <div class="metrics">
         <div class="metric"><strong><?php echo number_format((int)$account['invoice_count']); ?></strong><span><?php bakery_te('portal.billing_invoices'); ?></span></div>
-        <div class="metric"><strong><?php echo number_format((int)$account['open_invoice_count']); ?></strong><span><?php echo bakery_ui_h(bakery_portal_copy('portal.billing_open_invoices', [], 'Open invoices', 'Facturas pendientes')); ?></span></div>
-        <div class="metric"><strong>$<?php echo number_format((float)$account['period_total'], 2); ?></strong><span><?php bakery_te('portal.billing_period_total'); ?></span></div>
+        <div class="metric"><strong><?php echo number_format((int)$account['open_invoice_count']); ?></strong><span><?php bakery_te('portal.billing_open_invoices'); ?></span></div>
+        <div class="metric"><strong>$<?php echo number_format((float)$account['delivered_total'], 2); ?></strong><span><?php bakery_te('portal.billing_period_total'); ?></span></div>
       </div>
     </section>
 
     <section class="card">
       <h2><?php bakery_te('portal.billing_invoices_heading'); ?></h2>
       <?php if (!$account['invoices']): ?>
-        <p class="empty"><?php echo bakery_ui_h(bakery_portal_copy('portal.billing_no_invoices', [], 'No confirmed invoices in this period. Choose another month, or check back after the next delivery.', 'No hay facturas confirmadas en este período. Elija otro mes o vuelva después de la próxima entrega.')); ?></p>
+        <p class="empty"><?php bakery_te('portal.billing_no_invoices'); ?></p>
       <?php else: ?>
         <div class="invoice-cards">
           <?php foreach ($account['invoices'] as $inv): ?>
@@ -140,7 +136,12 @@ $portalCustomerName = $customer['name'];
                 </div>
                 <div class="amount">$<?php echo number_format((float)$inv['display_total'], 2); ?></div>
               </div>
-              <p class="muted"><?php echo bakery_ui_h($payment['label']); ?></p>
+              <?php if (($payment['key'] ?? '') === 'pay_now' && ($payment['pay_url'] ?? '') !== ''): ?>
+                <p class="status-detail"><?php echo bakery_ui_h($payment['detail']); ?></p>
+              <?php else: ?>
+                <p class="muted"><?php echo bakery_ui_h($payment['label']); ?></p>
+                <p class="status-detail"><?php echo bakery_ui_h($payment['detail']); ?></p>
+              <?php endif; ?>
               <div class="actions">
                 <?php if (($payment['key'] ?? '') === 'pay_now' && ($payment['pay_url'] ?? '') !== ''): ?>
                   <a class="btn btn-teal pay-now" href="<?php echo bakery_ui_h($payment['pay_url']); ?>" target="_blank" rel="noopener"><?php echo bakery_ui_h($payment['label']); ?></a>
@@ -177,8 +178,11 @@ $portalCustomerName = $customer['name'];
               <td><?php echo bakery_ui_h($inv['invoice_number']); ?></td>
               <td><?php echo bakery_ui_h($inv['invoice_date_label']); ?></td>
               <td class="num">$<?php echo number_format((float)$inv['display_total'], 2); ?></td>
-              <td title="<?php echo bakery_ui_h($payment['detail']); ?>">
-                <?php echo bakery_ui_h($payment['label']); ?>
+              <td>
+                <?php if (($payment['key'] ?? '') !== 'pay_now' || ($payment['pay_url'] ?? '') === ''): ?>
+                  <?php echo bakery_ui_h($payment['label']); ?>
+                <?php endif; ?>
+                <span class="status-detail"><?php echo bakery_ui_h($payment['detail']); ?></span>
                 <?php if (($payment['key'] ?? '') === 'pay_now' && ($payment['pay_url'] ?? '') !== ''): ?>
                   <div class="actions">
                     <a class="btn btn-teal pay-now" href="<?php echo bakery_ui_h($payment['pay_url']); ?>" target="_blank" rel="noopener"><?php echo bakery_ui_h($payment['label']); ?></a>

@@ -7,7 +7,6 @@ define('ACCESS_ALLOWED', true);
 
 require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
-require_once __DIR__ . '/includes/customer_delivery.php';
 require_once __DIR__ . '/includes/customer_billing.php';
 
 function bakery_portal_photo_deny(int $status, string $message): void {
@@ -66,11 +65,6 @@ $photoId = (int)($_GET['id'] ?? 0);
 
 if ($photoId <= 0) {
     bakery_portal_photo_deny(400, 'Invalid photo');
-}
-
-$owned = bakery_customer_delivery_photo_for_customer($db, $customerId, $photoId);
-if (!$owned) {
-    bakery_portal_photo_deny(404, 'Photo not found');
 }
 
 $photo = bakery_portal_photo_for_customer_delivery($db, $customerId, $photoId);
