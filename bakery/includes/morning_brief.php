@@ -26,7 +26,7 @@ require_once __DIR__ . '/time_clock.php';
 const BAKERY_MORNING_BRIEF_LAPSE_DAYS = 14;
 
 /** Owner decision: hours that make a shift worth listing on the morning brief. */
-const BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS = 12;
+const BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS = BAKERY_TIME_CLOCK_LONG_SHIFT_HOURS;
 
 function bakery_morning_brief_h($value): string
 {
@@ -441,7 +441,6 @@ function bakery_morning_brief_clock(PDO $db, string $date): array
     }
     $openEarlier = [];
     $longShifts = [];
-    $longSeconds = BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS * 3600;
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $name = trim((string)($row['display_name'] ?? ''));
         if ($name === '') {
@@ -479,7 +478,7 @@ function bakery_morning_brief_clock(PDO $db, string $date): array
         }
         $yesterday = $dayStart->modify('-1 day')->format('Y-m-d');
         $touchesYesterday = $inDay === $yesterday || $end->format('Y-m-d') === $yesterday;
-        if ($seconds >= $longSeconds && $touchesYesterday) {
+        if (bakery_time_clock_is_long_seconds($seconds) && $touchesYesterday) {
             $longShifts[] = [
                 'user_id' => (int)($row['user_id'] ?? 0),
                 'name' => $name,
