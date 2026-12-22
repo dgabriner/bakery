@@ -29,6 +29,12 @@ if (!IS_LOCAL) {
 
 $db = check_mysql_connection();
 bakery_assert_local_test_target($db);
+unset($db);
+// Golden Week and other suites leave a larger database. Statement ceilings
+// are measured on the schema + fixture reset, not on leftover week data.
+bakery_reset_isolated_test_db($root);
+$db = check_mysql_connection();
+bakery_assert_local_test_target($db);
 
 $pass = 0;
 $fail = 0;
