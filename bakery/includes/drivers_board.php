@@ -288,30 +288,5 @@ function bakery_drivers_board_standing_hold(array $stops): array
 /** "17 / 15" — same numbers in English and Spanish. */
 function bakery_drivers_board_stop_limit_text(int $stops, int $limit): string
 {
-    $limit = max(1, $limit);
-    if (function_exists('bakery_t')) {
-        $text = bakery_t('drivers.stop_limit', ['stops' => $stops, 'limit' => $limit]);
-        if ($text !== 'drivers.stop_limit') {
-            return $text;
-        }
-    }
-    return $stops . ' / ' . $limit;
-}
-
-/** Translate when the key exists; otherwise use the locale fallback with :tokens. */
-function bakery_drivers_board_plain(string $key, string $fallback, array $params = [], string $fallbackEs = ''): string
-{
-    if (function_exists('bakery_t')) {
-        $text = bakery_t($key, $params);
-        if ($text !== $key) {
-            return $text;
-        }
-    }
-    if ($fallbackEs !== '' && function_exists('bakery_locale') && bakery_locale() === 'es') {
-        $fallback = $fallbackEs;
-    }
-    foreach ($params as $name => $value) {
-        $fallback = str_replace(':' . ltrim((string)$name, ':'), (string)$value, $fallback);
-    }
-    return $fallback;
+    return bakery_t('drivers.stop_limit', ['stops' => $stops, 'limit' => max(1, $limit)]);
 }

@@ -156,8 +156,8 @@ function bakery_sr_store_row_html(array $store, array $ctx): string
         }
         $last = $ctx['last_changes'][$id][$dow] ?? null;
         $lastLabel = is_array($last) ? (string)($last['label'] ?? '') : '';
-        $noneLabel = bakery_standing_route_plain('standing_routes.last_none', 'No change recorded for this day yet.', [], 'Todavía no hay un cambio registrado para este día.');
-        $tapLabel = bakery_standing_route_plain('standing_routes.last_change', 'Last change', [], 'Último cambio');
+        $noneLabel = bakery_t('standing_routes.last_none');
+        $tapLabel = bakery_t('standing_routes.last_change');
         $out .= '<button type="button" class="sr-last" data-last-change="' . bakery_sr_h($lastLabel !== '' ? $lastLabel : $noneLabel) . '"'
             . ($lastLabel === '' ? ' data-last-empty="1"' : '') . '>'
             . bakery_sr_h($tapLabel) . '</button>';
@@ -318,14 +318,7 @@ if ($view === 'stores'):
         <summary><?php bakery_te('standing_routes.how_title'); ?></summary>
         <ul>
             <li><?php bakery_te('standing_routes.how_usual'); ?></li>
-            <li><?php
-                echo bakery_sr_h(bakery_standing_route_plain(
-                    'standing_routes.how_zone_data',
-                    'When a store has little history, the zone suggests the active driver who made the most deliveries in that zone on that weekday in the last eight weeks, and only on days the store has deliveries or standing orders.',
-                    [],
-                    'Si una tienda tiene poco historial, la zona sugiere al repartidor activo que más entregas hizo en esa zona ese día de la semana en las últimas ocho semanas, y solo los días en que la tienda tiene entregas o pedidos recurrentes.'
-                ));
-            ?></li>
+            <li><?php bakery_te('standing_routes.how_zone_data'); ?></li>
             <li><?php bakery_te('standing_routes.how_mission'); ?></li>
             <li><?php bakery_te('standing_routes.how_dated'); ?></li>
         </ul>
@@ -503,7 +496,7 @@ else:
         $last = $lastChanges[(int)$customer['id']][$dow] ?? null;
         $lastLabel = is_array($last) ? (string)($last['label'] ?? '') : '';
         if ($lastLabel === '') {
-            $lastLabel = bakery_standing_route_plain('standing_routes.last_none', 'No change recorded for this day yet.', [], 'Todavía no hay un cambio registrado para este día.');
+            $lastLabel = bakery_t('standing_routes.last_none');
         }
         return '<li class="srb-stop z-' . bakery_sr_h(bakery_standing_zone_key((string)$customer['zone'])) . '"'
             . ' draggable="true"'
@@ -519,8 +512,8 @@ else:
     <p class="sr-lede"><?php bakery_te('standing_routes.lede_board'); ?></p>
     <?php if ($filterDriverId > 0 && isset($boardDrivers[$filterDriverId])):
         $filterName = (string)$boardDrivers[$filterDriverId]['name'];
-        $filterShown = bakery_standing_route_plain('standing_routes.filter_driver', 'Showing :driver only', ['driver' => $filterName], 'Mostrando solo a :driver');
-        $filterClear = bakery_standing_route_plain('standing_routes.filter_driver_clear', 'Show every driver', [], 'Mostrar todos los repartidores');
+        $filterShown = bakery_t('standing_routes.filter_driver', ['driver' => $filterName]);
+        $filterClear = bakery_t('standing_routes.filter_driver_clear');
         ?>
         <p class="sr-fine"><?php echo bakery_sr_h($filterShown); ?>
             · <a href="standing_routes.php?view=board"><?php echo bakery_sr_h($filterClear); ?></a></p>
@@ -602,7 +595,7 @@ else:
                             ?>
                             <td class="srb-cell<?php echo $n > $maxStops ? ' is-over' : ''; ?>" data-driver-id="<?php echo (int)$did; ?>" data-day="<?php echo (int)$dow; ?>"<?php echo $info['archived'] ? ' data-archived="1"' : ''; ?>>
                                 <button type="button" class="srb-last" data-day="<?php echo (int)$dow; ?>"><?php
-                                    echo bakery_sr_h(bakery_standing_route_plain('standing_routes.last_change', 'Last change', [], 'Último cambio'));
+                                    bakery_te('standing_routes.last_change');
                                 ?></button>
                                 <div class="sr-last-text" hidden></div>
                                 <div class="srb-count" data-n="<?php echo $n; ?>"><?php

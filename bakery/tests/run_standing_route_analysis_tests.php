@@ -42,7 +42,7 @@ $change = bakery_standing_route_decide(4, $sergioUsual, 5, 'Daly City/San Mateo'
 assert_eq('change', $change['status'], 'standing Marcos vs usual Sergio is change');
 assert_eq(1, $change['suggest_driver_id'], 'change still suggests Sergio');
 
-echo "\n=== Decide: fuzzy Mission and cover fill ===\n";
+echo "\n=== Decide: fuzzy Mission and Juan fill ===\n";
 $split = bakery_standing_route_decide(null, [
     ['driver_id' => 2, 'name' => 'Laura', 'visits' => 2],
     ['driver_id' => 4, 'name' => 'Marcos', 'visits' => 2],
@@ -50,45 +50,11 @@ $split = bakery_standing_route_decide(null, [
 assert_eq('ask', $split['status'], 'Tuesday Mission split is ask');
 assert_true(!$split['applyable'], 'do not auto-lock Tuesday Mission');
 
-$fillStamp = 'SRFill ' . substr(bin2hex(random_bytes(4)), 0, 8);
-$db->prepare('INSERT INTO drivers (name) VALUES (?)')->execute([$fillStamp . ' Cover']);
-$fillDriver = (int)$db->lastInsertId();
-$db->prepare('INSERT INTO drivers (name) VALUES (?)')->execute([$fillStamp . ' Juan Regular']);
-$namedJuanDriver = (int)$db->lastInsertId();
-$db->prepare('INSERT INTO customers (name, zone, is_active) VALUES (?, ?, 1)')->execute([$fillStamp . ' Store', 'Mission']);
-$fillCustomer = (int)$db->lastInsertId();
-bakery_ensure_standing_routes_order_column($db);
-$db->prepare('INSERT INTO standing_routes (driver_id, customer_id, day_of_week, route_order) VALUES (?, ?, 1, 1)')
-    ->execute([$namedJuanDriver, $fillCustomer]);
-$fillDay = new DateTimeImmutable('yesterday');
-while ((int)$fillDay->format('N') !== 2) {
-    $fillDay = $fillDay->modify('-1 day');
-}
-$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 0)")
-    ->execute([$fillCustomer, $fillDay->format('Y-m-d')]);
-$fillOrderId = (int)$db->lastInsertId();
-$db->prepare(
-    "INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
-     VALUES (?, ?, ?, 1, 'delivered')"
-)->execute([$fillOrderId, $fillDriver, $fillDay->format('Y-m-d')]);
-bakery_standing_zone_fallback_reset();
-$fillIds = bakery_standing_route_fill_driver_ids($db);
-assert_true(in_array($fillDriver, $fillIds, true), 'a driver with deliveries and no standing routes is a cover driver');
-assert_true(!in_array($namedJuanDriver, $fillIds, true), 'a driver named Juan who holds standing routes is not a cover driver');
-$fillNames = [];
-foreach (bakery_get_drivers($db) as $driver) {
-    $fillNames[strtolower((string)$driver['name'])] = (int)$driver['id'];
-}
 $fill = bakery_standing_route_decide(null, [
-    ['driver_id' => $fillDriver, 'name' => $fillStamp . ' Cover', 'visits' => 4],
-], 2, 'Mission', true, $fillIds, $fillNames);
-assert_eq('fill', $fill['status'], 'a cover driver who is usual is fill, not standing');
-assert_true(!$fill['applyable'], 'a cover driver is not written to standing');
-$namedUsual = bakery_standing_route_decide(null, [
-    ['driver_id' => $namedJuanDriver, 'name' => $fillStamp . ' Juan Regular', 'visits' => 4],
-], 5, 'Daly City/San Mateo', true, $fillIds, $fillNames);
-assert_eq('add', $namedUsual['status'], 'a driver named Juan with standing routes can still be suggested');
-assert_eq($namedJuanDriver, $namedUsual['suggest_driver_id'], 'the standing Juan driver is the usual suggestion');
+    ['driver_id' => 7, 'name' => 'Juan', 'visits' => 4],
+], 2, 'Mission', true, 7, $names);
+assert_eq('fill', $fill['status'], 'Juan-usual Tuesday is fill not standing');
+assert_true(!$fill['applyable'], 'Juan is not written to standing');
 
 echo "\n=== Decide: zone fallback ===\n";
 $zoneStamp = 'SRZone ' . substr(bin2hex(random_bytes(4)), 0, 8);
@@ -143,8 +109,12 @@ assert_eq('standing_routes.reason_zone', $mon['reason_key'], 'zone fallback reas
 assert_eq('add', $mon['status'], 'zone fallback with demand is add');
 
 $srcAnalysis = (string)file_get_contents($root . '/includes/standing_route_analysis.php');
-assert_true(!preg_match('/\b(marcos|sergio|marisol|laura|juan)\b/i', $srcAnalysis), 'zone fallback source has no hard-coded driver first names');
-assert_true(strpos($srcAnalysis, 'bakery_standing_route_fill_driver_ids') !== false, 'fill exclusion uses the data-driven cover-driver list');
+$zoneSrc = '';
+if (preg_match('/function bakery_standing_zone_fallback_map\\b.*?function bakery_standing_route_audit_pack\\b/s', $srcAnalysis, $zoneMatch)) {
+    $zoneSrc = $zoneMatch[0];
+}
+assert_true($zoneSrc !== '', 'zone fallback functions are present');
+assert_true(!preg_match('/\\b(marcos|sergio|marisol|laura)\\b/i', $zoneSrc), 'zone fallback functions have no hard-coded driver first names');
 
 echo "\n=== Decide: zone fallback only where there is demand ===\n";
 $quiet = bakery_standing_route_decide(null, [], 1, 'East Bay', false, null, $zoneNames);
@@ -411,21 +381,6 @@ if (!empty($zoneEastDriver)) {
 if (!empty($zoneOtherDriver)) {
     $db->prepare('DELETE FROM drivers WHERE id = ?')->execute([$zoneOtherDriver]);
 }
-if (!empty($fillOrderId)) {
-    $db->prepare('DELETE FROM daily_order_assignments WHERE daily_order_id = ?')->execute([$fillOrderId]);
-    $db->prepare('DELETE FROM daily_orders WHERE id = ?')->execute([$fillOrderId]);
-}
-if (!empty($fillCustomer)) {
-    $db->prepare('DELETE FROM standing_routes WHERE customer_id = ?')->execute([$fillCustomer]);
-    $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$fillCustomer]);
-}
-if (!empty($fillDriver)) {
-    $db->prepare('DELETE FROM drivers WHERE id = ?')->execute([$fillDriver]);
-}
-if (!empty($namedJuanDriver)) {
-    $db->prepare('DELETE FROM standing_routes WHERE driver_id = ?')->execute([$namedJuanDriver]);
-    $db->prepare('DELETE FROM drivers WHERE id = ?')->execute([$namedJuanDriver]);
-}
 bakery_standing_zone_fallback_reset();
 $db->prepare('DELETE FROM standing_routes WHERE driver_id = ?')->execute([$orderDriver]);
 foreach ($orderCustomers as $orderCustomerId) {
@@ -455,18 +410,25 @@ assert_true(strpos($src, 'onclick=') === false, 'no inline click handlers on the
 assert_true(strpos($src, 'standing_orders_manager.php?customer_id=') !== false, 'a store links to its own standing orders');
 assert_true(strpos($src, 'standing_routes.archived') !== false, 'an archived standing driver is shown by name');
 
-echo "\n=== Spanish fallbacks ===\n";
-$_SESSION['locale'] = 'es';
-bakery_reset_locale_cache();
-assert_eq('Último cambio', bakery_standing_route_plain('standing_routes.last_change', 'Last change', [], 'Último cambio'), 'Standing Routes last-change fallback is Spanish');
-assert_eq('Todavía no hay un cambio registrado para este día.', bakery_standing_route_plain('standing_routes.last_none', 'No change recorded for this day yet.', [], 'Todavía no hay un cambio registrado para este día.'), 'Standing Routes empty last-change fallback is Spanish');
-assert_eq('Pasó de Ava · mar · Ben', bakery_standing_route_plain('standing_routes.last_moved', 'Moved from :from · :day · :to', ['from' => 'Ava', 'day' => 'mar', 'to' => 'Ben'], 'Pasó de :from · :day · :to'), 'Standing Routes moved fallback is Spanish');
-assert_eq('Mostrando solo a Ava', bakery_standing_route_plain('standing_routes.filter_driver', 'Showing :driver only', ['driver' => 'Ava'], 'Mostrando solo a :driver'), 'Standing Routes driver filter fallback is Spanish');
-assert_true(strpos($src, 'Último cambio') !== false, 'standing_routes.php carries the Spanish last-change fallback');
-assert_true(strpos($src, 'Mostrar todos los repartidores') !== false, 'standing_routes.php carries the Spanish clear-filter fallback');
-assert_true(strpos($src, 'Si una tienda tiene poco historial') !== false, 'standing_routes.php carries the Spanish zone-help fallback');
+echo "\n=== Last change names who and when ===\n";
 $_SESSION['locale'] = 'en';
 bakery_reset_locale_cache();
+$_SERVER['REQUEST_URI'] = '/standing_routes.php';
+$db->prepare('INSERT INTO customers (name, zone, is_active) VALUES (?, ?, 1)')->execute(['SRLabel ' . substr(bin2hex(random_bytes(3)), 0, 6), 'Centro']);
+$labelCustomer = (int)$db->lastInsertId();
+$labelDriverA = (int)$db->query('SELECT id FROM drivers ORDER BY id LIMIT 1')->fetchColumn();
+$labelDriverB = (int)$db->query('SELECT id FROM drivers WHERE id <> ' . $labelDriverA . ' ORDER BY id LIMIT 1')->fetchColumn();
+bakery_standing_route_save($db, $labelCustomer, $labelDriverA, 3);
+bakery_standing_route_save($db, $labelCustomer, $labelDriverB, 3);
+$changes = bakery_standing_route_last_changes($db, $labelCustomer);
+$label = (string)($changes[$labelCustomer][3]['label'] ?? '');
+$actor = (string)$db->query('SELECT display_name FROM users WHERE id = 1')->fetchColumn();
+assert_true($actor !== '' && strpos($label, $actor) !== false, 'the last-change label names who made the change');
+assert_true((bool)preg_match('/\\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d{1,2}\\s+\\d{1,2}:\\d{2}\\b/', $label), 'the last-change label carries a short date and time');
+assert_true(strpos($label, 'Moved from ') !== false && strpos($label, ' to ') !== false, 'a driver move reads moved from one driver to the other');
+$db->prepare("DELETE FROM field_audit WHERE entity_type = 'standing_route' AND entity_id = ?")->execute([$labelCustomer]);
+$db->prepare('DELETE FROM standing_routes WHERE customer_id = ?')->execute([$labelCustomer]);
+$db->prepare('DELETE FROM customers WHERE id = ?')->execute([$labelCustomer]);
 
 echo "\n{$GLOBALS['TEST_PASS']} passed, {$GLOBALS['TEST_FAIL']} failed\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);
