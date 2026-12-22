@@ -518,6 +518,25 @@ try {
     ol_money((float)$invHeaderBeforeSkip['total_amount'], ol_order($db, $invoicedId)['total_amount'], 'generate_from_standing overwrite leaves the invoiced total');
     assert_eq('invoiced', (string)ol_order($db, $invoicedId)['status'], 'generate_from_standing overwrite leaves the invoiced status');
 
+    echo "\n=== Spanish lock fallbacks ===\n";
+    if (function_exists('bakery_set_locale')) {
+        bakery_set_locale('es', false);
+        $spanishLock = bakery_order_lock_state($db, $invoicedId);
+        assert_true(
+            strpos((string)$spanishLock['reason'], 'facturado') !== false,
+            'Spanish invoiced refusal uses the Spanish fallback sentence'
+        );
+        $spanishDelivered = bakery_order_lock_text(
+            'order_lock.delivered_warn',
+            'Delivered: the price stays as delivered.'
+        );
+        assert_true(
+            strpos($spanishDelivered, 'Entregado') !== false,
+            'Spanish delivered warning uses the Spanish fallback sentence'
+        );
+        bakery_set_locale('en', false);
+    }
+
 } catch (Throwable $e) {
     $cleanup();
     fwrite(STDERR, 'ERROR ' . $e->getMessage() . "\n" . $e->getTraceAsString() . "\n");
