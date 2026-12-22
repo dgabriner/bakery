@@ -7466,6 +7466,8 @@ return [
     'signup.activity_confirmed_routes' => 'Deliveries confirmed: :count standing order lines, :routes route days',
     'signup.alert_route_title' => 'New customer not on a route: :name',
     'signup.alert_route_detail' => 'Orders with no driver on :days.',
+    'nav.find_page' => 'Find a page',
+    'nav.find_page_none' => 'No page matches that search.',
 
     'ux.stage.demand' => 'Demand',
     'ux.stage.production' => 'Production',
