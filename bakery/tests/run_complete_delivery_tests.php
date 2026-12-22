@@ -280,21 +280,25 @@ $overLines = $lineRows($db, $overId);
 $overByProduct = [];
 foreach ($overLines as $row) {
     $overByProduct[(int)$row['product_id']] = $row;
-    $assert(
-        (int)$row['delivered_quantity'] <= (int)$row['quantity'],
-        'over-order product delivered_quantity stays at or under ordered'
-    );
     if ($hasEstimated) {
-        $assert((int)$row['delivered_quantity_estimated'] === 0, 'capped product lines are not marked estimated');
+        $assert((int)$row['delivered_quantity_estimated'] === 1, 'an over-order split is marked estimated');
     }
 }
-$assert((int)$overByProduct[$productA]['delivered_quantity'] === 45, 'first product keeps its ordered count');
-$assert((int)$overByProduct[$productB]['delivered_quantity'] === 10, 'second product keeps its ordered count');
+// 80 pieces in a 45 + 10 mix: 65 r25 and 14 r30, the last piece to the larger remainder.
+$assert_eq(65, (int)$overByProduct[$productA]['delivered_quantity'], 'over-order total is split in the order mix (first product)');
+$assert_eq(15, (int)$overByProduct[$productB]['delivered_quantity'], 'over-order total is split in the order mix (second product)');
 if ($hasUnallocated) {
     $unalloc = $db->prepare('SELECT unallocated_delivered_pieces FROM daily_orders WHERE id = ?');
     $unalloc->execute([$overId]);
-    $assert_eq(25, (int)$unalloc->fetchColumn(), 'excess pieces are recorded as unallocated, not spread onto products');
+    $assert_eq(0, (int)$unalloc->fetchColumn(), 'no delivered piece is left unallocated, so every piece is billed');
 }
+$overHeader = $db->prepare('SELECT delivery_order_total FROM daily_orders WHERE id = ?');
+$overHeader->execute([$overId]);
+$assert_float(
+    round(65 * $priceA, 2) + round(15 * $priceB, 2),
+    (float)$overHeader->fetchColumn(),
+    'an over-order total bills all 80 pieces'
+);
 
 $countedId = $makeLines($db, $customerId, $countedDate, $driverId, [
     ['product_id' => $productA, 'qty' => 45, 'price' => $priceA],

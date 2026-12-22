@@ -31,6 +31,11 @@
     invoiceItems: [],
     specialItems: [],
     specialTotal: 0,
+    averagePrice: 0,
+    separateItems: [],
+    separateAdded: {},
+    splitOpen: false,
+    splitTyped: false,
     savedTotal: 0,
     isSaved: false,
     paymentCollection: 'signature',
@@ -221,6 +226,9 @@
     ['deliveryPiecesInput', 'deliveryCreditsInput'].forEach(function (id) {
       var input = $(id);
       if (input) input.disabled = !!state.submitting || locked || savedLock;
+    });
+    document.querySelectorAll('#deliveryProductCountList input, #deliverySeparateCountList input, #deliverySeparateAdd button').forEach(function (input) {
+      input.disabled = !!state.submitting || locked || savedLock;
     });
     document.querySelectorAll('.quantity-stepper-btn').forEach(function (btn) {
       var target = $(btn.getAttribute('data-quantity-target'));
@@ -2179,6 +2187,10 @@
       if (billable > 0 && priced > 0) return priced / billable;
       return 0;
     }
+    // The server's piece price is the average of this order's own pan dulce
+    // lines. The saved total also carries credits, specials, barras and
+    // bolillos, so it is not divided by the pieces.
+    if (state.averagePrice > 0) return state.averagePrice;
     return state.orderedPieces > 0 ? state.orderTotal / state.orderedPieces : 0;
   }
 
@@ -2271,24 +2283,246 @@
     return !!list && list.children.length === 0;
   }
 
-  function renderProductCounts() {
+  function pieceRows() {
+    return (state.invoiceItems || []).filter(function (item) { return Number(item.id) > 0; });
+  }
+
+  // The order's mix scaled to a total: floor(ordered * total / ordered total)
+  // each, the rest to the largest remainders, ties to the lower line id.
+  // complete_delivery.php bakery_delivery_spread_quantities books the same.
+  function estimateProductCounts(items, total) {
+    var counts = {};
+    var orderedTotal = 0;
+    items.forEach(function (item) { orderedTotal += Math.max(0, Number(item.quantity) || 0); });
+    total = Math.max(0, Number(total) || 0);
+    if (orderedTotal <= 0 || total === orderedTotal) {
+      items.forEach(function (item) { counts[Number(item.id)] = Math.max(0, Number(item.quantity) || 0); });
+      return counts;
+    }
+    var allocated = 0;
+    var remainders = [];
+    items.forEach(function (item) {
+      var id = Number(item.id);
+      var ordered = Math.max(0, Number(item.quantity) || 0);
+      if (ordered <= 0) {
+        counts[id] = 0;
+        return;
+      }
+      var scaled = ordered * total;
+      var whole = Math.floor(scaled / orderedTotal);
+      counts[id] = whole;
+      allocated += whole;
+      remainders.push({ id: id, rem: scaled % orderedTotal });
+    });
+    remainders.sort(function (a, b) { return (b.rem - a.rem) || (a.id - b.id); });
+    for (var i = 0; i < total - allocated && i < remainders.length; i++) {
+      counts[remainders[i].id] += 1;
+    }
+    return counts;
+  }
+
+  function splitEstimateTotal() {
+    var parsed = bakeryParseDeliveryCount($('deliveryPiecesInput') && $('deliveryPiecesInput').value);
+    return parsed.state === 'ok' ? parsed.value : state.orderedPieces;
+  }
+
+  // What each product gets for this total: the driver's typed counts, or the estimate.
+  function currentSplitCounts(total) {
+    var items = pieceRows();
+    if (!state.splitTyped || state.orderEmpty) return estimateProductCounts(items, total);
+    var counts = {};
+    document.querySelectorAll('#deliveryProductCountList input[data-line-id]').forEach(function (input) {
+      var parsed = bakeryParseDeliveryCount(input.value);
+      counts[Number(input.getAttribute('data-line-id'))] = parsed.state === 'ok' ? parsed.value : 0;
+    });
+    return counts;
+  }
+
+  function renderProductCounts(typedCounts) {
     var list = $('deliveryProductCountList');
     if (!list) return;
-    var items = state.invoiceItems || [];
+    var items = pieceRows();
+    var estimate = state.orderEmpty ? null : estimateProductCounts(items, splitEstimateTotal());
     var html = '';
     items.forEach(function (item) {
       var id = Number(item.id) || 0;
-      if (id <= 0) return;
       var ordered = Number(item.quantity) || 0;
       var name = item.product_name || i18n('product');
-      html += '<label class="delivery-product-count">'
+      var value = '';
+      if (!state.orderEmpty) {
+        value = typedCounts && typedCounts[id] != null ? typedCounts[id] : estimate[id];
+      }
+      var estimated = !state.orderEmpty && !state.splitTyped;
+      html += '<label class="delivery-product-count' + (estimated ? ' is-estimate' : '') + '">'
         + '<span><strong>' + escapeHtml(name) + '</strong>'
         + '<small>' + escapeHtml(i18n('product_count_ordered').replace(':count', String(ordered))) + '</small></span>'
-        + '<input type="number" min="0" step="1" inputmode="numeric" pattern="[0-9]*" data-line-id="' + id + '" aria-label="'
-        + escapeHtml(i18n('product_count_label').replace(':product', name)) + '">'
+        + '<input type="number" min="0" step="1" inputmode="numeric" pattern="[0-9]*" data-line-id="' + id + '"'
+        + (value !== '' && value != null ? ' value="' + escapeHtml(String(value)) + '"' : '')
+        + ' aria-label="' + escapeHtml(i18n('product_count_label').replace(':product', name)) + '">'
         + '</label>';
     });
     list.innerHTML = html;
+    syncSplitUi();
+  }
+
+  // A new total re-estimates every product, unless the driver typed their own counts.
+  function refreshSplitEstimate() {
+    if (state.orderEmpty || state.splitTyped) {
+      syncSplitUi();
+      return;
+    }
+    var estimate = estimateProductCounts(pieceRows(), splitEstimateTotal());
+    document.querySelectorAll('#deliveryProductCountList input[data-line-id]').forEach(function (input) {
+      var id = Number(input.getAttribute('data-line-id'));
+      input.value = String(estimate[id] != null ? estimate[id] : 0);
+      var row = input.closest ? input.closest('.delivery-product-count') : null;
+      if (row) row.classList.add('is-estimate');
+    });
+    syncSplitUi();
+  }
+
+  function syncSplitUi() {
+    var toggle = $('deliveryProductCountsToggle');
+    var panel = $('deliveryProductCounts');
+    var prompt = $('deliveryProductCountsPrompt');
+    var reset = $('deliveryProductCountsReset');
+    if (state.orderEmpty) {
+      if (toggle) toggle.hidden = true;
+      if (reset) reset.hidden = true;
+      return;
+    }
+    var canSplit = state.summaryReady === true && pieceRows().length > 1;
+    var open = canSplit && state.splitOpen === true;
+    if (toggle) {
+      toggle.hidden = !canSplit;
+      toggle.textContent = i18n(state.splitTyped ? 'split_toggle_typed' : 'split_toggle_estimate');
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      toggle.classList.toggle('is-open', open);
+    }
+    if (panel) panel.hidden = !open;
+    if (prompt) prompt.textContent = i18n(state.splitTyped ? 'split_typed_hint' : 'split_estimate_hint');
+    if (reset) reset.hidden = !state.splitTyped;
+  }
+
+  // Pan dulce for these counts, as the confirm books it: each product's count
+  // at its own line price, less door credits at the order's priced average.
+  function piecesPanTotal(pieces, credits, perPiece) {
+    var items = pieceRows();
+    var billable = Math.max(0, pieces - credits);
+    if (state.pricingMissing || state.orderEmpty || !items.length) return billable * perPiece;
+    var counts = currentSplitCounts(pieces);
+    var sum = 0;
+    var pricedQty = 0;
+    var pricedDollars = 0;
+    items.forEach(function (item) {
+      var price = Number(item.is_no_charge) === 1 ? 0 : (Number(item.unit_price) || 0);
+      sum += Math.round((counts[Number(item.id)] || 0) * price * 100) / 100;
+      var ordered = Number(item.quantity) || 0;
+      if (ordered > 0 && price > 0) {
+        pricedQty += ordered;
+        pricedDollars += ordered * price;
+      }
+    });
+    var creditPrice = pricedQty > 0 ? Math.round((pricedDollars / pricedQty) * 10000) / 10000 : perPiece;
+    return Math.round((sum - Math.round(credits * creditPrice * 100) / 100) * 100) / 100;
+  }
+
+  // Barras and bolillos. Asked at a store that takes them; one tap adds one anywhere else.
+  function separateShownItems() {
+    return (state.separateItems || []).filter(function (item) {
+      return item.ask === true || state.separateAdded[String(item.product_id)] === true;
+    });
+  }
+
+  function separateRowValue(item) {
+    if ((state.isSaved || state.editingAmounts) && item.delivered_quantity != null) return String(item.delivered_quantity);
+    if (Number(item.quantity) > 0) return String(Number(item.quantity));
+    return '';
+  }
+
+  function renderSeparateCounts() {
+    var panel = $('deliverySeparateCounts');
+    var list = $('deliverySeparateCountList');
+    var add = $('deliverySeparateAdd');
+    if (!panel || !list) return;
+    var typed = {};
+    list.querySelectorAll('input[data-separate-id]').forEach(function (input) {
+      typed[input.getAttribute('data-separate-id')] = input.value;
+    });
+    var shown = separateShownItems();
+    var html = '';
+    shown.forEach(function (item) {
+      var id = String(item.product_id);
+      var name = item.product_name || i18n('product');
+      var price = Number(item.is_no_charge) === 1 ? 0 : (Number(item.unit_price) || 0);
+      var ordered = Number(item.quantity) || 0;
+      var value = Object.prototype.hasOwnProperty.call(typed, id) ? typed[id] : separateRowValue(item);
+      var note = i18n('separate_each').replace(':price', '$' + price.toFixed(2));
+      if (ordered > 0) note += ' · ' + i18n('product_count_ordered').replace(':count', String(ordered));
+      html += '<label class="delivery-product-count delivery-separate-count">'
+        + '<span><strong>' + escapeHtml(i18n('separate_question').replace(':product', name)) + '</strong>'
+        + '<small>' + escapeHtml(note) + '</small></span>'
+        + '<input type="number" min="0" step="1" inputmode="numeric" pattern="[0-9]*" data-separate-id="' + escapeHtml(id) + '"'
+        + (value !== '' ? ' value="' + escapeHtml(String(value)) + '"' : '')
+        + ' aria-label="' + escapeHtml(i18n('separate_question').replace(':product', name)) + '">'
+        + '</label>';
+    });
+    list.innerHTML = html;
+    var offer = (state.separateItems || []).filter(function (item) { return shown.indexOf(item) === -1; });
+    if (add) {
+      add.innerHTML = offer.map(function (item) {
+        var price = Number(item.unit_price) || 0;
+        return '<button type="button" class="delivery-separate-chip" data-separate-add="' + escapeHtml(String(item.product_id)) + '">'
+          + escapeHtml(i18n('separate_add').replace(':product', item.product_name || i18n('product')))
+          + ' <small>$' + price.toFixed(2) + '</small></button>';
+      }).join('');
+    }
+    var locked = state.photoMode === 'review' && state.isSaved && !state.editingAmounts;
+    panel.hidden = !(state.separateItems || []).length || (locked && !shown.length);
+    if (add) add.hidden = locked || !offer.length;
+  }
+
+  function separateChargeTotal() {
+    var sum = 0;
+    document.querySelectorAll('#deliverySeparateCountList input[data-separate-id]').forEach(function (input) {
+      var parsed = bakeryParseDeliveryCount(input.value);
+      if (parsed.state !== 'ok') return;
+      var id = String(input.getAttribute('data-separate-id'));
+      var item = (state.separateItems || []).find(function (row) { return String(row.product_id) === id; });
+      if (!item || Number(item.is_no_charge) === 1) return;
+      sum += Math.round(parsed.value * (Number(item.unit_price) || 0) * 100) / 100;
+    });
+    return Math.round(sum * 100) / 100;
+  }
+
+  function separateChargeCount() {
+    var count = 0;
+    document.querySelectorAll('#deliverySeparateCountList input[data-separate-id]').forEach(function (input) {
+      var parsed = bakeryParseDeliveryCount(input.value);
+      if (parsed.state === 'ok') count += parsed.value;
+    });
+    return count;
+  }
+
+  // Every barras or bolillos question shown needs an answer. 0 is an answer.
+  function readSeparateCounts() {
+    var body = '';
+    var missing = null;
+    document.querySelectorAll('#deliverySeparateCountList input[data-separate-id]').forEach(function (input) {
+      var parsed = bakeryParseDeliveryCount(input.value);
+      if (parsed.state !== 'ok') {
+        if (!missing) missing = input;
+        return;
+      }
+      body += '&separate_delivered[' + encodeURIComponent(input.getAttribute('data-separate-id')) + ']='
+        + encodeURIComponent(String(parsed.value));
+    });
+    if (missing) {
+      var id = String(missing.getAttribute('data-separate-id'));
+      var item = (state.separateItems || []).find(function (row) { return String(row.product_id) === id; });
+      return { ok: false, input: missing, name: item ? item.product_name : '' };
+    }
+    return { ok: true, body: body };
   }
 
   function specialLineQuantity(item) {
@@ -2318,7 +2552,7 @@
 
   function displayDeliveryTotal(panTotal) {
     if (state.photoMode === 'review' && state.isSaved) return panTotal;
-    return Math.round((panTotal + specialChargeTotal()) * 100) / 100;
+    return Math.round((panTotal + specialChargeTotal() + separateChargeTotal()) * 100) / 100;
   }
 
   function renderSpecialCounts() {
@@ -2371,7 +2605,9 @@
 
   function readProductCounts(pieces) {
     var panel = $('deliveryProductCounts');
-    if (!panel || (panel.hidden && !state.orderEmpty)) return { ok: true, body: '' };
+    if (!panel) return { ok: true, body: '' };
+    // An estimate is not sent: the server books the same split and marks it estimated.
+    if (!state.orderEmpty && !state.splitTyped) return { ok: true, body: '' };
     var inputs = panel.querySelectorAll('input[data-line-id]');
     if (!inputs.length) return { ok: true, body: '' };
     var any = false;
@@ -2400,13 +2636,13 @@
       return { ok: true, body: emptyBody };
     }
     if (!any) return { ok: true, body: '' };
-    var allFilled = parts.every(function (part) { return part.filled; });
-    if (bad || !allFilled || sum !== pieces) {
+    // The driver's own counts. A row left blank is 0, and the total is their sum.
+    if (bad || sum !== pieces) {
       return { ok: false, body: '' };
     }
     var body = '';
     parts.forEach(function (part) {
-      body += '&line_delivered[' + encodeURIComponent(part.id) + ']=' + encodeURIComponent(String(part.count));
+      body += '&line_delivered[' + encodeURIComponent(part.id) + ']=' + encodeURIComponent(String(part.filled ? part.count : 0));
     });
     return { ok: true, body: body };
   }
@@ -2419,22 +2655,24 @@
     var hasCountRows = (state.invoiceItems || []).some(function (item) { return Number(item.id) > 0; });
     var piecesInput = $('deliveryPiecesInput');
     if (piecesInput) piecesInput.readOnly = orderEmpty;
+    var route = window.DriverRoute;
+    var canAddProducts = !!(orderEmpty && route && typeof route.canEditStopQuantities === 'function'
+      && route.canEditStopQuantities(state.dailyOrderId));
     var emptyNotice = $('deliveryEmptyOrderNotice');
     if (emptyNotice) {
       emptyNotice.hidden = !orderEmpty;
       // Say what to do, not only that the order is empty: type each product
-      // when the order lists them, otherwise add products or tell the office.
-      emptyNotice.textContent = orderEmpty
-        ? i18n(hasCountRows ? 'empty_order_type_each' : 'empty_order_call_office')
-        : '';
+      // when the order lists them, add products when this driver can, and
+      // only otherwise tell the office.
+      var emptyKey = hasCountRows ? 'empty_order_type_each'
+        : (canAddProducts ? 'qty_empty_order' : 'empty_order_call_office');
+      emptyNotice.textContent = orderEmpty ? i18n(emptyKey, i18n('empty_order_call_office')) : '';
     }
     var flagBtn = $('deliveryFlagEmptyBtn');
     if (flagBtn) flagBtn.hidden = !orderEmpty;
     var addBtn = $('deliveryEmptyAddBtn');
     if (addBtn) {
-      var route = window.DriverRoute;
-      addBtn.hidden = !(orderEmpty && route && typeof route.canEditStopQuantities === 'function'
-        && route.canEditStopQuantities(state.dailyOrderId));
+      addBtn.hidden = !canAddProducts;
       // With product rows to type into, adding another product is the side door.
       addBtn.classList.toggle('btn-primary', !hasCountRows);
       addBtn.classList.toggle('btn-outline', hasCountRows);
@@ -2464,7 +2702,11 @@
     var piecesParsed = bakeryParseDeliveryCount(piecesInput.value);
     var creditsParsed = bakeryParseDeliveryCount(creditsInput && creditsInput.value);
     if (piecesParsed.state !== 'ok' || creditsParsed.state !== 'ok') {
-      if (countsPanel) countsPanel.hidden = !(orderEmpty && emptyUi.hasCountRows);
+      if (orderEmpty) {
+        if (countsPanel) countsPanel.hidden = !emptyUi.hasCountRows;
+      } else {
+        syncSplitUi();
+      }
       if (orderedRef) orderedRef.textContent = '';
       if (wellOverEl) {
         wellOverEl.hidden = true;
@@ -2490,14 +2732,15 @@
     }
 
     var countsPrompt = $('deliveryProductCountsPrompt');
-    var askForCounts = !orderEmpty && orderKnown && ordered >= 0 && pieces > ordered && (state.invoiceItems || []).length > 0;
-    if (countsPanel) countsPanel.hidden = orderEmpty ? !emptyUi.hasCountRows : !askForCounts;
-    if (askForCounts || orderEmpty) {
+    // A total above or below the order is split by the order's mix (an
+    // estimate), so it no longer needs a count per product to be billed.
+    if (orderEmpty) {
+      if (countsPanel) countsPanel.hidden = !emptyUi.hasCountRows;
       var adjust = $('deliveryAdjustDetails');
       if (adjust) adjust.open = true;
-    }
-    if (countsPrompt && (askForCounts || orderEmpty)) {
-      countsPrompt.textContent = orderEmpty ? i18n('empty_order_enter_qty') : i18n('product_counts_prompt');
+      if (countsPrompt) countsPrompt.textContent = i18n('empty_order_enter_qty');
+    } else {
+      syncSplitUi();
     }
     var wellOver = orderKnown && !orderEmpty && deliveryTotalIsWellOver(pieces, ordered);
     if (wellOverEl) {
@@ -2638,7 +2881,7 @@
     }
     var billable = Math.max(0, pieces - credits);
     var perPiece = getEffectivePricePerPiece();
-    var panTotal = state.photoMode === 'review' && state.isSaved ? state.savedTotal : billable * perPiece;
+    var panTotal = state.photoMode === 'review' && state.isSaved ? state.savedTotal : piecesPanTotal(pieces, credits, perPiece);
     var total = displayDeliveryTotal(panTotal);
     if (totalEl) totalEl.textContent = '$' + total.toFixed(2);
     var breakdown = i18n('billable_pieces').replace(':count', billable) + ' · ' + (perPiece ? i18n('average_per_piece').replace(':price', '$' + perPiece.toFixed(2)) + ' · ' + state.pricingLabel : (state.pricingMissing ? i18n('enter_price_below') : i18n('no_priced_items')));
@@ -2736,6 +2979,14 @@
     state.pendingVarianceConfirm = null;
   }
 
+  // The driver typed the total. It re-estimates the products, even after
+  // they were typed by hand: the last thing typed wins.
+  function onDriverPiecesChange() {
+    if (!state.orderEmpty) state.splitTyped = false;
+    refreshSplitEstimate();
+    onDriverCountChange();
+  }
+
   // A new count makes the question in the action bar out of date. Finish asks again.
   function onDriverCountChange() {
     state.countTouched = true;
@@ -2803,7 +3054,7 @@
     var credits = validated.credits;
     var billable = Math.max(0, pieces - credits);
     var perPiece = getEffectivePricePerPiece();
-    var panTotal = state.photoMode === 'review' && state.isSaved ? state.savedTotal : billable * perPiece;
+    var panTotal = state.photoMode === 'review' && state.isSaved ? state.savedTotal : piecesPanTotal(pieces, credits, perPiece);
     var total = displayDeliveryTotal(panTotal);
     setInvoiceText('deliveryInvoiceDate', formatInvoiceDate(state.date));
  setInvoiceText('deliveryInvoiceCustomer', state.customerName || '-');
@@ -2871,7 +3122,23 @@
           is_special: true
         };
       });
-      var rows = displayItems.concat(specialRows);
+      var separateRows = [];
+      document.querySelectorAll('#deliverySeparateCountList input[data-separate-id]').forEach(function (input) {
+        var parsed = bakeryParseDeliveryCount(input.value);
+        if (parsed.state !== 'ok' || parsed.value <= 0) return;
+        var id = String(input.getAttribute('data-separate-id'));
+        var item = (state.separateItems || []).find(function (row) { return String(row.product_id) === id; });
+        if (!item) return;
+        var price = Number(item.is_no_charge) === 1 ? 0 : (Number(item.unit_price) || 0);
+        separateRows.push({
+          product_name: item.product_name,
+          quantity: parsed.value,
+          unit_price: price,
+          line_total: Math.round(parsed.value * price * 100) / 100,
+          is_special: true
+        });
+      });
+      var rows = displayItems.concat(separateRows, specialRows);
       itemsEl.innerHTML = rows.length
         ? '<div class="delivery-invoice-items-heading"><span>' + escapeHtml(i18n('order_pricing_basis')) + '</span><span>' + escapeHtml(i18n('amount')) + '</span></div>' + rows.map(function (item) {
             var rowClass = item.is_special ? 'delivery-invoice-item delivery-invoice-item--special' : 'delivery-invoice-item';
@@ -2887,6 +3154,23 @@
     state.invoiceReady = false;
     goToStep('delivery');
     updateDeliveryPreview();
+  }
+
+  // Per-product counts a saved stop was confirmed with, when the driver typed
+  // them (none estimated). Null when the split was an estimate or not saved.
+  function savedTypedSplit(data) {
+    if (data.is_saved !== true || state.orderEmpty) return null;
+    var rows = (Array.isArray(data.items) ? data.items : []).filter(function (item) { return Number(item.id) > 0; });
+    if (rows.length < 2) return null;
+    var counts = {};
+    for (var i = 0; i < rows.length; i++) {
+      var item = rows[i];
+      if (item.delivered_quantity == null || item.delivered_quantity === '' || Number(item.delivered_quantity_estimated) === 1) {
+        return null;
+      }
+      counts[Number(item.id)] = Math.max(0, parseInt(item.delivered_quantity, 10) || 0);
+    }
+    return counts;
   }
 
   async function loadDeliverySummary() {
@@ -2929,12 +3213,19 @@
       state.invoiceItems = Array.isArray(data.items) ? data.items : [];
       state.specialItems = Array.isArray(data.special_items) ? data.special_items : [];
       state.specialTotal = Number(data.special_total) || 0;
+      state.separateItems = Array.isArray(data.separate_items) ? data.separate_items : [];
+      state.averagePrice = Number(data.average_price) || 0;
       // The driver was let through to type while the order was still out.
       // Keep what they typed: the order only fills in prices and warnings.
       var keepTyped = state.countTouched === true;
       // Rows that are not there yet were never typed into: the order had not
       // loaded when the driver started. Build them for this order.
-      if (!keepTyped || countRowsMissing('deliveryProductCountList')) renderProductCounts();
+      if (!keepTyped || countRowsMissing('deliveryProductCountList')) {
+        // A saved stop the driver split by hand opens with those counts.
+        var savedCounts = savedTypedSplit(data);
+        state.splitTyped = savedCounts !== null;
+        renderProductCounts(savedCounts);
+      }
       if (!keepTyped || countRowsMissing('deliverySpecialCountList')) renderSpecialCounts();
       state.savedTotal = Number(data.saved_total) || 0;
       state.isSaved = data.is_saved === true;
@@ -2945,9 +3236,11 @@
       state.codOverrideReason = data.cod_override_reason || '';
       state.canCodOverride = data.can_cod_override === true;
       state.summaryReady = true;
+      renderSeparateCounts();
       if (!keepTyped) {
         piecesInput.value = Number(data.delivered_pieces) || 0;
         creditsInput.value = Number(data.credits_taken_back) || 0;
+        refreshSplitEstimate();
       }
       var cashInput = $('deliveryCashCollectedInput');
       if (cashInput) {
@@ -3035,7 +3328,9 @@
     if (state.orderEmpty) {
       syncEmptyOrderPiecesFromLines();
       pieces = parseInt($('deliveryPiecesInput') && $('deliveryPiecesInput').value, 10);
-      if (!Number.isInteger(pieces) || pieces <= 0) {
+      if (!Number.isInteger(pieces) || pieces < 0) pieces = 0;
+      // A stop with no pan dulce that took barras or bolillos is not empty.
+      if (pieces <= 0 && separateChargeCount() <= 0) {
         openDeliveryAdjust();
         setStatus(i18n('empty_order_call_office'), 'error');
         return;
@@ -3050,6 +3345,12 @@
     var specialCounts = readSpecialCounts();
     if (!specialCounts.ok) {
       setStatus(i18n('whole_numbers_required'), 'error');
+      return;
+    }
+    var separateCounts = readSeparateCounts();
+    if (!separateCounts.ok) {
+      setStatus(i18n('separate_required').replace(':product', separateCounts.name || i18n('product')), 'error');
+      if (separateCounts.input && typeof separateCounts.input.focus === 'function') separateCounts.input.focus();
       return;
     }
 
@@ -3136,7 +3437,7 @@
       var body = 'action=confirm_delivery&daily_order_id=' + encodeURIComponent(String(state.dailyOrderId)) +
         '&delivered_pieces=' + encodeURIComponent(String(pieces)) +
         '&credits_taken_back=' + encodeURIComponent(String(credits)) +
-        productCounts.body + specialCounts.body;
+        productCounts.body + specialCounts.body + separateCounts.body;
       if (state.pricingMissing && canEditPricing() && state.pricePerPieceOverride != null) {
         body += '&price_per_piece=' + encodeURIComponent(String(state.pricePerPieceOverride));
       }
@@ -3344,6 +3645,11 @@
     state.invoiceItems = [];
     state.specialItems = [];
     state.specialTotal = 0;
+    state.averagePrice = 0;
+    state.separateItems = [];
+    state.separateAdded = {};
+    state.splitOpen = false;
+    state.splitTyped = false;
     state.orderEmpty = false;
     state.savedTotal = 0;
     state.isSaved = false;
@@ -3371,6 +3677,7 @@
     // The per-product rows belong to one order. Take the last stop's away.
     renderProductCounts();
     renderSpecialCounts();
+    renderSeparateCounts();
     // Same for cash: the last stop's "Cash collected" stays off the screen
     // until this stop's order says whether it is paid on delivery.
     var openCash = $('deliveryCashCollectedInput');
@@ -3922,7 +4229,41 @@
       goToStep('delivery');
       updateDeliveryPreview();
     });
-    $('deliveryPiecesInput').addEventListener('input', onDriverCountChange);
+    $('deliveryPiecesInput').addEventListener('input', onDriverPiecesChange);
+    var splitToggle = $('deliveryProductCountsToggle');
+    if (splitToggle) {
+      splitToggle.addEventListener('click', function () {
+        state.splitOpen = !state.splitOpen;
+        syncSplitUi();
+      });
+    }
+    var splitReset = $('deliveryProductCountsReset');
+    if (splitReset) {
+      splitReset.addEventListener('click', function () {
+        if (state.submitting) return;
+        state.splitTyped = false;
+        refreshSplitEstimate();
+        updateDeliveryPreview();
+        if (state.invoiceReady) populateInvoicePreview();
+      });
+    }
+    var separatePanel = $('deliverySeparateCounts');
+    if (separatePanel) {
+      separatePanel.addEventListener('input', function () {
+        updateDeliveryPreview();
+        if (state.invoiceReady) populateInvoicePreview();
+      });
+      separatePanel.addEventListener('click', function (event) {
+        var chip = event.target && event.target.closest ? event.target.closest('[data-separate-add]') : null;
+        if (!chip || state.submitting) return;
+        var productId = chip.getAttribute('data-separate-add');
+        state.separateAdded[String(productId)] = true;
+        renderSeparateCounts();
+        var field = document.querySelector('#deliverySeparateCountList input[data-separate-id="' + productId + '"]');
+        if (field && typeof field.focus === 'function') field.focus();
+        updateDeliveryPreview();
+      });
+    }
     var specialCountsPanel = $('deliverySpecialCounts');
     if (specialCountsPanel) {
       specialCountsPanel.addEventListener('input', function () {
@@ -3990,11 +4331,18 @@
     }
     var countList = $('deliveryProductCountList');
     if (countList) {
-      countList.addEventListener('input', function () {
+      countList.addEventListener('input', function (event) {
         state.countTouched = true;
-        if (!state.orderEmpty) return;
+        if (!state.orderEmpty) {
+          // A product typed by hand: these are the driver's counts now, and the total follows them.
+          state.splitTyped = true;
+          countList.querySelectorAll('.delivery-product-count.is-estimate').forEach(function (row) {
+            row.classList.remove('is-estimate');
+          });
+        }
         syncEmptyOrderPiecesFromLines();
         onDriverCountChange();
+        syncSplitUi();
       });
       countList.addEventListener('focusin', function (event) {
         var rowInput = event.target;
@@ -4016,7 +4364,11 @@
         if (!input || input.disabled || input.readOnly) return;
         var next = Math.max(0, (parseInt(input.value, 10) || 0) + parseInt(button.getAttribute('data-quantity-step') || '0', 10));
         input.value = next;
-        onDriverCountChange();
+        if (input.id === 'deliveryPiecesInput') {
+          onDriverPiecesChange();
+        } else {
+          onDriverCountChange();
+        }
       });
     });
     $('deliveryFileInput').addEventListener('change', onFileChosen);

@@ -24,6 +24,20 @@ $customerId = (int)$customer['id'];
 $action = $_POST['action'] ?? '';
 
 try {
+    // Adding needs a product the portal offers (no store credit or shelf
+    // items). Lowering or removing a line is always allowed.
+    if (in_array($action, ['save_order', 'save_standing', 'save_daily_item'], true)
+        && (int)($_POST['quantity'] ?? 0) > 0
+        && !isset(bakery_portal_orderable_product_ids($db, $customerId)[(int)($_POST['product_id'] ?? 0)])) {
+        $existing = $db->prepare(
+            'SELECT 1 FROM daily_order_items doi JOIN daily_orders do ON do.id = doi.daily_order_id
+             WHERE do.customer_id = ? AND do.order_date = ? AND doi.product_id = ? LIMIT 1'
+        );
+        $existing->execute([$customerId, (string)($_POST['date'] ?? ''), (int)($_POST['product_id'] ?? 0)]);
+        if ($action !== 'save_daily_item' || !$existing->fetchColumn()) {
+            throw new InvalidArgumentException(bakery_t('portal.product_not_offered'));
+        }
+    }
     switch ($action) {
         case 'save_order':
         case 'save_standing':

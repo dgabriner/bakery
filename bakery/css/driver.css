@@ -5905,7 +5905,7 @@ body.route-adjust-open .route-adjust-toggle[aria-pressed="true"] {
 
 .route-map-scope {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
     padding: 3px;
     border-radius: 12px;
@@ -5928,6 +5928,40 @@ body.route-adjust-open .route-adjust-toggle[aria-pressed="true"] {
     background: #fff;
     box-shadow: 0 1px 3px rgba(59, 33, 20, 0.18);
     color: #0f7941;
+}
+
+.route-map-history {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    align-self: flex-start;
+    min-height: 44px;
+    padding: 0 4px;
+    color: #6b5e54;
+    font-size: 0.8rem;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.route-map-history[hidden] {
+    display: none;
+}
+
+.route-map-history input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    accent-color: #0f7941;
+}
+
+.route-map-history-count {
+    min-width: 22px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #eef0ee;
+    color: #5b6b70;
+    font-size: 0.72rem;
+    text-align: center;
 }
 
 .route-map-tool,
@@ -6638,6 +6672,107 @@ body.route-prep-saving .route-prep-move-btn {
     background: #fbf8ee;
 }
 
+/* Pan dulce split by product (#213): closed until asked for. An estimate reads lighter than a typed count. */
+#deliveryPhotoModal .delivery-split-toggle {
+    margin: 6px 0 0;
+    padding: 6px 0;
+    border: 0;
+    background: none;
+    color: #8b4110;
+    font-weight: 700;
+    font-size: 0.88rem;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+    min-height: 36px;
+}
+
+#deliveryPhotoModal .delivery-split-toggle[hidden],
+#deliveryPhotoModal .delivery-split-reset[hidden] {
+    display: none;
+}
+
+#deliveryPhotoModal .delivery-split-toggle::after {
+    content: ' \25BE';
+}
+
+#deliveryPhotoModal .delivery-split-toggle.is-open::after {
+    content: ' \25B4';
+}
+
+#deliveryPhotoModal .delivery-split-reset {
+    justify-self: start;
+    padding: 4px 10px;
+    border: 1px solid #e6d2a9;
+    border-radius: 999px;
+    background: #fff;
+    color: #7d5912;
+    font-weight: 700;
+    font-size: 0.82rem;
+    min-height: 32px;
+}
+
+#deliveryPhotoModal .delivery-product-count.is-estimate input {
+    color: #7f7064;
+    font-weight: 600;
+    font-style: italic;
+    background: #faf7f2;
+}
+
+/* Barras and bolillos: counted and billed apart from the pan dulce total. */
+.delivery-separate-counts {
+    margin: 10px 0 12px;
+    padding: 10px;
+    border-radius: 12px;
+    background: #f3f6ee;
+    border: 1px solid #cfdcbc;
+    display: grid;
+    gap: 8px;
+}
+
+.delivery-separate-counts[hidden],
+.delivery-separate-add[hidden] {
+    display: none;
+}
+
+.delivery-separate-counts__label {
+    margin: 0;
+    font-weight: 700;
+    font-size: 0.85rem;
+    color: #3f5a24;
+}
+
+.delivery-separate-add {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.delivery-separate-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 40px;
+    padding: 6px 12px;
+    border: 1px dashed #8aa66a;
+    border-radius: 999px;
+    background: #fff;
+    color: #3f5a24;
+    font-weight: 700;
+    font-size: 0.88rem;
+    cursor: pointer;
+}
+
+.delivery-separate-chip::before {
+    content: '+';
+    font-weight: 800;
+}
+
+.delivery-separate-chip small {
+    color: #6b7d58;
+    font-weight: 600;
+}
+
 /* ===== Driver phone: Now and Route views, inline capture, Problem sheet ===== */
 .now-strip,
 .bakery-nav__route-tab {
@@ -7087,6 +7222,7 @@ body.route-dragging * {
 
 html.driver-map-deferred .route-map-canvas,
 html.driver-map-deferred .route-map-toolbar .route-map-scope,
+html.driver-map-deferred .route-map-toolbar .route-map-history,
 html.driver-map-deferred .route-map-toolbar .route-map-tools {
     display: none;
 }
@@ -7480,6 +7616,7 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
     .driver-route[data-route-view="now"] .route-map-horizon,
     .driver-route[data-route-view="now"] .route-map-unmapped,
     .driver-route[data-route-view="now"] .route-map-toolbar .route-map-scope,
+    .driver-route[data-route-view="now"] .route-map-toolbar .route-map-history,
     .driver-route[data-route-view="now"] .route-map-toolbar .route-map-tools,
     .driver-route[data-route-view="now"] .route-map-live {
         display: none !important;
@@ -7542,7 +7679,6 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
     }
 
     .driver-route[data-route-view="route"] .route-map-horizon,
-    .driver-route[data-route-view="route"] .route-map-scope,
     .driver-route[data-route-view="route"] .route-map-tool--zoom,
     .driver-route[data-route-view="route"] #routeMapExpand {
         display: none !important;
