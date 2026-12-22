@@ -99,7 +99,7 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
         <p><a class="sales-home__back" href="<?php echo $salesText($backHref); ?>"><?php echo $salesText(bakery_t('leads.back')); ?></a></p>
         <h1><?php echo $salesText($detailName !== '' ? $detailName : bakery_t('leads.new_title')); ?></h1>
         <?php if ($detailContact !== ''): ?>
-            <p class="sales-home__meta"><?php echo $salesText(bakery_t('sales_detail.contact_person')); ?>: <?php echo $salesText($detailContact); ?></p>
+            <p class="sales-home__meta"><?php echo $salesText(bakery_sales_copy('sales_detail.contact_person')); ?>: <?php echo $salesText($detailContact); ?></p>
         <?php endif; ?>
         <?php if ($notice !== ''): ?>
             <p class="sales-home__banner" role="status"><?php echo $salesText($notice); ?></p>
@@ -119,7 +119,7 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
                     $otherName = trim((string)($other['customer_name'] ?? ''));
                     $otherHref = BASE_URL . 'leads.php?lead=' . rawurlencode($otherKey);
                     ?>
-                    <a href="<?php echo $salesText($otherHref); ?>"><?php echo $salesText($otherName !== '' ? $otherName : bakery_t('sales_touch.open_duplicate')); ?></a>
+                    <a href="<?php echo $salesText($otherHref); ?>"><?php echo $salesText($otherName !== '' ? $otherName : bakery_sales_copy('sales_touch.open_duplicate')); ?></a>
                 <?php endforeach; ?>
             </div>
         <?php endif; ?>
@@ -127,24 +127,24 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
         $signupCard = is_array($lead) ? bakery_lead_signup_card_html($db, $lead, ['lead_key' => $leadKey, 'can_confirm' => false]) : '';
         if (is_array($lead) && !empty($lead['customer_id']) && strpos($signupCard, 'customer_record.php?customer_id=') === false):
         ?>
-            <p><a class="sales-customer-link" href="<?php echo $salesText(BASE_URL . 'customer_record.php?customer_id=' . (int)$lead['customer_id']); ?>"><?php echo $salesText(bakery_t('sales_touch.open_customer')); ?></a></p>
+            <p><a class="sales-customer-link" href="<?php echo $salesText(BASE_URL . 'customer_record.php?customer_id=' . (int)$lead['customer_id']); ?>"><?php echo $salesText(bakery_sales_copy('sales_touch.open_customer')); ?></a></p>
         <?php endif; ?>
         <?php if (is_array($lead)): ?>
             <section class="sales-contact-links" data-sales-contact-links="1">
-                <h2><?php echo $salesText(bakery_t('sales_touch.reach')); ?></h2>
+                <h2><?php echo $salesText(bakery_sales_copy('sales_touch.reach')); ?></h2>
                 <div class="sales-contact-links__row">
                     <?php if ($phoneDigits !== ''): ?>
                         <?php $telHref = strlen($phoneDigits) === 10 ? 'tel:+1' . $phoneDigits : 'tel:' . $phoneDigits; ?>
                         <?php $smsHref = strlen($phoneDigits) === 10 ? 'sms:+1' . $phoneDigits : 'sms:' . $phoneDigits; ?>
-                        <a href="<?php echo $salesText($telHref); ?>"><?php echo $salesText(bakery_t('sales_touch.call')); ?></a>
-                        <a href="<?php echo $salesText($smsHref); ?>"><?php echo $salesText(bakery_t('sales_touch.text')); ?></a>
+                        <a href="<?php echo $salesText($telHref); ?>"><?php echo $salesText(bakery_sales_copy('sales_touch.call')); ?></a>
+                        <a href="<?php echo $salesText($smsHref); ?>"><?php echo $salesText(bakery_sales_copy('sales_touch.text')); ?></a>
                     <?php else: ?>
-                        <p class="sales-contact-links__missing"><?php echo $salesText(bakery_t('sales_touch.add_phone')); ?></p>
+                        <p class="sales-contact-links__missing"><?php echo $salesText(bakery_sales_copy('sales_touch.add_phone')); ?></p>
                     <?php endif; ?>
                     <?php if ($mapsQuery !== ''): ?>
-                        <a href="<?php echo $salesText('https://www.google.com/maps/dir/?api=1&destination=' . rawurlencode($mapsQuery)); ?>"><?php echo $salesText(bakery_t('sales_touch.directions')); ?></a>
+                        <a href="<?php echo $salesText('https://www.google.com/maps/dir/?api=1&destination=' . rawurlencode($mapsQuery)); ?>"><?php echo $salesText(bakery_sales_copy('sales_touch.directions')); ?></a>
                     <?php else: ?>
-                        <p class="sales-contact-links__missing"><?php echo $salesText(bakery_t('sales_touch.add_address')); ?></p>
+                        <p class="sales-contact-links__missing"><?php echo $salesText(bakery_sales_copy('sales_touch.add_address')); ?></p>
                     <?php endif; ?>
                 </div>
             </section>
@@ -152,8 +152,8 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
                 <?php echo bakery_csrf_field(); ?>
                 <input type="hidden" name="action" value="log_touch">
                 <input type="hidden" name="internal_id" value="<?php echo (int)$lead['id']; ?>">
-                <h2><?php echo $salesText(bakery_t('sales_touch.title')); ?></h2>
-                <div class="sales-touch__kinds" role="radiogroup" aria-label="<?php echo $salesText(bakery_t('sales_touch.title')); ?>">
+                <h2><?php echo $salesText(bakery_sales_copy('sales_touch.title')); ?></h2>
+                <div class="sales-touch__kinds" role="radiogroup" aria-label="<?php echo $salesText(bakery_sales_copy('sales_touch.title')); ?>">
                     <?php foreach (bakery_sales_touch_kinds() as $kind): ?>
                         <?php if ($linkedWon && $kind === 'not_interested') { continue; } ?>
                         <label>
@@ -162,14 +162,14 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
                         </label>
                     <?php endforeach; ?>
                 </div>
-                <label><?php echo $salesText(bakery_t('sales_touch.note')); ?>
+                <label><?php echo $salesText(bakery_sales_copy('sales_touch.note')); ?>
                     <textarea name="note" rows="3"><?php echo $salesText($touchNote); ?></textarea>
                 </label>
-                <label><?php echo $salesText(bakery_t('sales_touch.when')); ?>
+                <label><?php echo $salesText(bakery_sales_copy('sales_touch.when')); ?>
                     <input type="date" name="activity_date" value="<?php echo $salesText($touchDate); ?>" min="<?php echo $salesText($oldestTouch); ?>" max="<?php echo $salesText($salesToday); ?>">
                 </label>
-                <p class="sales-home__meta"><?php echo $salesText(bakery_t('sales_touch.followup')); ?></p>
-                <div class="sales-touch__follow" role="radiogroup" aria-label="<?php echo $salesText(bakery_t('sales_touch.followup')); ?>">
+                <p class="sales-home__meta"><?php echo $salesText(bakery_sales_copy('sales_touch.followup')); ?></p>
+                <div class="sales-touch__follow" role="radiogroup" aria-label="<?php echo $salesText(bakery_sales_copy('sales_touch.followup')); ?>">
                     <?php
                     $followChips = [
                         'tomorrow' => 'sales_touch.follow_tomorrow',
@@ -182,16 +182,16 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
                     ?>
                         <label>
                             <input type="radio" name="followup" value="<?php echo $salesText($chip); ?>" <?php echo $touchFollow === $chip ? 'checked' : ''; ?>>
-                            <span><?php echo $salesText(bakery_t($chipKey)); ?></span>
+                            <span><?php echo $salesText(bakery_sales_copy($chipKey)); ?></span>
                         </label>
                     <?php endforeach; ?>
                 </div>
                 <label class="sales-touch__pick" data-sales-touch-pick <?php echo $touchFollow === 'pick' ? '' : 'hidden'; ?>><?php echo $salesText(bakery_t('leads.field_next_action_date')); ?>
                     <input type="date" name="next_action_date" value="<?php echo $salesText($touchPick); ?>">
                 </label>
-                <label><?php echo $salesText(bakery_t('sales_touch.stage_optional')); ?>
+                <label><?php echo $salesText(bakery_sales_copy('sales_touch.stage_optional')); ?>
                     <select name="stage" <?php echo $linkedWon ? 'disabled' : ''; ?>>
-                        <option value=""><?php echo $salesText(bakery_t('sales_touch.stage_keep')); ?></option>
+                        <option value=""><?php echo $salesText(bakery_sales_copy('sales_touch.stage_keep')); ?></option>
                         <?php foreach (bakery_sales_leads_stages() as $stage): ?>
                             <option value="<?php echo $salesText($stage); ?>" <?php echo $touchStage === $stage ? 'selected' : ''; ?>><?php echo $salesText(bakery_t('leads.stage.' . $stage)); ?></option>
                         <?php endforeach; ?>
@@ -199,9 +199,9 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
                 </label>
                 <?php if ($linkedWon): ?>
                     <input type="hidden" name="stage" value="Won">
-                    <p class="sales-home__meta"><?php echo $salesText(bakery_t('sales_touch.linked_won')); ?></p>
+                    <p class="sales-home__meta"><?php echo $salesText(bakery_sales_copy('sales_touch.linked_won')); ?></p>
                 <?php endif; ?>
-                <button type="submit"><?php echo $salesText(bakery_t('sales_touch.save')); ?></button>
+                <button type="submit"><?php echo $salesText(bakery_sales_copy('sales_touch.save')); ?></button>
             </form>
             <?php echo $signupCard; ?>
         <?php endif; ?>
@@ -213,7 +213,7 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
             <label><?php echo $salesText(bakery_t('leads.field_name')); ?>
                 <input type="text" name="name" required maxlength="255" value="<?php echo $salesText($detailName); ?>">
             </label>
-            <label><?php echo $salesText(bakery_t('sales_detail.contact_person')); ?>
+            <label><?php echo $salesText(bakery_sales_copy('sales_detail.contact_person')); ?>
                 <input type="text" name="contact_name" maxlength="255" value="<?php echo $salesText($detailContact); ?>" autocomplete="name">
             </label>
             <label><?php echo $salesText(bakery_t('sales_detail.phone')); ?>

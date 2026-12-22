@@ -91,7 +91,7 @@ if (!$ready) {
         } elseif ($touchError === 'bad_touch_date') {
             $error = bakery_sales_leads_error_text('bad_date');
         } elseif ($touchError === 'followup_required' || $touchError === 'bad_kind') {
-            $error = bakery_t('sales_touch.error.' . $touchError);
+            $error = bakery_sales_copy('sales_touch.error.' . $touchError);
         } else {
             $error = bakery_sales_leads_error_text($touchError);
         }
@@ -229,7 +229,7 @@ if (!$ready) {
 if (isset($_GET['saved'])) {
     $notice = bakery_t('leads.saved');
 } elseif (isset($_GET['touched'])) {
-    $notice = bakery_t('sales_touch.saved');
+    $notice = bakery_sales_copy('sales_touch.saved');
 } elseif (isset($_GET['noted'])) {
     $notice = bakery_t('leads.note_saved');
 } elseif (isset($_GET['converted'])) {
