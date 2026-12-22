@@ -398,9 +398,19 @@ function bakery_standing_route_last_changes(PDO $db, ?int $onlyCustomerId = null
         $driverNames[(int)$driver['id']] = (string)$driver['name'];
     }
     $dayShort = function_exists('bakery_day_names') ? bakery_day_names(true) : [];
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $actorIds = [];
+    foreach ($rows as $row) {
+        $actorId = $row['actor_user_id'] !== null ? (int)$row['actor_user_id'] : 0;
+        if ($actorId > 0) {
+            $actorIds[$actorId] = $actorId;
+        }
+    }
+    $actorNames = bakery_standing_route_actor_names($db, array_values($actorIds));
+    $unknownWho = bakery_standing_route_plain('standing_routes.last_who_unknown', 'Someone', [], 'Alguien');
 
     $out = [];
-    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    foreach ($rows as $row) {
         $customerId = (int)$row['entity_id'];
         $field = (string)$row['field'];
         if (!preg_match('/^day_([1-7])$/', $field, $match)) {
@@ -409,6 +419,9 @@ function bakery_standing_route_last_changes(PDO $db, ?int $onlyCustomerId = null
         $day = (int)$match[1];
         $old = bakery_standing_route_audit_unpack($row['old_value'] !== null ? (string)$row['old_value'] : null, $day);
         $new = bakery_standing_route_audit_unpack($row['new_value'] !== null ? (string)$row['new_value'] : null, $day);
+        $actorId = $row['actor_user_id'] !== null ? (int)$row['actor_user_id'] : 0;
+        $who = $actorId > 0 ? (string)($actorNames[$actorId] ?? $unknownWho) : $unknownWho;
+        $when = bakery_standing_route_last_change_when((string)$row['created_at']);
         $out[$customerId][$day] = [
             'customer_id' => $customerId,
             'day' => $day,
@@ -419,14 +432,17 @@ function bakery_standing_route_last_changes(PDO $db, ?int $onlyCustomerId = null
             'old_driver_name' => $old['driver_id'] ? ($driverNames[$old['driver_id']] ?? ('#' . $old['driver_id'])) : '',
             'new_driver_name' => $new['driver_id'] ? ($driverNames[$new['driver_id']] ?? ('#' . $new['driver_id'])) : '',
             'created_at' => (string)$row['created_at'],
-            'actor_user_id' => $row['actor_user_id'] !== null ? (int)$row['actor_user_id'] : null,
+            'actor_user_id' => $actorId > 0 ? $actorId : null,
+            'actor_name' => $who,
             'request_path' => (string)($row['request_path'] ?? ''),
             'action' => (string)$row['action'],
             'label' => bakery_standing_route_last_change_label(
                 $old,
                 $new,
                 $driverNames,
-                (string)($dayShort[$day] ?? $day)
+                (string)($dayShort[$day] ?? $day),
+                $who,
+                $when
             ),
         ];
     }
@@ -434,39 +450,106 @@ function bakery_standing_route_last_changes(PDO $db, ?int $onlyCustomerId = null
 }
 
 /**
+ * One users lookup for every actor on the latest standing-route rows.
+ *
+ * @param list<int> $userIds
+ * @return array<int,string>
+ */
+function bakery_standing_route_actor_names(PDO $db, array $userIds): array
+{
+    $ids = [];
+    foreach ($userIds as $userId) {
+        $userId = (int)$userId;
+        if ($userId > 0) {
+            $ids[$userId] = $userId;
+        }
+    }
+    if (!$ids || !function_exists('table_exists') || !table_exists($db, 'users')) {
+        return [];
+    }
+    $placeholders = implode(',', array_fill(0, count($ids), '?'));
+    $stmt = $db->prepare("SELECT id, display_name FROM users WHERE id IN ($placeholders)");
+    $stmt->execute(array_values($ids));
+    $names = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $name = trim((string)($row['display_name'] ?? ''));
+        if ($name !== '') {
+            $names[(int)$row['id']] = $name;
+        }
+    }
+    return $names;
+}
+
+/** Short date and time for a last-change label, for example "Dec 22 5:40". */
+function bakery_standing_route_last_change_when(string $createdAt): string
+{
+    $moment = function_exists('bakery_locale_moment') ? bakery_locale_moment($createdAt) : null;
+    if (!$moment) {
+        try {
+            $moment = new DateTimeImmutable($createdAt);
+        } catch (Throwable $e) {
+            return $createdAt;
+        }
+    }
+    $date = function_exists('bakery_localized_compact_date')
+        ? bakery_localized_compact_date($moment)
+        : $moment->format('M j');
+    $hour12 = ((int)$moment->format('G')) % 12;
+    if ($hour12 === 0) {
+        $hour12 = 12;
+    }
+    return $date . ' ' . $hour12 . ':' . $moment->format('i');
+}
+
+/**
  * @param array{day:int,driver_id:?int,route_order:?int} $old
  * @param array{day:int,driver_id:?int,route_order:?int} $new
  * @param array<int,string> $driverNames
  */
-function bakery_standing_route_last_change_label(array $old, array $new, array $driverNames, string $dayLabel): string
-{
+function bakery_standing_route_last_change_label(
+    array $old,
+    array $new,
+    array $driverNames,
+    string $dayLabel,
+    string $who = '',
+    string $when = ''
+): string {
     $oldName = $old['driver_id'] ? ($driverNames[$old['driver_id']] ?? ('#' . $old['driver_id'])) : '';
     $newName = $new['driver_id'] ? ($driverNames[$new['driver_id']] ?? ('#' . $new['driver_id'])) : '';
     $none = bakery_standing_route_plain('standing_routes.no_driver', 'No driver', [], 'Sin repartidor');
+    $who = $who !== '' ? $who : bakery_standing_route_plain('standing_routes.last_who_unknown', 'Someone', [], 'Alguien');
     if ($old['driver_id'] !== $new['driver_id']) {
         if ($old['driver_id'] === null) {
-            return bakery_standing_route_plain('standing_routes.last_added', 'Added to :to · :day', [
+            return bakery_standing_route_plain('standing_routes.last_added', 'Added to :to · :day · :who, :when', [
                 'to' => $newName !== '' ? $newName : $none,
                 'day' => $dayLabel,
-            ], 'Se agregó a :to · :day');
+                'who' => $who,
+                'when' => $when,
+            ], 'Se agregó a :to · :day · :who, :when');
         }
         if ($new['driver_id'] === null) {
-            return bakery_standing_route_plain('standing_routes.last_removed', 'Taken off :from · :day', [
+            return bakery_standing_route_plain('standing_routes.last_removed', 'Taken off :from · :day · :who, :when', [
                 'from' => $oldName !== '' ? $oldName : $none,
                 'day' => $dayLabel,
-            ], 'Se quitó de :from · :day');
+                'who' => $who,
+                'when' => $when,
+            ], 'Se quitó de :from · :day · :who, :when');
         }
-        return bakery_standing_route_plain('standing_routes.last_moved', 'Moved from :from · :day · :to', [
+        return bakery_standing_route_plain('standing_routes.last_moved', 'Moved from :from to :to · :day · :who, :when', [
             'from' => $oldName,
-            'day' => $dayLabel,
             'to' => $newName,
-        ], 'Pasó de :from · :day · :to');
+            'day' => $dayLabel,
+            'who' => $who,
+            'when' => $when,
+        ], 'Pasó de :from a :to · :day · :who, :when');
     }
-    return bakery_standing_route_plain('standing_routes.last_reordered', 'Stop :from_pos → :to_pos · :day', [
+    return bakery_standing_route_plain('standing_routes.last_reordered', 'Stop :from_pos → :to_pos · :day · :who, :when', [
         'from_pos' => $old['route_order'] === null ? '–' : (string)$old['route_order'],
         'to_pos' => $new['route_order'] === null ? '–' : (string)$new['route_order'],
         'day' => $dayLabel,
-    ], 'Parada :from_pos → :to_pos · :day');
+        'who' => $who,
+        'when' => $when,
+    ], 'Parada :from_pos → :to_pos · :day · :who, :when');
 }
 
 /** Translate when the key is already in the catalog; otherwise use the locale fallback. */
