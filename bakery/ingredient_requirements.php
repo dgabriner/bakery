@@ -16,9 +16,20 @@ require_once 'includes/ui.php';
 
 $page_title = bakery_t('page.ingredient_requirements');
 
-function bakery_ingredient_planner_h(string $key, string $fallback, array $params = []): string
+function bakery_ingredient_planner_h(string $key, $fallback = [], array $params = []): string
 {
-    return bakery_ui_h(bakery_ingredient_planner_text($key, $fallback, $params));
+    if (is_array($fallback)) {
+        $params = $fallback;
+    }
+    return bakery_ui_h(bakery_t($key, $params));
+}
+
+function bakery_ingredient_planner_text(string $key, $fallback = [], array $params = []): string
+{
+    if (is_array($fallback)) {
+        $params = $fallback;
+    }
+    return bakery_t($key, $params);
 }
 
 $selectedDate = bakery_ingredient_requirements_resolve_date(
@@ -63,15 +74,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? '') ==
 
 $plan = bakery_ingredient_requirements_build($db, $selectedDate, $selectedSource);
 
-$sourceLabel = bakery_ingredient_planner_text(
-    'ingredient_planner.source_' . $selectedSource,
-    (string)($sources[$selectedSource]['label'] ?? $plan['source_label'])
-);
-$sourceDetailKey = 'ingredient_planner.source_' . $selectedSource . '_detail';
-$sourceDetailTranslated = bakery_t($sourceDetailKey);
-$sourceDetail = $sourceDetailTranslated !== $sourceDetailKey
-    ? $sourceDetailTranslated
-    : (string)$plan['source_detail'];
+$sourceLabel = bakery_t('ingredient_planner.source_' . $selectedSource);
+$sourceDetail = (string)$plan['source_detail'];
 
 if ($exportCsv && $plan['error'] === null) {
     $filename = 'ingredient-planner-' . $selectedDate . '-' . $selectedSource . '.csv';
@@ -167,8 +171,8 @@ $horizon = is_array($plan['horizon'] ?? null) ? $plan['horizon'] : ['dates' => [
                     <input type="radio" name="source" value="<?php echo bakery_ui_h($key); ?>"
                         <?php echo $selectedSource === $key ? 'checked' : ''; ?>>
                     <span>
-                        <strong><?php echo bakery_ingredient_planner_h('ingredient_planner.source_' . $key, (string)$meta['label']); ?></strong>
-                        <small><?php echo bakery_ingredient_planner_h('ingredient_planner.source_' . $key . '_detail', (string)$meta['description']); ?></small>
+                        <strong><?php echo bakery_ingredient_planner_h((string)$meta['label_key']); ?></strong>
+                        <small><?php echo bakery_ingredient_planner_h((string)$meta['detail_key']); ?></small>
                     </span>
                 </label>
             <?php endforeach; ?>
@@ -254,8 +258,8 @@ $horizon = is_array($plan['horizon'] ?? null) ? $plan['horizon'] : ['dates' => [
 
         <section class="ipl-section" id="horizon">
             <header class="ipl-section__header">
-                <h2><?php echo bakery_ingredient_planner_h('ingredient_planner.horizon_title', 'Next 7 bake days'); ?></h2>
-                <p><?php echo bakery_ingredient_planner_h('ingredient_planner.horizon_lead', 'Estimate only. Needed amounts follow the bake list. On hand is the reported quantity. Remaining after each day does not count a delivery that has not been recorded.'); ?></p>
+                <h2><?php echo bakery_ingredient_planner_h('ingredient_planner.horizon_title'); ?></h2>
+                <p><?php echo bakery_ingredient_planner_h('ingredient_planner.horizon_lead'); ?></p>
             </header>
             <?php if (empty($horizon['ingredients'])): ?>
                 <p class="ipl-empty"><?php echo bakery_ingredient_planner_h('ingredient_planner.horizon_empty', 'No bake-list ingredients in the next 7 days. Check Daily Production for these dates.'); ?></p>
@@ -267,13 +271,7 @@ $horizon = is_array($plan['horizon'] ?? null) ? $plan['horizon'] : ['dates' => [
                                 <th class="ipl-sticky"><?php echo bakery_ingredient_planner_h('ingredient_planner.ingredient', 'Ingredient'); ?></th>
                                 <th><?php echo bakery_ingredient_planner_h('ingredient_planner.on_hand', 'On hand'); ?></th>
                                 <?php foreach ($horizon['dates'] as $horizonDate): ?>
-                                    <?php
-                                    $horizonTs = strtotime($horizonDate);
-                                    $horizonDow = (int)date('N', $horizonTs);
-                                    $horizonDayNames = function_exists('bakery_day_names') ? bakery_day_names(true) : [];
-                                    $horizonDayLabel = (string)($horizonDayNames[$horizonDow] ?? date('D', $horizonTs));
-                                    ?>
-                                    <th><?php echo bakery_ui_h($horizonDayLabel . ' ' . date('j', $horizonTs)); ?></th>
+                                    <th><?php echo bakery_ui_h(bakery_t('ingredient_planner.for_delivery', ['day' => bakery_ingredient_planner_day_label($horizonDate)])); ?></th>
                                 <?php endforeach; ?>
                                 <th><?php echo bakery_ingredient_planner_h('ingredient_planner.run_out', 'Run-out day'); ?></th>
                             </tr>
@@ -316,14 +314,9 @@ $horizon = is_array($plan['horizon'] ?? null) ? $plan['horizon'] : ['dates' => [
                                     <?php elseif (!empty($hRow['missing_on_hand'])): ?>
                                         <span class="ipl-muted"><?php echo bakery_ingredient_planner_h('ingredient_planner.no_on_hand', 'No reported on-hand quantity'); ?></span>
                                     <?php elseif (!empty($hRow['run_out_date'])): ?>
-                                        <?php
-                                        $runOutTs = strtotime((string)$hRow['run_out_date']);
-                                        $runOutDow = (int)date('N', $runOutTs);
-                                        $runOutDayNames = function_exists('bakery_day_names') ? bakery_day_names(true) : [];
-                                        $runOutLabel = (string)($runOutDayNames[$runOutDow] ?? date('D', $runOutTs)) . ' ' . date('j', $runOutTs);
-                                        ?>
-                                        <span class="ipl-short"><?php echo bakery_ui_h($runOutLabel); ?></span>
-                                        <small><?php echo bakery_ingredient_planner_h('ingredient_planner.estimate', 'Estimate'); ?></small>
+                                        <span class="ipl-short"><?php echo bakery_ui_h((string)($hRow['run_out_label'] ?? bakery_ingredient_planner_day_label((string)$hRow['run_out_date']))); ?></span>
+                                        <small><?php echo bakery_ingredient_planner_h('ingredient_planner.estimate'); ?></small>
+                                        <small><?php echo bakery_ingredient_planner_h('ingredient_planner.run_out_delivery'); ?></small>
                                     <?php else: ?>
                                         <span class="ipl-ok"><?php echo bakery_ingredient_planner_h('ingredient_planner.covers_horizon', 'Covers these 7 days'); ?></span>
                                     <?php endif; ?>
