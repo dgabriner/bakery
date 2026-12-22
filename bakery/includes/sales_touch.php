@@ -209,20 +209,21 @@ function bakery_sales_touch_apply(PDO $db, array $input, int $userId): array
         }
 
         $status = bakery_sales_leads_stage_to_status($toStage);
-        $nextAction = $kind === 'not_interested' ? null : bakery_sales_touch_kind_label($kind);
-        $update = $db->prepare(
-            'UPDATE leads
-             SET stage = ?, status = ?, next_action = ?, next_action_date = ?, last_updated = ?
-             WHERE id = ?'
-        );
-        $update->execute([
-            $toStage,
-            $status,
-            $nextAction,
-            $followDate,
-            $today,
-            $leadId,
-        ]);
+        if ($kind === 'not_interested') {
+            $update = $db->prepare(
+                'UPDATE leads
+                 SET stage = ?, status = ?, next_action = NULL, next_action_date = NULL, last_updated = ?
+                 WHERE id = ?'
+            );
+            $update->execute([$toStage, $status, $today, $leadId]);
+        } else {
+            $update = $db->prepare(
+                'UPDATE leads
+                 SET stage = ?, status = ?, next_action_date = ?, last_updated = ?
+                 WHERE id = ?'
+            );
+            $update->execute([$toStage, $status, $followDate, $today, $leadId]);
+        }
         $db->commit();
     } catch (Throwable $error) {
         if ($db->inTransaction()) {

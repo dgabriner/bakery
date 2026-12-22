@@ -86,7 +86,7 @@ $db->prepare(
     'New',
     $marker . '-A',
     'IG @touchbakery ask for Rosa',
-    'Visit',
+    'Bring samples Tuesday',
     date('Y-m-d', strtotime('+10 days')),
 ]);
 $leadId = (int)$db->lastInsertId();
@@ -113,6 +113,7 @@ $after->execute([$leadId]);
 $afterRow = $after->fetch(PDO::FETCH_ASSOC);
 assert_eq('Contacted', (string)$afterRow['stage'], 'touch sets the stage');
 assert_eq($tomorrow, substr((string)$afterRow['next_action_date'], 0, 10), 'touch sets the next action date');
+assert_eq('Bring samples Tuesday', (string)$afterRow['next_action'], 'touch keeps the existing next action text');
 assert_eq((string)$beforeRow['phone'], (string)$afterRow['phone'], 'touch leaves phone alone');
 assert_eq((string)$beforeRow['email'], (string)$afterRow['email'], 'touch leaves email alone');
 assert_eq((string)$beforeRow['contact_channel'], (string)$afterRow['contact_channel'], 'touch leaves contact channel alone');
@@ -199,6 +200,34 @@ assert_true(!bakery_sales_leads_sales_write_blocked($db, [
     'kind' => 'visit',
     'stage' => '',
 ], ''), 'sales may still log a visit on a linked Won lead');
+assert_true(!bakery_sales_leads_sales_write_blocked($db, [
+    'action' => 'log_touch',
+    'internal_id' => (string)$leadId,
+    'kind' => 'not_interested',
+    'note' => 'Closed',
+], ''), 'a not-interested touch on a linked Won lead is not a bare refusal');
+$lostTouch = bakery_sales_touch_apply($db, [
+    'internal_id' => (string)$leadId,
+    'kind' => 'not_interested',
+    'note' => 'They closed',
+    'activity_date' => $today,
+], $salesId);
+assert_eq('linked_won', (string)($lostTouch['error'] ?? ''), 'not interested cannot move a linked Won lead to Lost');
+assert_eq('Won', (string)$db->query('SELECT stage FROM leads WHERE id = ' . $leadId)->fetchColumn(), 'linked lead stays Won after a refused not-interested touch');
+
+$managerId = touch_user($db, 'manager');
+touch_session('manager', $managerId);
+$managerMove = bakery_sales_leads_save($db, [
+    'internal_id' => (string)$leadId,
+    'external_id' => $marker . '-A',
+    'name' => 'Touch Test Bakery',
+    'stage' => 'Contacted',
+    'notes' => 'Keep this note',
+], $managerId);
+assert_true(!empty($managerMove['ok']), 'a manager save can still move a linked lead out of Won (' . (string)($managerMove['error'] ?? '') . ')');
+assert_eq('Contacted', (string)$db->query('SELECT stage FROM leads WHERE id = ' . $leadId)->fetchColumn(), 'manager save moved the linked lead out of Won');
+$db->prepare('DELETE FROM users WHERE id = ?')->execute([$managerId]);
+touch_session('sales', $salesId);
 
 $created = bakery_sales_leads_save($db, bakery_sales_leads_workspace_input($db, [
     'name' => 'Touch Test New Shop',
@@ -223,6 +252,33 @@ $oldDate = bakery_sales_touch_apply($db, [
     'followup' => 'tomorrow',
 ], $salesId);
 assert_eq('bad_touch_date', (string)($oldDate['error'] ?? ''), 'a touch older than 7 days is refused');
+
+if (column_exists($db, 'lead_activity', 'kind')) {
+    $db->exec('ALTER TABLE lead_activity DROP COLUMN kind');
+    bakery_forget_column_exists('lead_activity', 'kind');
+}
+assert_true(!column_exists($db, 'lead_activity', 'kind'), 'kind column can be absent before the migration');
+$fallbackLead = bakery_sales_leads_save($db, bakery_sales_leads_workspace_input($db, [
+    'name' => 'Touch Test Fallback',
+    'phone' => '4155550166',
+    'stage' => 'New',
+]), $salesId);
+assert_true(!empty($fallbackLead['ok']), 'fallback lead saves');
+$fallbackId = (int)$fallbackLead['id'];
+$fallbackTouch = bakery_sales_touch_apply($db, [
+    'internal_id' => (string)$fallbackId,
+    'kind' => 'call',
+    'note' => 'Left a message',
+    'activity_date' => $today,
+    'followup' => 'tomorrow',
+], $salesId);
+assert_true(!empty($fallbackTouch['ok']), 'a touch still saves before the kind column exists (' . (string)($fallbackTouch['error'] ?? '') . ')');
+$fallbackNote = (string)$db->query('SELECT note FROM lead_activity WHERE lead_id = ' . $fallbackId . ' ORDER BY id DESC LIMIT 1')->fetchColumn();
+assert_true(strpos($fallbackNote, 'Left a message') !== false, 'the pre-migration touch still writes an activity note');
+assert_eq($tomorrow, substr((string)$db->query('SELECT next_action_date FROM leads WHERE id = ' . $fallbackId)->fetchColumn(), 0, 10), 'the pre-migration touch still sets the follow-up date');
+$db->exec('ALTER TABLE lead_activity ADD COLUMN kind VARCHAR(16) NULL');
+bakery_forget_column_exists('lead_activity', 'kind');
+assert_true(column_exists($db, 'lead_activity', 'kind'), 'kind column is restored after the fallback check');
 
 $pageSrc = (string)file_get_contents($root . '/includes/sales_workspace_page.php');
 assert_true(strpos($pageSrc, "bakery_t('leads.activity_title')") !== false, 'activity heading uses leads.activity_title');

@@ -1089,7 +1089,7 @@ function bakery_sales_leads_save(PDO $db, array $input, int $userId): array
             }
             $current = bakery_sales_leads_record_from_row($existing);
             $linkedCustomer = !empty($existing['customer_id']);
-            if ($linkedCustomer && (string)$current['stage'] === 'Won' && (string)$record['stage'] !== 'Won') {
+            if (bakery_user_is_sales() && $linkedCustomer && (string)$current['stage'] === 'Won' && (string)$record['stage'] !== 'Won') {
                 $db->rollBack();
                 return ['ok' => false, 'error' => 'linked_won'];
             }
@@ -1746,10 +1746,10 @@ function bakery_sales_leads_sales_write_blocked(PDO $db, array $post, string $vi
     if (!is_array($lead) || empty($lead['customer_id']) || (string)($lead['stage'] ?? '') !== 'Won') {
         return false;
     }
-    $postedStage = trim((string)($post['stage'] ?? ''));
-    if ($action === 'log_touch' && strtolower(trim((string)($post['kind'] ?? ''))) === 'not_interested') {
-        return true;
+    if ($action === 'log_touch') {
+        return false;
     }
+    $postedStage = trim((string)($post['stage'] ?? ''));
     return $postedStage !== '' && strcasecmp($postedStage, 'Won') !== 0;
 }
 

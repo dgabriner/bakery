@@ -86,7 +86,10 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
             $touchStage = (string)($_POST['stage'] ?? $touchStage);
         }
     }
-    $linkedWon = is_array($lead) && !empty($lead['customer_id']) && $detailStage === 'Won';
+    $linkedWon = is_array($lead) && !empty($lead['customer_id']) && ((string)($lead['stage'] ?? '') === 'Won');
+    if ($linkedWon && $touchKind === 'not_interested') {
+        $touchKind = 'visit';
+    }
     $phoneDigits = is_array($lead) ? bakery_sales_touch_phone_digits(array_merge($lead, ['phone' => $phoneValue])) : '';
     $mapsQuery = $detailAddress;
     $backHref = BASE_URL . 'leads.php?view=pipeline';
@@ -120,7 +123,10 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
                 <?php endforeach; ?>
             </div>
         <?php endif; ?>
-        <?php if (is_array($lead) && !empty($lead['customer_id'])): ?>
+        <?php
+        $signupCard = is_array($lead) ? bakery_lead_signup_card_html($db, $lead, ['lead_key' => $leadKey, 'can_confirm' => false]) : '';
+        if (is_array($lead) && !empty($lead['customer_id']) && strpos($signupCard, 'customer_record.php?customer_id=') === false):
+        ?>
             <p><a class="sales-customer-link" href="<?php echo $salesText(BASE_URL . 'customer_record.php?customer_id=' . (int)$lead['customer_id']); ?>"><?php echo $salesText(bakery_t('sales_touch.open_customer')); ?></a></p>
         <?php endif; ?>
         <?php if (is_array($lead)): ?>
@@ -149,6 +155,7 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
                 <h2><?php echo $salesText(bakery_t('sales_touch.title')); ?></h2>
                 <div class="sales-touch__kinds" role="radiogroup" aria-label="<?php echo $salesText(bakery_t('sales_touch.title')); ?>">
                     <?php foreach (bakery_sales_touch_kinds() as $kind): ?>
+                        <?php if ($linkedWon && $kind === 'not_interested') { continue; } ?>
                         <label>
                             <input type="radio" name="kind" value="<?php echo $salesText($kind); ?>" <?php echo $touchKind === $kind ? 'checked' : ''; ?> required>
                             <span><?php echo $salesText(bakery_sales_touch_kind_label($kind)); ?></span>
@@ -196,7 +203,7 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
                 <?php endif; ?>
                 <button type="submit"><?php echo $salesText(bakery_t('sales_touch.save')); ?></button>
             </form>
-            <?php echo bakery_lead_signup_card_html($db, $lead, ['lead_key' => $leadKey, 'can_confirm' => false]); ?>
+            <?php echo $signupCard; ?>
         <?php endif; ?>
         <a class="sales-home__add" data-sales-add="1" href="<?php echo $salesText(BASE_URL . 'leads.php?lead=new'); ?>"><?php echo $salesText(bakery_t('sales_home.add')); ?></a>
         <form class="sales-home__form" method="post" action="<?php echo $salesText(BASE_URL . 'leads.php?lead=' . rawurlencode($leadKey !== '' ? $leadKey : 'new')); ?>" data-sales-save="1">

@@ -103,7 +103,8 @@ function bakery_lead_signup_set_check_followup(PDO $db, int $leadId): void
     $stmt = $db->prepare('SELECT next_action_date FROM leads WHERE id = ? LIMIT 1');
     $stmt->execute([$leadId]);
     $current = substr((string)$stmt->fetchColumn(), 0, 10);
-    if ($current !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $current) === 1 && $current < $target) {
+    // A past date is already overdue, so it does not count as a sooner follow-up.
+    if ($current !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $current) === 1 && $current >= $today && $current < $target) {
         return;
     }
     $label = function_exists('bakery_t') ? bakery_t('signup.check_followup') : 'Check sign-up';

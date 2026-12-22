@@ -166,8 +166,9 @@ function bakery_lead_signup_card_html(PDO $db, array $lead, array $options = [])
         $html .= '<input type="hidden" name="action" value="signup_link">';
         $html .= '<input type="hidden" name="internal_id" value="' . $leadId . '">';
         $html .= '<fieldset class="sales-signup__lang"><legend>' . $h(bakery_t('signup.link_language')) . '</legend>';
-        $html .= '<label><input type="radio" name="signup_lang" value="en" checked> ' . $h(bakery_t('signup.lang_en')) . '</label>';
-        $html .= '<label><input type="radio" name="signup_lang" value="es"> ' . $h(bakery_t('signup.lang_es')) . '</label>';
+        $defaultLang = (function_exists('bakery_locale') && bakery_locale() === 'es') ? 'es' : 'en';
+        $html .= '<label><input type="radio" name="signup_lang" value="en"' . ($defaultLang === 'en' ? ' checked' : '') . '> ' . $h(bakery_t('signup.lang_en')) . '</label>';
+        $html .= '<label><input type="radio" name="signup_lang" value="es"' . ($defaultLang === 'es' ? ' checked' : '') . '> ' . $h(bakery_t('signup.lang_es')) . '</label>';
         $html .= '</fieldset>';
         $label = ($token !== '' || in_array($state, ['sent', 'opened', 'expired'], true))
             ? bakery_t('signup.send_again')
