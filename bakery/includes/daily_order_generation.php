@@ -50,6 +50,44 @@ function bakery_next_standing_route_order(
 }
 
 /**
+ * Dated orders automatic generation must leave alone, including route-only
+ * visits. An explicit overwrite can revive a removed day, never a booked bill.
+ * Use the same rule for self-heal so it won't keep requesting a skipped stop.
+ * The daily_orders alias is o.
+ */
+function bakery_generation_protected_order_sql(PDO $db, bool $overwriteChanged): string
+{
+    $conditions = [
+        "o.status IN ('delivered', 'invoiced')",
+        "EXISTS (SELECT 1 FROM daily_order_assignments a
+                 WHERE a.daily_order_id = o.id AND a.delivery_status = 'delivered')",
+    ];
+    foreach (['delivery_confirmed_at', 'delivery_order_total'] as $column) {
+        if (column_exists($db, 'daily_orders', $column)) {
+            $conditions[] = "o.{$column} IS NOT NULL";
+        }
+    }
+    if (column_exists($db, 'daily_orders', 'square_invoice_id')) {
+        $conditions[] = "TRIM(o.square_invoice_id) <> ''";
+    }
+    if (table_exists($db, 'billing_invoice_sends')) {
+        $conditions[] = 'EXISTS (SELECT 1 FROM billing_invoice_sends s WHERE s.daily_order_id = o.id)';
+    }
+    if (!$overwriteChanged && bakery_daily_order_standing_fill_column_ready($db)) {
+        $empty = 'o.standing_fill_blocked = 1 AND NOT EXISTS (
+            SELECT 1 FROM daily_order_items i WHERE i.daily_order_id = o.id AND i.quantity > 0'
+            . bakery_order_goods_only_sql($db, 'i') . ')';
+        if (table_exists($db, 'special_orders') && table_exists($db, 'special_order_lines')) {
+            $empty .= " AND NOT EXISTS (
+                SELECT 1 FROM special_orders so JOIN special_order_lines sol ON sol.special_order_id = so.id
+                WHERE so.daily_order_id = o.id AND so.status = 'open' AND sol.quantity > 0)";
+        }
+        $conditions[] = '(' . $empty . ')';
+    }
+    return '(' . implode(' OR ', $conditions) . ')';
+}
+
+/**
  * True when an active standing-route stop for this date has no dated assignment.
  * Paused and skipped customers are ignored. A cancelled assignment still counts
  * as present. A recorded manager removal stays off. An untracked hard delete
@@ -62,8 +100,11 @@ function bakery_date_has_unassigned_standing_route_stops(PDO $db, string $date):
     }
     $dayClause = bakery_standing_day_in_clause(bakery_standing_day_from_date($date));
     $weekStart = bakery_week_start_monday($date);
-    $pauseSql = '';
-    $pauseParams = [];
+    $pauseSql = ' AND NOT EXISTS (
+        SELECT 1 FROM daily_orders o WHERE o.customer_id = sr.customer_id AND o.order_date = ?
+          AND ' . bakery_generation_protected_order_sql($db, false) . '
+    )';
+    $pauseParams = [$date];
     if (table_exists($db, 'standing_order_pauses')) {
         $pauseSql .= ' AND NOT EXISTS (
             SELECT 1 FROM standing_order_pauses sop
@@ -610,6 +651,12 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
             WHERE daily_order_id = ?
         ");
 
+        // Lock each existing header before changing its lines or assigning a stop.
+        $existingOrder = $db->prepare(
+            'SELECT o.id, ' . bakery_generation_protected_order_sql($db, $overwriteChanged) . ' AS preserve_order
+             FROM daily_orders o WHERE o.customer_id = ? AND o.order_date = ? LIMIT 1 FOR UPDATE'
+        );
+
         if (count($standingOrders) > 0) {
             // Group orders by customer for batch processing
             $customerOrders = [];
@@ -637,14 +684,17 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
                     continue;
                 }
 
-                $existedStmt = $db->prepare(
-                    'SELECT id FROM daily_orders WHERE customer_id = ? AND order_date = ? LIMIT 1'
-                );
-                $existedStmt->execute([$customerId, $date]);
-                $existedBefore = (int)$existedStmt->fetchColumn() > 0;
-
-                $dailyOrderId = bakery_daily_order_find_or_create($db, (int)$customerId, $date);
-                if (!$existedBefore) {
+                $existingOrder->execute([$customerId, $date]);
+                $existing = $existingOrder->fetch(PDO::FETCH_ASSOC);
+                if (!empty($existing['preserve_order'])) {
+                    $standingRoutePlaced[(int)$customerId] = true;
+                    continue;
+                }
+                $existedBefore = (bool)$existing;
+                if ($existedBefore) {
+                    $dailyOrderId = (int)$existing['id'];
+                } else {
+                    $dailyOrderId = bakery_daily_order_find_or_create($db, (int)$customerId, $date);
                     $ordersCreated++;
                 }
 
@@ -793,9 +843,6 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
         // that stop again.
         if ($assignRoutes && $standingRouteByCustomer !== []) {
             $routeWeekStart = bakery_week_start_monday($date);
-            $routeOrderExists = $db->prepare(
-                'SELECT id FROM daily_orders WHERE customer_id = ? AND order_date = ? LIMIT 1'
-            );
             foreach ($standingRouteByCustomer as $routeCustomerId => $standingRoute) {
                 $routeCustomerId = (int)$routeCustomerId;
                 if (isset($standingRoutePlaced[$routeCustomerId])) {
@@ -811,10 +858,15 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
                     continue;
                 }
 
-                $routeOrderExists->execute([$routeCustomerId, $date]);
-                $routeExistedBefore = (int)$routeOrderExists->fetchColumn() > 0;
-                $dailyOrderId = bakery_daily_order_find_or_create($db, $routeCustomerId, $date);
-                if (!$routeExistedBefore) {
+                $existingOrder->execute([$routeCustomerId, $date]);
+                $existing = $existingOrder->fetch(PDO::FETCH_ASSOC);
+                if (!empty($existing['preserve_order'])) {
+                    continue;
+                }
+                if ($existing) {
+                    $dailyOrderId = (int)$existing['id'];
+                } else {
+                    $dailyOrderId = bakery_daily_order_find_or_create($db, $routeCustomerId, $date);
                     $ordersCreated++;
                 }
 
