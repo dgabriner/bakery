@@ -715,7 +715,6 @@
     }
     el.textContent = message;
     if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
-      el.style.pointerEvents = 'auto';
       window.BakeryUI.enhanceToast(el);
     }
     el.style.opacity = '1';
