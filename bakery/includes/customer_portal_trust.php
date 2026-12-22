@@ -57,7 +57,7 @@ function bakery_portal_clear_trust_cookie(): void {
 
 function bakery_portal_wants_remember_device(): bool {
     if (!isset($_POST['remember_present'])) {
-        return true;
+        return false;
     }
     return !empty($_POST['remember']);
 }
@@ -73,8 +73,13 @@ function bakery_portal_signin_locale(): string {
     ) {
         return (string)$_COOKIE[BAKERY_LOCALE_COOKIE];
     }
-    $accept = strtolower((string)($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? ''));
-    if ($accept !== '' && preg_match('/(?:^|,)\s*es(?:[-_;,]|$)/', $accept)) {
+    $accept = strtolower(trim((string)($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '')));
+    if ($accept === '') {
+        return 'en';
+    }
+    $first = trim(explode(',', $accept)[0]);
+    $first = trim(explode(';', $first)[0]);
+    if ($first === 'es' || strpos($first, 'es-') === 0 || strpos($first, 'es_') === 0) {
         return 'es';
     }
     return 'en';
@@ -87,8 +92,11 @@ function bakery_portal_apply_signin_locale(): void {
     bakery_set_locale(bakery_portal_signin_locale(), false);
 }
 
-function bakery_portal_issue_trusted_device(PDO $db, int $customerId): string {
-    if ($customerId <= 0 || !bakery_portal_trusted_devices_ready($db) || !bakery_portal_wants_remember_device()) {
+function bakery_portal_issue_trusted_device(PDO $db, int $customerId, ?bool $remember = null): string {
+    if ($remember === null) {
+        $remember = bakery_portal_wants_remember_device();
+    }
+    if ($customerId <= 0 || !bakery_portal_trusted_devices_ready($db) || !$remember) {
         return '';
     }
     $oldToken = bakery_portal_trust_token_from_cookie();
@@ -167,12 +175,7 @@ function bakery_portal_restore_trusted_device(?PDO $db): bool {
         bakery_portal_clear_trust_cookie();
         return false;
     }
-    $GLOBALS['bakery_portal_skip_trust_issue'] = true;
-    try {
-        bakery_portal_start_session($row, '', ['started_by' => 'trusted_device']);
-    } finally {
-        unset($GLOBALS['bakery_portal_skip_trust_issue']);
-    }
+    bakery_portal_start_session($row, '', ['started_by' => 'trusted_device']);
     $db->prepare(
         'UPDATE customer_trusted_devices
          SET last_seen_at = NOW(), expires_at = DATE_ADD(NOW(), INTERVAL ? DAY)
@@ -182,14 +185,3 @@ function bakery_portal_restore_trusted_device(?PDO $db): bool {
     return true;
 }
 
-function bakery_portal_maybe_issue_trusted_device(array $row): void {
-    $customerId = (int)($row['id'] ?? 0);
-    if ($customerId <= 0 || empty($GLOBALS['db']) || !($GLOBALS['db'] instanceof PDO)) {
-        return;
-    }
-    try {
-        bakery_portal_issue_trusted_device($GLOBALS['db'], $customerId);
-    } catch (Throwable $e) {
-        error_log('Customer trusted-device issue error: ' . $e->getMessage());
-    }
-}

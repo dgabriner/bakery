@@ -62,22 +62,41 @@ try {
          VALUES (?, ?, '100 Claim Street', 'wholesale', 1, 0, NULL)"
     )->execute(['Phone claim test ' . $claimPhone, '(' . substr($claimPhone, 0, 3) . ') ' . substr($claimPhone, 3, 3) . '-' . substr($claimPhone, 6)]);
     $claimTargetId = (int)$db->lastInsertId();
+    $codedStoreId = 0;
     try {
         $claim = bakery_portal_sign_in_or_register($db, $claimPhone, '8642');
         phone_pin_test(empty($claim['success']) && bakery_portal_customer_id() !== $claimTargetId, 'signup cannot claim an existing account that has no portal code');
-        phone_pin_test(!empty($claim['store_invite']), 'a store phone tells the owner to ask for an invite link');
-        phone_pin_test(strpos((string)($claim['error'] ?? ''), '415') !== false || strpos((string)($claim['error'] ?? ''), 'store_phone_invite') !== false || strpos((string)($claim['error'] ?? ''), 'tienda') !== false || strpos((string)($claim['error'] ?? ''), 'store') !== false, 'the store invite message names the bakery or the invite');
+        phone_pin_test(!empty($claim['store_invite']) && strpos((string)($claim['error'] ?? ''), '415') !== false, 'a store phone tells the owner to ask for an invite and shows the bakery phone');
         $claimRow = $db->prepare('SELECT portal_code, portal_enabled FROM customers WHERE id = ?');
         $claimRow->execute([$claimTargetId]);
         $claimState = $claimRow->fetch(PDO::FETCH_ASSOC) ?: [];
         phone_pin_test(($claimState['portal_code'] ?? null) === null && (int)($claimState['portal_enabled'] ?? 0) === 0, 'refused claim leaves the existing account without a code');
-        $withCode = bakery_portal_sign_in_or_register($db, $phone, '1357');
+        $codedPhone = (string)random_int(3000000000, 3999999999);
+        $codedStoreCode = '8643';
+        $codeTakenStore = $db->prepare('SELECT 1 FROM customers WHERE portal_code = ? LIMIT 1');
+        for ($n = 8643; $n <= 8699; $n++) {
+            $codeTakenStore->execute([(string)$n]);
+            if (!$codeTakenStore->fetchColumn()) {
+                $codedStoreCode = (string)$n;
+                break;
+            }
+        }
+        $db->prepare(
+            "INSERT INTO customers (name, phone, address, pricing_tier, is_active, portal_enabled, portal_code)
+             VALUES (?, ?, '200 Claim Street', 'wholesale', 1, 1, ?)"
+        )->execute(['Phone claim coded ' . $codedPhone, '(' . substr($codedPhone, 0, 3) . ') ' . substr($codedPhone, 3, 3) . '-' . substr($codedPhone, 6), $codedStoreCode]);
+        $codedStoreId = (int)$db->lastInsertId();
+        $withCode = bakery_portal_sign_in_or_register($db, $codedPhone, '1357');
+        phone_pin_test(empty($withCode['success']), 'phone already on file is still refused when the account already has a code');
         phone_pin_test(
-            empty($withCode['success']),
-            'phone already on file is still refused when the account already has a code'
+            ($claim['error'] ?? 'a') === ($withCode['error'] ?? 'b'),
+            'a store phone reads the same with or without an existing code'
         );
     } finally {
         bakery_portal_logout();
+        if ($codedStoreId > 0) {
+            $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$codedStoreId]);
+        }
         $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$claimTargetId]);
     }
 

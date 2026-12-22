@@ -20,16 +20,21 @@ if (isset($_GET['signup']) || isset($_POST['signup'])) {
 
 require_once __DIR__ . '/includes/ui.php';
 bakery_portal_apply_signin_locale();
-bakery_portal_restore_trusted_device($db);
-if (bakery_portal_customer_id() > 0) {
-    header('Location: ' . BASE_URL . 'customer_portal.php');
-    exit;
-}
 
 $token = strtolower(trim((string)($_GET['token'] ?? $_POST['token'] ?? '')));
 $status = bakery_customer_qr_invite_status($db, $token);
 $invite = ($status['state'] === 'valid') ? $status['invite'] : null;
 $error = '';
+
+// A valid invite for a different store wins over a remembered session.
+// Clear only the session so the other store's device row stays.
+bakery_portal_restore_trusted_device($db);
+if ($invite && bakery_portal_customer_id() > 0 && bakery_portal_customer_id() !== (int)$invite['customer_id']) {
+    bakery_portal_clear_session();
+} elseif (bakery_portal_customer_id() > 0) {
+    header('Location: ' . BASE_URL . 'customer_portal.php');
+    exit;
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!bakery_verify_csrf()) {
@@ -42,6 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $result = bakery_customer_qr_complete($db, $token, (string)($_POST['code'] ?? ''), (string)($_POST['code_confirmation'] ?? ''));
             if (!empty($result['success'])) {
+                bakery_portal_issue_trusted_device($db, (int)$result['customer_id'], true);
                 header('Location: ' . BASE_URL . 'customer_portal.php');
                 exit;
             }

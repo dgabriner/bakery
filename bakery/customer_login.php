@@ -68,6 +68,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         }
                     }
                 }
+                if (bakery_portal_wants_remember_device()) {
+                    bakery_portal_issue_trusted_device($db, bakery_portal_customer_id());
+                }
                 header('Location: ' . $dest);
                 exit;
             }

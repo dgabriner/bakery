@@ -85,8 +85,20 @@ try {
 
     bakery_portal_logout();
     $_POST = [];
+    $beforeStaff = 0;
+    if ($hadTable) {
+        $countStaff = $db->prepare('SELECT COUNT(*) FROM customer_trusted_devices WHERE customer_id = ?');
+        $countStaff->execute([$createdId]);
+        $beforeStaff = (int)$countStaff->fetchColumn();
+    }
     bakery_portal_start_session(['id' => $createdId, 'name' => 'Trust Store'], $trustCode);
     trust_test(bakery_portal_customer_id() === $createdId, 'code sign-in starts a portal session');
+    if ($hadTable) {
+        $countStaff->execute([$createdId]);
+        trust_test((int)$countStaff->fetchColumn() === $beforeStaff, 'starting a session with no form flag creates no remember-me row');
+    }
+    $_POST = ['remember_present' => '1', 'remember' => '1'];
+    bakery_portal_issue_trusted_device($db, $createdId);
     $token = bakery_portal_trust_token_from_cookie();
     if ($hadTable) {
         trust_test($token !== '', 'keep-me-signed-in is on by default and stores a cookie token');
@@ -116,8 +128,9 @@ try {
         trust_test(!bakery_portal_restore_trusted_device($db), 'a revoked remember-me token does not restore the session');
 
         bakery_portal_clear_session();
-        $_POST = [];
+        $_POST = ['remember_present' => '1', 'remember' => '1'];
         bakery_portal_start_session(['id' => $createdId, 'name' => 'Trust Store'], $trustCode);
+        bakery_portal_issue_trusted_device($db, $createdId);
         $fresh = bakery_portal_trust_token_from_cookie();
         trust_test($fresh !== '', 'a new sign-in issues a fresh remember-me token');
         $invite = bakery_customer_qr_create_invite($db, $createdId, []);
@@ -131,14 +144,18 @@ try {
         trust_test(!bakery_portal_restore_trusted_device($db), 'changing the code revokes all remember-me devices');
         $db->prepare('DELETE FROM customer_qr_login_invites WHERE id = ?')->execute([$inviteId]);
 
+        $_POST = ['remember_present' => '1', 'remember' => '1'];
         bakery_portal_start_session(['id' => $createdId, 'name' => 'Trust Store'], $trustCode2);
+        bakery_portal_issue_trusted_device($db, $createdId);
         $beforeOut = bakery_portal_trust_token_from_cookie();
         bakery_portal_logout();
         $_COOKIE[BAKERY_PORTAL_TRUST_COOKIE] = $beforeOut;
         bakery_portal_clear_session();
         trust_test(!bakery_portal_restore_trusted_device($db), 'sign-out revokes the remember-me cookie');
 
+        $_POST = ['remember_present' => '1', 'remember' => '1'];
         bakery_portal_start_session(['id' => $createdId, 'name' => 'Trust Store'], $trustCode2);
+        bakery_portal_issue_trusted_device($db, $createdId);
         $disableToken = bakery_portal_trust_token_from_cookie();
         $db->prepare('UPDATE customers SET portal_enabled = 0 WHERE id = ?')->execute([$createdId]);
         bakery_portal_clear_session();
@@ -169,6 +186,9 @@ try {
     $_SERVER['HTTP_ACCEPT_LANGUAGE'] = 'es-MX,es;q=0.9';
     bakery_reset_locale_cache();
     trust_test(bakery_portal_signin_locale() === 'es', 'Accept-Language es-MX with no saved choice prefers Spanish');
+    $_SERVER['HTTP_ACCEPT_LANGUAGE'] = 'en-US,en;q=0.9,es;q=0.8';
+    bakery_reset_locale_cache();
+    trust_test(bakery_portal_signin_locale() === 'en', 'a phone whose first language is English stays English');
     $_COOKIE[BAKERY_LOCALE_COOKIE] = 'en';
     bakery_reset_locale_cache();
     trust_test(bakery_portal_signin_locale() === 'en', 'a saved English choice wins over the phone language');

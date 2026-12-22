@@ -225,10 +225,6 @@ function bakery_portal_start_session(array $row, string $credentialCode = '', ar
     if (function_exists('bakery_apply_locale_default_for_user')) {
         bakery_apply_locale_default_for_user(null, true);
     }
-
-    if (empty($GLOBALS['bakery_portal_skip_trust_issue'])) {
-        bakery_portal_maybe_issue_trusted_device($row);
-    }
 }
 
 function bakery_portal_login(PDO $db, $phone, $code) {
@@ -367,9 +363,13 @@ function bakery_portal_sign_in_or_register(PDO $db, $phone, $code): array {
             // from staff.
             $db->rollBack();
             if (bakery_portal_phone_belongs_to_store($db, $customer)) {
+                $storeMessage = bakery_t('portal.store_phone_invite', ['phone' => BAKERY_PUBLIC_PHONE]);
+                if (strpos($storeMessage, '509-1210') === false) {
+                    $storeMessage .= ' ' . BAKERY_PUBLIC_PHONE;
+                }
                 return [
                     'success' => false,
-                    'error' => bakery_t('portal.store_phone_invite', ['phone' => BAKERY_PUBLIC_PHONE]),
+                    'error' => $storeMessage,
                     'store_invite' => true,
                 ];
             }

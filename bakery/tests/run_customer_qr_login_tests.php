@@ -81,6 +81,7 @@ $originalEnabled = (int)$customer['portal_enabled'];
 $originalHash = $customer['portal_code_hash'] ?? null;
 $createdInviteIds = [];
 $createdUserIds = [];
+$otherId = 0;
 $serverProc = null;
 $serverPipes = [];
 
@@ -157,6 +158,16 @@ try {
     qr_test(strpos($pageSrc, 'sms:') !== false || strpos($pageSrc, 'data-sms-link') !== false, 'staff page offers Text the link');
     qr_test(strpos((string)file_get_contents($root . '/customer_qr_login.php'), "isset(\$_GET['signup'])") !== false, 'lead sign-up branch stays on customer_qr_login.php');
 
+    $otherPhone = (string)random_int(4200000000, 4299999999);
+    $db->prepare(
+        "INSERT INTO customers (name, phone, address, pricing_tier, is_active, portal_enabled, portal_code)
+         VALUES (?, ?, '300 Invite Street', 'wholesale', 1, 1, NULL)"
+    )->execute(['Invite other store ' . $otherPhone, $otherPhone]);
+    $otherId = (int)$db->lastInsertId();
+    $otherInvite = bakery_customer_qr_create_invite($db, $otherId, []);
+    $otherInviteId = (int)$db->query('SELECT id FROM customer_qr_login_invites WHERE customer_id = ' . $otherId . ' ORDER BY id DESC LIMIT 1')->fetchColumn();
+    $createdInviteIds[] = $otherInviteId;
+
     $roleIds = [];
     foreach ($db->query('SELECT id, slug FROM roles') as $roleRow) {
         $roleIds[$roleRow['slug']] = (int)$roleRow['id'];
@@ -228,6 +239,21 @@ try {
     $salesLogin = $loginAs($salesCode);
     $salesPage = qr_http('http://127.0.0.1:' . $port . '/qr_login.php', ['cookie' => $salesLogin['cookie']]);
     qr_test(in_array($salesPage['status'], [302, 403], true) || strpos($salesPage['body'], 'qr-staff-page') === false, 'a sales user cannot open qr_login.php');
+
+    $_POST = [];
+    bakery_portal_clear_session();
+    $rememberToken = bakery_portal_issue_trusted_device($db, $customerId, true);
+    $trustCookie = BAKERY_PORTAL_TRUST_COOKIE . '=' . $rememberToken;
+    $otherPage = qr_http(
+        'http://127.0.0.1:' . $port . '/customer_qr_login.php?token=' . rawurlencode($otherInvite['token']),
+        ['cookie' => $trustCookie]
+    );
+    qr_test($otherPage['status'] === 200 && strpos($otherPage['body'], 'qr-code-form') !== false, 'a remembered phone can still open another store invite');
+    $stillThere = $db->prepare('SELECT COUNT(*) FROM customer_trusted_devices WHERE customer_id = ? AND token_hash = ? AND revoked_at IS NULL');
+    $stillThere->execute([$customerId, hash('sha256', $rememberToken)]);
+    qr_test((int)$stillThere->fetchColumn() === 1, 'opening another store invite keeps the first store remember-me row');
+    $samePage = qr_http('http://127.0.0.1:' . $port . '/customer_qr_login.php', ['cookie' => $trustCookie]);
+    qr_test($samePage['status'] === 302, 'a remembered phone with no invite still goes to the portal');
 } finally {
     bakery_portal_logout();
     if (is_resource($serverProc)) {
@@ -255,6 +281,13 @@ try {
     }
     if (table_exists($db, 'customer_trusted_devices')) {
         $db->prepare('DELETE FROM customer_trusted_devices WHERE customer_id = ?')->execute([$customerId]);
+        if (!empty($otherId)) {
+            $db->prepare('DELETE FROM customer_trusted_devices WHERE customer_id = ?')->execute([$otherId]);
+        }
+    }
+    if (!empty($otherId)) {
+        $db->prepare('DELETE FROM customer_qr_login_invites WHERE customer_id = ?')->execute([$otherId]);
+        $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$otherId]);
     }
     $db->prepare('UPDATE customers SET portal_code = ?, portal_enabled = ?, portal_code_hash = ? WHERE id = ?')->execute([$originalCode, $originalEnabled, $originalHash, $customerId]);
 }
