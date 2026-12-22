@@ -646,6 +646,7 @@ function bakery_pmd_week_orders(PDO $db, string $date, ?callable $statementLoade
     $loadState = 'unavailable';
     if (table_exists($db, 'daily_orders') && table_exists($db, 'daily_order_items')) {
         try {
+            $goodsJoin = bakery_order_goods_only_sql($db, 'doi');
             $rows = bakery_pmd_fetch_rows(
                 $db,
                 'SELECT do.order_date,
@@ -654,7 +655,7 @@ function bakery_pmd_week_orders(PDO $db, string $date, ?callable $statementLoade
                         COUNT(doi.id) AS line_count,
                         COALESCE(SUM(doi.quantity), 0) AS pieces
                  FROM daily_orders do
-                 LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id
+                 LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id' . $goodsJoin . '
                  WHERE do.order_date BETWEEN ? AND ?
                  GROUP BY do.order_date',
                 [$start, $date],
@@ -705,12 +706,13 @@ function bakery_pmd_week_orders(PDO $db, string $date, ?callable $statementLoade
     if (table_exists($db, 'daily_orders') && table_exists($db, 'daily_order_items')) {
         try {
             $lookbackStart = date('Y-m-d', strtotime($date . ' -56 days'));
+            $goodsJoin = bakery_order_goods_only_sql($db, 'doi');
             $stmt = $db->prepare(
                 'SELECT do.order_date,
                         COUNT(DISTINCT do.customer_id) AS customers,
                         COALESCE(SUM(doi.quantity), 0) AS pieces
                  FROM daily_orders do
-                 LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id
+                 LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id' . $goodsJoin . '
                  WHERE do.order_date BETWEEN ? AND ?
                  GROUP BY do.order_date
                  ORDER BY do.order_date DESC'
@@ -741,6 +743,7 @@ function bakery_pmd_week_orders(PDO $db, string $date, ?callable $statementLoade
     $topProducts = [];
     if (table_exists($db, 'daily_order_items') && table_exists($db, 'daily_orders') && table_exists($db, 'products')) {
         try {
+            $goodsSql = bakery_order_goods_only_sql($db, 'doi');
             $stmt = $db->prepare(
                 'SELECT p.id AS product_id, p.name,
                         COALESCE(SUM(doi.quantity), 0) AS pieces,
@@ -748,7 +751,7 @@ function bakery_pmd_week_orders(PDO $db, string $date, ?callable $statementLoade
                  FROM daily_order_items doi
                  JOIN daily_orders do ON do.id = doi.daily_order_id
                  JOIN products p ON p.id = doi.product_id
-                 WHERE do.order_date = ?
+                 WHERE do.order_date = ?' . $goodsSql . '
                  GROUP BY p.id, p.name
                  HAVING pieces > 0
                  ORDER BY pieces DESC, p.name ASC

@@ -320,6 +320,7 @@ if ($inventoryReady) {
         $stopsByDriver[(int)$row['driver_id']][] = $row;
     }
 
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $productStmt = $db->prepare(
         "SELECT doa.driver_id, p.id AS product_id, p.name AS product_name,
                 COALESCE(SUM(doi.quantity), 0) AS required_quantity,
@@ -337,6 +338,7 @@ if ($inventoryReady) {
          LEFT JOIN product_inventory_days inv ON inv.product_id = p.id AND inv.delivery_date = doa.delivery_date
          WHERE doa.delivery_date = ? AND do.order_date = doa.delivery_date
            AND doa.delivery_status <> 'cancelled'
+           {$goodsSql}
          GROUP BY doa.driver_id, p.id, p.name
          ORDER BY doa.driver_id, p.name"
     );

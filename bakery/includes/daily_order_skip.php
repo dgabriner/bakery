@@ -14,6 +14,7 @@ require_once __DIR__ . '/audit_log.php';
 require_once __DIR__ . '/operational_timeline.php';
 require_once __DIR__ . '/customer_order_mutations.php';
 require_once __DIR__ . '/sfb_origin.php';
+require_once __DIR__ . '/order_goods.php';
 
 function bakery_daily_order_skip_staff(?array $user): array
 {
@@ -183,12 +184,13 @@ function bakery_daily_order_unassigned_stops(PDO $db, string $date): array
                   AND doa.delivery_status <> 'cancelled'
             )";
     }
+    $goodsJoin = bakery_order_goods_only_sql($db, 'doi');
     $sql = "SELECT do.id AS daily_order_id, do.customer_id, c.name AS customer_name, do.status AS status,
                    COUNT(doi.id) AS line_count,
                    COALESCE(SUM(CASE WHEN doi.quantity > 0 THEN 1 ELSE 0 END), 0) AS positive_lines
             FROM daily_orders do
             JOIN customers c ON c.id = do.customer_id
-            LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id
+            LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id{$goodsJoin}
             WHERE do.order_date = ?
               AND (do.driver_id IS NULL OR do.driver_id = 0)
               {$assignmentSql}

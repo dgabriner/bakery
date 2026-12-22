@@ -13,6 +13,7 @@ require_once __DIR__ . '/cod_square_guard.php';
 require_once __DIR__ . '/payment_terms.php';
 require_once __DIR__ . '/product_inventory.php';
 require_once __DIR__ . '/product_pack_yields.php';
+require_once __DIR__ . '/order_goods.php';
 
 /**
  * Parse a YYYY-MM-DD date, falling back to today (or $fallback) when invalid.
@@ -72,6 +73,7 @@ function route_manager_fetch_deliveries(PDO $db, string $date, array $driverIds 
                   AND dp.delivery_date = doa.delivery_date
             )"
         : '0';
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
 
     $sql = "
         SELECT
@@ -106,7 +108,7 @@ function route_manager_fetch_deliveries(PDO $db, string $date, array $driverIds 
             (
                 SELECT COALESCE(SUM(doi.quantity), 0)
                 FROM daily_order_items doi
-                WHERE doi.daily_order_id = do.id
+                WHERE doi.daily_order_id = do.id{$goodsSql}
             ) AS item_count,
             (
                 SELECT COALESCE(SUM(doi.line_total), 0)
@@ -528,6 +530,7 @@ function route_manager_pickup_assigned_lines(PDO $db, string $date, array $drive
         return [];
     }
     $placeholders = implode(',', array_fill(0, count($driverIds), '?'));
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $sql = "SELECT doa.driver_id, do.id AS daily_order_id, do.status AS order_status,
                    doa.delivery_status, c.id AS customer_id, c.name AS customer_name,
                    doi.product_id, p.name AS product_name, doi.quantity
@@ -539,6 +542,7 @@ function route_manager_pickup_assigned_lines(PDO $db, string $date, array $drive
             WHERE doa.delivery_date = ?
               AND doa.driver_id IN ($placeholders)
               AND doi.quantity > 0
+              {$goodsSql}
             ORDER BY c.name, p.name";
     $params = array_merge([$date], array_map('intval', $driverIds));
     $stmt = $db->prepare($sql);
@@ -581,6 +585,7 @@ function route_manager_pickup_route_stores_for_products(PDO $db, string $date, a
     }
     $driverPh = implode(',', array_fill(0, count($driverIds), '?'));
     $productPh = implode(',', array_fill(0, count($productIds), '?'));
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $sql = "SELECT doa.driver_id, do.id AS daily_order_id, do.status AS order_status,
                    doa.delivery_status, c.id AS customer_id, c.name AS customer_name,
                    p.id AS product_id, COALESCE(doi.quantity, 0) AS quantity
@@ -588,7 +593,7 @@ function route_manager_pickup_route_stores_for_products(PDO $db, string $date, a
             INNER JOIN daily_orders do ON do.id = doa.daily_order_id AND do.order_date = doa.delivery_date
             INNER JOIN customers c ON c.id = do.customer_id
             INNER JOIN products p ON p.id IN ($productPh)
-            LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id AND doi.product_id = p.id
+            LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id AND doi.product_id = p.id{$goodsSql}
             WHERE doa.delivery_date = ?
               AND doa.driver_id IN ($driverPh)
             ORDER BY c.name, p.name";
@@ -693,6 +698,7 @@ function route_manager_pickup_store_locked(?string $orderStatus, ?string $assign
  */
 function route_manager_pickup_driver_stops(PDO $db, string $date, int $driverId, int $productId): array
 {
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $stmt = $db->prepare(
         "SELECT doa.driver_id, do.id AS daily_order_id, do.status AS order_status,
                 doa.delivery_status, c.id AS customer_id, c.name AS customer_name,
@@ -700,7 +706,7 @@ function route_manager_pickup_driver_stops(PDO $db, string $date, int $driverId,
          FROM daily_order_assignments doa
          INNER JOIN daily_orders do ON do.id = doa.daily_order_id AND do.order_date = doa.delivery_date
          INNER JOIN customers c ON c.id = do.customer_id
-         LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id AND doi.product_id = ?
+         LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id AND doi.product_id = ?{$goodsSql}
          WHERE doa.delivery_date = ? AND doa.driver_id = ?
          ORDER BY c.name"
     );
@@ -802,12 +808,13 @@ function route_manager_pickup_sync_load(PDO $db, string $date, int $driverId, in
     if (!$exists->fetchColumn()) {
         return;
     }
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $sum = $db->prepare(
         'SELECT COALESCE(SUM(doi.quantity), 0)
          FROM daily_order_assignments doa
          INNER JOIN daily_orders do ON do.id = doa.daily_order_id AND do.order_date = doa.delivery_date
          INNER JOIN daily_order_items doi ON doi.daily_order_id = do.id
-         WHERE doa.delivery_date = ? AND doa.driver_id = ? AND doi.product_id = ?'
+         WHERE doa.delivery_date = ? AND doa.driver_id = ? AND doi.product_id = ?' . $goodsSql
     );
     $sum->execute([$date, $driverId, $productId]);
     bakery_inventory_save_driver_load($db, $date, $driverId, [$productId => (int)$sum->fetchColumn()], 'Route Manager pickup rebalance');
