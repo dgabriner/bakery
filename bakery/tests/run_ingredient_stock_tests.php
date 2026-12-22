@@ -1,0 +1,429 @@
+<?php
+/**
+ * Ingredient stock counts, receipts, Baker Day Inventario tab.
+ *
+ * Usage: php tests/run_ingredient_stock_tests.php
+ * Database: bakerysf_test only.
+ */
+if (PHP_SAPI !== 'cli') {
+    fwrite(STDERR, "CLI only\n");
+    exit(1);
+}
+
+define('ACCESS_ALLOWED', true);
+
+$root = dirname(__DIR__);
+require_once $root . '/tests/isolate_test_db.php';
+require_once $root . '/includes/config.php';
+require_once $root . '/includes/database.php';
+require_once $root . '/includes/test_target_guard.php';
+require_once $root . '/includes/schema_sql.php';
+require_once $root . '/includes/hosted_migration_runtime.php';
+require_once $root . '/includes/ingredient_prices.php';
+require_once $root . '/includes/ingredient_stock.php';
+require_once $root . '/includes/baker_stock.php';
+require_once $root . '/includes/operational_timeline.php';
+require_once $root . '/includes/ingredient_purchase_notes.php';
+
+$db = check_mysql_connection();
+bakery_assert_local_test_target($db);
+$GLOBALS['db'] = $db;
+
+$fail = 0;
+$assert = static function (bool $ok, string $label) use (&$fail): void {
+    echo ($ok ? 'PASS  ' : 'FAIL  ') . $label . PHP_EOL;
+    if (!$ok) {
+        $fail++;
+    }
+};
+$near = static function ($expected, $actual, string $label, float $epsilon = 0.0005) use ($assert): void {
+    $assert(abs((float)$expected - (float)$actual) <= $epsilon, $label . ' (expected=' . $expected . ' actual=' . $actual . ')');
+};
+
+$migration = $root . '/database/schema/136_ingredient_stock_fields.sql';
+$migrationSql = (string)file_get_contents($migration);
+[$safe, $safeMessage] = bakery_hosted_migration_sql_safe($migrationSql);
+$assert($safe, '136 is an additive hosted migration: ' . $safeMessage);
+$assert(strpos($migrationSql, 'ADD COLUMN IF NOT EXISTS') === false, '136 does not use ADD COLUMN IF NOT EXISTS');
+$assert(strpos($migrationSql, 'counted_at') !== false, '136 adds counted_at');
+$assert(strpos($migrationSql, 'counted_by_user_id') !== false, '136 adds counted_by_user_id');
+$assert(strpos($migrationSql, 'name_es') !== false, '136 adds name_es');
+$assert(strpos($migrationSql, 'item_kind') !== false, '136 adds item_kind');
+
+if (!column_exists($db, 'ingredients', 'counted_at')) {
+    bakery_run_sql_file($db, $migration);
+    bakery_forget_column_exists('ingredients', 'counted_at');
+    bakery_forget_column_exists('ingredients', 'counted_by_user_id');
+    bakery_forget_column_exists('ingredients', 'name_es');
+    bakery_forget_column_exists('ingredients', 'item_kind');
+}
+$assert(bakery_ingredient_stock_fields_ready($db), 'stock fields exist on bakerysf_test');
+
+$gitIds = include $root . '/includes/schema_git_ids.php';
+$assert(in_array('136_ingredient_stock_fields', $gitIds, true), 'schema_git_ids lists 136_ingredient_stock_fields');
+
+$prefix = 'zzs-' . bin2hex(random_bytes(3)) . '-';
+$cleanup = $db->prepare('DELETE FROM ingredients WHERE name LIKE ?');
+$cleanup->execute([$prefix . '%']);
+
+$userId = (int)$db->query('SELECT id FROM users ORDER BY id LIMIT 1')->fetchColumn();
+$assert($userId > 0, 'a user exists to stamp counts');
+
+$insert = $db->prepare(
+    'INSERT INTO ingredients (name, name_es, unit, quantity_on_hand, reorder_level, package_size, supplier_name, item_kind, counted_at, counted_by_user_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+);
+$insert->execute([$prefix . 'flour', 'Harina', 'kg', 10, 20, 25, 'Molino', 'ingredient', '2026-12-01 08:00:00', $userId]);
+$flourId = (int)$db->lastInsertId();
+$insert->execute([$prefix . 'salt', 'Sal', 'kg', 4, 2, 1, '', 'ingredient', '2026-12-20 08:00:00', $userId]);
+$saltId = (int)$db->lastInsertId();
+$insert->execute([$prefix . 'bags', 'Bolsas', 'pc', 3, 10, 50, '', 'packaging', null, null]);
+$bagsId = (int)$db->lastInsertId();
+$insert->execute([$prefix . 'oil', 'Aceite', 'L', 8, 2, 4, '', 'ingredient', date('Y-m-d H:i:s'), $userId]);
+$oilId = (int)$db->lastInsertId();
+$insert->execute([$prefix . 'untouched', 'Sin tocar', 'kg', 7, 1, 1, '', 'ingredient', '2026-12-10 09:15:00', $userId]);
+$untouchedId = (int)$db->lastInsertId();
+
+echo "\n=== Count 0 stores 0, untouched rows stay put ===\n";
+$beforeUntouched = $db->prepare('SELECT quantity_on_hand, counted_at FROM ingredients WHERE id = ?');
+$beforeUntouched->execute([$untouchedId]);
+$untouchedBefore = $beforeUntouched->fetch(PDO::FETCH_ASSOC);
+
+$zero = bakery_ingredient_stock_count($db, $saltId, 0.0, $userId);
+$assert(!empty($zero['ok']) && !empty($zero['changed']), 'counting 0 writes the salt row');
+$saltRow = $db->prepare('SELECT quantity_on_hand, counted_at, counted_by_user_id FROM ingredients WHERE id = ?');
+$saltRow->execute([$saltId]);
+$saltStored = $saltRow->fetch(PDO::FETCH_ASSOC);
+$assert($saltStored['quantity_on_hand'] !== null && $saltStored['quantity_on_hand'] !== '', 'count 0 is not stored as NULL');
+$near(0, $saltStored['quantity_on_hand'], 'count 0 stores 0');
+$assert((int)$saltStored['counted_by_user_id'] === $userId, 'count 0 records who counted');
+$assert(!empty($saltStored['counted_at']), 'count 0 records when');
+
+$same = bakery_ingredient_stock_save_counts($db, [
+    $untouchedId => '7',
+    $flourId => '10',
+], $userId);
+$assert(($same['updated'] ?? -1) === 0, 'saving the same numbers updates no rows');
+$beforeUntouched->execute([$untouchedId]);
+$untouchedAfter = $beforeUntouched->fetch(PDO::FETCH_ASSOC);
+$assert(($untouchedAfter['counted_at'] ?? '') === ($untouchedBefore['counted_at'] ?? ''), 'untouched counted_at does not change');
+$near(7, $untouchedAfter['quantity_on_hand'], 'untouched quantity stays 7');
+
+echo "\n=== Receive 3 bags of 25 kg flour ===\n";
+$eventsBefore = (int)$db->query("SELECT COUNT(*) FROM operational_events WHERE event_type = 'ingredient_stock_receive'")->fetchColumn();
+$priceBefore = (int)$db->query('SELECT COUNT(*) FROM ingredient_price_history WHERE ingredient_id = ' . $flourId)->fetchColumn();
+$recv = bakery_ingredient_stock_receive($db, $flourId, 3.0, $userId, null);
+$near(85, $recv['quantity_on_hand'], 'receive 3 × 25 kg adds 75 kg to 10 kg on hand');
+$near(75, $recv['added'], 'receive reports 75 kg added');
+$flourQty = $db->prepare('SELECT quantity_on_hand FROM ingredients WHERE id = ?');
+$flourQty->execute([$flourId]);
+$near(85, $flourQty->fetchColumn(), 'stored flour quantity is 85 kg');
+$eventsAfter = (int)$db->query("SELECT COUNT(*) FROM operational_events WHERE event_type = 'ingredient_stock_receive'")->fetchColumn();
+$assert($eventsAfter === $eventsBefore + 1, 'receive records one event');
+$event = $db->query("SELECT metadata FROM operational_events WHERE event_type = 'ingredient_stock_receive' ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$meta = json_decode((string)($event['metadata'] ?? ''), true);
+$assert(is_array($meta) && (int)($meta['ingredient_id'] ?? 0) === $flourId, 'receive event names the flour');
+$near(10, $meta['old_qty'] ?? -1, 'receive event stores the old quantity');
+$near(85, $meta['new_qty'] ?? -1, 'receive event stores the new quantity');
+$priceAfter = (int)$db->query('SELECT COUNT(*) FROM ingredient_price_history WHERE ingredient_id = ' . $flourId)->fetchColumn();
+$assert($priceAfter === $priceBefore, 'receive without a price writes no price-history row');
+
+$recvPrice = bakery_ingredient_stock_receive($db, $flourId, 1.0, $userId, 40.0);
+$near(110, $recvPrice['quantity_on_hand'], 'second receive adds another 25 kg');
+$priceAfter2 = (int)$db->query('SELECT COUNT(*) FROM ingredient_price_history WHERE ingredient_id = ' . $flourId)->fetchColumn();
+$assert($priceAfter2 === $priceBefore + 1, 'receive with a price writes one price-history row');
+$priceRow = bakery_ingredient_current_price($db, $flourId);
+$near(40, $priceRow['pack_price'] ?? 0, 'price-history pack price is 40');
+$near(25000, $priceRow['pack_size_grams'] ?? 0, '25 kg pack is stored as 25000 g');
+
+$noteDate = date('Y-m-d');
+bakery_ingredient_purchase_note_upsert($db, $oilId, $noteDate, ['ordered' => 1, 'received' => 0, 'note' => 'today'], $userId);
+$oilRecv = bakery_ingredient_stock_receive($db, $oilId, 2.0, $userId, null);
+$assert(!empty($oilRecv['note_ticked']), 'receive ticks today\'s purchase note when one exists');
+$note = bakery_ingredient_purchase_note_get($db, $oilId, $noteDate);
+$assert(!empty($note['received']), 'purchase note received flag is on');
+$near(16, $oilRecv['quantity_on_hand'], '2 packs of 4 L oil add 8 L');
+
+echo "\n=== Mark out tops the low list ===\n";
+bakery_ingredient_stock_count($db, $flourId, 50.0, $userId);
+$out = bakery_ingredient_stock_mark_out($db, $flourId, $userId);
+$near(0, $out['quantity_on_hand'], 'mark out sets on hand to 0');
+$flourOut = $db->prepare('SELECT quantity_on_hand FROM ingredients WHERE id = ?');
+$flourOut->execute([$flourId]);
+$near(0, $flourOut->fetchColumn(), 'stored flour quantity is 0 after mark out');
+$list = bakery_ingredient_stock_list($db, ['include_inactive' => true]);
+$soon = bakery_ingredient_stock_soon_list($list);
+$assert($soon !== [] && (int)$soon[0]['id'] === $flourId, 'marked-out flour tops the low list');
+$assert(!empty($soon[0]['out']), 'top low-list row is flagged out');
+
+echo "\n=== List order, packaging, volume, Spanish name ===\n";
+$byId = [];
+foreach ($list as $row) {
+    $byId[(int)$row['id']] = $row;
+}
+$assert(($byId[$bagsId]['group'] ?? '') === 'packaging', 'bags are grouped as packaging');
+$assert(($byId[$bagsId]['item_kind'] ?? '') === 'packaging', 'bags keep item_kind packaging');
+$assert(!empty($byId[$oilId]['volume']), 'litre oil is marked as a volume item');
+$assert(($byId[$oilId]['runs_out_label'] ?? '') === '', 'volume items are not compared to grams for a run-out day');
+$_SESSION['locale'] = 'es';
+if (function_exists('bakery_reset_locale_cache')) {
+    bakery_reset_locale_cache();
+}
+$assert(bakery_ingredient_stock_display_name(['name' => 'Flour', 'name_es' => 'Harina']) === 'Harina', 'Spanish locale prefers name_es');
+$_SESSION['locale'] = 'en';
+if (function_exists('bakery_reset_locale_cache')) {
+    bakery_reset_locale_cache();
+}
+
+echo "\n=== Formulas hide packaging ===\n";
+$formulasSrc = (string)file_get_contents($root . '/formulas.php');
+$assert(strpos($formulasSrc, "item_kind") !== false, 'formulas ingredient list checks item_kind');
+$assert(strpos($formulasSrc, "packaging") !== false, 'formulas ingredient list excludes packaging');
+
+echo "\n=== Baker Day hooks and closed-tab statement count ===\n";
+$pageSrc = (string)file_get_contents($root . '/baker_day.php');
+$assert(substr_count($pageSrc, 'inventory-tab: button') === 1, 'baker_day.php has the inventory button hook');
+$assert(substr_count($pageSrc, 'inventory-tab: panel') === 1, 'baker_day.php has the inventory panel hook');
+$assert(substr_count($pageSrc, 'inventory-tab: post') === 1, 'baker_day.php has the inventory post hook');
+$stockSrc = (string)file_get_contents($root . '/includes/baker_stock.php');
+$assert(strpos($stockSrc, 'bakery_ingredient_stock_list') !== false, 'open tab loads the stock list');
+$assert(preg_match('/if\s*\(\s*!\$open\s*\)\s*\{\s*return;/', $stockSrc) === 1, 'closed tab returns before the stock list');
+
+$_GET = [];
+$questions = static function (PDO $db): int {
+    return (int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+};
+$beforeClosed = $questions($db);
+ob_start();
+bakery_baker_stock_render_panel($db, ['id' => $userId, 'role_slug' => 'baker'], null, date('Y-m-d'));
+$closedHtml = (string)ob_get_clean();
+$closedDelta = $questions($db) - $beforeClosed - 1;
+$assert($closedDelta <= 3, 'closed Inventario tab adds at most 3 statements (delta=' . $closedDelta . ')');
+$assert(strpos($closedHtml, 'bakerStockPanel') === false, 'closed tab does not render the count panel');
+
+echo "\n=== Inventario tab renders fixture items and the soon strip ===\n";
+$_GET['inventory'] = '1';
+$_SESSION['locale'] = 'es';
+if (function_exists('bakery_reset_locale_cache')) {
+    bakery_reset_locale_cache();
+}
+ob_start();
+bakery_baker_stock_render_tab_button(date('Y-m-d'));
+$buttonHtml = (string)ob_get_clean();
+$assert(strpos($buttonHtml, 'inventory=1') !== false, 'Inventario button opens the tab');
+ob_start();
+bakery_baker_stock_render_panel($db, ['id' => $userId, 'role_slug' => 'baker'], null, date('Y-m-d'));
+$openHtml = (string)ob_get_clean();
+$assert(strpos($openHtml, 'id="bakerStockPanel"') !== false, 'open tab renders the Inventario panel');
+$assert(strpos($openHtml, 'Harina') !== false || strpos($openHtml, $prefix . 'flour') !== false, 'tab lists the flour fixture');
+$assert(strpos($openHtml, 'Bolsas') !== false || strpos($openHtml, $prefix . 'bags') !== false, 'tab lists the packaging fixture');
+$assert(strpos($openHtml, 'bs-soon') !== false, 'tab renders the running-out-soon strip');
+$assert(strpos($openHtml, $prefix . 'flour') !== false || strpos($openHtml, 'Harina') !== false, 'soon strip can name the out flour');
+$assert(strpos($openHtml, 'Recibí') !== false || strpos($openHtml, 'baker_stock.receive') !== false, 'tab shows Recibí (or the key until strings merge)');
+$assert(strpos($openHtml, 'Se acabó') !== false || strpos($openHtml, 'baker_stock.ran_out') !== false, 'tab shows Se acabó (or the key until strings merge)');
+$es = require $root . '/lang/es.php';
+if (isset($es['baker_stock.tab'])) {
+    $assert(strpos($openHtml, $es['baker_stock.tab']) !== false, 'Spanish catalog string appears on the tab');
+    $assert(strpos($buttonHtml, $es['baker_stock.tab']) !== false, 'Spanish tab label is Inventario');
+} else {
+    echo "NOTE  baker_stock strings are not in lang/es.php yet; merge adds them from the PR.\n";
+}
+
+echo "\n=== HTTP: baker can count and receive; driver cannot ===\n";
+$db->exec("INSERT IGNORE INTO roles (slug, name, description) VALUES ('baker', 'Baker', 'Production and pack list only')");
+$db->exec("INSERT IGNORE INTO roles (slug, name, description) VALUES ('driver', 'Driver', 'Delivery routes')");
+$roleId = (int)$db->query("SELECT id FROM roles WHERE slug = 'baker'")->fetchColumn();
+$driverRole = (int)$db->query("SELECT id FROM roles WHERE slug = 'driver'")->fetchColumn();
+$assert($roleId > 0 && $driverRole > 0, 'baker and driver roles exist');
+
+$freeCode = static function (PDO $db): string {
+    for ($i = 0; $i < 40; $i++) {
+        $candidate = (string)random_int(1000, 9999);
+        $taken = $db->prepare('SELECT id FROM users WHERE login_code = ?');
+        $taken->execute([$candidate]);
+        if (!$taken->fetchColumn()) {
+            return $candidate;
+        }
+    }
+    return '';
+};
+$bakerCode = $freeCode($db);
+$assert($bakerCode !== '', 'found a free baker login code');
+$bakerEmail = $prefix . 'baker@example.test';
+$db->prepare('DELETE FROM users WHERE email = ?')->execute([$bakerEmail]);
+$db->prepare('INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active) VALUES (?, ?, ?, ?, ?, 1)')
+    ->execute([$bakerEmail, password_hash('x', PASSWORD_DEFAULT), $bakerCode, 'Loop14 Baker', $roleId]);
+$bakerUserId = (int)$db->lastInsertId();
+
+$port = 8115;
+$cmd = 'exec ' . escapeshellarg(PHP_BINARY) . ' -S 127.0.0.1:' . $port . ' -t ' . escapeshellarg($root);
+$spec = [
+    0 => ['pipe', 'r'],
+    1 => ['file', '/tmp/ingredient-stock-server.log', 'w'],
+    2 => ['file', '/tmp/ingredient-stock-server.log', 'a'],
+];
+$env = $_ENV;
+$env['DB_NAME'] = 'bakerysf_test';
+$env['USE_PROD_DB'] = 'false';
+$env['APP_ENV'] = 'local';
+$proc = proc_open($cmd, $spec, $pipes, $root, $env);
+$assert(is_resource($proc), 'stock page server started');
+
+$httpFactory = static function (string $cookie) {
+    return static function (string $url, ?array $post = null, array $headers = []) use ($cookie): array {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HEADER => true,
+            CURLOPT_COOKIEJAR => $cookie,
+            CURLOPT_COOKIEFILE => $cookie,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_TIMEOUT => 20,
+        ]);
+        if ($headers !== []) {
+            curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+        }
+        if ($post !== null) {
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
+        }
+        $raw = curl_exec($ch);
+        $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        $raw = is_string($raw) ? $raw : '';
+        $split = strpos($raw, "\r\n\r\n");
+        $body = $split === false ? $raw : substr($raw, $split + 4);
+        $head = $split === false ? '' : substr($raw, 0, $split);
+        $location = '';
+        if (preg_match('/^Location:\s*(\S+)/mi', $head, $match) === 1) {
+            $location = $match[1];
+        }
+        return ['status' => $status, 'body' => $body, 'location' => $location];
+    };
+};
+
+$base = 'http://127.0.0.1:' . $port;
+if (is_resource($proc)) {
+    $cookieBaker = '/tmp/ingredient-stock-baker.txt';
+    @unlink($cookieBaker);
+    $http = $httpFactory($cookieBaker);
+    $up = false;
+    for ($i = 0; $i < 40; $i++) {
+        $ping = $http($base . '/login.php');
+        if ($ping['status'] === 200) {
+            $up = true;
+            break;
+        }
+        usleep(100000);
+    }
+    $assert($up, 'page server answers login');
+    $login = $http($base . '/login.php');
+    $token = '';
+    if (preg_match('/name="csrf_token" value="([^"]+)"/', $login['body'], $match) === 1) {
+        $token = $match[1];
+    }
+    $signed = $http($base . '/login.php', ['csrf_token' => $token, 'code' => $bakerCode, 'next' => '/baker_day.php']);
+    $assert($signed['status'] === 302, 'baker login redirects');
+
+    $day = $http($base . '/baker_day.php?inventory=1');
+    $assert($day['status'] === 200, 'baker can open the Inventario tab');
+    $assert(strpos($day['body'], 'bakerStockPanel') !== false, 'baker Inventario tab includes the stock panel');
+    $csrf = '';
+    if (preg_match('/data-csrf="([^"]+)"/', $day['body'], $match) === 1) {
+        $csrf = $match[1];
+    }
+    $assert($csrf !== '', 'baker day page exposes a CSRF token');
+
+    $countPost = $http(
+        $base . '/baker_day.php',
+        [
+            'csrf_token' => $csrf,
+            'action' => 'ingredient_stock_count',
+            'ingredient_id' => (string)$saltId,
+            'quantity' => '2.5',
+            'inventory' => '1',
+            'date' => date('Y-m-d'),
+        ],
+        ['Accept: application/json', 'X-CSRF-TOKEN: ' . $csrf]
+    );
+    $assert($countPost['status'] === 200, 'baker count POST returns 200');
+    $countJson = json_decode($countPost['body'], true);
+    $assert(is_array($countJson) && !empty($countJson['ok']), 'baker count POST succeeds');
+    $saltAfter = $db->prepare('SELECT quantity_on_hand FROM ingredients WHERE id = ?');
+    $saltAfter->execute([$saltId]);
+    $near(2.5, $saltAfter->fetchColumn(), 'baker count stores 2.5');
+
+    $flourBeforeRecv = $db->prepare('SELECT quantity_on_hand FROM ingredients WHERE id = ?');
+    $flourBeforeRecv->execute([$flourId]);
+    $flourStart = (float)$flourBeforeRecv->fetchColumn();
+    $recvPost = $http(
+        $base . '/baker_day.php',
+        [
+            'csrf_token' => $csrf,
+            'action' => 'ingredient_stock_receive',
+            'ingredient_id' => (string)$flourId,
+            'packs' => '1',
+            'inventory' => '1',
+            'date' => date('Y-m-d'),
+        ],
+        ['Accept: application/json', 'X-CSRF-TOKEN: ' . $csrf]
+    );
+    $recvJson = json_decode($recvPost['body'], true);
+    $assert($recvPost['status'] === 200 && is_array($recvJson) && !empty($recvJson['ok']), 'baker receive POST succeeds');
+    $flourBeforeRecv->execute([$flourId]);
+    $near($flourStart + 25, $flourBeforeRecv->fetchColumn(), 'baker receive adds one 25 kg bag');
+
+    $closed = $http($base . '/baker_day.php');
+    $assert($closed['status'] === 200, 'baker day still opens with the tab closed');
+    $assert(strpos($closed['body'], 'inventory-tab: button') !== false || strpos($closed['body'], 'inventory=1') !== false, 'closed baker day still shows the Inventario tab button');
+
+    $driverCode = (string)$db->query("SELECT login_code FROM users WHERE role_id = {$driverRole} AND is_active = 1 AND login_code IS NOT NULL AND login_code <> '' LIMIT 1")->fetchColumn();
+    $driverEmail = $prefix . 'driver@example.test';
+    $createdDriverId = 0;
+    if ($driverCode === '') {
+        $driverCode = $freeCode($db);
+        $db->prepare('DELETE FROM users WHERE email = ?')->execute([$driverEmail]);
+        $db->prepare('INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active) VALUES (?, ?, ?, ?, ?, 1)')
+            ->execute([$driverEmail, password_hash('x', PASSWORD_DEFAULT), $driverCode, 'Loop14 Driver', $driverRole]);
+        $createdDriverId = (int)$db->lastInsertId();
+    }
+    $assert($driverCode !== '', 'a driver login code exists');
+    $cookieDriver = '/tmp/ingredient-stock-driver.txt';
+    @unlink($cookieDriver);
+    $httpDriver = $httpFactory($cookieDriver);
+    $driverLoginPage = $httpDriver($base . '/login.php');
+    $driverToken = '';
+    if (preg_match('/name="csrf_token" value="([^"]+)"/', $driverLoginPage['body'], $match) === 1) {
+        $driverToken = $match[1];
+    }
+    $driverSigned = $httpDriver($base . '/login.php', ['csrf_token' => $driverToken, 'code' => $driverCode, 'next' => '/driver.php']);
+    $assert($driverSigned['status'] === 302, 'driver login redirects');
+    $driverDay = $httpDriver($base . '/baker_day.php');
+    $assert($driverDay['status'] === 403, 'driver cannot open Baker Day (403)');
+    $driverPost = $httpDriver(
+        $base . '/baker_day.php',
+        [
+            'csrf_token' => $driverToken,
+            'action' => 'ingredient_stock_count',
+            'ingredient_id' => (string)$saltId,
+            'quantity' => '9',
+        ],
+        ['Accept: application/json']
+    );
+    $assert($driverPost['status'] === 403, 'driver cannot count through Baker Day (403)');
+    $saltAfter->execute([$saltId]);
+    $near(2.5, $saltAfter->fetchColumn(), 'driver POST does not change salt');
+
+    proc_terminate($proc);
+    proc_close($proc);
+}
+
+$db->prepare('DELETE FROM users WHERE id = ?')->execute([$bakerUserId]);
+if (!empty($createdDriverId)) {
+    $db->prepare('DELETE FROM users WHERE id = ?')->execute([$createdDriverId]);
+}
+$cleanup->execute([$prefix . '%']);
+$db->prepare('DELETE FROM ingredient_purchase_notes WHERE ingredient_id = ?')->execute([$oilId]);
+
+echo $fail . " failed\n";
+exit($fail === 0 ? 0 : 1);

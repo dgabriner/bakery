@@ -27,7 +27,10 @@ function formulas_redirect(int $dough_type_id, string $success): void
 
 function formulas_load_active_ingredients(PDO $db): array
 {
-    return $db->query('SELECT * FROM ingredients WHERE COALESCE(is_active, 1) = 1 ORDER BY name')->fetchAll(PDO::FETCH_ASSOC);
+    $kindSql = (function_exists('column_exists') && column_exists($db, 'ingredients', 'item_kind'))
+        ? " AND COALESCE(item_kind, 'ingredient') <> 'packaging'"
+        : '';
+    return $db->query('SELECT * FROM ingredients WHERE COALESCE(is_active, 1) = 1' . $kindSql . ' ORDER BY name')->fetchAll(PDO::FETCH_ASSOC);
 }
 
 function formulas_used_ingredient_ids(PDO $db, int $dough_type_id): array

@@ -65,6 +65,11 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
     $userId = $userId > 0 ? $userId : null;
 
     try {
+        // inventory-tab: post
+        if (strncmp($action, 'ingredient_stock_', 16) === 0) {
+            require_once __DIR__ . '/includes/baker_stock.php';
+            bakery_baker_stock_handle_post($db, $craftUser, !empty($wantsJson));
+        }
         if ($action === 'confirm_product') {
             $productId = (int)($_POST['product_id'] ?? 0);
             $qty = filter_var($_POST['quantity'] ?? 0, FILTER_VALIDATE_INT);
@@ -457,7 +462,11 @@ require_once 'includes/nav.php';
                     <?php endif; ?>
                 </a>
             <?php endforeach; ?>
+            <?php // inventory-tab: button
+            require_once __DIR__ . '/includes/baker_stock.php'; bakery_baker_stock_render_tab_button($selectedDate); ?>
         </nav>
+        <?php // inventory-tab: panel
+        bakery_baker_stock_render_panel($db, $craftUser, $bakerLineIds, $selectedDate); ?>
 
         <?php if ((int)$progress['target_units'] > 0): ?>
             <div class="bd-progress<?php echo !empty($progress['all_complete']) ? ' is-complete' : ''; ?>" id="bdProgressBox" aria-live="polite">

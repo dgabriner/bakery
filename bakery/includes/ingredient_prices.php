@@ -7,6 +7,8 @@ if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . '/ingredient_units.php';
+
 /**
  * Cost per kilogram from a pack price and a pack weight in grams.
  * Returns null when the pack weight is not positive.
@@ -616,4 +618,44 @@ function bakery_ingredient_format_cost_per_kg($value): string
         return '';
     }
     return number_format((float)$value, 4, '.', '');
+}
+
+/**
+ * Record an invoice price from a receive. Uses the existing price-history writer.
+ *
+ * @return array{ok:bool, error?:string, row?:array<string, mixed>}
+ */
+function bakery_ingredient_price_from_receive(PDO $db, int $ingredientId, float $packPrice, int $userId, ?float $packGrams = null): array
+{
+    $vendor = '';
+    $stmt = $db->prepare('SELECT supplier_name, package_size, unit FROM ingredients WHERE id = ? LIMIT 1');
+    $stmt->execute([$ingredientId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    $vendor = trim((string)($row['supplier_name'] ?? ''));
+    if ($vendor === '') {
+        $current = bakery_ingredient_current_price($db, $ingredientId);
+        $vendor = trim((string)($current['vendor'] ?? ''));
+    }
+    if ($vendor === '') {
+        $vendor = function_exists('bakery_t') ? bakery_t('ingredient_stock.received_vendor') : 'Received';
+    }
+    if ($packGrams === null || $packGrams <= 0) {
+        $size = (float)($row['package_size'] ?? 0);
+        $unit = (string)($row['unit'] ?? '');
+        if ($size > 0 && function_exists('bakery_ingredient_unit_to_grams')) {
+            $converted = bakery_ingredient_unit_to_grams($size, $unit);
+            $packGrams = $converted !== null ? $converted : $size;
+        } else {
+            $packGrams = $size > 0 ? $size : null;
+        }
+    }
+    return bakery_ingredient_price_add($db, [
+        'ingredient_id' => $ingredientId,
+        'vendor' => $vendor,
+        'pack_size_grams' => $packGrams,
+        'pack_price' => $packPrice,
+        'invoice_date' => date('Y-m-d'),
+        'entered_by' => $userId,
+        'price_type' => 'invoice',
+    ]);
 }

@@ -6,6 +6,8 @@ define('ACCESS_ALLOWED', true);
 require_once 'includes/config.php';
 require_once 'includes/database.php';
 require_once 'includes/ingredient_prices.php';
+require_once 'includes/ingredient_stock.php';
+require_once 'includes/ui.php';
 
 // Set page title
 $page_title = bakery_t('page.ingredients');
@@ -41,6 +43,35 @@ function ingredients_purchasing_fields_from_post() {
 
 $reorder_qty_ready = (isset($db) && $db instanceof PDO) ? bakery_ingredient_reorder_qty_ready($db) : false;
 
+function ingredients_save_stock_meta(PDO $db, int $id): void
+{
+    if ($id <= 0 || !bakery_ingredient_stock_fields_ready($db)) {
+        return;
+    }
+    $kind = ((string)($_POST['item_kind'] ?? '')) === 'packaging' ? 'packaging' : 'ingredient';
+    $nameEs = trim((string)($_POST['name_es'] ?? ''));
+    $stmt = $db->prepare('UPDATE ingredients SET name_es = ?, item_kind = ? WHERE id = ?');
+    $stmt->execute([$nameEs !== '' ? substr($nameEs, 0, 100) : null, $kind, $id]);
+}
+
+function ingredients_apply_posted_count(PDO $db, int $id): void
+{
+    if ($id <= 0 || !bakery_ingredients_inventory_ready($db) || !array_key_exists('quantity_on_hand', $_POST)) {
+        return;
+    }
+    $userId = function_exists('bakery_current_user') ? (int)(bakery_current_user()['id'] ?? 0) : 0;
+    $raw = $_POST['quantity_on_hand'];
+    if ($raw === null || $raw === '') {
+        bakery_ingredient_stock_clear($db, $id, $userId);
+        return;
+    }
+    $result = bakery_ingredient_stock_count($db, $id, (float)$raw, $userId);
+    if (empty($result['changed']) && bakery_ingredient_stock_fields_ready($db)) {
+        $stamp = $db->prepare('UPDATE ingredients SET counted_at = NOW(), counted_by_user_id = ? WHERE id = ?');
+        $stamp->execute([$userId > 0 ? $userId : null, $id]);
+    }
+}
+
 function ingredients_redirect($params = []) {
     $query = http_build_query(array_filter($params, static function ($value) {
         return $value !== null && $value !== '';
@@ -57,41 +88,79 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             case 'save_inventory_counts':
                 try {
                     if (!bakery_ingredients_inventory_ready($db)) {
-                        throw new Exception('Ingredient inventory is not installed. Run database migrations first.');
+                        throw new RuntimeException(bakery_t('ingredient_stock.error_not_ready'));
                     }
                     $counts = $_POST['counts'] ?? [];
                     if (!is_array($counts)) {
-                        throw new Exception('Invalid inventory data.');
+                        throw new InvalidArgumentException(bakery_t('ingredient_stock.error_qty'));
                     }
-                    $stmt = $db->prepare('UPDATE ingredients SET quantity_on_hand = ? WHERE id = ?');
-                    $updated = 0;
-                    foreach ($counts as $id => $qty) {
-                        $id = (int)$id;
-                        if ($id <= 0) {
-                            continue;
-                        }
-                        $parsed = ingredients_parse_decimal($qty);
-                        $stmt->execute([$parsed, $id]);
-                        $updated++;
-                    }
+                    $userId = function_exists('bakery_current_user') ? (int)(bakery_current_user()['id'] ?? 0) : 0;
+                    bakery_ingredient_stock_save_counts($db, $counts, $userId);
                     ingredients_redirect([
                         'success' => 'counts_saved',
                         'view' => $_POST['return_view'] ?? 'count',
                         'q' => trim((string)($_POST['return_q'] ?? '')),
+                        'kind' => trim((string)($_POST['return_kind'] ?? '')),
                     ]);
                 } catch (Exception $e) {
-                    $error = 'Failed to save inventory counts: ' . $e->getMessage();
+                    $error = ($e instanceof RuntimeException || $e instanceof InvalidArgumentException)
+                        ? $e->getMessage()
+                        : bakery_t('ingredient_stock.error_save');
+                }
+                break;
+
+            case 'receive_stock':
+                try {
+                    bakery_require_role(['administrator', 'manager']);
+                    $userId = function_exists('bakery_current_user') ? (int)(bakery_current_user()['id'] ?? 0) : 0;
+                    $priceRaw = $_POST['price_per_pack'] ?? '';
+                    $price = ($priceRaw === '' || $priceRaw === null) ? null : (float)$priceRaw;
+                    bakery_ingredient_stock_receive(
+                        $db,
+                        (int)($_POST['ingredient_id'] ?? 0),
+                        (float)($_POST['packs'] ?? 0),
+                        $userId,
+                        $price
+                    );
+                    ingredients_redirect([
+                        'success' => 'received',
+                        'view' => 'count',
+                        'q' => trim((string)($_POST['return_q'] ?? '')),
+                        'kind' => trim((string)($_POST['return_kind'] ?? '')),
+                    ]);
+                } catch (Exception $e) {
+                    $error = ($e instanceof RuntimeException || $e instanceof InvalidArgumentException)
+                        ? $e->getMessage()
+                        : bakery_t('ingredient_stock.error_save');
+                }
+                break;
+
+            case 'mark_stock_out':
+                try {
+                    bakery_require_role(['administrator', 'manager']);
+                    $userId = function_exists('bakery_current_user') ? (int)(bakery_current_user()['id'] ?? 0) : 0;
+                    bakery_ingredient_stock_mark_out($db, (int)($_POST['ingredient_id'] ?? 0), $userId);
+                    ingredients_redirect([
+                        'success' => 'marked_out',
+                        'view' => 'count',
+                        'q' => trim((string)($_POST['return_q'] ?? '')),
+                        'kind' => trim((string)($_POST['return_kind'] ?? '')),
+                    ]);
+                } catch (Exception $e) {
+                    $error = ($e instanceof RuntimeException || $e instanceof InvalidArgumentException)
+                        ? $e->getMessage()
+                        : bakery_t('ingredient_stock.error_save');
                 }
                 break;
 
             case 'update_purchasing':
                 try {
                     if (!bakery_ingredients_inventory_ready($db)) {
-                        throw new Exception('Ingredient inventory is not installed. Run database migrations first.');
+                        throw new RuntimeException(bakery_t('ingredient_stock.error_not_ready'));
                     }
                     $id = (int)($_POST['id'] ?? 0);
                     if ($id <= 0) {
-                        throw new Exception('Invalid ingredient.');
+                        throw new InvalidArgumentException(bakery_t('ingredient_stock.error_item'));
                     }
                     $stock = ingredients_stock_fields_from_post();
                     $fields = [
@@ -100,10 +169,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'reorder_level' => $stock['reorder_level'],
                         'supplier_name' => $stock['supplier_name'],
                     ];
-                    $sql = 'UPDATE ingredients SET unit = ?, quantity_on_hand = ?, reorder_level = ?, supplier_name = ?';
+                    $sql = 'UPDATE ingredients SET unit = ?, reorder_level = ?, supplier_name = ?';
                     $params = [
                         $fields['unit'],
-                        $fields['quantity_on_hand'],
                         $fields['reorder_level'],
                         $fields['supplier_name'],
                     ];
@@ -127,7 +195,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'q' => trim((string)($_POST['return_q'] ?? '')),
                     ]);
                 } catch (Exception $e) {
-                    $error = 'Failed to update ingredient: ' . $e->getMessage();
+                    $error = ($e instanceof RuntimeException || $e instanceof InvalidArgumentException)
+                        ? $e->getMessage()
+                        : bakery_t('ingredient_stock.error_save');
                 }
                 break;
 
@@ -183,9 +253,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $_POST['unit'],
                         ]);
                     }
+                    $newId = (int)$db->lastInsertId();
+                    ingredients_save_stock_meta($db, $newId);
+                    ingredients_apply_posted_count($db, $newId);
                     ingredients_redirect(['success' => 'added', 'view' => 'manage']);
                 } catch (Exception $e) {
-                    $error = 'Failed to add ingredient: ' . $e->getMessage();
+                    $error = ($e instanceof RuntimeException || $e instanceof InvalidArgumentException)
+                        ? $e->getMessage()
+                        : bakery_t('ingredient_stock.error_save');
                 }
                 break;
 
@@ -250,9 +325,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $_POST['id'],
                         ]);
                     }
+                    ingredients_save_stock_meta($db, (int)$_POST['id']);
+                    ingredients_apply_posted_count($db, (int)$_POST['id']);
                     ingredients_redirect(['success' => 'updated', 'view' => 'manage']);
                 } catch (Exception $e) {
-                    $error = 'Failed to update ingredient: ' . $e->getMessage();
+                    $error = ($e instanceof RuntimeException || $e instanceof InvalidArgumentException)
+                        ? $e->getMessage()
+                        : bakery_t('ingredient_stock.error_save');
                 }
                 break;
 
@@ -288,14 +367,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $check = $db->prepare('SELECT COUNT(*) FROM formula_ingredients WHERE ingredient_id = ?');
                     $check->execute([$_POST['id']]);
                     if ($check->fetchColumn() > 0) {
-                        throw new Exception('Cannot delete ingredient as it is used in one or more formulas.');
+                        throw new RuntimeException(bakery_t('ingredient_stock.error_in_formula'));
                     }
 
                     $stmt = $db->prepare('DELETE FROM ingredients WHERE id = ?');
                     $stmt->execute([$_POST['id']]);
                     ingredients_redirect(['success' => 'deleted', 'view' => 'manage']);
                 } catch (Exception $e) {
-                    $error = 'Failed to delete ingredient: ' . $e->getMessage();
+                    $error = ($e instanceof RuntimeException || $e instanceof InvalidArgumentException)
+                        ? $e->getMessage()
+                        : bakery_t('ingredient_stock.error_save');
                 }
                 break;
         }
@@ -310,16 +391,22 @@ $success_message = '';
 if (isset($_GET['success'])) {
     switch ($_GET['success']) {
         case 'added':
-            $success_message = 'Ingredient added successfully!';
+            $success_message = bakery_t('ingredient_stock.added');
             break;
         case 'updated':
-            $success_message = 'Ingredient updated successfully!';
+            $success_message = bakery_t('ingredient_stock.updated');
             break;
         case 'deleted':
-            $success_message = 'Ingredient deleted successfully!';
+            $success_message = bakery_t('ingredient_stock.deleted');
             break;
         case 'counts_saved':
-            $success_message = 'Inventory counts saved!';
+            $success_message = bakery_t('ingredient_stock.counts_saved');
+            break;
+        case 'received':
+            $success_message = bakery_t('baker_stock.received_ok');
+            break;
+        case 'marked_out':
+            $success_message = bakery_t('baker_stock.out_ok');
             break;
         case 'price_added':
             $success_message = bakery_t('ingredient_prices.saved');
@@ -331,30 +418,48 @@ $inventory_ready = bakery_ingredients_inventory_ready($db);
 $purchasing_ready = bakery_ingredients_purchasing_ready($db);
 $prices_ready = bakery_ingredient_prices_ready($db);
 $current_prices = $prices_ready ? bakery_ingredient_current_prices_map($db) : [];
-$low_stock_ingredients = $inventory_ready ? bakery_low_stock_ingredients($db) : [];
+$stock_fields_ready = bakery_ingredient_stock_fields_ready($db);
 $requested_view = (string)($_GET['view'] ?? 'count');
 $active_view = in_array($requested_view, ['count', 'manage', 'prices', 'po'], true) ? $requested_view : 'count';
 $price_ingredient_id = (int)($_GET['id'] ?? 0);
 $search_query = trim((string)($_GET['q'] ?? ''));
+$kind_filter = (string)($_GET['kind'] ?? '');
+if (!in_array($kind_filter, ['ingredient', 'packaging'], true)) {
+    $kind_filter = '';
+}
+$stock_rows = $inventory_ready ? bakery_ingredient_stock_list($db, [
+    'kind' => $kind_filter,
+    'include_inactive' => true,
+]) : [];
+$stock_by_id = [];
+foreach ($stock_rows as $stockRow) {
+    $stock_by_id[(int)$stockRow['id']] = $stockRow;
+}
+$low_stock_ingredients = $inventory_ready ? bakery_ingredient_stock_soon_list($stock_rows) : [];
 
 $unit_options = [
-    'g' => 'Grams (g)',
-    'kg' => 'Kilograms (kg)',
-    'ml' => 'Milliliters (ml)',
-    'L' => 'Liters (L)',
-    'oz' => 'Ounces (oz)',
-    'lb' => 'Pounds (lb)',
-    'tsp' => 'Teaspoons (tsp)',
-    'tbsp' => 'Tablespoons (tbsp)',
-    'cup' => 'Cups',
-    'pc' => 'Pieces (pc)',
+    'g' => bakery_t('ingredient_stock.unit_g'),
+    'kg' => bakery_t('ingredient_stock.unit_kg'),
+    'ml' => bakery_t('ingredient_stock.unit_ml'),
+    'L' => bakery_t('ingredient_stock.unit_l'),
+    'oz' => bakery_t('ingredient_stock.unit_oz'),
+    'lb' => bakery_t('ingredient_stock.unit_lb'),
+    'tsp' => bakery_t('ingredient_stock.unit_tsp'),
+    'tbsp' => bakery_t('ingredient_stock.unit_tbsp'),
+    'cup' => bakery_t('ingredient_stock.unit_cup'),
+    'pc' => bakery_t('ingredient_stock.unit_pc'),
 ];
 
 $ingredients = [];
 try {
     $ingredients = $db->query('SELECT * FROM ingredients ORDER BY name')->fetchAll();
+    if ($kind_filter !== '' && $stock_fields_ready) {
+        $ingredients = array_values(array_filter($ingredients, static function ($row) use ($kind_filter) {
+            return bakery_ingredient_stock_item_kind($row) === $kind_filter;
+        }));
+    }
 } catch (Exception $e) {
-    $error = ($error ?? '') ?: 'Error loading ingredients: ' . $e->getMessage();
+    $error = ($error ?? '') ?: bakery_t('ingredient_stock.error_load');
 }
 
 function ingredients_format_qty($value) {
@@ -912,8 +1017,8 @@ function ingredients_format_cost($value) {
 </style>
 
 <main class="ingredients-page">
-    <h1>Ingredients</h1>
-    <p class="ingredients-subtitle">Count stock on your phone, then update package size and cost for future ordering.</p>
+    <h1><?php bakery_te('page.ingredients'); ?></h1>
+    <p class="ingredients-subtitle"><?php bakery_te('ingredient_stock.subtitle'); ?></p>
 
     <?php if (isset($error)): ?>
         <div class="notice error"><?php echo htmlspecialchars($error); ?></div>
@@ -924,12 +1029,12 @@ function ingredients_format_cost($value) {
     <?php endif; ?>
 
     <?php if (!$inventory_ready): ?>
-        <div class="notice error">Ingredient inventory columns are missing. Run <code>scripts/run_migrations.php</code> to enable stock tracking.</div>
+        <div class="notice error"><?php bakery_te('ingredient_stock.error_not_ready'); ?></div>
     <?php endif; ?>
 
     <nav class="view-tabs" aria-label="Ingredients views">
-        <a class="view-tab<?php echo $active_view === 'count' ? ' active' : ''; ?>" href="ingredients.php?view=count<?php echo $search_query !== '' ? '&q=' . urlencode($search_query) : ''; ?>">Take Inventory</a>
-        <a class="view-tab<?php echo $active_view === 'manage' ? ' active' : ''; ?>" href="ingredients.php?view=manage">Manage</a>
+        <a class="view-tab<?php echo $active_view === 'count' ? ' active' : ''; ?>" href="ingredients.php?view=count<?php echo $search_query !== '' ? '&q=' . urlencode($search_query) : ''; ?><?php echo $kind_filter !== '' ? '&kind=' . urlencode($kind_filter) : ''; ?>"><?php bakery_te('ingredient_stock.tab_count'); ?></a>
+        <a class="view-tab<?php echo $active_view === 'manage' ? ' active' : ''; ?>" href="ingredients.php?view=manage<?php echo $kind_filter !== '' ? '?kind=' . urlencode($kind_filter) : ''; ?>"><?php bakery_te('ingredient_stock.tab_manage'); ?></a>
         <a class="view-tab<?php echo $active_view === 'prices' ? ' active' : ''; ?>" href="ingredients.php?view=prices"><?php bakery_te('ingredient_prices.tab_prices'); ?></a>
         <a class="view-tab<?php echo $active_view === 'po' ? ' active' : ''; ?>" href="ingredients.php?view=po"><?php bakery_te('ingredient_prices.tab_po'); ?></a>
     </nav>
@@ -1086,24 +1191,41 @@ function ingredients_format_cost($value) {
     <?php elseif ($active_view === 'count'): ?>
         <?php if ($inventory_ready && count($low_stock_ingredients) > 0): ?>
             <div class="notice warning" role="status">
-                <h2>Low stock: <?php echo count($low_stock_ingredients); ?> ingredient<?php echo count($low_stock_ingredients) === 1 ? '' : 's'; ?></h2>
+                <h2><?php echo htmlspecialchars(bakery_t('baker_stock.soon_title')); ?></h2>
                 <ul>
                     <?php foreach ($low_stock_ingredients as $low): ?>
                         <li>
-                            <?php echo htmlspecialchars($low['name']); ?> -
-                            <?php echo htmlspecialchars(ingredients_format_qty($low['quantity_on_hand'] ?? 0)); ?>
-                            <?php echo htmlspecialchars($low['unit'] ?? ''); ?>
-                            (reorder at <?php echo htmlspecialchars(ingredients_format_qty($low['reorder_level'])); ?>)
+                            <?php echo htmlspecialchars($low['display_name'] ?? $low['name']); ?>
+                            —
+                            <?php
+                            if (!empty($low['out'])) {
+                                bakery_te('baker_stock.reason_out');
+                            } elseif (!empty($low['low'])) {
+                                bakery_te('baker_stock.reason_low');
+                            } else {
+                                bakery_te('baker_stock.reason_stale');
+                            }
+                            ?>
+                            <?php if (($low['quantity_on_hand'] ?? null) !== null): ?>
+                                · <?php echo htmlspecialchars(ingredients_format_qty($low['quantity_on_hand'])); ?>
+                                <?php echo htmlspecialchars($low['unit'] ?? ''); ?>
+                            <?php endif; ?>
                         </li>
                     <?php endforeach; ?>
                 </ul>
             </div>
         <?php elseif ($inventory_ready && count($ingredients) > 0): ?>
-            <div class="notice success">All tracked ingredients are above reorder levels.</div>
+            <div class="notice success"><?php bakery_te('ingredient_stock.all_ok'); ?></div>
         <?php endif; ?>
 
+        <nav class="view-tabs" aria-label="<?php bakery_te('ingredient_stock.filter_aria'); ?>">
+            <a class="view-tab<?php echo $kind_filter === '' ? ' active' : ''; ?>" href="ingredients.php?view=count<?php echo $search_query !== '' ? '&q=' . urlencode($search_query) : ''; ?>"><?php bakery_te('ingredient_stock.filter_all'); ?></a>
+            <a class="view-tab<?php echo $kind_filter === 'ingredient' ? ' active' : ''; ?>" href="ingredients.php?view=count&amp;kind=ingredient<?php echo $search_query !== '' ? '&q=' . urlencode($search_query) : ''; ?>"><?php bakery_te('ingredient_stock.filter_ingredients'); ?></a>
+            <a class="view-tab<?php echo $kind_filter === 'packaging' ? ' active' : ''; ?>" href="ingredients.php?view=count&amp;kind=packaging<?php echo $search_query !== '' ? '&q=' . urlencode($search_query) : ''; ?>"><?php bakery_te('ingredient_stock.filter_packaging'); ?></a>
+        </nav>
+
         <div class="search-bar">
-            <input type="search" id="inventorySearch" placeholder="Search ingredients…" value="<?php echo htmlspecialchars($search_query); ?>" autocomplete="off" aria-label="Search ingredients">
+            <input type="search" id="inventorySearch" placeholder="<?php bakery_te('ingredient_stock.search'); ?>" value="<?php echo htmlspecialchars($search_query); ?>" autocomplete="off" aria-label="<?php bakery_te('ingredient_stock.search'); ?>">
         </div>
 
         <?php if ($inventory_ready): ?>
@@ -1112,13 +1234,18 @@ function ingredients_format_cost($value) {
             <input type="hidden" name="action" value="save_inventory_counts">
             <input type="hidden" name="return_view" value="count">
             <input type="hidden" name="return_q" id="returnQ" value="<?php echo htmlspecialchars($search_query); ?>">
+            <input type="hidden" name="return_kind" value="<?php echo htmlspecialchars($kind_filter); ?>">
         </form>
 
             <div class="inventory-list">
                 <?php foreach ($ingredients as $ingredient):
-                    $isLowStock = bakery_ingredient_is_low_stock($ingredient);
+                    $stockRow = $stock_by_id[(int)$ingredient['id']] ?? [];
+                    $isLowStock = !empty($stockRow['soon']) || bakery_ingredient_is_low_stock($ingredient);
                     $packageLabel = bakery_ingredient_package_label($ingredient);
                     $qtyValue = ingredients_format_qty($ingredient['quantity_on_hand'] ?? '');
+                    $stepSize = bakery_ingredient_stock_step($ingredient);
+                    $displayName = bakery_ingredient_stock_display_name($ingredient);
+                    $countedLabel = (string)($stockRow['counted_label'] ?? '');
                 ?>
                 <?php
                     $priceRow = $current_prices[(int)$ingredient['id']] ?? null;
@@ -1127,12 +1254,14 @@ function ingredients_format_cost($value) {
                         $displayVendor = trim((string)($ingredient['supplier_name'] ?? ''));
                     }
                 ?>
-                <article class="inventory-item<?php echo $isLowStock ? ' low-stock' : ''; ?>" data-search="<?php echo htmlspecialchars(strtolower($ingredient['name'] . ' ' . $displayVendor)); ?>">
+                <article class="inventory-item<?php echo $isLowStock ? ' low-stock' : ''; ?>" data-search="<?php echo htmlspecialchars(strtolower($displayName . ' ' . ($ingredient['name'] ?? '') . ' ' . $displayVendor)); ?>" data-package-step="<?php echo htmlspecialchars((string)$stepSize); ?>">
                     <div class="inventory-item-main">
                         <div class="inventory-item-header">
                             <h2 class="inventory-item-name">
-                                <?php echo htmlspecialchars($ingredient['name'] ?? ''); ?>
-                                <?php if ($isLowStock): ?>
+                                <?php echo htmlspecialchars($displayName); ?>
+                                <?php if (!empty($stockRow['out'])): ?>
+                                    <span class="low-stock-badge reorder-flag"><?php bakery_te('baker_stock.reason_out'); ?></span>
+                                <?php elseif ($isLowStock): ?>
                                     <span class="low-stock-badge reorder-flag"><?php bakery_te('ingredient_prices.reorder_flag'); ?></span>
                                 <?php endif; ?>
                             </h2>
@@ -1140,10 +1269,17 @@ function ingredients_format_cost($value) {
                                 <a class="no-print" href="ingredients.php?view=prices&amp;id=<?php echo (int)$ingredient['id']; ?>"><?php bakery_te('ingredient_prices.open_history'); ?></a>
                             <?php endif; ?>
                         </div>
-                        <?php if ($inventory_ready && ($purchasing_ready || $displayVendor !== '' || $priceRow || ($ingredient['reorder_level'] !== null && $ingredient['reorder_level'] !== '') || ($ingredient['package_size'] ?? null) !== null)): ?>
                         <div class="inventory-meta">
+                            <span><?php echo $countedLabel !== '' ? htmlspecialchars($countedLabel) : htmlspecialchars(bakery_t('ingredient_stock.not_counted')); ?></span>
+                            <?php if (!empty($stockRow['volume'])): ?>
+                                <span><?php bakery_te('ingredient_stock.volume_note'); ?></span>
+                            <?php endif; ?>
+                            <?php if (!empty($stockRow['runs_out_label'])): ?>
+                                <span><?php echo htmlspecialchars($stockRow['runs_out_label']); ?> (<?php bakery_te('ingredient_stock.estimate'); ?>)</span>
+                            <?php endif; ?>
+                        <?php if ($inventory_ready && ($purchasing_ready || $displayVendor !== '' || $priceRow || ($ingredient['reorder_level'] !== null && $ingredient['reorder_level'] !== '') || ($ingredient['package_size'] ?? null) !== null)): ?>
                             <?php if ($packageLabel): ?>
-                                <span><?php echo htmlspecialchars($packageLabel); ?> pkg</span>
+                                <span><?php echo htmlspecialchars($packageLabel); ?></span>
                             <?php endif; ?>
                             <?php if ($priceRow): ?>
                                 <span><?php bakery_te('ingredient_prices.cost_per_kg'); ?> $<?php echo htmlspecialchars(bakery_ingredient_format_cost_per_kg($priceRow['cost_per_kg'])); ?></span>
@@ -1156,11 +1292,11 @@ function ingredients_format_cost($value) {
                             <?php if ($ingredient['reorder_level'] !== null && $ingredient['reorder_level'] !== ''): ?>
                                 <span><?php bakery_te('ingredient_prices.reorder_point'); ?> <?php echo htmlspecialchars(ingredients_format_qty($ingredient['reorder_level'])); ?> <?php echo htmlspecialchars($ingredient['unit'] ?? ''); ?></span>
                             <?php endif; ?>
-                        </div>
                         <?php endif; ?>
+                        </div>
                         <div class="qty-row">
                             <div class="qty-stepper">
-                                <button type="button" class="qty-btn" data-step="-1" aria-label="Decrease quantity">−</button>
+                                <button type="button" class="qty-btn" data-step="-1" aria-label="<?php bakery_te('baker_stock.minus'); ?>">−</button>
                                 <input
                                     type="number"
                                     class="qty-input"
@@ -1170,14 +1306,25 @@ function ingredients_format_cost($value) {
                                     step="0.001"
                                     min="0"
                                     inputmode="decimal"
-                                    aria-label="Quantity on hand for <?php echo htmlspecialchars($ingredient['name']); ?>"
+                                    aria-label="<?php echo htmlspecialchars(bakery_t('baker_stock.qty_for', ['name' => $displayName])); ?>"
                                 >
-                                <button type="button" class="qty-btn" data-step="1" aria-label="Increase quantity">+</button>
+                                <button type="button" class="qty-btn" data-step="1" aria-label="<?php bakery_te('baker_stock.plus'); ?>">+</button>
                             </div>
                             <span class="qty-unit"><?php echo htmlspecialchars($ingredient['unit'] ?? ''); ?></span>
                         </div>
+                        <div class="qty-row" style="margin-top:0.5rem;gap:0.5rem;">
+                            <button type="button" class="btn-primary receive-open" data-id="<?php echo (int)$ingredient['id']; ?>" data-name="<?php echo htmlspecialchars($displayName); ?>"><?php bakery_te('baker_stock.receive'); ?></button>
+                            <form method="POST" style="flex:1;">
+                                <?php echo bakery_csrf_field(); ?>
+                                <input type="hidden" name="action" value="mark_stock_out">
+                                <input type="hidden" name="ingredient_id" value="<?php echo (int)$ingredient['id']; ?>">
+                                <input type="hidden" name="return_q" value="<?php echo htmlspecialchars($search_query); ?>">
+                                <input type="hidden" name="return_kind" value="<?php echo htmlspecialchars($kind_filter); ?>">
+                                <button type="submit" class="btn-secondary" style="width:100%;min-height:44px;"><?php bakery_te('baker_stock.ran_out'); ?></button>
+                            </form>
+                        </div>
                     </div>
-                    <button type="button" class="details-toggle" aria-expanded="false">Package &amp; supplier details</button>
+                    <button type="button" class="details-toggle" aria-expanded="false"><?php bakery_te('ingredient_stock.details'); ?></button>
                     <div class="details-panel">
                         <form method="POST" class="purchasing-form">
                             <?php echo bakery_csrf_field(); ?>
@@ -1189,7 +1336,7 @@ function ingredients_format_cost($value) {
 
                             <div class="details-grid">
                                 <div class="detail-field">
-                                    <label>Stock unit</label>
+                                    <label><?php bakery_te('ingredient_stock.unit'); ?></label>
                                     <select name="unit">
                                         <?php foreach ($unit_options as $value => $label): ?>
                                             <option value="<?php echo htmlspecialchars($value); ?>"<?php echo ($ingredient['unit'] ?? '') === $value ? ' selected' : ''; ?>><?php echo htmlspecialchars($label); ?></option>
@@ -1198,11 +1345,11 @@ function ingredients_format_cost($value) {
                                 </div>
                                 <?php if ($purchasing_ready): ?>
                                 <div class="detail-field">
-                                    <label>Package size</label>
+                                    <label><?php bakery_te('ingredient_stock.package_size'); ?></label>
                                     <input type="number" name="package_size" step="0.001" min="0" value="<?php echo htmlspecialchars(ingredients_format_qty($ingredient['package_size'] ?? '')); ?>" placeholder="e.g. 50">
                                 </div>
                                 <div class="detail-field">
-                                    <label>Cost per package ($)</label>
+                                    <label><?php bakery_te('ingredient_stock.cost_pack'); ?></label>
                                     <input type="number" name="unit_cost" step="0.01" min="0" value="<?php echo htmlspecialchars(ingredients_format_cost($ingredient['unit_cost'] ?? '')); ?>" placeholder="0.00">
                                 </div>
                                 <?php endif; ?>
@@ -1217,27 +1364,27 @@ function ingredients_format_cost($value) {
                                 </div>
                                 <?php endif; ?>
                                 <div class="detail-field full">
-                                    <label>Supplier</label>
-                                    <input type="text" name="supplier_name" maxlength="255" value="<?php echo htmlspecialchars($ingredient['supplier_name'] ?? ''); ?>" placeholder="Sysco, Restaurant Depot…">
+                                    <label><?php bakery_te('ingredient_prices.vendor'); ?></label>
+                                    <input type="text" name="supplier_name" maxlength="255" value="<?php echo htmlspecialchars($ingredient['supplier_name'] ?? ''); ?>">
                                 </div>
                             </div>
-                            <button type="submit" class="detail-save">Save details</button>
+                            <button type="submit" class="detail-save"><?php bakery_te('ingredient_stock.save_details'); ?></button>
                         </form>
                     </div>
                 </article>
                 <?php endforeach; ?>
                 <?php if (!$ingredients): ?>
-                    <div class="empty-state">No ingredients yet. Switch to Manage to add your first one.</div>
+                    <div class="empty-state"><?php bakery_te('ingredient_stock.empty'); ?></div>
                 <?php endif; ?>
             </div>
 
             <?php if ($ingredients): ?>
             <div class="sticky-save">
-                <button type="submit" form="inventoryForm">Save all counts</button>
+                <button type="submit" form="inventoryForm"><?php bakery_te('ingredient_stock.save_counts'); ?></button>
             </div>
             <?php endif; ?>
         <?php else: ?>
-            <div class="empty-state">Run migrations to enable inventory counting.</div>
+            <div class="empty-state"><?php bakery_te('ingredient_stock.error_not_ready'); ?></div>
         <?php endif; ?>
 
     <?php else: /* manage view */ ?>
@@ -1245,7 +1392,7 @@ function ingredients_format_cost($value) {
             <div class="add-card" onclick="showAddModal()" role="button" tabindex="0">
                 <div>
                     <div style="font-size:1.5rem;margin-bottom:0.25rem;">+</div>
-                    Add New Ingredient
+                    <?php bakery_te('ingredient_stock.add'); ?>
                 </div>
             </div>
 
@@ -1262,22 +1409,22 @@ function ingredients_format_cost($value) {
                     }
                 ?>
                 <h3>
-                    <?php echo htmlspecialchars($ingredient['name'] ?? ''); ?>
+                    <?php echo htmlspecialchars(bakery_ingredient_stock_display_name($ingredient)); ?>
                     <?php if ($isLowStock): ?><span class="low-stock-badge reorder-flag"><?php bakery_te('ingredient_prices.reorder_flag'); ?></span><?php endif; ?>
                 </h3>
                 <div class="meta">
-                    Unit: <?php echo htmlspecialchars($ingredient['unit'] ?? '-'); ?><br>
+                    <?php bakery_te('ingredient_stock.unit'); ?>: <?php echo htmlspecialchars($ingredient['unit'] ?? '-'); ?><br>
                     <?php if ($inventory_ready): ?>
-                        On hand: <?php echo htmlspecialchars(ingredients_format_qty($ingredient['quantity_on_hand'] ?? '') ?: '-'); ?><br>
+                        <?php bakery_te('ingredient_prices.on_hand'); ?>: <?php echo htmlspecialchars(ingredients_format_qty($ingredient['quantity_on_hand'] ?? '') ?: bakery_t('ingredient_stock.not_counted')); ?><br>
                         <?php bakery_te('ingredient_prices.reorder_point'); ?>: <?php echo htmlspecialchars(ingredients_format_qty($ingredient['reorder_level'] ?? '') ?: '-'); ?><br>
                     <?php endif; ?>
                     <?php if ($purchasing_ready && $packageLabel): ?>
-                        Package: <?php echo htmlspecialchars($packageLabel); ?><br>
+                        <?php bakery_te('ingredient_stock.package_size'); ?>: <?php echo htmlspecialchars($packageLabel); ?><br>
                     <?php endif; ?>
                     <?php if ($priceRow): ?>
                         <?php bakery_te('ingredient_prices.cost_per_kg'); ?>: $<?php echo htmlspecialchars(bakery_ingredient_format_cost_per_kg($priceRow['cost_per_kg'])); ?><br>
                     <?php elseif ($purchasing_ready && $ingredient['unit_cost'] !== null && $ingredient['unit_cost'] !== ''): ?>
-                        Cost: $<?php echo htmlspecialchars(ingredients_format_cost($ingredient['unit_cost'])); ?>/pkg<br>
+                        <?php bakery_te('ingredient_stock.cost_pack'); ?>: $<?php echo htmlspecialchars(ingredients_format_cost($ingredient['unit_cost'])); ?><br>
                     <?php endif; ?>
                     <?php if ($displayVendor !== ''): ?>
                         <?php bakery_te('ingredient_prices.vendor'); ?>: <?php echo htmlspecialchars($displayVendor); ?>
@@ -1294,11 +1441,13 @@ function ingredients_format_cost($value) {
                         'package_size' => ingredients_format_qty($ingredient['package_size'] ?? ''),
                         'unit_cost' => ingredients_format_cost($ingredient['unit_cost'] ?? ''),
                         'reorder_qty' => ingredients_format_qty($ingredient['reorder_qty'] ?? ''),
-                    ]); ?>)'>Edit</button>
+                        'name_es' => $ingredient['name_es'] ?? '',
+                        'item_kind' => $ingredient['item_kind'] ?? 'ingredient',
+                    ]); ?>)'><?php bakery_te('common.edit'); ?></button>
                     <button type="button" class="btn-sm btn-delete" onclick='confirmDelete(<?php echo bakery_json_for_html([
                         'id' => $ingredient['id'],
                         'name' => $ingredient['name'] ?? '',
-                    ]); ?>)'>Delete</button>
+                    ]); ?>)'><?php bakery_te('common.delete'); ?></button>
                 </div>
             </div>
             <?php endforeach; ?>
@@ -1309,18 +1458,31 @@ function ingredients_format_cost($value) {
 <!-- Add Ingredient Modal -->
 <div id="addModal" class="modal">
     <div class="modal-content">
-        <div class="modal-header"><h2>Add New Ingredient</h2></div>
+        <div class="modal-header"><h2><?php bakery_te('ingredient_stock.add'); ?></h2></div>
         <form method="POST">
             <?php echo bakery_csrf_field(); ?>
             <input type="hidden" name="action" value="add_ingredient">
 
             <div class="form-group">
-                <label for="name">Ingredient Name</label>
+                <label for="name"><?php bakery_te('common.name'); ?></label>
                 <input type="text" id="name" name="name" required>
             </div>
+            <?php if (!empty($stock_fields_ready)): ?>
+            <div class="form-group">
+                <label for="name_es"><?php bakery_te('ingredient_stock.name_es'); ?></label>
+                <input type="text" id="name_es" name="name_es" maxlength="100">
+            </div>
+            <div class="form-group">
+                <label for="item_kind"><?php bakery_te('ingredient_stock.kind'); ?></label>
+                <select id="item_kind" name="item_kind">
+                    <option value="ingredient"><?php bakery_te('ingredient_stock.filter_ingredients'); ?></option>
+                    <option value="packaging"><?php bakery_te('ingredient_stock.filter_packaging'); ?></option>
+                </select>
+            </div>
+            <?php endif; ?>
 
             <div class="form-group">
-                <label for="unit">Stock Unit</label>
+                <label for="unit"><?php bakery_te('ingredient_stock.unit'); ?></label>
                 <select id="unit" name="unit" required>
                     <?php foreach ($unit_options as $value => $label): ?>
                         <option value="<?php echo htmlspecialchars($value); ?>"><?php echo htmlspecialchars($label); ?></option>
@@ -1331,7 +1493,7 @@ function ingredients_format_cost($value) {
             <?php if ($inventory_ready): ?>
             <div class="form-row">
                 <div class="form-group">
-                    <label for="quantity_on_hand">Quantity on hand</label>
+                    <label for="quantity_on_hand"><?php bakery_te('ingredient_prices.on_hand'); ?></label>
                     <input type="number" id="quantity_on_hand" name="quantity_on_hand" step="0.001" min="0">
                 </div>
                 <div class="form-group">
@@ -1348,24 +1510,24 @@ function ingredients_format_cost($value) {
             <?php if ($purchasing_ready): ?>
             <div class="form-row">
                 <div class="form-group">
-                    <label for="package_size">Package size</label>
-                    <input type="number" id="package_size" name="package_size" step="0.001" min="0" placeholder="Amount per package">
+                    <label for="package_size"><?php bakery_te('ingredient_stock.package_size'); ?></label>
+                    <input type="number" id="package_size" name="package_size" step="0.001" min="0">
                 </div>
                 <div class="form-group">
-                    <label for="unit_cost">Cost per package ($)</label>
+                    <label for="unit_cost"><?php bakery_te('ingredient_stock.cost_pack'); ?></label>
                     <input type="number" id="unit_cost" name="unit_cost" step="0.01" min="0">
                 </div>
             </div>
             <?php endif; ?>
             <div class="form-group">
-                <label for="supplier_name">Supplier (optional)</label>
+                <label for="supplier_name"><?php bakery_te('ingredient_prices.vendor'); ?></label>
                 <input type="text" id="supplier_name" name="supplier_name" maxlength="255">
             </div>
             <?php endif; ?>
 
             <div class="modal-actions">
-                <button type="button" class="btn-secondary" onclick="hideModal('addModal')">Cancel</button>
-                <button type="submit" class="btn-primary">Add Ingredient</button>
+                <button type="button" class="btn-secondary" onclick="hideModal('addModal')"><?php bakery_te('common.cancel'); ?></button>
+                <button type="submit" class="btn-primary"><?php bakery_te('ingredient_stock.add'); ?></button>
             </div>
         </form>
     </div>
@@ -1374,19 +1536,32 @@ function ingredients_format_cost($value) {
 <!-- Edit Ingredient Modal -->
 <div id="editModal" class="modal">
     <div class="modal-content">
-        <div class="modal-header"><h2>Edit Ingredient</h2></div>
+        <div class="modal-header"><h2><?php bakery_te('ingredient_stock.edit'); ?></h2></div>
         <form method="POST">
             <?php echo bakery_csrf_field(); ?>
             <input type="hidden" name="action" value="edit_ingredient">
             <input type="hidden" name="id" id="edit_id">
 
             <div class="form-group">
-                <label for="edit_name">Ingredient Name</label>
+                <label for="edit_name"><?php bakery_te('common.name'); ?></label>
                 <input type="text" id="edit_name" name="name" required>
             </div>
+            <?php if (!empty($stock_fields_ready)): ?>
+            <div class="form-group">
+                <label for="edit_name_es"><?php bakery_te('ingredient_stock.name_es'); ?></label>
+                <input type="text" id="edit_name_es" name="name_es" maxlength="100">
+            </div>
+            <div class="form-group">
+                <label for="edit_item_kind"><?php bakery_te('ingredient_stock.kind'); ?></label>
+                <select id="edit_item_kind" name="item_kind">
+                    <option value="ingredient"><?php bakery_te('ingredient_stock.filter_ingredients'); ?></option>
+                    <option value="packaging"><?php bakery_te('ingredient_stock.filter_packaging'); ?></option>
+                </select>
+            </div>
+            <?php endif; ?>
 
             <div class="form-group">
-                <label for="edit_unit">Stock Unit</label>
+                <label for="edit_unit"><?php bakery_te('ingredient_stock.unit'); ?></label>
                 <select id="edit_unit" name="unit" required>
                     <?php foreach ($unit_options as $value => $label): ?>
                         <option value="<?php echo htmlspecialchars($value); ?>"><?php echo htmlspecialchars($label); ?></option>
@@ -1397,7 +1572,7 @@ function ingredients_format_cost($value) {
             <?php if ($inventory_ready): ?>
             <div class="form-row">
                 <div class="form-group">
-                    <label for="edit_quantity_on_hand">Quantity on hand</label>
+                    <label for="edit_quantity_on_hand"><?php bakery_te('ingredient_prices.on_hand'); ?></label>
                     <input type="number" id="edit_quantity_on_hand" name="quantity_on_hand" step="0.001" min="0">
                 </div>
                 <div class="form-group">
@@ -1414,24 +1589,24 @@ function ingredients_format_cost($value) {
             <?php if ($purchasing_ready): ?>
             <div class="form-row">
                 <div class="form-group">
-                    <label for="edit_package_size">Package size</label>
+                    <label for="edit_package_size"><?php bakery_te('ingredient_stock.package_size'); ?></label>
                     <input type="number" id="edit_package_size" name="package_size" step="0.001" min="0">
                 </div>
                 <div class="form-group">
-                    <label for="edit_unit_cost">Cost per package ($)</label>
+                    <label for="edit_unit_cost"><?php bakery_te('ingredient_stock.cost_pack'); ?></label>
                     <input type="number" id="edit_unit_cost" name="unit_cost" step="0.01" min="0">
                 </div>
             </div>
             <?php endif; ?>
             <div class="form-group">
-                <label for="edit_supplier_name">Supplier (optional)</label>
+                <label for="edit_supplier_name"><?php bakery_te('ingredient_prices.vendor'); ?></label>
                 <input type="text" id="edit_supplier_name" name="supplier_name" maxlength="255">
             </div>
             <?php endif; ?>
 
             <div class="modal-actions">
-                <button type="button" class="btn-secondary" onclick="hideModal('editModal')">Cancel</button>
-                <button type="submit" class="btn-primary">Save Changes</button>
+                <button type="button" class="btn-secondary" onclick="hideModal('editModal')"><?php bakery_te('common.cancel'); ?></button>
+                <button type="submit" class="btn-primary"><?php bakery_te('common.save'); ?></button>
             </div>
         </form>
     </div>
@@ -1468,10 +1643,11 @@ function ingredients_format_cost($value) {
 
         stepper.querySelectorAll('.qty-btn').forEach(function (btn) {
             btn.addEventListener('click', function () {
-                const step = parseFloat(btn.getAttribute('data-step')) || 0;
-                const current = parseFloat(input.value) || 0;
-                const next = Math.max(0, Math.round((current + step) * 1000) / 1000);
-                input.value = next === 0 ? '' : String(next);
+                const dir = parseFloat(btn.getAttribute('data-step')) || 0;
+                const pack = parseFloat(item && item.getAttribute('data-package-step')) || 1;
+                const current = input.value === '' ? 0 : (parseFloat(input.value) || 0);
+                const next = Math.max(0, Math.round((current + dir * pack) * 1000) / 1000);
+                input.value = String(next);
                 syncQty();
             });
         });
@@ -1484,7 +1660,9 @@ function ingredients_format_cost($value) {
             const panel = toggle.nextElementSibling;
             const isOpen = panel.classList.toggle('open');
             toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-            toggle.textContent = isOpen ? 'Hide package & supplier details' : 'Package & supplier details';
+            toggle.textContent = isOpen
+                ? <?php echo bakery_json_for_html(bakery_t('ingredient_stock.details_hide')); ?>
+                : <?php echo bakery_json_for_html(bakery_t('ingredient_stock.details')); ?>;
         });
     });
 })();
@@ -1504,6 +1682,8 @@ function showEditModal(ingredient) {
         ['edit_package_size', 'package_size'],
         ['edit_unit_cost', 'unit_cost'],
         ['edit_reorder_qty', 'reorder_qty'],
+        ['edit_name_es', 'name_es'],
+        ['edit_item_kind', 'item_kind'],
     ];
     fields.forEach(function ([elementId, key]) {
         const el = document.getElementById(elementId);
@@ -1519,7 +1699,7 @@ function hideModal(modalId) {
 }
 
 function confirmDelete(ingredient) {
-    if (!confirm('Delete ' + ingredient.name + '? This cannot be undone if the ingredient is used in formulas.')) {
+    if (!confirm(<?php echo bakery_json_for_html(bakery_t('ingredient_stock.delete_confirm')); ?>.replace(':name', ingredient.name))) {
         return;
     }
     const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
@@ -1538,6 +1718,53 @@ window.addEventListener('click', function (event) {
         event.target.style.display = 'none';
     }
 });
+</script>
+
+<div id="receiveModal" class="modal" data-sf-overlay hidden>
+    <div class="modal-content">
+        <div class="modal-header"><h2><?php bakery_te('baker_stock.receive'); ?></h2></div>
+        <form method="POST" id="receiveForm">
+            <?php echo bakery_csrf_field(); ?>
+            <input type="hidden" name="action" value="receive_stock">
+            <input type="hidden" name="ingredient_id" id="receive_ingredient_id" value="">
+            <input type="hidden" name="return_q" value="<?php echo htmlspecialchars($search_query); ?>">
+            <input type="hidden" name="return_kind" value="<?php echo htmlspecialchars($kind_filter); ?>">
+            <p id="receive_ingredient_name"></p>
+            <div class="form-group">
+                <label for="receive_packs"><?php bakery_te('baker_stock.packs'); ?></label>
+                <input type="number" id="receive_packs" name="packs" min="0.001" step="0.001" value="1" required>
+            </div>
+            <div class="form-group">
+                <label for="receive_price"><?php bakery_te('baker_stock.price_optional'); ?></label>
+                <input type="number" id="receive_price" name="price_per_pack" min="0" step="0.01">
+            </div>
+            <div class="modal-actions">
+                <button type="button" class="btn-secondary" data-sf-overlay-close onclick="hideReceiveModal()"><?php bakery_te('common.cancel'); ?></button>
+                <button type="submit" class="btn-primary"><?php bakery_te('common.save'); ?></button>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+(function () {
+    document.querySelectorAll('.receive-open').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            document.getElementById('receive_ingredient_id').value = btn.getAttribute('data-id') || '';
+            document.getElementById('receive_ingredient_name').textContent = btn.getAttribute('data-name') || '';
+            document.getElementById('receive_packs').value = '1';
+            document.getElementById('receive_price').value = '';
+            var modal = document.getElementById('receiveModal');
+            modal.hidden = false;
+            modal.style.display = 'block';
+        });
+    });
+})();
+function hideReceiveModal() {
+    var modal = document.getElementById('receiveModal');
+    if (!modal) return;
+    modal.hidden = true;
+    modal.style.display = 'none';
+}
 </script>
 
 <?php require_once 'includes/footer.php'; ?>

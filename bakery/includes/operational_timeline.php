@@ -52,6 +52,8 @@ define('BAKERY_OP_PORTAL_ISSUE_RESOLVED', 'portal_issue_resolved');
 define('BAKERY_OP_PORTAL_ACCOUNT_UPDATED', 'portal_account_updated');
 define('BAKERY_OP_PORTAL_ACCOUNT_CHANGE_REQUESTED', 'portal_account_change_requested');
 define('BAKERY_OP_EXCEPTION_WORK_COMPLETED', 'manager_exception_work_completed');
+define('BAKERY_OP_INGREDIENT_STOCK_COUNT', 'ingredient_stock_count');
+define('BAKERY_OP_INGREDIENT_STOCK_RECEIVE', 'ingredient_stock_receive');
 
 function bakery_operational_events_ready(PDO $db): bool
 {
@@ -365,6 +367,8 @@ function bakery_operational_event_category(string $eventType): string
         BAKERY_OP_PORTAL_ISSUE_RESOLVED => 'delivery',
         'inventory_production' => 'production',
         'inventory_count' => 'inventory',
+        BAKERY_OP_INGREDIENT_STOCK_COUNT => 'inventory',
+        BAKERY_OP_INGREDIENT_STOCK_RECEIVE => 'inventory',
         'inventory_load' => 'inventory',
         'inventory_load_correction' => 'inventory',
         'inventory_return' => 'inventory',
