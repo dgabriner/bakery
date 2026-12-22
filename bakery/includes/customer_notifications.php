@@ -484,16 +484,7 @@ function bakery_customer_notify_delivery_skipped(PDO $db, array $customer, $date
 function bakery_customer_notify_delivery_restored(PDO $db, array $customer, $date, $dailyOrderId = null) {
     $dateLabel = format_date($date, 'l M j');
     $title = bakery_t('portal.confirm_unskipped', ['date' => $dateLabel]);
-    if ($title === 'portal.confirm_unskipped') {
-        $title = $dateLabel . ' restored';
-    }
     $message = bakery_t('portal.notify_restore_message', ['date' => $dateLabel]);
-    if ($message === 'portal.notify_restore_message') {
-        $spanish = function_exists('bakery_locale') && bakery_locale() === 'es';
-        $message = $spanish
-            ? 'Su entrega del ' . $dateLabel . ' volvió al calendario.'
-            : 'Your delivery for ' . $dateLabel . ' is back on the schedule.';
-    }
     return bakery_customer_notify($db, (int)$customer['id'], BAKERY_CN_ORDER_DELIVERY_SKIPPED, $title, $message, [
         'dedupe_key' => 'unskip:' . (int)$customer['id'] . ':' . $date,
         'link_url' => 'customer_portal_calendar.php',

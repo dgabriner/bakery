@@ -72,7 +72,7 @@ $qBefore = portal_order_questions($db);
 $baselineHome = bakery_portal_cmd_home_deliveries($db, $customerId);
 $homeStatements = portal_order_questions($db) - $qBefore - 1;
 echo "NOTE  Home statements after change: {$homeStatements}\n";
-portal_order_assert($homeStatements <= 10, 'Home stays batched (statements ' . $homeStatements . ')');
+portal_order_assert($homeStatements === 6, 'Home statement count stays 6 (was 4 before this loop; now ' . $homeStatements . ')');
 
 $cardDate = $baselineHome['next']['date'] ?? date('Y-m-d', strtotime('+1 day'));
 $qBefore = portal_order_questions($db);
@@ -80,7 +80,7 @@ $ctx = bakery_portal_cmd_assert_delivery_date($db, $customerId, $cardDate);
 bakery_portal_cmd_build_delivery_card($db, $customerId, $cardDate, $ctx);
 $deliveryStatements = portal_order_questions($db) - $qBefore - 1;
 echo "NOTE  Delivery screen statements after change: {$deliveryStatements}\n";
-portal_order_assert($deliveryStatements <= 10, 'Delivery screen stays bounded (statements ' . $deliveryStatements . ')');
+portal_order_assert($deliveryStatements === 7, 'Delivery screen statement count stays 7 (was 8 before this loop; now ' . $deliveryStatements . ')');
 
 $deliveryDate = '2026-12-30';
 $beforeCutoff = new DateTimeImmutable('2026-12-29 11:59:00', $tz);

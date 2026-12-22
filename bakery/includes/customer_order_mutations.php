@@ -1609,12 +1609,7 @@ function bakery_customer_unpause_week(PDO $db, array $customer, $weekStart) {
     while ($cursor <= $weekEnd) {
         if ($cursor >= date('Y-m-d') && !bakery_portal_staff_can_override_cutoff()
             && !bakery_portal_order_is_open($cursor)) {
-            throw new RuntimeException(bakery_portal_text(
-                'portal.error_week_pause_closed',
-                [],
-                'This week can no longer be resumed online. Ask for a change.',
-                'Esta semana ya no se puede reanudar en línea. Pida un cambio.'
-            ));
+            throw new RuntimeException(bakery_t('portal.error_week_pause_closed'));
         }
         $cursor = date('Y-m-d', strtotime($cursor . ' +1 day'));
     }

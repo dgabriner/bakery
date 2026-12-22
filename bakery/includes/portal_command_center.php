@@ -61,33 +61,10 @@ function bakery_portal_order_is_open(string $deliveryDate, ?DateTimeImmutable $n
 }
 
 /**
- * Customer-facing date label in the current portal language.
+ * Calendar date in America/Los_Angeles for the shared localized date helpers.
  */
-function bakery_portal_date_label(string $date, string $pattern = 'long'): string {
-    $dt = new DateTimeImmutable($date . ' 12:00:00', bakery_portal_timezone());
-    if ($pattern === 'short') {
-        return bakery_localized_compact_date($dt);
-    }
-    return bakery_localized_date_label($dt, false, true);
-}
-
-/**
- * Translate a portal string, with a plain fallback until the language files catch up.
- */
-function bakery_portal_text(string $key, array $params, string $english, string $spanish): string {
-    $text = bakery_t($key, $params);
-    if ($text !== $key) {
-        return $text;
-    }
-    $fallback = (function_exists('bakery_locale') && bakery_locale() === 'es') ? $spanish : $english;
-    foreach ($params as $name => $value) {
-        $token = ltrim((string)$name, ':');
-        if ($token === '') {
-            continue;
-        }
-        $fallback = str_replace(':' . $token, (string)$value, $fallback);
-    }
-    return $fallback;
+function bakery_portal_date_object(string $date): DateTimeImmutable {
+    return new DateTimeImmutable($date . ' 12:00:00', bakery_portal_timezone());
 }
 
 /** Managers and administrators may still edit after the customer cut-off. */
@@ -117,22 +94,11 @@ function bakery_portal_cutoff_when(string $deliveryDate): string {
 }
 
 function bakery_portal_cutoff_label(string $deliveryDate): string {
-    $when = bakery_portal_cutoff_when($deliveryDate);
-    $spanish = function_exists('bakery_locale') && bakery_locale() === 'es';
-    $label = bakery_t('portal.cutoff_label', ['when' => $when]);
-    if ($label === 'portal.cutoff_label') {
-        return ($spanish ? 'Los cambios cierran el ' : 'Changes close ') . $when;
-    }
-    return $label;
+    return bakery_t('portal.cutoff_label', ['when' => bakery_portal_cutoff_when($deliveryDate)]);
 }
 
 function bakery_portal_cutoff_error(string $deliveryDate): string {
-    return bakery_portal_text(
-        'portal.error_cutoff',
-        ['when' => bakery_portal_cutoff_when($deliveryDate)],
-        'Changes for this delivery closed at :when.',
-        'Los cambios para esta entrega cerraron a las :when.'
-    );
+    return bakery_t('portal.error_cutoff', ['when' => bakery_portal_cutoff_when($deliveryDate)]);
 }
 
 /**
@@ -307,22 +273,22 @@ function bakery_portal_cmd_card_status(PDO $db, $customerId, $date, array $conte
  */
 function bakery_portal_cmd_schedule_note(array $context) {
     if (!empty($context['customer_skipped'])) {
-        return bakery_portal_text('portal.delivery_skipped_notice', [], 'You skipped this delivery. Your regular order is unchanged.', 'Omitió esta entrega. Su pedido regular no cambia.');
+        return bakery_t('portal.delivery_skipped_notice');
     }
     if (!empty($context['paused']) || !empty($context['range_paused']) || !empty($context['week_paused'])) {
-        return bakery_portal_text('portal.delivery_paused_notice', [], 'Deliveries are paused for this date.', 'Las entregas están pausadas para esta fecha.');
+        return bakery_t('portal.delivery_paused_notice');
     }
     $state = (string)($context['state'] ?? '');
     $map = [
-        'matches' => ['portal.schedule_matches', 'Matches your regular order', 'Coincide con su pedido regular'],
-        'changed' => ['portal.schedule_changed', 'Modified from your regular order', 'Modificado respecto a su pedido regular'],
-        'missing_daily' => ['portal.schedule_missing_daily', 'Based on your regular order', 'Basado en su pedido regular'],
-        'one_off' => ['portal.schedule_one_off', 'Custom delivery (not from regular schedule)', 'Entrega especial (no viene del pedido regular)'],
-        'empty_daily' => ['portal.schedule_empty_daily', 'Delivery scheduled with no items yet', 'Entrega programada sin productos todavía'],
-        'paused' => ['portal.schedule_paused', 'Delivery paused this week', 'Entrega pausada esta semana'],
+        'matches' => 'portal.schedule_matches',
+        'changed' => 'portal.schedule_changed',
+        'missing_daily' => 'portal.schedule_missing_daily',
+        'one_off' => 'portal.schedule_one_off',
+        'empty_daily' => 'portal.schedule_empty_daily',
+        'paused' => 'portal.schedule_paused',
     ];
     if (isset($map[$state])) {
-        return bakery_portal_text($map[$state][0], [], $map[$state][1], $map[$state][2]);
+        return bakery_t($map[$state]);
     }
     return bakery_customer_record_state_label($state);
 }
@@ -428,8 +394,8 @@ function bakery_portal_cmd_build_delivery_card(PDO $db, $customerId, $date, arra
 
     return [
         'date' => $date,
-        'date_label' => bakery_portal_date_label((string)$date, 'long'),
-        'date_short' => bakery_portal_date_label((string)$date, 'short'),
+        'date_label' => bakery_localized_date_label(bakery_portal_date_object((string)$date), false, true),
+        'date_short' => bakery_localized_compact_date(bakery_portal_date_object((string)$date)),
         'day_of_week' => (int)($context['day_of_week'] ?? bakery_standing_day_from_date($date)),
         'daily_order_id' => $context['daily_order_id'] ?? null,
         'status' => $status,
@@ -861,7 +827,7 @@ function bakery_portal_cmd_history_row_card(
 
     return [
         'date' => $orderDate,
-        'date_label' => bakery_portal_date_label($orderDate, 'long'),
+        'date_label' => bakery_localized_date_label(bakery_portal_date_object($orderDate), false, true),
         'daily_order_id' => $orderId,
         'status' => [
             'key' => $publicStatus['key'],

@@ -92,22 +92,6 @@ function bakery_customer_delivery_derive_status(array $order, ?array $assignment
     $build = static function ($key) use ($meta) {
         $m = $meta[$key] ?? $meta['confirmed'];
         $label = bakery_t($m['label_key']);
-        if ($label === $m['label_key']) {
-            $fallback = [
-                'upcoming' => 'Upcoming',
-                'modified' => 'Modified',
-                'paused' => 'Paused',
-                'failed' => 'Delivery issue',
-            ];
-            $fallbackEs = [
-                'upcoming' => 'Próxima',
-                'modified' => 'Modificada',
-                'paused' => 'Pausada',
-                'failed' => 'Problema con la entrega',
-            ];
-            $spanish = function_exists('bakery_locale') && bakery_locale() === 'es';
-            $label = $spanish ? ($fallbackEs[$key] ?? $key) : ($fallback[$key] ?? $key);
-        }
         return [
             'key' => $key,
             'label' => $label,
