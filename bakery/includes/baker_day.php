@@ -22,6 +22,27 @@ function bakery_baker_day_zone(): DateTimeZone
 }
 
 /**
+ * Use the language key when it exists. Until the integrator adds the key,
+ * show the plain fallback so bakers still see the time, the short word, and the holiday name.
+ *
+ * @param array<string,string> $replace
+ */
+function bakery_baker_day_label(string $key, array $replace, string $fallbackEn, string $fallbackEs): string
+{
+    if (function_exists('bakery_t')) {
+        $text = bakery_t($key, $replace);
+        if ($text !== $key) {
+            return $text;
+        }
+    }
+    $fallback = (function_exists('bakery_locale') && bakery_locale() === 'es') ? $fallbackEs : $fallbackEn;
+    foreach ($replace as $name => $value) {
+        $fallback = str_replace(':' . $name, (string)$value, $fallback);
+    }
+    return $fallback;
+}
+
+/**
  * Delivery date the bake sheet opens on. The sheet is keyed on the delivery
  * day, not the weekday the dough was mixed. Friday evening opens Saturday,
  * the first delivery of Friday's bake. Saturday opens Sunday. Sunday opens
