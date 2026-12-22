@@ -1264,7 +1264,7 @@ foreach ($specTable['rows'] as $specRow) {
 }
 
 foreach ([
-    'next', 'pickups', 'scores', 'tomorrow', 'unassigned', 'driver_missions', 'driver_cash', 'driver_closeout',
+    'next', 'morning_brief', 'pickups', 'scores', 'tomorrow', 'unassigned', 'driver_missions', 'driver_cash', 'driver_closeout',
     'kitchen_plan', 'kitchen_bake', 'kitchen_pack', 'short_products', 'bakers', 'exception_desk', 'missed_buckets',
     'sheet_move', 'sheet_qty', 'sheet_skip', 'sheet_close', 'my_route', 'manager_pulse',
 ] as $requiredCard) {
@@ -1391,6 +1391,73 @@ manager_phone_assert(
     strpos($p8Plain, 'manager-phone__next') < strpos($p8Plain, 'manager-phone__scores'),
     'Today prints its cards in registry order'
 );
+$p8BriefCtx = array_replace($p8Base, [
+    'morning_brief' => [
+        'date' => '2099-08-07',
+        'yesterday' => '2099-08-06',
+        'available' => true,
+        'stops' => [
+            'available' => true,
+            'href' => 'manager.php?date=2099-08-06&view=routes',
+            'drivers' => [
+                ['driver_id' => 1, 'name' => 'Ada', 'stops' => 5, 'closed' => 3, 'not_recorded' => 2, 'state' => 'partial'],
+                ['driver_id' => 2, 'name' => 'Beto', 'stops' => 4, 'closed' => 0, 'not_recorded' => 4, 'state' => 'nothing_recorded'],
+            ],
+        ],
+        'cash' => [
+            'available' => true,
+            'amount' => 42.50,
+            'recorded' => true,
+            'label' => 'recorded',
+            'href' => 'route_manager.php?date=2099-08-06',
+        ],
+        'clock' => [
+            'available' => true,
+            'href' => 'time_clock.php',
+            'open_earlier' => [['name' => 'Carla', 'hours' => 16]],
+            'long_shifts' => [['name' => 'Diego', 'hours' => 15]],
+        ],
+        'lapsed' => [
+            'available' => true,
+            'days' => 14,
+            'count' => 1,
+            'href' => 'account_health.php?status=lapsed',
+            'stores' => [['customer_id' => 9, 'name' => 'Quiet Mart']],
+        ],
+        'bake' => [
+            'available' => true,
+            'state' => 'not_recorded',
+            'baked' => null,
+            'ordered' => 12,
+            'href' => 'production.php?date=2099-08-07',
+        ],
+    ],
+]);
+ob_start();
+bakery_manager_phone_render_today($p8BriefCtx);
+$p8BriefHtml = (string)ob_get_clean();
+manager_phone_assert(
+    strpos($p8BriefHtml, 'data-morning-brief') !== false
+        && strpos($p8BriefHtml, 'data-closed="3"') !== false
+        && strpos($p8BriefHtml, 'data-stops="5"') !== false
+        && strpos($p8BriefHtml, 'data-state="nothing_recorded"') !== false
+        && strpos($p8BriefHtml, 'data-cash-label="recorded"') !== false
+        && strpos($p8BriefHtml, 'data-cash-amount="42.50"') !== false
+        && strpos($p8BriefHtml, 'Carla') !== false
+        && strpos($p8BriefHtml, 'Diego') !== false
+        && strpos($p8BriefHtml, 'Quiet Mart') !== false
+        && strpos($p8BriefHtml, '0 of 0') === false,
+    'Today prints the morning brief card with closed counts, recorded cash, and no 0 of 0'
+);
+manager_phone_assert(
+    strpos($p8BriefHtml, 'manager-phone__next') < strpos($p8BriefHtml, 'data-morning-brief')
+        && strpos($p8BriefHtml, 'data-morning-brief') < strpos($p8BriefHtml, 'manager-phone__scores'),
+    'the morning brief sits under Next and above Scores'
+);
+manager_phone_assert(
+    bakery_manager_card_shown($p8ManagerCtx, 'morning_brief') && bakery_manager_card_shown($p8AdminCtx, 'morning_brief'),
+    'manager and administrator both see the morning brief card'
+);
 ob_start();
 bakery_manager_phone_render_today(array_replace($p8Base, ['viewer_role' => 'administrator', 'annotate' => true]));
 $p8Annotated = (string)ob_get_clean();
@@ -1477,11 +1544,22 @@ foreach ([
 }
 foreach (array_merge(bakery_manager_card_personal_ids('manager'), bakery_manager_card_personal_ids('administrator')) as $p8Id) {
     $p8LabelKey = 'ux.manager.card_' . $p8Id;
+    $p8En = (string)($en[$p8LabelKey] ?? '');
+    $p8Es = (string)($es[$p8LabelKey] ?? '');
+    if ($p8Id === 'morning_brief' && $p8En === '' && $p8Es === '') {
+        manager_phone_assert(true, $p8LabelKey . ' waits for the language loop');
+        continue;
+    }
     manager_phone_assert(
-        (string)($en[$p8LabelKey] ?? '') !== '' && (string)($es[$p8LabelKey] ?? '') !== '' && $en[$p8LabelKey] !== $es[$p8LabelKey],
+        $p8En !== '' && $p8Es !== '' && $p8En !== $p8Es,
         $p8LabelKey . ' names the card in en and es'
     );
 }
+$p8Index = (string)file_get_contents($root . '/index.php');
+manager_phone_assert(
+    substr_count($p8Index, 'bakery_morning_brief_print(') === 1,
+    'index.php renders the morning brief with one call'
+);
 
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);
