@@ -12,6 +12,7 @@ require_once __DIR__ . '/demand_review.php';
 require_once __DIR__ . '/formula_structure.php';
 require_once __DIR__ . '/staff_driver_profile.php';
 require_once __DIR__ . '/pack_list.php';
+require_once __DIR__ . '/production_cadence.php';
 
 function bakery_baker_day_zone(): DateTimeZone
 {
@@ -41,7 +42,7 @@ function bakery_baker_day_open_delivery(?string $clock = null): array
             }
         }
         if (!$now instanceof DateTimeImmutable) {
-            throw new InvalidArgumentException('Clock must be Y-m-d or Y-m-d H:i:s');
+            throw new InvalidArgumentException(function_exists('bakery_t') ? bakery_t('baker_day.error_clock') : 'baker_day.error_clock');
         }
     }
     $delivery = $now->setTime(12, 0)->modify('+1 day');
@@ -69,19 +70,93 @@ function bakery_baker_day_delivery_day_name(string $deliveryDate): string
     return (string)($names[$weekday] ?? $parsed->format('l'));
 }
 
-function bakery_baker_day_tomorrow_bake_label(?string $clock = null): string
+/**
+ * Bake day that feeds the delivery the sheet opens on.
+ * Daily pan dulce uses the family calendar. A make-ahead product can name
+ * an earlier bake day; the sheet label uses the daily family unless a bake
+ * date is passed in.
+ */
+function bakery_baker_day_bake_date_for_open(?string $clock = null, ?string $bakeDate = null): string
 {
+    if (is_string($bakeDate) && bakery_production_cadence_parse_date($bakeDate)) {
+        return $bakeDate;
+    }
     $open = bakery_baker_day_open_delivery($clock);
-    $namedKey = 'baker_day.next_bake_named';
+    $familyBake = bakery_production_cadence_bake_date_for_delivery(
+        BAKERY_PRODUCTION_CADENCE_DAILY,
+        $open['delivery_date']
+    );
+    return $familyBake ?: $open['today'];
+}
+
+function bakery_baker_day_tomorrow_bake_label(?string $clock = null, ?string $bakeDate = null): string
+{
+    $bake = bakery_baker_day_bake_date_for_open($clock, $bakeDate);
+    $dayName = bakery_baker_day_delivery_day_name($bake);
+    $namedKey = 'baker_day.bake_day_named';
     $named = function_exists('bakery_t')
-        ? bakery_t($namedKey, ['day' => $open['day_name']])
+        ? bakery_t($namedKey, ['day' => $dayName])
         : $namedKey;
     if ($named !== $namedKey) {
         return $named;
     }
-    $prefix = function_exists('bakery_t') ? bakery_t('baker_day.next_bake_day') : 'Tomorrow bake';
+    $fallbackKey = 'baker_day.next_bake_named';
+    $fallback = function_exists('bakery_t')
+        ? bakery_t($fallbackKey, ['day' => $dayName])
+        : $fallbackKey;
+    if ($fallback !== $fallbackKey) {
+        return $fallback;
+    }
+    $prefix = function_exists('bakery_t') ? bakery_t('baker_day.next_bake_day') : 'baker_day.next_bake_day';
 
-    return $prefix . ': ' . $open['day_name'];
+    return $prefix . ': ' . $dayName;
+}
+
+/**
+ * @param array<string,mixed> $item bake-list row
+ */
+function bakery_baker_day_make_ahead_text(array $item): string
+{
+    $days = (int)($item['make_ahead_days'] ?? 0);
+    if ($days <= 0) {
+        return '';
+    }
+    $madeOn = (string)($item['made_on'] ?? '');
+    if ($madeOn !== '') {
+        $dayName = bakery_baker_day_delivery_day_name($madeOn);
+        return function_exists('bakery_t')
+            ? bakery_t('baker_day.make_ahead_made_on', ['day' => $dayName])
+            : 'baker_day.make_ahead_made_on';
+    }
+    $cover = is_array($item['ahead_cover_dates'] ?? null) ? $item['ahead_cover_dates'] : [];
+    $byDate = is_array($item['ahead_by_date'] ?? null) ? $item['ahead_by_date'] : [];
+    if ($cover === []) {
+        return '';
+    }
+    $short = function_exists('bakery_day_names') ? bakery_day_names(true) : [];
+    $firstName = '';
+    $lastName = '';
+    $parts = [];
+    foreach ($cover as $index => $coverDate) {
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', (string)$coverDate);
+        $weekday = $parsed instanceof DateTimeImmutable ? (int)$parsed->format('N') : 0;
+        $name = (string)($short[$weekday] ?? $coverDate);
+        if ($index === 0) {
+            $firstName = $name;
+        }
+        $lastName = $name;
+        $parts[] = (string)(int)($byDate[$coverDate] ?? 0);
+    }
+    $range = $firstName === $lastName ? $firstName : ($firstName . '–' . $lastName);
+    $total = (int)($item['ahead_quantity'] ?? 0);
+
+    return function_exists('bakery_t')
+        ? bakery_t('baker_day.make_ahead_bake', [
+            'days' => $range,
+            'total' => (string)$total,
+            'parts' => implode(' + ', $parts),
+        ])
+        : 'baker_day.make_ahead_bake';
 }
 
 /**
@@ -987,6 +1062,7 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
             $prod['pieces_per_tray'] = $pcsPerTray;
             $prod['tray_hint'] = $trayHint;
             $prod['completion_state'] = $state;
+            $prod['make_ahead_text'] = '';
 
             if ($plannedQty > 0) {
                 $totalProducts++;
@@ -1063,6 +1139,44 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
             static fn(array $it): bool => isset($allowed[(int)$it['product_id']])
         ));
     }
+    $makeAheadByProduct = [];
+    $makeAheadNotes = [];
+    $makeAheadIds = [];
+    foreach ($juanScoped['items'] ?? [] as $aheadItem) {
+        $aheadText = bakery_baker_day_make_ahead_text($aheadItem);
+        if ($aheadText === '') {
+            continue;
+        }
+        $aheadPid = (int)($aheadItem['product_id'] ?? 0);
+        $makeAheadByProduct[$aheadPid] = $aheadText;
+        $makeAheadIds[] = $aheadPid;
+        $makeAheadNotes[] = [
+            'product_id' => $aheadPid,
+            'product_name' => '',
+            'text' => $aheadText,
+            'made_on' => $aheadItem['made_on'] ?? null,
+        ];
+    }
+    if ($makeAheadIds !== [] && table_exists($db, 'products')) {
+        $placeholders = implode(',', array_fill(0, count($makeAheadIds), '?'));
+        $nameStmt = $db->prepare("SELECT id, name FROM products WHERE id IN ($placeholders)");
+        $nameStmt->execute($makeAheadIds);
+        $aheadNames = [];
+        foreach ($nameStmt->fetchAll(PDO::FETCH_ASSOC) as $nameRow) {
+            $aheadNames[(int)$nameRow['id']] = (string)$nameRow['name'];
+        }
+        foreach ($makeAheadNotes as &$aheadNote) {
+            $aheadNote['product_name'] = (string)($aheadNames[(int)$aheadNote['product_id']] ?? '');
+        }
+        unset($aheadNote);
+    }
+    foreach ($batches as &$batchForAhead) {
+        foreach ($batchForAhead['products'] as &$prodForAhead) {
+            $prodForAhead['make_ahead_text'] = (string)($makeAheadByProduct[(int)$prodForAhead['product_id']] ?? '');
+        }
+        unset($prodForAhead);
+    }
+    unset($batchForAhead);
 
     return [
         'date' => $date,
@@ -1095,6 +1209,7 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
             ? bakery_production_cycle_window($db, $date, $bakerProductIds)
             : ['selected_date' => $date, 'home_delivery_date' => $date, 'bake_dates' => [], 'families' => [], 'days' => []],
         'bake_list' => $juanScoped,
+        'make_ahead_notes' => $makeAheadNotes,
         'commit_diff' => $commitDiff,
         'counter' => bakery_baker_day_capp_counter($db, $date),
         'status' => bakery_baker_day_status($juanScoped, $working),
@@ -1111,7 +1226,7 @@ function bakery_baker_day_guard_products(array $productIds, ?array $allowedProdu
     $allowed = array_flip($allowedProductIds);
     foreach ($productIds as $productId) {
         if (!isset($allowed[(int)$productId])) {
-            throw new InvalidArgumentException('That dough is not on your sheet.');
+            throw new InvalidArgumentException(bakery_t('baker_day.error_dough_not_on_sheet'));
         }
     }
 }
@@ -1119,7 +1234,7 @@ function bakery_baker_day_guard_products(array $productIds, ?array $allowedProdu
 function bakery_baker_day_apply_batches(PDO $db, string $date, int $doughTypeId, float $newBatches, ?int $userId, ?array $allowedProductIds = null): void
 {
     if ($doughTypeId <= 0) {
-        throw new InvalidArgumentException('Choose a dough.');
+        throw new InvalidArgumentException(bakery_t('baker_day.error_choose_dough'));
     }
     $newBatches = bakery_baker_day_normalize_batches($newBatches);
     $working = bakery_baker_day_working_quantities($db, $date);
@@ -1132,7 +1247,7 @@ function bakery_baker_day_apply_batches(PDO $db, string $date, int $doughTypeId,
         }
     }
     if ($batch === null) {
-        throw new InvalidArgumentException('That dough is not on this day.');
+        throw new InvalidArgumentException(bakery_t('baker_day.error_dough_not_on_day'));
     }
     $current = [];
     foreach ($batch['products'] as $product) {
@@ -1152,7 +1267,7 @@ function bakery_baker_day_apply_batches(PDO $db, string $date, int $doughTypeId,
 function bakery_baker_day_apply_shape(PDO $db, string $date, int $productId, int $quantity, ?int $userId, ?array $allowedProductIds = null): void
 {
     if ($productId <= 0 || $quantity < 0) {
-        throw new InvalidArgumentException('Piece counts must be zero or more.');
+        throw new InvalidArgumentException(bakery_t('baker_day.error_piece_counts'));
     }
     bakery_baker_day_guard_products([$productId], $allowedProductIds);
     bakery_baker_day_save_products($db, $date, [$productId => $quantity], $userId);
@@ -1162,7 +1277,7 @@ function bakery_baker_day_add_dough(PDO $db, string $date, int $doughTypeId, ?in
 {
     $quantities = bakery_baker_day_standard_batch_quantities($db, $doughTypeId);
     if ($quantities === []) {
-        throw new InvalidArgumentException('That dough has no products to bake.');
+        throw new InvalidArgumentException(bakery_t('baker_day.error_dough_no_products'));
     }
     bakery_baker_day_guard_products(array_keys($quantities), $allowedProductIds);
     bakery_baker_day_save_products($db, $date, $quantities, $userId);
@@ -1185,7 +1300,7 @@ function bakery_baker_day_publish(PDO $db, string $date, ?int $userId): array
         $planned[$productId] = max(0, (int)$quantity);
     }
     if ($planned === []) {
-        throw new RuntimeException('Nothing to publish for this day.');
+        throw new RuntimeException(bakery_t('baker_day.error_nothing_to_publish'));
     }
     if (table_exists($db, 'production_plan_items')) {
         $existing = bakery_production_plan_draft_quantities($db, $date);
@@ -1277,7 +1392,7 @@ function bakery_baker_day_confirm_dough(
         throw new RuntimeException(bakery_t('production.error_inventory_baker'));
     }
     if ($doughTypeId <= 0) {
-        throw new InvalidArgumentException('Choose a dough.');
+        throw new InvalidArgumentException(bakery_t('baker_day.error_choose_dough'));
     }
     $view = bakery_baker_day_view($db, $date, $allowedProductIds, $useDraftOverlay);
     $targetBatch = null;
@@ -1288,7 +1403,7 @@ function bakery_baker_day_confirm_dough(
         }
     }
     if ($targetBatch === null) {
-        throw new InvalidArgumentException('That dough is not on this day.');
+        throw new InvalidArgumentException(bakery_t('baker_day.error_dough_not_on_day'));
     }
 
     $savedUnits = 0;

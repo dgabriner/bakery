@@ -86,6 +86,40 @@ $assert(count($monLegs) === 2, 'Monday delivery shows both families');
 $assert($monLegs[0]['family'] === BAKERY_PRODUCTION_CADENCE_DAILY && $monLegs[0]['bake_date'] === '2026-08-21', 'Monday daily leg is Friday');
 $assert($monLegs[1]['family'] === BAKERY_PRODUCTION_CADENCE_SOUR_FLOUR && $monLegs[1]['bake_date'] === '2026-08-23', 'Monday SF leg is Sunday');
 
+$assert(bakery_production_make_ahead_cover_length(0) === 1, 'N = 0 covers one delivery day');
+$assert(bakery_production_make_ahead_cover_length(2) === 3, 'N = 2 covers three delivery days');
+$windowProbe = null;
+$scan = new DateTimeImmutable('2026-12-14');
+for ($i = 0; $i < 12; $i++) {
+    $first = $scan->modify('+1 day')->format('Y-m-d');
+    $window = bakery_production_make_ahead_window(2, $first);
+    if (is_array($window) && ($window['bake_date'] ?? '') === $scan->format('Y-m-d')) {
+        $windowProbe = $window;
+        break;
+    }
+    $scan = $scan->modify('+1 day');
+}
+$assert(is_array($windowProbe) && count($windowProbe['cover_dates']) === 3, 'a make-ahead window for N = 2 lists three delivery dates');
+$later = bakery_production_make_ahead_window(2, $windowProbe['cover_dates'][1]);
+$assert(is_array($later) && !empty($later['later_covered']) && $later['bake_date'] === $windowProbe['bake_date'], 'the second covered day points back to the same bake day');
+
+require_once $root . '/tests/isolate_test_db.php';
+require_once $root . '/includes/config.php';
+require_once $root . '/includes/database.php';
+require_once $root . '/includes/test_target_guard.php';
+require_once $root . '/includes/production_plan.php';
+$db = check_mysql_connection();
+bakery_assert_local_test_target($db);
+
+if (!column_exists($db, 'products', 'make_ahead_days')) {
+    $missing = bakery_production_make_ahead($db, $windowProbe['bake_date']);
+    $assert($missing === [], 'make-ahead is empty before the column exists');
+    $db->exec((string)file_get_contents($root . '/database/schema/131_product_make_ahead.sql'));
+    bakery_forget_column_exists('products', 'make_ahead_days');
+}
+$assert(column_exists($db, 'products', 'make_ahead_days'), 'make_ahead_days column exists after the migration');
+$assert(bakery_production_make_ahead_days_map($db) === [], 'every product ships at make-ahead 0');
+
 if ($failures > 0) {
     fwrite(STDERR, "$failures production cadence assertion(s) failed\n");
     exit(1);
