@@ -1293,6 +1293,136 @@ function bakery_portal_ensure_daily_order(PDO $db, $customerId, $orderDate) {
     return (int)$row['id'];
 }
 
+/**
+ * Canonical portal mutation: add/increase a product on a specific delivery date.
+ * Uses bakery_resolve_customer_price (full tier + Pan Dulce rules), not staff daily_orders pricing.
+ *
+ * Agent 2 handoff: if shared bakery_daily_order_add_item() is introduced, delegate here.
+ */
+function bakery_portal_add_to_daily_order(PDO $db, array $customer, $orderDate, $productId, $quantity) {
+    $customerId = (int)$customer['id'];
+    $productId = (int)$productId;
+    $quantity = (int)$quantity;
+    if ($quantity <= 0) {
+        throw new InvalidArgumentException('Quantity must be at least 1');
+    }
+
+    $dateObject = DateTime::createFromFormat('!Y-m-d', (string)$orderDate);
+    if (!$dateObject || $dateObject->format('Y-m-d') !== $orderDate) {
+        throw new InvalidArgumentException('Invalid delivery date');
+    }
+
+    $allowed = false;
+    foreach (bakery_portal_upcoming_deliveries($db, $customerId, $customer) as $delivery) {
+        if ($delivery['date'] === $orderDate) {
+            $allowed = true;
+            break;
+        }
+    }
+    if (!$allowed) {
+        throw new InvalidArgumentException('That delivery date is not available for changes');
+    }
+
+    $product = bakery_portal_load_product($db, $productId);
+    if (!$product) {
+        throw new InvalidArgumentException('Product not found');
+    }
+
+    $orderId = bakery_portal_ensure_daily_order($db, $customerId, $orderDate);
+    $unitPrice = bakery_resolve_customer_price($db, $customer, $product);
+    $lineTotal = $quantity * $unitPrice;
+
+    $stmt = $db->prepare(
+        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+             quantity = quantity + VALUES(quantity),
+             line_total = quantity * unit_price'
+    );
+    $stmt->execute([$orderId, $productId, $quantity, $unitPrice, $lineTotal]);
+    bakery_portal_update_daily_order_total($db, $orderId);
+
+    $qtyStmt = $db->prepare(
+        'SELECT quantity FROM daily_order_items WHERE daily_order_id = ? AND product_id = ? LIMIT 1'
+    );
+    $qtyStmt->execute([$orderId, $productId]);
+    $newQty = (int)$qtyStmt->fetchColumn();
+
+    if (function_exists('bakery_record_operational_event') && defined('BAKERY_OP_DAILY_ORDER_ITEM_ADDED')) {
+        bakery_record_operational_event($db, BAKERY_OP_DAILY_ORDER_ITEM_ADDED,
+            'Customer added ' . $quantity . ' × ' . $product['name'] . ' via portal', [
+            'operational_date' => $orderDate,
+            'customer_id' => $customerId,
+            'daily_order_id' => $orderId,
+            'product_id' => $productId,
+            'metadata' => [
+                'quantity_added' => $quantity,
+                'new_quantity' => $newQty,
+                'source' => 'customer_portal_catalog',
+            ],
+        ]);
+    }
+
+    return [
+        'daily_order_id' => $orderId,
+        'order_date' => $orderDate,
+        'order_date_label' => date('l, M j', strtotime($orderDate)),
+        'product_id' => $productId,
+        'product_name' => $product['name'],
+        'quantity_added' => $quantity,
+        'new_quantity' => $newQty,
+        'unit_price' => $unitPrice,
+    ];
+}
+
+/**
+ * Add/increase a product on the customer's recurring standing schedule.
+ */
+function bakery_portal_add_to_standing_order(PDO $db, array $customer, $dayOfWeek, $productId, $quantity) {
+    $customerId = (int)$customer['id'];
+    $productId = (int)$productId;
+    $quantity = (int)$quantity;
+    $dayOfWeek = bakery_normalize_standing_day($dayOfWeek);
+
+    if ($quantity <= 0) {
+        throw new InvalidArgumentException('Quantity must be at least 1');
+    }
+    if ($dayOfWeek < 1 || $dayOfWeek > 7) {
+        throw new InvalidArgumentException('Invalid weekday');
+    }
+
+    $allowedDays = array_column(bakery_portal_standing_order_days($db, $customerId), 'day_of_week');
+    if (!in_array($dayOfWeek, $allowedDays, true)) {
+        throw new InvalidArgumentException('That weekday is not on your delivery schedule');
+    }
+
+    $product = bakery_portal_load_product($db, $productId);
+    if (!$product) {
+        throw new InvalidArgumentException('Product not found');
+    }
+
+    $dayClause = bakery_standing_day_in_clause($dayOfWeek);
+    $existingStmt = $db->prepare(
+        'SELECT COALESCE(SUM(quantity), 0) FROM standing_orders
+         WHERE customer_id = ? AND product_id = ? AND day_of_week ' . $dayClause['sql']
+    );
+    $existingStmt->execute(array_merge([$customerId, $productId], $dayClause['values']));
+    $existingQty = (int)$existingStmt->fetchColumn();
+    $newQty = $existingQty + $quantity;
+
+    bakery_standing_order_upsert($db, $customerId, $productId, $dayOfWeek, $newQty);
+
+    $dayLabels = bakery_standing_day_labels();
+    return [
+        'day_of_week' => $dayOfWeek,
+        'day_label' => $dayLabels[$dayOfWeek] ?? (string)$dayOfWeek,
+        'product_id' => $productId,
+        'product_name' => $product['name'],
+        'quantity_added' => $quantity,
+        'new_quantity' => $newQty,
+    ];
+}
+
 /** One tip form render: 8–64 url-safe characters, same shape as checkout keys. */
 function bakery_portal_tip_client_key(string $raw): string
 {
