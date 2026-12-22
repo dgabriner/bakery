@@ -280,6 +280,19 @@ try {
         }
         $skipUndoIds = bakery_daily_order_skip_undo_ids($db, $skipIds);
         $unassignedStops = bakery_daily_order_unassigned_stops($db, $selectedDate);
+        $unassignedIds = array_map(static function (array $stop): int {
+            return (int)$stop['daily_order_id'];
+        }, $unassignedStops);
+        if ($unassignedIds !== [] && function_exists('bakery_order_lock_states')) {
+            $orderLocks += bakery_order_lock_states($db, $unassignedIds);
+        }
+        $unassignedStops = array_values(array_filter(
+            $unassignedStops,
+            static function (array $stop) use ($orderLocks): bool {
+                $level = (string)($orderLocks[(int)$stop['daily_order_id']]['level'] ?? 'open');
+                return $level !== 'invoiced' && $level !== 'delivered';
+            }
+        ));
     } catch (Throwable $skipListError) {
         error_log('daily order skip list: ' . $skipListError->getMessage());
     }

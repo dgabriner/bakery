@@ -28,6 +28,8 @@ require_once $root . '/includes/demand_review.php';
 require_once $root . '/includes/pan_dulce_standards.php';
 require_once $root . '/includes/customer_delivery_issues.php';
 require_once $root . '/includes/zazie_weekly_sheet.php';
+require_once $root . '/includes/daily_order_generation.php';
+require_once $root . '/includes/daily_order_skip.php';
 
 if (function_exists('bakery_set_locale')) {
     $GLOBALS['bakery_i18n_catalog'] = null;
@@ -408,6 +410,76 @@ try {
     ], $admin);
     assert_true(($removed['success'] ?? false) === true, 'admin remove with a typed reason succeeds');
     assert_eq(0, (int)$db->query('SELECT COUNT(*) FROM daily_orders WHERE id = ' . (int)$emptyDelivered)->fetchColumn(), 'delivered empty order is removed after the admin reason');
+
+    echo "\n=== Skip and generate leave an invoiced order unchanged ===\n";
+    $skipDate = '2098-06-03';
+    $insertCustomer->execute([$stamp . ' skip open', 'North Zone', $stamp . '-skip@example.test', '5 Lock Street', '555-0104', 'signature', 'retail', null]);
+    $skipOpenCustomer = (int)$db->lastInsertId();
+    $customerIds[] = $skipOpenCustomer;
+    $skipOpenId = $make($skipDate, 'pending', $conchaId, 8, 0.69, null, null, null, null, $skipOpenCustomer);
+    $invBeforeSkip = ol_line($db, $invoicedId, $conchaId);
+    $invHeaderBeforeSkip = ol_order($db, $invoicedId);
+
+    $skipActionThrew = false;
+    $skipAction = ['success' => true];
+    try {
+        $skipAction = bakery_daily_orders_action_skip_dated_day($db, [
+            'order_id' => $invoicedId,
+            'date' => $skipDate,
+        ], $admin);
+    } catch (RuntimeException $e) {
+        $skipActionThrew = true;
+    }
+    assert_true($skipActionThrew || (($skipAction['success'] ?? true) === false), 'Daily Orders skip refuses an invoiced order');
+    assert_eq(24, (int)ol_line($db, $invoicedId, $conchaId)['quantity'], 'skip dated day leaves the invoiced quantity at 24');
+    ol_money(0.69, ol_line($db, $invoicedId, $conchaId)['unit_price'], 'skip dated day leaves the invoiced unit price');
+    ol_money((float)$invHeaderBeforeSkip['total_amount'], ol_order($db, $invoicedId)['total_amount'], 'skip dated day leaves the invoiced total');
+
+    $bulkSkip = bakery_daily_orders_action_skip_unassigned($db, [
+        'date' => $skipDate,
+        'order_ids' => $invoicedId . ',' . $skipOpenId,
+    ], $admin);
+    assert_true(($bulkSkip['success'] ?? false) === true, 'skip unassigned stops succeeds when an invoiced stop is kept');
+    assert_eq(1, (int)($bulkSkip['kept_invoiced'] ?? 0), 'skip unassigned reports the kept invoiced order');
+    assert_eq(24, (int)ol_line($db, $invoicedId, $conchaId)['quantity'], 'skip_unassigned_stops leaves the invoiced quantity at 24');
+    ol_money(0.69, ol_line($db, $invoicedId, $conchaId)['unit_price'], 'skip_unassigned_stops leaves the invoiced unit price');
+    ol_money((float)$invHeaderBeforeSkip['total_amount'], ol_order($db, $invoicedId)['total_amount'], 'skip_unassigned_stops leaves the invoiced total');
+    assert_eq(0, (int)ol_line($db, $skipOpenId, $conchaId)['quantity'], 'skip_unassigned_stops still zeros the open unassigned order');
+    assert_eq((int)$invBeforeSkip['quantity'], (int)ol_line($db, $invoicedId, $conchaId)['quantity'], 'invoiced line matches the snapshot taken before skip');
+
+    $standingDay = bakery_standing_day_from_date($skipDate);
+    $db->prepare(
+        'INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, 12)'
+    )->execute([$customerId, $conchaId, $standingDay]);
+    $db->prepare('UPDATE products SET price = 0.99 WHERE id = ?')->execute([$conchaId]);
+    $generated = bakery_daily_orders_action_generate_from_standing($db, [
+        'date' => $skipDate,
+        'overwrite_changed' => '1',
+    ], $admin);
+    assert_true(($generated['success'] ?? false) === true, 'generate from standing overwrite succeeds on a day with an invoiced order');
+    assert_eq(24, (int)ol_line($db, $invoicedId, $conchaId)['quantity'], 'generate_from_standing overwrite leaves the invoiced quantity at 24');
+    ol_money(0.69, ol_line($db, $invoicedId, $conchaId)['unit_price'], 'generate_from_standing overwrite leaves the invoiced unit price');
+    ol_money((float)$invHeaderBeforeSkip['total_amount'], ol_order($db, $invoicedId)['total_amount'], 'generate_from_standing overwrite leaves the invoiced total');
+    assert_eq('invoiced', (string)ol_order($db, $invoicedId)['status'], 'generate_from_standing overwrite leaves the invoiced status');
+
+    echo "\n=== Spanish lock fallbacks ===\n";
+    if (function_exists('bakery_set_locale')) {
+        bakery_set_locale('es', false);
+        $spanishLock = bakery_order_lock_state($db, $invoicedId);
+        assert_true(
+            strpos((string)$spanishLock['reason'], 'facturado') !== false,
+            'Spanish invoiced refusal uses the Spanish fallback sentence'
+        );
+        $spanishDelivered = bakery_order_lock_text(
+            'order_lock.delivered_warn',
+            'Delivered: the price stays as delivered.'
+        );
+        assert_true(
+            strpos($spanishDelivered, 'Entregado') !== false,
+            'Spanish delivered warning uses the Spanish fallback sentence'
+        );
+        bakery_set_locale('en', false);
+    }
 } catch (Throwable $e) {
     $cleanup();
     fwrite(STDERR, 'ERROR ' . $e->getMessage() . "\n" . $e->getTraceAsString() . "\n");
