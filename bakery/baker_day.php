@@ -1427,6 +1427,7 @@ require_once 'includes/nav.php';
         </form>
     <?php endif; ?>
 </div>
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     var storageKey = 'bakery.formulaUnitMode';
@@ -1467,6 +1468,9 @@ document.addEventListener('DOMContentLoaded', function () {
     function showToast(msg) {
         if (!toast || !msg) return;
         toast.textContent = msg;
+        if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+            window.BakeryUI.enhanceToast(toast);
+        }
         toast.hidden = false;
     }
 

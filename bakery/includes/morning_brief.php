@@ -18,6 +18,7 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/operating_today.php';
+require_once __DIR__ . '/ui.php';
 require_once __DIR__ . '/sfb_origin.php';
 require_once __DIR__ . '/order_goods.php';
 
@@ -29,7 +30,7 @@ const BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS = 14;
 
 function bakery_morning_brief_h($value): string
 {
-    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+    return bakery_ui_h($value);
 }
 
 function bakery_morning_brief_dt(string $raw, DateTimeZone $tz): ?DateTimeImmutable
