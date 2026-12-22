@@ -48,7 +48,7 @@ require_once __DIR__ . '/includes/nav.php';
     </section>
     <?php endforeach; ?>
   </div>
-  <p class="historical-nav__source">The original implementation is retained unchanged in <code>includes/nav_historical.php</code>.</p>
+  <p class="historical-nav__source">This list comes from the historical menu in the navigation catalog.</p>
 </main>
 
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

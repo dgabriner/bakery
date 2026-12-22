@@ -20,6 +20,11 @@ Options -Indexes
     Require all denied
 </FilesMatch>
 
+# Retired 2026-12-22. Deploys never delete host files, so deny leftover copies.
+<FilesMatch "^(playground|closeout_radar|ai_photo_text|driver_assignment_api|production_center_api)\.php$">
+    Require all denied
+</FilesMatch>
+
 # Staging-only portal seeder and SF 2.0 page. Deny even if an older snapshot left the files in place.
 <FilesMatch "^(seed_portal_session_router\.php|sf20\.html)$">
     Require all denied
@@ -68,6 +73,12 @@ Options -Indexes
     # Upload folders hold photos only. Never run or render anything else there,
     # even if a file with a script or page extension slips in.
     RewriteRule ^uploads/.*\.(php[0-9]?|phtml|phar|pht|shtml|html?|xhtml|svgz?|js|mjs|cgi|pl|py|sh|htaccess)$ - [F,L,NC]
+    # Retired includes, assets, and one-off scripts. Host copies stay after a deploy.
+    RewriteRule ^includes/(email_utils|page_probe|nav_historical|closeout_radar)\.php$ - [F,L]
+    RewriteRule ^includes/driver_overview\.js$ - [F,L]
+    RewriteRule ^css/driver_overview\.css$ - [F,L]
+    RewriteRule ^assets/css/style\.css$ - [F,L]
+    RewriteRule ^scripts/(apply_production_customer_signup_migration|apply_production_login_audit_activity_migration|apply_production_qr_migration|apply_production_sfb_migrations|apply_production_unique_customer_codes|queue_live_migration|queue_live_promotion|verify_prod_sfb_origin|education_demo_seeder|education_pay_diag_staging|education_pay_probe_staging|education_pay_verify_staging|ledger_fix_staging|ledger_probe_staging|diag_login|diag_sf_baker|http_login_test|probe_bakerysoftware|seed_intensive_sample_login)\.php$ - [F,L]
     RewriteCond %{HTTP_HOST} ^staging\.sourflour\.org$ [NC]
     RewriteRule .* - [E=STAGING:1]
     RewriteCond %{HTTP_HOST} ^staging\.sourflour\.org$ [NC]

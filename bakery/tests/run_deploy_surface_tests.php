@@ -195,6 +195,22 @@ deploy_surface_assert(
     strpos($htaccess, 'uploads/driver_photos/') !== false,
     'root htaccess still blocks the public driver photo URL'
 );
+deploy_surface_assert(
+    (bool)preg_match(
+        '/<FilesMatch "\^\(playground\|closeout_radar\|ai_photo_text\|driver_assignment_api\|production_center_api\)\\\\\.php\$">\s+Require all denied\s+<\/FilesMatch>/',
+        $htaccess
+    ),
+    'root htaccess denies leftover copies of retired playground, radar, photo-text, and unused API pages'
+);
+foreach ([
+    'playground.php', 'closeout_radar.php', 'ai_photo_text.php',
+    'driver_assignment_api.php', 'production_center_api.php',
+] as $retiredRoot) {
+    deploy_surface_assert(
+        strpos($rootFilesBody, "'" . $retiredRoot . "'") === false,
+        "Get-BakeryDeployRootFiles does not whitelist retired $retiredRoot"
+    );
+}
 
 /* 5. Nav link-rot guard: catalog pages are inside the deployable root set. */
 $catalogSrc = (string)@file_get_contents($root . '/includes/navigation_catalog.php');
