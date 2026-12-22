@@ -493,37 +493,3 @@ function bakery_production_make_ahead_bake_map(PDO $db, string $date, array $byP
     }
     return $out;
 }
-
-/**
- * Named holiday on this calendar date, or null on an ordinary day.
- * Information only: the bakery stays open.
- *
- * @return array{date:string,id:string,name_en:string,name_es:string}|null
- */
-function bakery_production_holiday_for_date(string $date): ?array
-{
-    $parsed = bakery_production_cadence_parse_date($date);
-    if (!$parsed instanceof DateTime) {
-        return null;
-    }
-    $year = (int)$parsed->format('Y');
-    $thanks = date('Y-m-d', strtotime('fourth thursday of november ' . $year));
-    $holidays = [
-        sprintf('%04d-01-01', $year) => ['new_year', "New Year's Day", 'Año Nuevo'],
-        sprintf('%04d-07-04', $year) => ['independence_day', 'Independence Day', 'Día de la Independencia'],
-        $thanks => ['thanksgiving', 'Thanksgiving', 'Día de Acción de Gracias'],
-        sprintf('%04d-12-24', $year) => ['christmas_eve', 'Christmas Eve', 'Nochebuena'],
-        sprintf('%04d-12-25', $year) => ['christmas', 'Christmas', 'Navidad'],
-        sprintf('%04d-12-31', $year) => ['new_years_eve', "New Year's Eve", 'Fin de Año'],
-    ];
-    if (!isset($holidays[$date])) {
-        return null;
-    }
-
-    return [
-        'date' => $date,
-        'id' => $holidays[$date][0],
-        'name_en' => $holidays[$date][1],
-        'name_es' => $holidays[$date][2],
-    ];
-}
