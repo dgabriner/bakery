@@ -248,8 +248,12 @@ $cleanup = static function () use ($db, $fixture): void {
     if (function_exists('bakery_production_make_ahead_forget')) {
         bakery_production_make_ahead_forget();
     }
+    if (function_exists('bakery_ingredient_bake_list_forget')) {
+        bakery_ingredient_bake_list_forget();
+    }
 };
 $cleanup();
+try {
 $db->prepare('INSERT INTO ingredients (id, name, description, is_active, unit, quantity_on_hand) VALUES (?, ?, ?, 1, ?, ?)')
     ->execute([$fixture['flour'], 'Planner Flour', 'loop 15 fixture', 'kg', 10]);
 $db->prepare('INSERT INTO ingredients (id, name, description, is_active, unit, quantity_on_hand) VALUES (?, ?, ?, 1, ?, ?)')
@@ -274,6 +278,7 @@ $bakeDate = '2026-12-23';
 $weekday = bakery_standing_day_from_date($bakeDate);
 $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)')
     ->execute([$fixture['customer'], $fixture['product'], $weekday, 100]);
+bakery_ingredient_bake_list_forget();
 
 $usage = bakery_ingredient_plan_usage($db, [$bakeDate]);
 $usageFlour = $usage['ingredients'][$fixture['flour']] ?? null;
@@ -309,6 +314,7 @@ if (!column_exists($db, 'products', 'make_ahead_days')) {
     $db->prepare('DELETE FROM standing_orders WHERE product_id = ?')->execute([$fixture['product']]);
     $db->prepare('UPDATE products SET make_ahead_days = 2 WHERE id = ?')->execute([$fixture['product']]);
     bakery_production_make_ahead_forget();
+    bakery_ingredient_bake_list_forget();
 
     $friday = '2026-12-25';
     $window = bakery_production_make_ahead_window(2, $friday);
@@ -323,6 +329,7 @@ if (!column_exists($db, 'products', 'make_ahead_days')) {
         $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)')
             ->execute([$fixture['customer'], $fixture['product'], bakery_standing_day_from_date($coverDate), $qty]);
     }
+    bakery_ingredient_bake_list_forget();
     $first = $cover[0];
     $firstBake = bakery_production_bake_list($db, $first);
     $pooledBake = 0;
@@ -355,6 +362,16 @@ if (!column_exists($db, 'products', 'make_ahead_days')) {
 }
 
 echo "\n=== Horizon run-out from fixture stock ===\n";
+$db->prepare('DELETE FROM standing_orders WHERE product_id = ?')->execute([$fixture['product']]);
+if (column_exists($db, 'products', 'make_ahead_days')) {
+    $db->prepare('UPDATE products SET make_ahead_days = 0 WHERE id = ?')->execute([$fixture['product']]);
+}
+if (function_exists('bakery_production_make_ahead_forget')) {
+    bakery_production_make_ahead_forget();
+}
+$db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)')
+    ->execute([$fixture['customer'], $fixture['product'], bakery_standing_day_from_date($bakeDate), 100]);
+bakery_ingredient_bake_list_forget();
 $db->prepare('UPDATE ingredients SET quantity_on_hand = 10 WHERE id = ?')->execute([$fixture['flour']]);
 $horizon = bakery_ingredient_horizon_estimate($db, $bakeDate, 7);
 $horizonFlour = null;
@@ -366,8 +383,61 @@ foreach ($horizon['ingredients'] as $row) {
 }
 assert_true($horizonFlour !== null, 'horizon includes fixture flour');
 assert_true(!empty($horizon['estimate']), 'horizon is labelled an estimate');
+assert_float_near(10000.0, (float)($horizonFlour['on_hand_grams'] ?? 0), 'horizon flour on hand is 10 kg', 0.01);
+assert_float_near(5714.286, (float)($horizonFlour['by_date'][$bakeDate]['remaining_grams'] ?? 0), 'remaining flour after the start day is 5714.286 g', 0.05);
+assert_true(array_key_exists('run_out_day', $horizonFlour) && $horizonFlour['run_out_day'] === null, '10 kg flour covering 100 conchas a day does not run out in 7 days');
 
-$cleanup();
+$db->prepare('UPDATE products SET weight_grams = 40 WHERE id = ?')->execute([$fixture['product']]);
+$db->prepare('UPDATE formula_ingredients SET percentage = 100 WHERE dough_type_id = ? AND ingredient_id = ?')
+    ->execute([$fixture['dough'], $fixture['flour']]);
+$db->prepare('UPDATE formula_ingredients SET percentage = 0 WHERE dough_type_id = ? AND ingredient_id = ?')
+    ->execute([$fixture['dough'], $fixture['sugar']]);
+$db->prepare('DELETE FROM standing_orders WHERE product_id = ?')->execute([$fixture['product']]);
+for ($i = 0; $i < 3; $i++) {
+    $day = date('Y-m-d', strtotime($bakeDate . ' +' . $i . ' days'));
+    $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)')
+        ->execute([$fixture['customer'], $fixture['product'], bakery_standing_day_from_date($day), 100]);
+}
+bakery_ingredient_bake_list_forget();
+$db->prepare('UPDATE ingredients SET quantity_on_hand = 10 WHERE id = ?')->execute([$fixture['flour']]);
+$shortHorizon = bakery_ingredient_horizon_estimate($db, $bakeDate, 3);
+$shortFlour = null;
+foreach ($shortHorizon['ingredients'] as $row) {
+    if ((int)$row['ingredient_id'] === $fixture['flour']) {
+        $shortFlour = $row;
+        break;
+    }
+}
+assert_true($shortFlour !== null, '3-day horizon includes fixture flour');
+assert_float_near(4000.0, (float)($shortFlour['by_date'][$bakeDate]['needed_grams'] ?? 0), '3-day fixture uses 4 kg flour on the start day', 0.05);
+assert_eq(3, $shortFlour['run_out_day'] ?? null, '10 kg on hand and 4 kg/day runs out on horizon day 3');
+
+$milkId = 9103;
+$db->prepare('DELETE FROM formula_ingredients WHERE ingredient_id = ?')->execute([$milkId]);
+$db->prepare('DELETE FROM ingredients WHERE id = ?')->execute([$milkId]);
+$db->prepare('INSERT INTO ingredients (id, name, description, is_active, unit, quantity_on_hand) VALUES (?, ?, ?, 1, ?, ?)')
+    ->execute([$milkId, 'Whole Milk', 'loop 15 fixture', 'gal', 1]);
+$db->prepare('INSERT INTO formula_ingredients (dough_type_id, ingredient_id, percentage) VALUES (?, ?, ?)')
+    ->execute([$fixture['dough'], $milkId, 10.0]);
+bakery_ingredient_bake_list_forget();
+$milkHorizon = bakery_ingredient_horizon_estimate($db, $bakeDate, 3);
+$milkRow = null;
+foreach ($milkHorizon['ingredients'] as $row) {
+    if ((int)$row['ingredient_id'] === $milkId) {
+        $milkRow = $row;
+        break;
+    }
+}
+$milkGalGrams = 8.6 * BAKERY_GRAMS_PER_LB;
+assert_true($milkRow !== null, 'horizon includes gallon milk');
+assert_float_near($milkGalGrams, (float)($milkRow['on_hand_grams'] ?? 0), '1 gallon of milk on hand converts with the 8.6 lb/gal density', 0.01);
+assert_true(empty($milkRow['cant_compare']), 'named milk gallons are comparable on the horizon');
+
+} finally {
+    $db->prepare('DELETE FROM formula_ingredients WHERE ingredient_id = ?')->execute([9103]);
+    $db->prepare('DELETE FROM ingredients WHERE id = ?')->execute([9103]);
+    $cleanup();
+}
 
 echo "\n=== Spanish planner fallbacks ===\n";
 $plannerPage = (string)file_get_contents($root . '/ingredient_requirements.php');
@@ -375,6 +445,8 @@ $includeSrc = (string)file_get_contents($root . '/includes/ingredient_requiremen
 assert_true(strpos($includeSrc, 'function bakery_ingredient_planner_fallbacks') !== false, 'include owns the bilingual planner fallbacks');
 assert_true(strpos($plannerPage, 'show the English fallback') === false, 'planner page no longer documents an English-only fallback');
 assert_true(strpos($plannerPage, 'bakery_day_names(true)') !== false, 'horizon day headers follow the active locale');
+assert_true(strpos($plannerPage, 'run_out_date') !== false && strpos($plannerPage, 'bakery_ui_h($runOutLabel)') !== false, 'run-out day is shown as a localized weekday and date');
+assert_true(strpos($includeSrc, 'function bakery_ingredient_bake_list_for_date') !== false, 'planner reuses the bake list for a date inside one request');
 
 $fallbacks = bakery_ingredient_planner_fallbacks();
 preg_match_all("/ingredient_planner\\.[a-z0-9_]+/", $plannerPage, $pageKeys);

@@ -239,6 +239,39 @@ function bakery_ingredient_planner_copy(string $key, array $params = []): string
 }
 
 /**
+ * Bake list for one date, reused for the rest of this request.
+ *
+ * @return array<string, mixed>
+ */
+function bakery_ingredient_bake_list_for_date(PDO $db, string $date): array
+{
+    $cache = &bakery_ingredient_bake_list_cache();
+    $key = spl_object_id($db) . '|' . $date;
+    if (!isset($cache[$key])) {
+        $cache[$key] = bakery_production_bake_list($db, $date);
+    }
+    return $cache[$key];
+}
+
+/**
+ * Drop the request bake-list cache after fixture data changes.
+ */
+function bakery_ingredient_bake_list_forget(): void
+{
+    $cache = &bakery_ingredient_bake_list_cache();
+    $cache = [];
+}
+
+/**
+ * @return array<string, array<string, mixed>>
+ */
+function &bakery_ingredient_bake_list_cache(): array
+{
+    static $cache = [];
+    return $cache;
+}
+
+/**
  * Supported quantity sources for the planner. Never switch silently in the UI.
  *
  * @return array<string, array{label:string, short:string, description:string}>
@@ -555,7 +588,7 @@ function bakery_ingredient_requirements_load_products(PDO $db, string $date, str
         }
         $sourceDetail = bakery_ingredient_planner_copy('ingredient_planner.detail_plan', ['date' => $date]);
     } elseif ($source === 'bake') {
-        $bakeList = bakery_production_bake_list($db, $date);
+        $bakeList = bakery_ingredient_bake_list_for_date($db, $date);
         $bakeCommitted = !empty($bakeList['committed']);
         foreach ($bakeList['items'] as $item) {
             $bakeByProduct[(int)$item['product_id']] = (int)($item['bake_quantity'] ?? 0);
@@ -1619,7 +1652,7 @@ function bakery_ingredient_requirements_build(PDO $db, string $date, string $sou
  *     ingredient_id:int,
  *     ingredient_name:string,
  *     catalogue_unit:?string,
- *     by_date: array<string, float>,  // grams needed that date
+ *     by_date: array<string, float>,  // grams on that bake-list date
  *     total_grams: float,
  *     by_date_base: array<string, float|null>,  // catalogue unit when convertible
  *     total_base: float|null
@@ -1633,6 +1666,8 @@ function bakery_ingredient_requirements_build(PDO $db, string $date, string $sou
  *   exceptions: list<array{date:string, code:string, message:string, product_id:?int}>
  *
  * Loop 14 reads this for run-out estimates.
+ * by_date keys are the bake-list dates passed in. The planner horizon uses those
+ * same dates as column headers. Do not re-key them without telling loop 14.
  *
  * @param list<string> $dates
  * @return array<string, mixed>
@@ -1666,7 +1701,7 @@ function bakery_ingredient_plan_usage(PDO $db, array $dates): array
     $bakeByDate = [];
     $productIds = [];
     foreach ($normalized as $date) {
-        $bakeList = bakery_production_bake_list($db, $date);
+        $bakeList = bakery_ingredient_bake_list_for_date($db, $date);
         $items = [];
         foreach ($bakeList['items'] as $item) {
             $qty = (int)($item['bake_quantity'] ?? 0);

@@ -316,7 +316,13 @@ $horizon = is_array($plan['horizon'] ?? null) ? $plan['horizon'] : ['dates' => [
                                     <?php elseif (!empty($hRow['missing_on_hand'])): ?>
                                         <span class="ipl-muted"><?php echo bakery_ingredient_planner_h('ingredient_planner.no_on_hand', 'No reported on-hand quantity'); ?></span>
                                     <?php elseif (!empty($hRow['run_out_date'])): ?>
-                                        <span class="ipl-short"><?php echo bakery_ui_h((string)$hRow['run_out_date']); ?></span>
+                                        <?php
+                                        $runOutTs = strtotime((string)$hRow['run_out_date']);
+                                        $runOutDow = (int)date('N', $runOutTs);
+                                        $runOutDayNames = function_exists('bakery_day_names') ? bakery_day_names(true) : [];
+                                        $runOutLabel = (string)($runOutDayNames[$runOutDow] ?? date('D', $runOutTs)) . ' ' . date('j', $runOutTs);
+                                        ?>
+                                        <span class="ipl-short"><?php echo bakery_ui_h($runOutLabel); ?></span>
                                         <small><?php echo bakery_ingredient_planner_h('ingredient_planner.estimate', 'Estimate'); ?></small>
                                     <?php else: ?>
                                         <span class="ipl-ok"><?php echo bakery_ingredient_planner_h('ingredient_planner.covers_horizon', 'Covers these 7 days'); ?></span>
