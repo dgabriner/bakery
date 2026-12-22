@@ -824,6 +824,10 @@ function bakery_production_plan_sync_to_demand(
     ?int $userId = null,
     bool $commitAfter = false
 ): array {
+    // Orders may have changed earlier in this request; pool make-ahead fresh.
+    if (function_exists('bakery_production_make_ahead_forget')) {
+        bakery_production_make_ahead_forget();
+    }
     $dateObject = DateTime::createFromFormat('!Y-m-d', $date);
     if (!$dateObject || $dateObject->format('Y-m-d') !== $date) {
         throw new InvalidArgumentException('Invalid delivery date');

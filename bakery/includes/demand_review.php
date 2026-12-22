@@ -44,6 +44,9 @@ function bakery_demand_review_memo_enable(): void
 
 function bakery_demand_review_memo_disable(): void
 {
+    if (function_exists('bakery_production_make_ahead_forget')) {
+        bakery_production_make_ahead_forget();
+    }
     $state = &bakery_demand_review_memo_state();
     $state['enabled'] = false;
     $state['reviews'] = [];
@@ -52,6 +55,9 @@ function bakery_demand_review_memo_disable(): void
 
 function bakery_demand_review_memo_clear(): void
 {
+    if (function_exists('bakery_production_make_ahead_forget')) {
+        bakery_production_make_ahead_forget();
+    }
     $state = &bakery_demand_review_memo_state();
     $state['reviews'] = [];
     $state['lines'] = [];
