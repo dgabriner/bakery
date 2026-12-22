@@ -35,6 +35,8 @@ $assert(bakery_pmd_resolve_view('week') === 'week', 'resolve week view');
 $assert(bakery_pmd_resolve_view('ROUTES') === 'routes', 'resolve routes view case-insensitive');
 $assert(bakery_pmd_resolve_view('nope') === 'batches', 'resolve bad view → batches');
 $assert(bakery_pmd_resolve_view('') === 'batches', 'resolve empty view → batches');
+$assert(bakery_pmd_resolve_view('results') === 'results', 'resolve results view');
+$assert(bakery_pmd_resolve_view('RESULTS') === 'results', 'resolve results view case-insensitive');
 $assert(bakery_pmd_resolve_source('last_entered') === 'last_entered', 'resolve last_entered source');
 $assert(bakery_pmd_resolve_source('BAKE_LIST') === 'bake_list', 'resolve bake_list source case-insensitive');
 $assert(bakery_pmd_resolve_source('nope') === 'bake_list', 'resolve bad source → bake_list');
@@ -518,8 +520,8 @@ if (is_readable($envPath)) {
         }
         $assert(is_array($concha), 'Friday bake includes the pan dulce product');
         $assert(is_array($concha) && (int)$concha['bake_quantity'] === 25, 'Friday bake sums Sat Sun Mon pan dulce');
-        $assert(is_array($concha) && (int)$concha['usual_last'] === 15, 'last week ignores the fill-blocked customer');
-        $assert(is_array($concha) && (int)$concha['usual_median'] === 25, 'median ignores the fill-blocked week');
+        $assert(is_array($concha) && (int)$concha['usual_last'] === 0, 'past usual counts dated orders only, so standing-only last week is 0');
+        $assert(is_array($concha) && (int)$concha['usual_median'] === 0, 'past usual median stays 0 when those weeks had no dated orders');
         $destSum = 0;
         if (is_array($concha)) {
             foreach ($concha['destinations'] as $dest) {
@@ -550,6 +552,261 @@ if (is_readable($envPath)) {
 }
 if (!$ranBakeDay && !is_readable($envPath)) {
     echo "SKIP  bake day board (no local bakerysf_test)\n";
+}
+
+$managerPage = (string)file_get_contents($root . '/production_manager.php');
+$assert(strpos($managerPage, 'production_manager.tab_results') !== false, 'results tab is on the page');
+$assert(strpos($managerPage, 'bakery_pmd_results') !== false, 'results view loads the list-fit helper');
+$assert(strpos($managerPage, 'production_manager.why_differ') !== false, 'why-the-numbers-differ line is on the page');
+$assert(strpos($managerPage, 'bakery_ui_script_tag()') !== false, 'page loads the shared UI kit');
+$assert(strpos((string)file_get_contents($root . '/includes/production_manager_dashboard.php'), 'bakery_operating_demand_by_product($db, $date)') === false
+    || strpos((string)file_get_contents($root . '/includes/production_manager_dashboard.php'), 'usual means what was actually ordered') !== false,
+    'past usual no longer reads operating demand');
+
+$ranListFit = false;
+if (is_readable($envPath ?? ($root . '/.env'))) {
+    try {
+        if (!isset($db) || !$db instanceof PDO) {
+            require_once $root . '/tests/isolate_test_db.php';
+            require_once $root . '/includes/config.php';
+            require_once $root . '/includes/database.php';
+            require_once $root . '/includes/test_target_guard.php';
+            if (!(defined('IS_LOCAL') && IS_LOCAL)) {
+                throw new RuntimeException('not local');
+            }
+            $db = check_mysql_connection();
+            bakery_assert_local_test_target($db);
+        }
+        require_once $root . '/includes/production_plan.php';
+        require_once $root . '/includes/demand_review.php';
+
+        $friday = new DateTimeImmutable('2099-12-04');
+        while ($friday->format('N') !== '5') {
+            $friday = $friday->modify('+1 day');
+        }
+        $bakeDates = [
+            $friday->format('Y-m-d'),
+            $friday->modify('-7 days')->format('Y-m-d'),
+            $friday->modify('-14 days')->format('Y-m-d'),
+            $friday->modify('-21 days')->format('Y-m-d'),
+        ];
+        $saturdays = [];
+        foreach (array_slice($bakeDates, 1) as $bake) {
+            $saturdays[] = (new DateTimeImmutable($bake))->modify('+1 day')->format('Y-m-d');
+        }
+        $selectedBake = $bakeDates[0];
+        $lists = [300, 300, 320];
+        $orders = [260, 250, 270];
+        $delivered = [255, 250, 265];
+        $returns = [10, 12, 8];
+
+        $lineId = (int)$db->query("SELECT id FROM product_lines WHERE name = 'Pan Dulce' LIMIT 1")->fetchColumn();
+        if ($lineId <= 0) {
+            $db->prepare('INSERT INTO product_lines (name) VALUES (?)')->execute(['Pan Dulce']);
+            $lineId = (int)$db->lastInsertId();
+        }
+        $cleanupFit = static function () use ($db, $saturdays, $bakeDates): void {
+            $productId = (int)$db->query("SELECT id FROM products WHERE name = 'PMD Fit Concha 2099'")->fetchColumn();
+            $customerIds = $db->query("SELECT id FROM customers WHERE name LIKE 'PMD Fit % 2099'")->fetchAll(PDO::FETCH_COLUMN);
+            $driverId = (int)$db->query("SELECT id FROM drivers WHERE name = 'PMD Fit Driver 2099'")->fetchColumn();
+            if ($customerIds) {
+                $in = implode(',', array_fill(0, count($customerIds), '?'));
+                if (table_exists($db, 'route_carry_forwards')) {
+                    $db->prepare("DELETE FROM route_carry_forwards WHERE customer_id IN ($in)")->execute($customerIds);
+                }
+                $orderIds = $db->prepare("SELECT id FROM daily_orders WHERE customer_id IN ($in)");
+                $orderIds->execute($customerIds);
+                $ordersFound = $orderIds->fetchAll(PDO::FETCH_COLUMN);
+                if ($ordersFound) {
+                    $orderIn = implode(',', array_fill(0, count($ordersFound), '?'));
+                    $db->prepare("DELETE FROM daily_order_items WHERE daily_order_id IN ($orderIn)")->execute($ordersFound);
+                    if (table_exists($db, 'daily_order_assignments')) {
+                        $db->prepare("DELETE FROM daily_order_assignments WHERE daily_order_id IN ($orderIn)")->execute($ordersFound);
+                    }
+                }
+                $db->prepare("DELETE FROM daily_orders WHERE customer_id IN ($in)")->execute($customerIds);
+                $db->prepare("DELETE FROM standing_orders WHERE customer_id IN ($in)")->execute($customerIds);
+                $db->prepare("DELETE FROM customers WHERE id IN ($in)")->execute($customerIds);
+            }
+            $dates = array_merge($saturdays, $bakeDates);
+            $dateIn = implode(',', array_fill(0, count($dates), '?'));
+            if ($productId > 0) {
+                if (table_exists($db, 'inventory_movements')) {
+                    $db->prepare("DELETE FROM inventory_movements WHERE product_id = ?")->execute([$productId]);
+                }
+                if (table_exists($db, 'product_inventory_days')) {
+                    $db->prepare("DELETE FROM product_inventory_days WHERE product_id = ?")->execute([$productId]);
+                }
+                if (table_exists($db, 'production_plan_commit_items')) {
+                    $db->prepare("DELETE FROM production_plan_commit_items WHERE product_id = ?")->execute([$productId]);
+                }
+                if (table_exists($db, 'production_plan_items')) {
+                    $db->prepare("DELETE FROM production_plan_items WHERE product_id = ?")->execute([$productId]);
+                }
+                $db->prepare('DELETE FROM products WHERE id = ?')->execute([$productId]);
+            }
+            $creditProductId = (int)$db->query("SELECT id FROM products WHERE name = 'PMD Fit Credit 2099'")->fetchColumn();
+            if ($creditProductId > 0) {
+                $db->prepare('DELETE FROM products WHERE id = ?')->execute([$creditProductId]);
+            }
+            if (table_exists($db, 'production_plan_commits')) {
+                $db->prepare("DELETE FROM production_plan_commits WHERE delivery_date IN ($dateIn)")->execute($dates);
+            }
+            $db->prepare('DELETE FROM dough_types WHERE name = ?')->execute(['PMD Fit Dough 2099']);
+            if ($driverId > 0) {
+                $db->prepare('DELETE FROM drivers WHERE id = ?')->execute([$driverId]);
+            }
+        };
+        $cleanupFit();
+
+        $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute(['PMD Fit Store 2099']);
+        $storeId = (int)$db->lastInsertId();
+        $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute(['PMD Fit Carry 2099']);
+        $carryCustomerId = (int)$db->lastInsertId();
+        $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute(['PMD Fit Standing 2099']);
+        $standingCustomerId = (int)$db->lastInsertId();
+        $db->prepare('INSERT INTO dough_types (name, product_line_id) VALUES (?, ?)')->execute(['PMD Fit Dough 2099', $lineId]);
+        $doughId = (int)$db->lastInsertId();
+        $db->prepare('INSERT INTO products (name, dough_type_id, price, weight_grams) VALUES (?, ?, 1, 80)')
+            ->execute(['PMD Fit Concha 2099', $doughId]);
+        $fitProduct = (int)$db->lastInsertId();
+        $driverId = 0;
+        if (table_exists($db, 'drivers')) {
+            $db->prepare('INSERT INTO drivers (name) VALUES (?)')->execute(['PMD Fit Driver 2099']);
+            $driverId = (int)$db->lastInsertId();
+        }
+
+        $insertOrder = $db->prepare(
+            "INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, ?, 0)"
+        );
+        $insertItem = $db->prepare(
+            'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, ?, 1.00, ?)'
+        );
+        $hasDeliveredCol = function_exists('column_exists') && column_exists($db, 'daily_order_items', 'delivered_quantity');
+        $hasConfirmCol = function_exists('column_exists') && column_exists($db, 'daily_orders', 'delivery_confirmed_at');
+        $hasCreditCol = function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_store_credit');
+
+        foreach ($saturdays as $index => $sat) {
+            bakery_production_plan_save_targets(
+                $db,
+                [$sat => [$fitProduct => $lists[$index]]],
+                [$fitProduct => true],
+                null
+            );
+            bakery_production_plan_commit($db, $sat, null);
+
+            $insertOrder->execute([$storeId, $sat, 'delivered']);
+            $orderId = (int)$db->lastInsertId();
+            $insertItem->execute([$orderId, $fitProduct, $orders[$index], $orders[$index]]);
+            if ($hasDeliveredCol) {
+                $db->prepare('UPDATE daily_order_items SET delivered_quantity = ? WHERE daily_order_id = ? AND product_id = ?')
+                    ->execute([$delivered[$index], $orderId, $fitProduct]);
+            }
+            if ($hasConfirmCol) {
+                $db->prepare('UPDATE daily_orders SET delivery_confirmed_at = NOW() WHERE id = ?')->execute([$orderId]);
+            }
+            if ($hasCreditCol && $index === 0) {
+                $creditProduct = (int)$db->query("SELECT id FROM products WHERE name = 'PMD Fit Credit 2099'")->fetchColumn();
+                if ($creditProduct <= 0) {
+                    $db->prepare('INSERT INTO products (name, dough_type_id, price, weight_grams) VALUES (?, ?, 1, 80)')
+                        ->execute(['PMD Fit Credit 2099', $doughId]);
+                    $creditProduct = (int)$db->lastInsertId();
+                }
+                $db->prepare(
+                    'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_store_credit, delivered_quantity)
+                     VALUES (?, ?, 10, 1.00, -10, 1, 10)'
+                )->execute([$orderId, $creditProduct]);
+            }
+            if (table_exists($db, 'inventory_movements')) {
+                $db->prepare(
+                    "INSERT INTO inventory_movements (delivery_date, product_id, movement_type, quantity_delta, notes)
+                     VALUES (?, ?, 'return', ?, 'PMD fit return')"
+                )->execute([$sat, $fitProduct, $returns[$index]]);
+            }
+        }
+
+        if ($driverId > 0 && table_exists($db, 'route_carry_forwards')) {
+            $carrySat = $saturdays[0];
+            $insertOrder->execute([$carryCustomerId, $carrySat, 'pending']);
+            $carryOrderId = (int)$db->lastInsertId();
+            $insertItem->execute([$carryOrderId, $fitProduct, 40, 40]);
+            $db->prepare(
+                "INSERT INTO route_carry_forwards
+                    (source_date, customer_id, driver_id, target_date, target_daily_order_id, outcome, status)
+                 VALUES (?, ?, ?, ?, ?, 'carried', 'active')"
+            )->execute([
+                (new DateTimeImmutable($carrySat))->modify('-1 day')->format('Y-m-d'),
+                $carryCustomerId,
+                $driverId,
+                $carrySat,
+                $carryOrderId,
+            ]);
+        }
+
+        $fit = bakery_pmd_list_fit($db, $selectedBake, 3);
+        $fitRow = null;
+        foreach ($fit['rows'] as $row) {
+            if ((int)$row['product_id'] === $fitProduct) {
+                $fitRow = $row;
+                break;
+            }
+        }
+        $assert(is_array($fitRow), 'list-fit includes the fixture product');
+        $assert(is_array($fitRow) && (int)$fitRow['median_gap'] === 50, 'median list minus orders is 50');
+        $pcts = [(40 / 260) * 100, (50 / 250) * 100, (50 / 270) * 100];
+        sort($pcts);
+        $expectedPct = (int)round($pcts[1]);
+        $assert(is_array($fitRow) && (int)$fitRow['percent_over'] === $expectedPct, 'percent over uses the median of the three Saturdays');
+        $assert(is_array($fitRow) && (int)$fitRow['latest']['orders'] === 260, 'latest Saturday orders stay 260');
+        $assert(is_array($fitRow) && (int)$fitRow['latest']['carried'] === 40, 'carried copies are shown separately');
+        $assert(is_array($fitRow) && (int)$fitRow['latest']['orders'] !== 300, 'carried copies do not inflate orders');
+        $assert(is_array($fitRow) && (int)$fitRow['latest']['delivered'] === 255, 'delivered uses the snapshot goods count');
+        $assert(is_array($fitRow) && (int)$fitRow['latest']['returned'] === 10, 'returns come from return movements');
+        $assert(is_array($fitRow) && empty($fitRow['latest']['made_recorded']), 'missing made counts stay not recorded');
+        $assert(!empty($fit['read_only']), 'results payload is read-only');
+
+        $history = bakery_pmd_bake_day_history($db, $selectedBake, 1);
+        $usualQty = (int)($history[0]['by_product'][$fitProduct] ?? 0);
+        $assert($usualQty === 260, 'past usual for the fixture Saturday counts the dated order');
+        $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, 6, 40)')
+            ->execute([$standingCustomerId, $fitProduct]);
+        $futureFriday = (new DateTimeImmutable($selectedBake))->modify('+7 days')->format('Y-m-d');
+        $standingHistory = bakery_pmd_bake_day_history($db, $futureFriday, 1);
+        $standingUsual = (int)($standingHistory[0]['by_product'][$fitProduct] ?? 0);
+        $assert($standingUsual === 0, 'standing order with no dated order counts 0 in past usual');
+
+        $deliveredMap = bakery_pmd_delivered_by_date_product($db, [$saturdays[0]]);
+        $assert((int)($deliveredMap[$saturdays[0]][$fitProduct] ?? 0) === 255, 'a store-credit line of 10 does not change delivered');
+
+        bakery_demand_review_memo_enable();
+        $beforeTally = bakery_demand_review_tally();
+        $qBefore = (int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+        bakery_pmd_bake_day($db, '2026-10-16', ['usual_weeks' => 8]);
+        $qAfter = (int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+        $afterTally = bakery_demand_review_tally();
+        $lineBuilds = (int)$afterTally['line_builds'] - (int)$beforeTally['line_builds'];
+        $questions = $qAfter - $qBefore;
+        $assert($lineBuilds <= 12, 'Friday bake day builds demand once per cover date (line builds ' . $lineBuilds . ')');
+        $assert($questions <= 150, 'Friday bake day stays at or under 150 statements (' . $questions . ')');
+        echo "NOTE  Friday bake_day weeks=8 line_builds={$lineBuilds} questions={$questions}\n";
+
+        $cleanupFit();
+        $ranListFit = true;
+    } catch (Throwable $e) {
+        if (isset($cleanupFit)) {
+            try {
+                $cleanupFit();
+            } catch (Throwable $cleanupError) {
+                echo "FAIL  list-fit cleanup (" . $cleanupError->getMessage() . ")\n";
+                $fail++;
+            }
+        }
+        echo "FAIL  list fit (" . $e->getMessage() . ")\n";
+        $fail++;
+    }
+}
+if (!$ranListFit && !is_readable($root . '/.env')) {
+    echo "SKIP  list fit (no local bakerysf_test)\n";
 }
 
 echo "\n$pass passed, $fail failed\n";
