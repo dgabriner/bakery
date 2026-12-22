@@ -196,60 +196,15 @@ function bakery_order_reprice_authorize(?array $user, bool $requireCsrf): array
     return ['ok' => true, 'error' => null, 'updated' => 0, 'message' => null];
 }
 
-/**
- * Spanish sentences used until the integrator adds the keys to lang/es.php.
- *
- * @return array<string, string>
- */
-function bakery_order_lock_spanish_fallbacks(): array
-{
-    return [
-        'order_lock.delivered_warn' => 'Entregado: el precio se queda como se entregó.',
-        'order_lock.invoiced_readonly' => 'Este pedido ya está facturado. Las líneas se quedan como se cobraron. Pida un crédito para cambiar el monto.',
-        'order_lock.invoiced_refused' => 'Este pedido ya está facturado. Pida un crédito para cambiarlo.',
-        'order_lock.invoiced_kept' => 'Este pedido facturado se conservó. Pida un crédito para cambiarlo.',
-        'order_lock.request_credit' => 'Pedir crédito',
-        'order_lock.delivered_bulk_refused' => 'Este pedido ya está entregado. Aplicar el pedido habitual, copiar ayer y poner cantidades de este día no pueden cambiarlo.',
-        'order_lock.delivered_no_charge' => 'Entregado: el precio se queda como se entregó.',
-        'order_lock.admin_only_delete' => 'Solo un administrador puede quitar un pedido entregado.',
-        'order_lock.admin_reason_required' => 'Escriba un motivo para quitar este pedido entregado.',
-        'order_lock.delete_reason_prompt' => 'Escriba un motivo para quitar este pedido entregado.',
-        'order_lock.kept_invoiced' => 'Se conservaron :count pedidos facturados.',
-        'order_lock.clear_done' => 'Se limpiaron :deleted pedido(s) de este día.',
-        'order_lock.credit_pieces' => '¿Cuántas piezas se deben acreditar?',
-        'order_lock.credit_reason' => '¿Por qué hace falta este crédito?',
-        'order_lock.credit_done' => 'Se guardó la solicitud de crédito. La factura no cambió.',
-        'order_lock.credit_invalid' => 'Elija un producto y cuántas piezas acreditar.',
-        'order_lock.credit_invoiced_only' => 'Pida un crédito en un pedido facturado.',
-        'order_lock.credit_too_many' => 'Las piezas de crédito no pueden ser más que las de esta línea.',
-        'order_lock.credit_default_reason' => 'El personal pidió un crédito desde Pedidos del día.',
-        'order_lock.credit_not_on_credit' => 'Una línea de crédito de la tienda no puede recibir otro crédito.',
-        'order_lock.missing' => 'No se encontró el pedido',
-    ];
-}
-
 function bakery_order_lock_text(string $key, string $fallback, array $params = []): string
 {
-    $text = $fallback;
     if (function_exists('bakery_t')) {
-        $translated = bakery_t($key, $params);
-        if ($translated !== '' && $translated !== $key) {
-            $text = $translated;
+        $text = bakery_t($key, $params);
+        if ($text !== '' && $text !== $key) {
+            return $text;
         }
     }
-    $locale = function_exists('bakery_locale') ? bakery_locale() : 'en';
-    if ($locale === 'es') {
-        $spanishCatalog = function_exists('bakery_load_lang_catalog')
-            ? bakery_load_lang_catalog('es')
-            : [];
-        $hasSpanishKey = isset($spanishCatalog[$key]) && (string)$spanishCatalog[$key] !== '';
-        if (!$hasSpanishKey) {
-            $spanish = bakery_order_lock_spanish_fallbacks()[$key] ?? null;
-            if (is_string($spanish) && $spanish !== '') {
-                $text = $spanish;
-            }
-        }
-    }
+    $text = $fallback;
     foreach ($params as $name => $value) {
         $token = ltrim((string)$name, ':');
         if ($token === '') {
