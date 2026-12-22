@@ -254,6 +254,34 @@ $deactivated = bakery_daily_status_dispatch($db, 'GET', $date, $_SERVER);
 assert_eq(401, $deactivated['status'], 'deactivated manager session is 401');
 $db->prepare('UPDATE users SET is_active = 1 WHERE id = ?')->execute([$dailyStatusManagerId]);
 
+$goneRoleId = (int)$db->query("SELECT id FROM roles WHERE slug = 'manager' LIMIT 1")->fetchColumn();
+$goneCodeStmt = $db->prepare('SELECT 1 FROM users WHERE login_code = ? LIMIT 1');
+$goneCode = '4830';
+for ($i = 0; $i < 20; $i++) {
+    $candidate = str_pad((string)random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+    $goneCodeStmt->execute([$candidate]);
+    if (!$goneCodeStmt->fetchColumn()) {
+        $goneCode = $candidate;
+        break;
+    }
+}
+$db->prepare(
+    'INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active)
+     VALUES (?, ?, ?, ?, ?, 1)'
+)->execute(['daily-status-gone@example.test', password_hash($goneCode, PASSWORD_DEFAULT), $goneCode, 'Gone Status Manager', $goneRoleId]);
+$goneId = (int)$db->lastInsertId();
+daily_status_clear_session();
+$_SESSION['user_id'] = $goneId;
+$_SESSION['user_email'] = 'daily-status-gone@example.test';
+$_SESSION['user_display_name'] = 'Gone Status Manager';
+$_SESSION['user_role_slug'] = 'manager';
+$_SESSION['auth_login_at'] = time();
+$_SESSION['auth_last_activity'] = time();
+$_SESSION['auth_access_stamp'] = bakery_session_access_stamp(1, $goneRoleId);
+$db->prepare('DELETE FROM users WHERE id = ?')->execute([$goneId]);
+$gone = bakery_daily_status_dispatch($db, 'GET', $date, $_SERVER);
+assert_eq(401, $gone['status'], 'a session for a deleted user is 401');
+
 echo "\n=== GET only ===\n";
 daily_status_session('manager');
 foreach (['POST', 'PUT', 'PATCH', 'DELETE'] as $method) {

@@ -404,6 +404,11 @@ function bakery_upsert_code_user(PDO $db, array $user) {
     if (function_exists('bakery_ensure_actor_identity_schema')) {
         bakery_ensure_actor_identity_schema($db);
     }
+    $beforeStmt = $db->prepare(
+        'SELECT id, is_active, role_id, login_code FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1'
+    );
+    $beforeStmt->execute([$email]);
+    $beforeRow = $beforeStmt->fetch(PDO::FETCH_ASSOC) ?: null;
     $markBot = function_exists('column_exists') && column_exists($db, 'users', 'is_bot')
         && (array_key_exists('is_bot', $user) || in_array($name, bakery_known_bot_display_names(), true));
     if ($markBot) {
@@ -434,6 +439,20 @@ function bakery_upsert_code_user(PDO $db, array $user) {
                is_active = 1"
         );
         $stmt->execute([$email, $hash, $code, $name, (int)$roleId, $driverId]);
+    }
+    if (is_array($beforeRow)) {
+        $accessChanged = (int)$beforeRow['is_active'] !== 1
+            || (int)$beforeRow['role_id'] !== (int)$roleId
+            || (string)$beforeRow['login_code'] !== $code;
+        if ($accessChanged) {
+            $userId = (int)$beforeRow['id'];
+            if (function_exists('bakery_bump_user_session_version')) {
+                bakery_bump_user_session_version($db, $userId);
+            }
+            if (function_exists('bakery_end_staff_access')) {
+                bakery_end_staff_access($db, $userId);
+            }
+        }
     }
     return true;
 }
@@ -1390,8 +1409,7 @@ function bakery_staff_session_passes_gate(?PDO $db): bool
  * Returns 200 or 403 when a staff session is present. Returns null when
  * nobody is signed in, so the caller can still accept a bearer token.
  *
- * A session whose staff row is gone keeps the previous JSON role answer.
- * A timed-out, deactivated, or stale-version session is ended.
+ * A timed-out, deactivated, deleted, or stale-version session is ended.
  *
  * @param list<string> $roles
  */
@@ -1407,9 +1425,8 @@ function bakery_staff_json_session_role_status(?PDO $db, array $roles): ?int
         switch ($status) {
             case 'ok':
             case 'skip':
-            case 'missing':
-                // A missing staff row keeps the previous JSON role answer.
                 break;
+            case 'missing':
             case 'ended':
                 bakery_logout(true);
                 return null;

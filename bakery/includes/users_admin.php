@@ -407,11 +407,11 @@ function bakery_users_change_role(PDO $db, int $id, string $roleSlug): array
 function bakery_users_sign_out_everywhere(PDO $db, int $id): string
 {
     if ($id <= 0) {
-        throw new Exception(bakery_t('users.change_role_missing'));
+        throw new RuntimeException(bakery_t('users.change_role_missing'));
     }
     $existing = bakery_users_load($db, $id);
     if (!$existing) {
-        throw new Exception(bakery_t('users.change_role_missing'));
+        throw new RuntimeException(bakery_t('users.change_role_missing'));
     }
     if (function_exists('bakery_sign_out_staff_everywhere')) {
         bakery_sign_out_staff_everywhere($db, $id);

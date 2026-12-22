@@ -336,6 +336,15 @@ t_assert(bakery_session_access_still_valid($db) === false, 'an unused session fr
 auth_test_reset_session();
 t_assert(bakery_login($db, $stampCode) === true, 'a new sign-in works after reactivate');
 t_assert((int)($_SESSION['auth_session_version'] ?? 0) === $versionReactivated, 'the new sign-in stores the current session version');
+$activeAgainSession = $_SESSION;
+$versionWhileActive = (int)$db->query('SELECT session_version FROM users WHERE id = ' . (int)$stampUserId)->fetchColumn();
+bakery_logout(false);
+auth_test_reset_session();
+t_assert(bakery_login($db, '9001') === true, 'administrator signs in to activate an already-active person');
+t_assert(bakery_users_set_active($db, $stampUserId, 1) === 'User activated.', 'activating an already-active person still reports activated');
+t_assert((int)$db->query('SELECT session_version FROM users WHERE id = ' . (int)$stampUserId)->fetchColumn() === $versionWhileActive, 'activating an already-active person does not raise the session version');
+$_SESSION = $activeAgainSession;
+t_assert(bakery_session_access_still_valid($db) === true, 'activating an already-active person keeps their session valid');
 
 $otherAdminSession = null;
 bakery_logout(false);
@@ -392,6 +401,35 @@ t_assert(bakery_session_access_still_valid($db) === false, 'changing the sign-in
 auth_test_reset_session();
 t_assert(bakery_login($db, $newCode) === true, 'the new sign-in code works');
 $stampCode = $newCode;
+
+auth_test_reset_session();
+t_assert(bakery_login($db, $stampCode) === true, 'staff signs in before an upsert code change');
+$upsertSession = $_SESSION;
+$upsertVersionBefore = (int)$db->query('SELECT session_version FROM users WHERE id = ' . (int)$stampUserId)->fetchColumn();
+$upsertCode = $stampCode;
+$codeProbe = $db->prepare('SELECT 1 FROM users WHERE login_code = ? LIMIT 1');
+for ($attempt = 0; $attempt < 20; $attempt++) {
+    $candidate = (string)random_int(2000, 8999);
+    $codeProbe->execute([$candidate]);
+    if (!$codeProbe->fetchColumn() && $candidate !== $upsertCode) {
+        $upsertCode = $candidate;
+        break;
+    }
+}
+$upsertRow = bakery_users_load($db, $stampUserId);
+t_assert(bakery_upsert_code_user($db, [
+    'email' => (string)$upsertRow['email'],
+    'display_name' => (string)$upsertRow['display_name'],
+    'role' => (string)$upsertRow['role_slug'],
+    'code' => $upsertCode,
+    'driver_id' => $upsertRow['driver_id'],
+]), 'upsert can change an existing sign-in code');
+t_assert((int)$db->query('SELECT session_version FROM users WHERE id = ' . (int)$stampUserId)->fetchColumn() === $upsertVersionBefore + 1, 'an upsert code change raises the session version by 1');
+$_SESSION = $upsertSession;
+t_assert(bakery_session_access_still_valid($db) === false, 'an upsert code change ends the old session');
+auth_test_reset_session();
+t_assert(bakery_login($db, $upsertCode) === true, 'the upserted sign-in code works');
+$stampCode = $upsertCode;
 
 auth_test_reset_session();
 t_assert(bakery_login($db, $stampCode) === true, 'staff signs in for the adopt-version check');
@@ -462,6 +500,43 @@ t_assert(bakery_daily_status_auth_status([]) === 401, 'daily status refuses a de
 $_SESSION = $managerSession;
 t_assert(bakery_sales_leads_api_auth_status([]) === 401, 'sales leads JSON refuses a deactivated manager session');
 $db->prepare('UPDATE users SET is_active = 1 WHERE id = ?')->execute([(int)$managerRow['id']]);
+
+$goneEmail = 'gone.session.' . bin2hex(random_bytes(3)) . '@example.test';
+$goneCode = '4829';
+$codeProbe = $db->prepare('SELECT 1 FROM users WHERE login_code = ? LIMIT 1');
+for ($attempt = 0; $attempt < 20; $attempt++) {
+    $candidate = (string)random_int(2000, 8999);
+    $codeProbe->execute([$candidate]);
+    if (!$codeProbe->fetchColumn()) {
+        $goneCode = $candidate;
+        break;
+    }
+}
+$goneRoleId = (int)$db->query("SELECT id FROM roles WHERE slug = 'manager' LIMIT 1")->fetchColumn();
+$db->prepare(
+    'INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active)
+     VALUES (?, ?, ?, ?, ?, 1)'
+)->execute([$goneEmail, password_hash($goneCode, PASSWORD_DEFAULT), $goneCode, 'Gone Manager', $goneRoleId]);
+$goneId = (int)$db->lastInsertId();
+$goneVersion = 1;
+if (function_exists('column_exists') && column_exists($db, 'users', 'session_version')) {
+    $goneVersion = (int)$db->query('SELECT session_version FROM users WHERE id = ' . $goneId)->fetchColumn();
+}
+$goneSession = [
+    'user_id' => $goneId,
+    'user_email' => $goneEmail,
+    'user_display_name' => 'Gone Manager',
+    'user_role_slug' => 'manager',
+    'auth_login_at' => time(),
+    'auth_last_activity' => time(),
+    'auth_access_stamp' => bakery_session_access_stamp(1, $goneRoleId),
+    'auth_session_version' => $goneVersion,
+];
+$db->prepare('DELETE FROM users WHERE id = ?')->execute([$goneId]);
+$_SESSION = $goneSession;
+t_assert(bakery_daily_status_auth_status([]) === 401, 'daily status refuses a session whose staff row is gone');
+$_SESSION = $goneSession;
+t_assert(bakery_sales_leads_api_auth_status([]) === 401, 'sales leads JSON refuses a session whose staff row is gone');
 
 foreach ([
     'scripts/probe_square_locations.php',

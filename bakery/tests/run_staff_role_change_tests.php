@@ -153,6 +153,15 @@ try {
             'auth_session_version' => $versionBeforeRole,
         ];
         assert_true(bakery_session_access_still_valid($db) === false, 'the old session ends after a role change');
+        $_SESSION = [
+            'user_id' => $userId,
+            'user_email' => (string)$afterAssistant['email'],
+            'user_display_name' => (string)$afterAssistant['display_name'],
+            'user_role_slug' => 'driver_assistant',
+            'auth_access_stamp' => bakery_session_access_stamp(1, (int)$afterAssistant['role_id']),
+            'auth_session_version' => $versionBeforeRole,
+        ];
+        assert_true(bakery_session_access_still_valid($db) === false, 'a session with the new role and stamp is still refused when the version is old');
         $otherVersionAfter = (int)$db->query('SELECT session_version FROM users WHERE id = ' . $otherId)->fetchColumn();
         assert_true($otherId > 0 && $otherVersionAfter === $otherVersionBefore, 'changing one user role does not change another user session version');
     }
