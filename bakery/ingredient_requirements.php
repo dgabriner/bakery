@@ -16,13 +16,20 @@ require_once 'includes/ui.php';
 
 $page_title = bakery_t('page.ingredient_requirements');
 
-function bakery_ingredient_planner_h(string $key, $fallback = '', array $params = []): string
+function bakery_ingredient_planner_h(string $key, $fallback = [], array $params = []): string
 {
     if (is_array($fallback)) {
         $params = $fallback;
-        $fallback = '';
     }
-    return bakery_ui_h(bakery_ingredient_planner_text($key, (string)$fallback, $params));
+    return bakery_ui_h(bakery_t($key, $params));
+}
+
+function bakery_ingredient_planner_text(string $key, $fallback = [], array $params = []): string
+{
+    if (is_array($fallback)) {
+        $params = $fallback;
+    }
+    return bakery_t($key, $params);
 }
 
 $selectedDate = bakery_ingredient_requirements_resolve_date(
@@ -67,7 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? '') ==
 
 $plan = bakery_ingredient_requirements_build($db, $selectedDate, $selectedSource);
 
-$sourceLabel = bakery_ingredient_planner_text('ingredient_planner.source_' . $selectedSource, '');
+$sourceLabel = bakery_t('ingredient_planner.source_' . $selectedSource);
 $sourceDetail = (string)$plan['source_detail'];
 
 if ($exportCsv && $plan['error'] === null) {
@@ -264,7 +271,7 @@ $horizon = is_array($plan['horizon'] ?? null) ? $plan['horizon'] : ['dates' => [
                                 <th class="ipl-sticky"><?php echo bakery_ingredient_planner_h('ingredient_planner.ingredient', 'Ingredient'); ?></th>
                                 <th><?php echo bakery_ingredient_planner_h('ingredient_planner.on_hand', 'On hand'); ?></th>
                                 <?php foreach ($horizon['dates'] as $horizonDate): ?>
-                                    <th><?php echo bakery_ingredient_planner_h('ingredient_planner.for_delivery', 'for :day delivery', ['day' => bakery_ingredient_planner_day_label($horizonDate)]); ?></th>
+                                    <th><?php echo bakery_ui_h(bakery_t('ingredient_planner.for_delivery', ['day' => bakery_ingredient_planner_day_label($horizonDate)])); ?></th>
                                 <?php endforeach; ?>
                                 <th><?php echo bakery_ingredient_planner_h('ingredient_planner.run_out', 'Run-out day'); ?></th>
                             </tr>
@@ -508,9 +515,9 @@ $horizon = is_array($plan['horizon'] ?? null) ? $plan['horizon'] : ['dates' => [
                                         <input type="hidden" name="date" value="<?php echo bakery_ui_h($selectedDate); ?>">
                                         <input type="hidden" name="source" value="<?php echo bakery_ui_h($selectedSource); ?>">
                                         <input type="hidden" name="ingredient_id" value="<?php echo (int)$row['ingredient_id']; ?>">
-                                        <label><input type="checkbox" name="ordered" value="1" <?php echo $pnOrdered ? 'checked' : ''; ?>> <?php echo bakery_ingredient_planner_h('ingredient_planner.ordered', 'Ordered'); ?></label>
-                                        <label><input type="checkbox" name="received" value="1" <?php echo $pnReceived ? 'checked' : ''; ?>> <?php echo bakery_ingredient_planner_h('ingredient_planner.received', 'Received'); ?></label>
-                                        <input type="text" name="note" maxlength="500" value="<?php echo bakery_ui_h($pnNote); ?>" placeholder="<?php echo bakery_ingredient_planner_h('ingredient_planner.note_ph', 'Note'); ?>">
+                                        <label><input type="checkbox" name="ordered" value="1" <?php echo $pnOrdered ? 'checked' : ''; ?>> <?php echo bakery_ui_h(bakery_t('ingredient_planner.ordered')); ?></label>
+                                        <label><input type="checkbox" name="received" value="1" <?php echo $pnReceived ? 'checked' : ''; ?>> <?php echo bakery_ui_h(bakery_t('ingredient_planner.received')); ?></label>
+                                        <input type="text" name="note" maxlength="500" value="<?php echo bakery_ui_h($pnNote); ?>" placeholder="<?php echo bakery_ui_h(bakery_t('ingredient_planner.note_ph')); ?>">
                                         <button type="submit" class="btn btn-outline btn-sm"><?php echo bakery_ui_h(bakery_t('common.save')); ?></button>
                                     </form>
                                     <?php if ($pnWho !== '' || $pnWhen !== ''): ?>
