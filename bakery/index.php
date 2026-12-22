@@ -20,6 +20,7 @@ require_once 'includes/demand_confirmation.php';
 require_once 'includes/operational_exceptions.php';
 require_once 'includes/operating_today.php';
 require_once 'includes/demand_review.php';
+require_once 'includes/morning_brief.php';
 
 $user = bakery_current_user();
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && (string)($_POST['action'] ?? '') === 'dismiss_admin_signin_alert') {
@@ -125,6 +126,7 @@ require_once 'includes/nav.php';
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/dashboard.css'); ?>">
 
 <div class="ops-dashboard">
+    <?php bakery_morning_brief_print($db, $selectedDate); ?>
     <header class="ops-header">
         <div class="ops-header-main">
             <p class="ops-eyebrow"><?php echo $isBaker ? bakery_t('dashboard.baker_eyebrow') : bakery_t('dashboard.ops_eyebrow'); ?></p>
