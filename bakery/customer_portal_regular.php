@@ -118,7 +118,7 @@ $portalCustomerName = $customer['name'];
       <section class="day-section" data-day="<?php echo $dow; ?>">
         <div class="day-header"><?php echo htmlspecialchars($label); ?></div>
         <div class="card-body" style="padding:12px 16px">
-          <p class="muted"><?php echo htmlspecialchars(bakery_t('portal.no_route_day', ['day' => $label])); ?></p>
+          <p class="muted"><?php echo htmlspecialchars(bakery_portal_text('portal.no_route_day', ['day' => $label], 'No delivery route on :day.', 'No hay ruta de entrega el :day.')); ?></p>
           <?php
             $askDate = date('Y-m-d');
             while ((int)date('N', strtotime($askDate)) !== (int)$dow) {
@@ -127,10 +127,10 @@ $portalCustomerName = $customer['name'];
           ?>
           <form class="request-day-form" data-day-label="<?php echo htmlspecialchars($label, ENT_QUOTES, 'UTF-8'); ?>" data-date="<?php echo htmlspecialchars($askDate, ENT_QUOTES, 'UTF-8'); ?>">
             <label>
-              <span class="muted"><?php bakery_te('portal.ask_new_day'); ?></span>
+              <span class="muted"><?php echo htmlspecialchars(bakery_portal_text('portal.ask_new_day', [], 'Ask for a new delivery day', 'Pedir un nuevo día de entrega')); ?></span>
               <textarea name="message" required maxlength="2000" rows="2" class="form-input" style="width:100%;margin:8px 0 12px;padding:8px;font-size:16px" placeholder="<?php echo htmlspecialchars(bakery_t('portal.request_change_placeholder')); ?>"></textarea>
             </label>
-            <button type="submit" class="btn btn-secondary btn-block"><?php bakery_te('portal.ask_new_day'); ?></button>
+            <button type="submit" class="btn btn-secondary btn-block"><?php echo htmlspecialchars(bakery_portal_text('portal.ask_new_day', [], 'Ask for a new delivery day', 'Pedir un nuevo día de entrega')); ?></button>
           </form>
         </div>
       </section>

@@ -299,6 +299,12 @@ function bakery_portal_ensure_cutoff_helpers(): void {
     }
 }
 
+/** Portal write error with English/Spanish fallbacks until the language files catch up. */
+function bakery_portal_mutation_text(string $key, string $english, string $spanish): string {
+    bakery_portal_ensure_cutoff_helpers();
+    return bakery_portal_text($key, [], $english, $spanish);
+}
+
 function bakery_portal_record_event(PDO $db, $eventType, $summary, $customerId, array $options = []) {
     bakery_customer_order_ensure_schema($db);
     return bakery_record_operational_event($db, $eventType, $summary, array_merge(
@@ -1189,7 +1195,11 @@ function bakery_customer_save_daily_line(PDO $db, array $customer, $date, $produ
         throw new InvalidArgumentException('Invalid delivery date');
     }
     if ($date < date('Y-m-d')) {
-        throw new InvalidArgumentException(bakery_t('portal.error_past_delivery'));
+        throw new InvalidArgumentException(bakery_portal_mutation_text(
+            'portal.error_past_delivery',
+            'Past deliveries cannot be changed.',
+            'No se pueden cambiar entregas pasadas.'
+        ));
     }
     if ($productId <= 0 || !bakery_customer_product_row($db, $productId)) {
         throw new InvalidArgumentException('Unknown product');
@@ -1289,7 +1299,11 @@ function bakery_customer_skip_delivery(PDO $db, array $customer, $date, $note = 
         throw new InvalidArgumentException('Invalid delivery date');
     }
     if ($date < date('Y-m-d')) {
-        throw new InvalidArgumentException(bakery_t('portal.error_past_delivery'));
+        throw new InvalidArgumentException(bakery_portal_mutation_text(
+            'portal.error_past_delivery',
+            'Past deliveries cannot be changed.',
+            'No se pueden cambiar entregas pasadas.'
+        ));
     }
 
     bakery_portal_ensure_cutoff_helpers();
@@ -1368,14 +1382,22 @@ function bakery_customer_unskip_delivery(PDO $db, array $customer, $date) {
         throw new InvalidArgumentException('Invalid delivery date');
     }
     if ($date < date('Y-m-d')) {
-        throw new InvalidArgumentException(bakery_t('portal.error_past_delivery'));
+        throw new InvalidArgumentException(bakery_portal_mutation_text(
+            'portal.error_past_delivery',
+            'Past deliveries cannot be changed.',
+            'No se pueden cambiar entregas pasadas.'
+        ));
     }
 
     bakery_portal_ensure_cutoff_helpers();
     bakery_portal_assert_customer_write_open((string)$date);
 
     if (!bakery_customer_delivery_is_skipped($db, $customerId, $date)) {
-        throw new RuntimeException(bakery_t('portal.error_not_skipped'));
+        throw new RuntimeException(bakery_portal_mutation_text(
+            'portal.error_not_skipped',
+            'This delivery is not skipped.',
+            'Esta entrega no está omitida.'
+        ));
     }
 
     $state = bakery_customer_delivery_state($db, $customerId, $date);
@@ -1567,7 +1589,11 @@ function bakery_customer_pause_week(PDO $db, array $customer, $weekStart, $note 
     $weekStart = bakery_week_start_monday($weekStart);
     $weekEnd = date('Y-m-d', strtotime($weekStart . ' +6 days'));
     if ($weekEnd < date('Y-m-d')) {
-        throw new InvalidArgumentException(bakery_t('portal.error_past_delivery'));
+        throw new InvalidArgumentException(bakery_portal_mutation_text(
+            'portal.error_past_delivery',
+            'Past deliveries cannot be changed.',
+            'No se pueden cambiar entregas pasadas.'
+        ));
     }
     bakery_portal_ensure_cutoff_helpers();
     $cursor = $weekStart < date('Y-m-d') ? date('Y-m-d') : $weekStart;
@@ -1609,7 +1635,12 @@ function bakery_customer_unpause_week(PDO $db, array $customer, $weekStart) {
     while ($cursor <= $weekEnd) {
         if ($cursor >= date('Y-m-d') && !bakery_portal_staff_can_override_cutoff()
             && !bakery_portal_order_is_open($cursor)) {
-            throw new RuntimeException(bakery_t('portal.error_week_pause_closed'));
+            throw new RuntimeException(bakery_portal_text(
+                'portal.error_week_pause_closed',
+                [],
+                'This week can no longer be resumed online. Ask for a change.',
+                'Esta semana ya no se puede reanudar en línea. Pida un cambio.'
+            ));
         }
         $cursor = date('Y-m-d', strtotime($cursor . ' +1 day'));
     }

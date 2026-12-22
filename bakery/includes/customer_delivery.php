@@ -92,10 +92,32 @@ function bakery_customer_delivery_derive_status(array $order, ?array $assignment
     $build = static function ($key) use ($meta) {
         $m = $meta[$key] ?? $meta['confirmed'];
         $label = bakery_t($m['label_key']);
+        if ($label === $m['label_key']) {
+            $fallback = [
+                'upcoming' => 'Upcoming',
+                'modified' => 'Modified',
+                'paused' => 'Paused',
+                'failed' => 'Delivery issue',
+            ];
+            $fallbackEs = [
+                'upcoming' => 'Próxima',
+                'modified' => 'Modificada',
+                'paused' => 'Pausada',
+                'failed' => 'Problema con la entrega',
+            ];
+            $spanish = function_exists('bakery_locale') && bakery_locale() === 'es';
+            $label = $spanish ? ($fallbackEs[$key] ?? $key) : ($fallback[$key] ?? $key);
+        }
+        $message = bakery_t($m['message_key']);
+        if ($message === $m['message_key'] && $key === 'paused') {
+            $message = (function_exists('bakery_locale') && bakery_locale() === 'es')
+                ? 'Las entregas están pausadas para esta fecha.'
+                : 'Deliveries are paused for this date.';
+        }
         return [
             'key' => $key,
             'label' => $label,
-            'message' => bakery_t($m['message_key']),
+            'message' => $message,
             'tone' => bakery_customer_delivery_status_tone($key),
         ];
     };

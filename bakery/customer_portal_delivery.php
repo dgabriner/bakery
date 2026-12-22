@@ -284,7 +284,7 @@ $portalCustomerName = $customer['name'];
 
       <?php if ($canRequest): ?>
         <section class="card">
-          <div class="card-header"><h2><?php bakery_te('portal.ask_change'); ?></h2></div>
+          <div class="card-header"><h2><?php echo htmlspecialchars(bakery_portal_text('portal.ask_change', [], 'Ask for a change', 'Pedir un cambio')); ?></h2></div>
           <div class="card-body">
             <form id="request-change-form" class="request-form">
               <label>
@@ -423,15 +423,15 @@ $portalCustomerName = $customer['name'];
     };
     window.__BAKERY_I18N__ = <?php echo json_encode([
         'saved' => bakery_t('portal.saved'),
-        'saving' => bakery_t('portal.saving'),
+        'saving' => bakery_portal_text('portal.saving', [], 'Saving…', 'Guardando…'),
         'network_error' => bakery_t('portal.network_error'),
         'save_failed' => bakery_t('portal.save_failed'),
         'reorder_applied' => bakery_t('portal.reorder_applied'),
         'reorder_failed' => bakery_t('portal.reorder_failed'),
         'issue_submitted' => bakery_t('issue.confirm_submitted_title'),
         'issue_failed' => bakery_t('issue.submit_failed'),
-        'skip_confirm' => bakery_t('portal.skip_confirm'),
-        'issue_qty_facts' => bakery_t('issue.qty_facts'),
+        'skip_confirm' => bakery_portal_text('portal.skip_confirm', [], 'Skip this delivery? Your regular order will not change.', '¿Omitir esta entrega? Su pedido regular no cambia.'),
+        'issue_qty_facts' => bakery_portal_text('issue.qty_facts', [], 'Ordered: :ordered · Driver recorded: :delivered', 'Pedido: :ordered · El repartidor registró: :delivered'),
     ], JSON_UNESCAPED_UNICODE); ?>;
   </script>
   <?php echo bakery_ui_script_tag(); ?>

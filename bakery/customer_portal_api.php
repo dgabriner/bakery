@@ -320,7 +320,12 @@ try {
         || $e instanceof DomainException);
     echo json_encode([
         'success' => false,
-        'error' => $safe ? $e->getMessage() : bakery_t('portal.error_generic'),
+        'error' => $safe ? $e->getMessage() : bakery_portal_text(
+            'portal.error_generic',
+            [],
+            'Something went wrong. Please try again.',
+            'Algo salió mal. Intente de nuevo.'
+        ),
         'code' => $code,
     ]);
 }

@@ -193,7 +193,7 @@
     var btnSkip = document.getElementById('btn-skip');
     if (btnSkip) {
       btnSkip.addEventListener('click', function () {
-        if (!confirm(i18n.skip_confirm)) return;
+        if (!confirm(i18n.skip_confirm || 'Skip this delivery? Your regular order will not change.')) return;
         btnSkip.disabled = true;
         postAction('skip_delivery')
           .then(function (res) {
@@ -289,7 +289,7 @@
       }
       var ordered = opt.getAttribute('data-ordered');
       var delivered = opt.getAttribute('data-delivered');
-      var template = i18n.issue_qty_facts;
+      var template = i18n.issue_qty_facts || 'Ordered: :ordered · Driver recorded: :delivered';
       qtyFacts.textContent = template
         .split(':ordered').join(ordered)
         .split(':delivered').join(delivered !== '' ? delivered : '-');
