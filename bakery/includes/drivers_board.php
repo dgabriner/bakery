@@ -252,3 +252,63 @@ function bakery_drivers_board_customer_data(array $board, string $zoneNoneLabel)
     }
     return $data;
 }
+
+/**
+ * How many stores and weekdays each driver still holds on standing routes.
+ *
+ * @param array<int, array<int, list<array<string,mixed>>>> $stops
+ * @return array<int, array{stores:int,days:int}>
+ */
+function bakery_drivers_board_standing_hold(array $stops): array
+{
+    $hold = [];
+    foreach ($stops as $driverId => $days) {
+        $stores = [];
+        $weekdays = 0;
+        foreach ($days as $dayStops) {
+            if (!$dayStops) {
+                continue;
+            }
+            $weekdays++;
+            foreach ($dayStops as $stop) {
+                $cid = (int)($stop['customer_id'] ?? 0);
+                if ($cid > 0) {
+                    $stores[$cid] = true;
+                }
+            }
+        }
+        $hold[(int)$driverId] = [
+            'stores' => count($stores),
+            'days' => $weekdays,
+        ];
+    }
+    return $hold;
+}
+
+/** "17 / 15" — same numbers in English and Spanish. */
+function bakery_drivers_board_stop_limit_text(int $stops, int $limit): string
+{
+    $limit = max(1, $limit);
+    if (function_exists('bakery_t')) {
+        $text = bakery_t('drivers.stop_limit', ['stops' => $stops, 'limit' => $limit]);
+        if ($text !== 'drivers.stop_limit') {
+            return $text;
+        }
+    }
+    return $stops . ' / ' . $limit;
+}
+
+/** Translate when the key exists; otherwise use the English fallback with :tokens. */
+function bakery_drivers_board_plain(string $key, string $fallback, array $params = []): string
+{
+    if (function_exists('bakery_t')) {
+        $text = bakery_t($key, $params);
+        if ($text !== $key) {
+            return $text;
+        }
+    }
+    foreach ($params as $name => $value) {
+        $fallback = str_replace(':' . ltrim((string)$name, ':'), (string)$value, $fallback);
+    }
+    return $fallback;
+}

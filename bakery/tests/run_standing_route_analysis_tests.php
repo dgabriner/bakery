@@ -57,47 +57,101 @@ assert_eq('fill', $fill['status'], 'Juan-usual Tuesday is fill not standing');
 assert_true(!$fill['applyable'], 'Juan is not written to standing');
 
 echo "\n=== Decide: zone fallback ===\n";
-$sun = bakery_standing_route_decide(null, [], 7, 'Centro', true, 7, $names);
-assert_eq('add', $sun['status'], 'Sunday Centro leftover falls to Laura');
-assert_eq(2, $sun['suggest_driver_id'], 'suggest Laura');
-assert_eq('standing_routes.reason_zone', $sun['reason_key'], 'zone fallback reason');
+$zoneStamp = 'SRZone ' . substr(bin2hex(random_bytes(4)), 0, 8);
+$db->prepare('INSERT INTO drivers (name) VALUES (?)')->execute([$zoneStamp . ' East']);
+$zoneEastDriver = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO drivers (name) VALUES (?)')->execute([$zoneStamp . ' Other']);
+$zoneOtherDriver = (int)$db->lastInsertId();
+$zoneCustomers = [];
+foreach (['A', 'B', 'C'] as $letter) {
+    $db->prepare('INSERT INTO customers (name, zone, is_active) VALUES (?, ?, 1)')
+        ->execute([$zoneStamp . ' ' . $letter, 'East Bay']);
+    $zoneCustomers[$letter] = (int)$db->lastInsertId();
+}
+$zoneHistoryIds = [];
+$zoneDay = new DateTimeImmutable('yesterday');
+while ((int)$zoneDay->format('N') !== 1) {
+    $zoneDay = $zoneDay->modify('-1 day');
+}
+$insertZoneVisit = static function (int $customerId, int $driverId, string $date) use ($db, &$zoneHistoryIds): void {
+    $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 0)")
+        ->execute([$customerId, $date]);
+    $orderId = (int)$db->lastInsertId();
+    $zoneHistoryIds[] = $orderId;
+    $db->prepare(
+        "INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, 1, 'delivered')"
+    )->execute([$orderId, $driverId, $date]);
+};
+$mondayA = $zoneDay->format('Y-m-d');
+$mondayB = $zoneDay->modify('-7 days')->format('Y-m-d');
+$mondayC = $zoneDay->modify('-14 days')->format('Y-m-d');
+$insertZoneVisit($zoneCustomers['A'], $zoneEastDriver, $mondayA);
+$insertZoneVisit($zoneCustomers['B'], $zoneEastDriver, $mondayB);
+$insertZoneVisit($zoneCustomers['C'], $zoneOtherDriver, $mondayC);
+bakery_standing_zone_fallback_reset();
+$zonePick = bakery_standing_zone_fallback_driver(1, 'East Bay', $db);
+assert_eq($zoneEastDriver, (int)($zonePick['id'] ?? 0), 'Monday East Bay fallback is the driver who served that zone most');
+assert_eq(2, (int)($zonePick['visits'] ?? 0), 'the winning driver has two Monday East Bay visits');
 
-$mon = bakery_standing_route_decide(null, [], 1, 'East Bay', true, 7, $names);
-assert_eq(4, $mon['suggest_driver_id'], 'Monday East Bay is Marcos not Sergio');
+$zoneNames = [];
+foreach (bakery_get_drivers($db) as $driver) {
+    $zoneNames[strtolower((string)$driver['name'])] = (int)$driver['id'];
+}
+$mon = bakery_standing_route_decide(null, [], 1, 'East Bay', true, null, $zoneNames);
+assert_eq($zoneEastDriver, $mon['suggest_driver_id'], 'Monday East Bay leftover uses the data-driven zone driver');
+assert_eq('standing_routes.reason_zone', $mon['reason_key'], 'zone fallback reason');
+assert_eq('add', $mon['status'], 'zone fallback with demand is add');
+
+$srcAnalysis = (string)file_get_contents($root . '/includes/standing_route_analysis.php');
+assert_true(!preg_match('/\b(marcos|sergio|marisol|laura)\b/i', $srcAnalysis), 'zone fallback source has no hard-coded driver first names');
 
 echo "\n=== Decide: zone fallback only where there is demand ===\n";
-$quiet = bakery_standing_route_decide(null, [], 7, 'Centro', false, 7, $names);
+$quiet = bakery_standing_route_decide(null, [], 1, 'East Bay', false, null, $zoneNames);
 assert_eq('empty', $quiet['status'], 'no orders and no deliveries that day: no zone suggestion');
 assert_eq(null, $quiet['suggest_driver_id'], 'quiet day suggests nobody');
 assert_true(!$quiet['applyable'], 'quiet day is not applyable');
 
-$quietStanding = bakery_standing_route_decide(4, [], 7, 'Centro', false, 7, $names);
+$quietStanding = bakery_standing_route_decide($zoneOtherDriver, [], 1, 'East Bay', false, null, $zoneNames);
 assert_eq('keep', $quietStanding['status'], 'standing on a quiet day is kept, not switched by zone');
 
-$oneVisit = bakery_standing_route_decide(null, [['driver_id' => 2, 'name' => 'Laura', 'visits' => 1]], 1, 'Centro', false, 7, $names);
+$oneVisit = bakery_standing_route_decide(null, [['driver_id' => $zoneOtherDriver, 'name' => 'Other', 'visits' => 1]], 1, 'East Bay', false, null, $zoneNames);
 assert_eq('add', $oneVisit['status'], 'one delivery that day still lets the zone suggest');
-assert_eq(4, $oneVisit['suggest_driver_id'], 'Monday Centro zone is Marcos');
+assert_eq($zoneEastDriver, $oneVisit['suggest_driver_id'], 'Monday East Bay zone is the driver who served it most');
 
 echo "\n=== Decide: a standing driver who delivers is not overruled by zone ===\n";
-$splitStanding = bakery_standing_route_decide(1, [
-    ['driver_id' => 1, 'name' => 'Sergio', 'visits' => 3],
-    ['driver_id' => 7, 'name' => 'Juan', 'visits' => 3],
-], 3, 'Centro', true, 7, $names);
-assert_eq('keep', $splitStanding['status'], 'standing Sergio drove half the visits: keep, no zone switch to Marcos');
+$splitStanding = bakery_standing_route_decide($zoneOtherDriver, [
+    ['driver_id' => $zoneOtherDriver, 'name' => 'Other', 'visits' => 3],
+    ['driver_id' => $zoneEastDriver, 'name' => 'East', 'visits' => 3],
+], 1, 'East Bay', true, null, $zoneNames);
+assert_eq('keep', $splitStanding['status'], 'standing driver drove half the visits: keep, no zone switch');
 assert_true(!$splitStanding['applyable'], 'no switch offered');
 
-$zoneAgrees = bakery_standing_route_decide(4, [
-    ['driver_id' => 4, 'name' => 'Marcos', 'visits' => 1],
-    ['driver_id' => 2, 'name' => 'Laura', 'visits' => 1],
-], 3, 'Centro', true, 7, $names);
+$zoneAgrees = bakery_standing_route_decide($zoneEastDriver, [
+    ['driver_id' => $zoneEastDriver, 'name' => 'East', 'visits' => 1],
+    ['driver_id' => $zoneOtherDriver, 'name' => 'Other', 'visits' => 1],
+], 1, 'East Bay', true, null, $zoneNames);
 assert_eq('match', $zoneAgrees['status'], 'zone agrees with a standing driver who delivers: match');
 
 echo "\n=== Decide: archived drivers are never suggested ===\n";
 $active = ['marcos' => 4, 'sergio' => 1, 'laura' => 2, 'marisol' => 6];
+$wed = new DateTimeImmutable('yesterday');
+while ((int)$wed->format('N') !== 3) {
+    $wed = $wed->modify('-1 day');
+}
+$db->prepare('INSERT INTO customers (name, zone, is_active) VALUES (?, ?, 1)')->execute([$zoneStamp . ' Mission', 'Mission']);
+$missionCustomer = (int)$db->lastInsertId();
+$insertZoneVisit($missionCustomer, $zoneEastDriver, $wed->format('Y-m-d'));
+$insertZoneVisit($missionCustomer, $zoneEastDriver, $wed->modify('-7 days')->format('Y-m-d'));
+bakery_standing_zone_fallback_reset();
+$active = [];
+foreach (bakery_get_drivers($db) as $driver) {
+    $active[strtolower((string)$driver['name'])] = (int)$driver['id'];
+}
 $archivedUsual = bakery_standing_route_decide(null, [['driver_id' => 7, 'name' => 'Juan', 'visits' => 3]], 3, 'Mission', true, null, $active);
 assert_true($archivedUsual['usual_archived'], 'usual driver flagged archived');
 assert_true((int)$archivedUsual['suggest_driver_id'] !== 7, 'archived usual driver is not suggested');
-assert_eq(1, $archivedUsual['suggest_driver_id'], 'Wednesday Mission falls to the zone driver instead');
+assert_eq($zoneEastDriver, $archivedUsual['suggest_driver_id'], 'Wednesday Mission falls to the zone driver instead');
 
 $archivedNoZone = bakery_standing_route_decide(null, [['driver_id' => 7, 'name' => 'Juan', 'visits' => 3]], 2, 'Mission', false, null, $active);
 assert_eq('ask', $archivedNoZone['status'], 'archived usual with no zone answer asks a person');
@@ -113,10 +167,33 @@ assert_true($customerId > 0, 'test customer inserted');
 $driverId = (int)$db->query("SELECT id FROM drivers ORDER BY id LIMIT 1")->fetchColumn();
 assert_true($driverId > 0, 'fixture has a driver');
 
+$_SERVER['REQUEST_URI'] = '/standing_routes.php';
+$auditCount = static function (int $customerId) use ($db): int {
+    $stmt = $db->prepare("SELECT COUNT(*) FROM field_audit WHERE entity_type = 'standing_route' AND entity_id = ?");
+    $stmt->execute([$customerId]);
+    return (int)$stmt->fetchColumn();
+};
+$beforeAudit = $auditCount($customerId);
 bakery_standing_route_save($db, $customerId, $driverId, 1);
 $stmt = $db->prepare('SELECT driver_id FROM standing_routes WHERE customer_id = ? AND day_of_week = 1');
 $stmt->execute([$customerId]);
 assert_eq($driverId, (int)$stmt->fetchColumn(), 'Monday standing saved');
+assert_eq($beforeAudit + 1, $auditCount($customerId), 'adding a standing driver writes one audit row');
+
+$secondDriver = (int)$db->query('SELECT id FROM drivers WHERE id <> ' . (int)$driverId . ' ORDER BY id LIMIT 1')->fetchColumn();
+assert_true($secondDriver > 0, 'fixture has a second driver');
+bakery_standing_route_save($db, $customerId, $secondDriver, 1);
+assert_eq($beforeAudit + 2, $auditCount($customerId), 'changing the standing driver writes one more audit row');
+$lastMove = $db->prepare("SELECT old_value, new_value FROM field_audit WHERE entity_type = 'standing_route' AND entity_id = ? ORDER BY id DESC LIMIT 1");
+$lastMove->execute([$customerId]);
+$moveRow = $lastMove->fetch(PDO::FETCH_ASSOC) ?: [];
+$oldMove = json_decode((string)($moveRow['old_value'] ?? ''), true) ?: [];
+$newMove = json_decode((string)($moveRow['new_value'] ?? ''), true) ?: [];
+assert_eq($driverId, (int)($oldMove['driver_id'] ?? 0), 'the audit row keeps the old driver');
+assert_eq($secondDriver, (int)($newMove['driver_id'] ?? 0), 'the audit row keeps the new driver');
+
+bakery_standing_route_save($db, $customerId, $secondDriver, 1);
+assert_eq($beforeAudit + 2, $auditCount($customerId), 'saving the same driver writes no audit row');
 
 bakery_standing_route_save($db, $customerId, 0, 1);
 $stmt->execute([$customerId]);
@@ -210,6 +287,25 @@ $nullLeft->execute([$orderDriver]);
 assert_eq(0, (int)$nullLeft->fetchColumn(), 'no stop on the route is left without a place');
 assert_eq(0, bakery_standing_route_fill_missing_order($db, $orderDriver, 1, $orderToday), 'a second fill changes nothing');
 
+$orderAuditBefore = (int)$db->query("SELECT COUNT(*) FROM field_audit WHERE entity_type = 'standing_route' AND field = 'day_1'")->fetchColumn();
+$saved->execute([$orderDriver]);
+$currentOrder = array_map('intval', $saved->fetchAll(PDO::FETCH_COLUMN));
+$swapped = $currentOrder;
+$tmp = $swapped[0];
+$swapped[0] = $swapped[count($swapped) - 1];
+$swapped[count($swapped) - 1] = $tmp;
+bakery_standing_route_save_order($db, $orderDriver, 1, $swapped);
+$moved = 0;
+foreach ($currentOrder as $index => $cid) {
+    if ((int)$swapped[$index] !== (int)$cid) {
+        $moved++;
+    }
+}
+$orderAuditAfter = (int)$db->query("SELECT COUNT(*) FROM field_audit WHERE entity_type = 'standing_route' AND field = 'day_1'")->fetchColumn();
+assert_eq($moved, $orderAuditAfter - $orderAuditBefore, 'a stop-order change writes one audit row per moved stop');
+bakery_standing_route_save_order($db, $orderDriver, 1, $swapped);
+assert_eq($orderAuditAfter, (int)$db->query("SELECT COUNT(*) FROM field_audit WHERE entity_type = 'standing_route' AND field = 'day_1'")->fetchColumn(), 'saving the same stop order writes no audit row');
+
 echo "\n=== Stop order: every route save gives the stop a place ===\n";
 require_once $root . '/includes/driver_assignment_actions.php';
 bakery_driver_assignment_action_save_standing_route($db, [
@@ -255,6 +351,27 @@ if ($historyOrderIds) {
     $db->exec("DELETE FROM daily_order_assignments WHERE daily_order_id IN ($in)");
     $db->exec("DELETE FROM daily_orders WHERE id IN ($in)");
 }
+if (!empty($zoneHistoryIds)) {
+    $in = implode(',', array_map('intval', $zoneHistoryIds));
+    $db->exec("DELETE FROM daily_order_assignments WHERE daily_order_id IN ($in)");
+    $db->exec("DELETE FROM daily_orders WHERE id IN ($in)");
+}
+if (!empty($zoneCustomers)) {
+    foreach ($zoneCustomers as $zoneCustomerId) {
+        $db->prepare('DELETE FROM standing_routes WHERE customer_id = ?')->execute([$zoneCustomerId]);
+        $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$zoneCustomerId]);
+    }
+}
+if (!empty($missionCustomer)) {
+    $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$missionCustomer]);
+}
+if (!empty($zoneEastDriver)) {
+    $db->prepare('DELETE FROM drivers WHERE id = ?')->execute([$zoneEastDriver]);
+}
+if (!empty($zoneOtherDriver)) {
+    $db->prepare('DELETE FROM drivers WHERE id = ?')->execute([$zoneOtherDriver]);
+}
+bakery_standing_zone_fallback_reset();
 $db->prepare('DELETE FROM standing_routes WHERE driver_id = ?')->execute([$orderDriver]);
 foreach ($orderCustomers as $orderCustomerId) {
     $db->prepare('DELETE FROM standing_orders WHERE customer_id = ?')->execute([$orderCustomerId]);

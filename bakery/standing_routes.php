@@ -154,18 +154,33 @@ function bakery_sr_store_row_html(array $store, array $ctx): string
             $out .= '<button type="button" class="sr-btn sr-btn-soft sr-apply" data-customer-id="' . $id . '" data-day="' . (int)$dow . '">'
                 . bakery_sr_h(bakery_t('standing_routes.apply_to', ['driver' => $suggestName])) . '</button>';
         }
+        $last = $ctx['last_changes'][$id][$dow] ?? null;
+        $lastLabel = is_array($last) ? (string)($last['label'] ?? '') : '';
+        $noneLabel = bakery_t('standing_routes.last_none');
+        if ($noneLabel === 'standing_routes.last_none') {
+            $noneLabel = 'No change recorded for this day yet.';
+        }
+        $tapLabel = bakery_t('standing_routes.last_change');
+        if ($tapLabel === 'standing_routes.last_change') {
+            $tapLabel = 'Last change';
+        }
+        $out .= '<button type="button" class="sr-last" data-last-change="' . bakery_sr_h($lastLabel !== '' ? $lastLabel : $noneLabel) . '"'
+            . ($lastLabel === '' ? ' data-last-empty="1"' : '') . '>'
+            . bakery_sr_h($tapLabel) . '</button>';
+        $out .= '<div class="sr-last-text" hidden></div>';
         $out .= '</td>';
     }
     return $out . '</tr>';
 }
 
 /** Context the row renderer needs, shared by the page and the POST refresh. */
-function bakery_sr_row_context(array $analysis): array
+function bakery_sr_row_context(array $analysis, array $lastChanges = []): array
 {
     return [
         'drivers' => $analysis['drivers'],
         'driver_names' => $analysis['driver_names'],
         'day_short' => bakery_day_names(true),
+        'last_changes' => $lastChanges,
     ];
 }
 
@@ -194,7 +209,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         if ((string)($_POST['render'] ?? '') === 'row') {
             $one = bakery_standing_route_store_analysis($db, $customerId);
             $result['row_html'] = $one['stores']
-                ? bakery_sr_store_row_html($one['stores'][0], bakery_sr_row_context($one))
+                ? bakery_sr_store_row_html($one['stores'][0], bakery_sr_row_context($one, bakery_standing_route_last_changes($db, $customerId)))
                 : '';
         }
         echo json_encode($result);
@@ -220,6 +235,7 @@ if ($view !== 'board') {
 }
 $days = bakery_day_names(false);
 $dayShort = bakery_day_names(true);
+$filterDriverId = max(0, (int)($_GET['driver_id'] ?? 0));
 $maxStops = max(1, (int)(bakery_route_load_settings($db)['max_stops'] ?? 15));
 $appUse = bakery_driver_last_app_use($db);
 
@@ -260,7 +276,7 @@ $appUseLabel = static function (int $driverId) use ($appUse): array {
 <?php
 if ($view === 'stores'):
     $analysis = bakery_standing_route_store_analysis($db);
-    $ctx = bakery_sr_row_context($analysis);
+    $ctx = bakery_sr_row_context($analysis, bakery_standing_route_last_changes($db));
 
     // Standing stops per driver per day, the same count the route builder starts from.
     $load = [];
@@ -308,7 +324,12 @@ if ($view === 'stores'):
         <summary><?php bakery_te('standing_routes.how_title'); ?></summary>
         <ul>
             <li><?php bakery_te('standing_routes.how_usual'); ?></li>
-            <li><?php bakery_te('standing_routes.how_zone'); ?></li>
+            <li><?php
+                $howZone = bakery_t('standing_routes.how_zone_data');
+                echo bakery_sr_h($howZone === 'standing_routes.how_zone_data'
+                    ? 'When a store has little history, the zone suggests the active driver who made the most deliveries in that zone on that weekday in the last eight weeks, and only on days the store has deliveries or standing orders.'
+                    : $howZone);
+            ?></li>
             <li><?php bakery_te('standing_routes.how_mission'); ?></li>
             <li><?php bakery_te('standing_routes.how_dated'); ?></li>
         </ul>
@@ -439,6 +460,7 @@ else:
     foreach ($customers as $customer) {
         $customerById[(int)$customer['id']] = $customer;
     }
+    $lastChanges = bakery_standing_route_last_changes($db);
     $routeRows = $db->query("
         SELECT sr.driver_id, sr.customer_id, sr.day_of_week
         FROM standing_routes sr
@@ -458,6 +480,9 @@ else:
         }
         $cells[$did][$dow][] = $customerById[$cid];
     }
+    if ($filterDriverId > 0 && isset($boardDrivers[$filterDriverId])) {
+        $boardDrivers = [$filterDriverId => $boardDrivers[$filterDriverId]];
+    }
     $orderDays = [];
     if (table_exists($db, 'standing_orders')) {
         $orderRows = $db->query("
@@ -475,20 +500,42 @@ else:
     foreach ($customers as $customer) {
         $zones[bakery_sr_zone_label((string)$customer['zone'])] = bakery_standing_zone_key((string)$customer['zone']);
     }
-    $stopHtml = static function (array $customer, string $driverName, string $dayLabel): string {
+    $stopHtml = static function (array $customer, string $driverName, string $dayLabel, int $dow) use ($lastChanges): string {
         $name = (string)$customer['name'];
         $zoneLabel = bakery_sr_zone_label((string)$customer['zone']);
         $sortKey = bakery_sr_stop_sort_key($customer);
+        $last = $lastChanges[(int)$customer['id']][$dow] ?? null;
+        $lastLabel = is_array($last) ? (string)($last['label'] ?? '') : '';
+        if ($lastLabel === '') {
+            $noneLabel = bakery_t('standing_routes.last_none');
+            $lastLabel = $noneLabel === 'standing_routes.last_none' ? 'No change recorded for this day yet.' : $noneLabel;
+        }
         return '<li class="srb-stop z-' . bakery_sr_h(bakery_standing_zone_key((string)$customer['zone'])) . '"'
             . ' draggable="true"'
             . ' data-customer-id="' . (int)$customer['id'] . '" data-name="' . bakery_sr_h($name) . '" data-zone="' . bakery_sr_h($zoneLabel)
-            . '" data-zone-key="' . bakery_sr_h(bakery_standing_zone_key((string)$customer['zone'])) . '" data-sort="' . bakery_sr_h($sortKey) . '">'
+            . '" data-zone-key="' . bakery_sr_h(bakery_standing_zone_key((string)$customer['zone'])) . '" data-sort="' . bakery_sr_h($sortKey) . '"'
+            . ' data-last-change="' . bakery_sr_h($lastLabel) . '"'
+            . (is_array($last) ? '' : ' data-last-empty="1"') . '>'
             . '<button type="button" class="srb-stop-name" title="' . bakery_sr_h($zoneLabel) . '">' . bakery_sr_h($name) . '</button>'
             . '<button type="button" class="srb-x" aria-label="' . bakery_sr_h(bakery_t('standing_routes.board_remove', ['store' => $name, 'driver' => $driverName, 'day' => $dayLabel])) . '">&times;</button>'
             . '</li>';
     };
 ?>
     <p class="sr-lede"><?php bakery_te('standing_routes.lede_board'); ?></p>
+    <?php if ($filterDriverId > 0 && isset($boardDrivers[$filterDriverId])):
+        $filterName = (string)$boardDrivers[$filterDriverId]['name'];
+        $filterShown = bakery_t('standing_routes.filter_driver', ['driver' => $filterName]);
+        if ($filterShown === 'standing_routes.filter_driver') {
+            $filterShown = 'Showing ' . $filterName . ' only';
+        }
+        $filterClear = bakery_t('standing_routes.filter_driver_clear');
+        if ($filterClear === 'standing_routes.filter_driver_clear') {
+            $filterClear = 'Show every driver';
+        }
+        ?>
+        <p class="sr-fine"><?php echo bakery_sr_h($filterShown); ?>
+            · <a href="standing_routes.php?view=board"><?php echo bakery_sr_h($filterClear); ?></a></p>
+    <?php endif; ?>
 
     <div class="srb-toolbar">
         <div class="srb-days" role="group" aria-label="<?php echo bakery_sr_h(bakery_t('standing_routes.board_days_label')); ?>">
@@ -565,6 +612,11 @@ else:
                             $n = count($list);
                             ?>
                             <td class="srb-cell<?php echo $n > $maxStops ? ' is-over' : ''; ?>" data-driver-id="<?php echo (int)$did; ?>" data-day="<?php echo (int)$dow; ?>"<?php echo $info['archived'] ? ' data-archived="1"' : ''; ?>>
+                                <button type="button" class="srb-last" data-day="<?php echo (int)$dow; ?>"><?php
+                                    $tapLabel = bakery_t('standing_routes.last_change');
+                                    echo bakery_sr_h($tapLabel === 'standing_routes.last_change' ? 'Last change' : $tapLabel);
+                                ?></button>
+                                <div class="sr-last-text" hidden></div>
                                 <div class="srb-count" data-n="<?php echo $n; ?>"><?php
                                     echo $n > 0 ? bakery_sr_h(bakery_t($n === 1 ? 'standing_routes.board_stop_one' : 'standing_routes.board_stops', ['n' => $n])) : '';
                                     if ($n > $maxStops) {
@@ -573,7 +625,7 @@ else:
                                 ?></div>
                                 <ul class="srb-stops">
                                     <?php foreach ($list as $customer) {
-                                        echo $stopHtml($customer, $info['name'], $days[$dow]);
+                                        echo $stopHtml($customer, $info['name'], $days[$dow], (int)$dow);
                                     } ?>
                                 </ul>
                             </td>
@@ -627,5 +679,47 @@ else:
 
 <?php echo bakery_ui_script_tag(); ?>
 <script src="<?php echo bakery_asset_href('includes/standing_routes.js'); ?>" defer></script>
+<script>
+(function () {
+    function showLast(host, text) {
+        if (!host) return;
+        var box = host.querySelector('.sr-last-text');
+        if (!box) {
+            box = document.createElement('div');
+            box.className = 'sr-last-text';
+            host.appendChild(box);
+        }
+        box.hidden = false;
+        box.textContent = text || '';
+    }
+    document.addEventListener('click', function (event) {
+        var target = event.target instanceof Element ? event.target : null;
+        if (!target) return;
+        var lastBtn = target.closest('.sr-last');
+        if (lastBtn) {
+            event.preventDefault();
+            showLast(lastBtn.closest('.sr-cell'), lastBtn.getAttribute('data-last-change') || '');
+            return;
+        }
+        var boardBtn = target.closest('.srb-last');
+        if (boardBtn) {
+            event.preventDefault();
+            var cell = boardBtn.closest('.srb-cell');
+            var labels = [];
+            var none = '';
+            if (cell) {
+                cell.querySelectorAll('.srb-stop[data-last-change]').forEach(function (stop) {
+                    var change = stop.getAttribute('data-last-change') || '';
+                    if (!none) none = change;
+                    if (change && stop.getAttribute('data-last-empty') !== '1') {
+                        labels.push((stop.getAttribute('data-name') || '') + ': ' + change);
+                    }
+                });
+            }
+            showLast(cell, labels.length ? labels.join(' · ') : (none || ''));
+        }
+    });
+}());
+</script>
 
 <?php require_once 'includes/footer.php'; ?>
