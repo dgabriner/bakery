@@ -1038,110 +1038,96 @@ tc_assert(
 );
 
 $csvUser = $autoOther;
-$db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $csvUser]);
-$db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
-    ->execute([$csvUser, '2026-12-13 22:00:00', '2026-12-14 06:00:00']);
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?, ?, ?)')->execute([$autoUser, $csvUser, $driverId, $managerId]);
 $db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
     ->execute([$csvUser, '2026-12-14 08:00:00', '2026-12-14 16:00:00']);
 $csvAutoId = $insertOpen($csvUser, '2026-12-15 06:00:00');
-$db->prepare(
-    'INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at, override_note) VALUES (?, ?, ?, ?)'
-)->execute([$csvUser, '2026-12-17 06:00:00', '2026-12-17 14:30:00', bakery_time_clock_staff_leave_note()]);
 bakery_time_clock_autoclose_stale($db, strtotime('2026-12-16 10:00:00'), false);
-$db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at) VALUES (?, ?)')
-    ->execute([$csvUser, '2026-12-16 08:00:00']);
+$leaveId = $insertOpen($autoUser, '2026-12-16 06:00:00');
+$leaveSave = bakery_time_clock_out($db, $autoUser, '2026-12-16 14:30:00', strtotime('2026-12-17 10:00:00'));
+tc_assert(!empty($leaveSave['ok']), 'the fixture week includes a staff leave-time punch');
+$db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
+    ->execute([$driverId, '2026-12-13 22:00:00', '2026-12-14 06:00:00']);
+$csvOpenId = $insertOpen($managerId, '2026-12-16 08:00:00');
 $csvNow = strtotime('2026-12-16 10:00:00');
 $csvBefore = bakery_time_clock_payroll_csv($db, 'manager', '2026-12-14', $csvNow);
 tc_assert((int)$csvBefore['status'] === 200, 'a manager can download the weekly payroll CSV');
 $csvAuto = $fullPunch($db, $csvAutoId);
 tc_assert(($csvAuto['clock_out_at'] ?? '') === '2026-12-15 14:00:00', 'the Tuesday punch auto-closes at 8 hours');
-$csvParse = static function (string $body): array {
+$csvRows = static function (string $body): array {
     $rows = [];
     foreach (preg_split("/\r\n|\n|\r/", $body) as $line) {
         if ($line === '') {
             continue;
         }
-        $rows[] = str_getcsv($line);
+        $cols = str_getcsv($line);
+        $first = (string)($cols[0] ?? '');
+        if ($first === 'time_clock.csv_person' || $first === 'Person' || $first === 'Persona') {
+            continue;
+        }
+        if ($first === 'time_clock.csv_total' || $first === 'Total hours' || $first === 'Horas totales') {
+            continue;
+        }
+        if ($first === 'time_clock.csv_unreviewed' || $first === 'Unreviewed estimates' || $first === 'Estimados sin revisar') {
+            continue;
+        }
+        $rows[] = $cols;
     }
     return $rows;
 };
-$csvFind = static function (array $rows, string $clockIn): ?array {
-    foreach ($rows as $cols) {
-        if (($cols[3] ?? '') === $clockIn) {
-            return $cols;
+$csvFind = static function (array $rows, string $inAt): ?array {
+    foreach ($rows as $row) {
+        if (($row[3] ?? '') === $inAt) {
+            return $row;
         }
     }
     return null;
 };
-$csvFooter = static function (array $rows, array $labels): string {
-    foreach ($rows as $cols) {
-        if (in_array((string)($cols[0] ?? ''), $labels, true)) {
+$csvTotal = static function (string $body): string {
+    foreach (preg_split("/\r\n|\n|\r/", $body) as $line) {
+        if (str_starts_with($line, 'time_clock.csv_total,') || str_starts_with($line, 'Total hours,') || str_starts_with($line, 'Horas totales,')) {
+            $cols = str_getcsv($line);
             return (string)($cols[5] ?? '');
         }
     }
     return '';
 };
-$csvFlagHas = static function (?array $cols, array $needles): bool {
-    $flags = (string)($cols[6] ?? '');
-    foreach ($needles as $needle) {
-        if (strpos($flags, $needle) === false) {
-            return false;
+$csvUnreviewed = static function (string $body): string {
+    foreach (preg_split("/\r\n|\n|\r/", $body) as $line) {
+        if (str_starts_with($line, 'time_clock.csv_unreviewed,') || str_starts_with($line, 'Unreviewed estimates,') || str_starts_with($line, 'Estimados sin revisar,')) {
+            $cols = str_getcsv($line);
+            return (string)($cols[5] ?? '');
         }
     }
-    return true;
+    return '';
 };
-$beforeRows = $csvParse($csvBefore['body']);
-$dataBefore = array_values(array_filter($beforeRows, static function ($cols) {
-    $label = (string)($cols[0] ?? '');
-    return $label !== ''
-        && $label !== 'Person'
-        && $label !== 'Persona'
-        && $label !== 'time_clock.csv_person'
-        && $label !== 'Total hours'
-        && $label !== 'Horas totales'
-        && $label !== 'time_clock.csv_total'
-        && $label !== 'Unreviewed estimates'
-        && $label !== 'Estimados sin revisar'
-        && $label !== 'time_clock.csv_unreviewed';
-}));
-tc_assert(count($dataBefore) === 5, 'the fixture week CSV has 5 data rows');
+$beforeRows = $csvRows($csvBefore['body']);
+tc_assert(count($beforeRows) === 5, 'the fixture week CSV has 5 data rows, got ' . count($beforeRows));
 $mondayRow = $csvFind($beforeRows, '2026-12-14 08:00:00');
 tc_assert(is_array($mondayRow) && ($mondayRow[5] ?? '') === '8.00' && ($mondayRow[6] ?? '') === '', 'the Monday 08-16 row is 8.00 hours with no flags');
 $tuesdayRow = $csvFind($beforeRows, '2026-12-15 06:00:00');
-$tuesdayHeld = is_array($tuesdayRow) && ($tuesdayRow[5] ?? '') === '' && (
-    $csvFlagHas($tuesdayRow, ['Needs review', 'estimated'])
-    || $csvFlagHas($tuesdayRow, ['time_clock.needs_review', 'time_clock.flag_estimated'])
-    || $csvFlagHas($tuesdayRow, ['Hay que revisar', 'estimado'])
-);
-tc_assert($tuesdayHeld, 'the auto-closed Tuesday row has empty Hours and Needs review; estimated before Keep');
-$leaveRowCsv = $csvFind($beforeRows, '2026-12-17 06:00:00');
-tc_assert(
-    is_array($leaveRowCsv) && ($leaveRowCsv[5] ?? '') === '' && (
-        $csvFlagHas($leaveRowCsv, ['Needs review'])
-        || $csvFlagHas($leaveRowCsv, ['time_clock.needs_review'])
-        || $csvFlagHas($leaveRowCsv, ['Hay que revisar'])
-    ),
-    'a staff leave-time row is excluded and flagged'
-);
+tc_assert(is_array($tuesdayRow) && ($tuesdayRow[5] ?? 'x') === '', 'the auto-closed Tuesday row has an empty Hours cell before Keep');
+tc_assert(is_array($tuesdayRow) && str_contains((string)($tuesdayRow[6] ?? ''), bakery_t('time_clock.needs_review')) && (str_contains((string)($tuesdayRow[6] ?? ''), 'estimated') || str_contains((string)($tuesdayRow[6] ?? ''), 'estimado') || str_contains((string)($tuesdayRow[6] ?? ''), 'time_clock.flag_estimated')), 'the auto-closed Tuesday row is flagged Needs review and estimated before Keep');
+$leaveRowCsv = $csvFind($beforeRows, '2026-12-16 06:00:00');
+tc_assert(is_array($leaveRowCsv) && ($leaveRowCsv[4] ?? '') === '2026-12-16 14:30:00' && ($leaveRowCsv[5] ?? 'x') === '', 'the staff leave-time row stores 14:30 and is left out of hours');
+tc_assert(is_array($leaveRowCsv) && str_contains((string)($leaveRowCsv[6] ?? ''), bakery_t('time_clock.needs_review')), 'the staff leave-time row is flagged');
 $sundayRow = $csvFind($beforeRows, '2026-12-13 22:00:00');
 tc_assert(is_array($sundayRow) && ($sundayRow[2] ?? '') === '2026-12-14', 'a Sunday 22:00 punch lands on Monday of the operating week');
 $openRow = $csvFind($beforeRows, '2026-12-16 08:00:00');
-tc_assert(is_array($openRow) && ($openRow[5] ?? '') === '' && ($openRow[4] ?? '') === '', 'an open punch has an empty Hours cell');
-tc_assert($csvFooter($beforeRows, ['Total hours', 'Horas totales', 'time_clock.csv_total']) === '8.00', 'before Keep the CSV total is 8.00 hours');
-tc_assert($csvFooter($beforeRows, ['Unreviewed estimates', 'Estimados sin revisar', 'time_clock.csv_unreviewed']) === '4', 'before Keep the CSV counts 4 unreviewed rows');
+tc_assert(is_array($openRow) && ($openRow[5] ?? 'x') === '' && str_contains((string)($openRow[6] ?? ''), bakery_t('time_clock.still_in')), 'an open punch has empty Hours and a still clocked in flag');
+tc_assert($csvTotal($csvBefore['body']) === '8.00', 'before Keep the CSV total is 8.00 hours');
+tc_assert($csvUnreviewed($csvBefore['body']) === '4', 'before Keep the CSV counts 4 punches left out of the total');
 $csvKeep = bakery_time_clock_review_keep($db, $managerId, 'manager', $csvAutoId);
 tc_assert(!empty($csvKeep['ok']), 'Keep accepts the auto-closed estimate');
 $csvAfter = bakery_time_clock_payroll_csv($db, 'manager', '2026-12-14', $csvNow);
-$afterRows = $csvParse($csvAfter['body']);
-$tuesdayAfter = $csvFind($afterRows, '2026-12-15 06:00:00');
-tc_assert(
-    is_array($tuesdayAfter)
-        && ($tuesdayAfter[5] ?? '') === '8.00'
-        && strpos((string)($tuesdayAfter[6] ?? ''), 'Clock Manager') !== false,
-    'after Keep the Tuesday row is 8.00 hours and names the editor'
-);
-tc_assert($csvFooter($afterRows, ['Total hours', 'Horas totales', 'time_clock.csv_total']) === '16.00', 'after Keep the CSV total is 16.00 hours');
-tc_assert($csvFooter($afterRows, ['Unreviewed estimates', 'Estimados sin revisar', 'time_clock.csv_unreviewed']) === '3', 'after Keep the unreviewed count is 3');
+$afterRows = $csvRows($csvAfter['body']);
+$tuesdayKept = $csvFind($afterRows, '2026-12-15 06:00:00');
+tc_assert(is_array($tuesdayKept) && ($tuesdayKept[5] ?? '') === '8.00', 'after Keep the Tuesday row is 8.00 hours');
+tc_assert(is_array($tuesdayKept) && str_contains((string)($tuesdayKept[6] ?? ''), 'Clock Manager'), 'after Keep the Tuesday row names the manager who kept it');
+tc_assert($csvTotal($csvAfter['body']) === '16.00', 'after Keep the CSV total is 16.00 hours');
+tc_assert($csvUnreviewed($csvAfter['body']) === '3', 'after Keep the unreviewed count is 3');
+tc_assert(($fullPunch($db, $csvOpenId)['clock_out_at'] ?? null) === null, 'the open fixture punch stays open');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$managerId]);
 $csvCashier = bakery_time_clock_payroll_csv($db, 'cashier', '2026-12-14');
 tc_assert((int)$csvCashier['status'] === 403 && $csvCashier['body'] === '', 'a cashier cannot download the payroll CSV');
 $csvBaker = bakery_time_clock_payroll_csv($db, 'baker', '2026-12-14');
@@ -1244,30 +1230,29 @@ if (is_resource($serverProc)) {
 }
 tc_assert(strpos($clockPage, 'name="leave_at"') !== false, 'a stale clock-out asks when they left');
 tc_assert(strpos($clockSrc, 'leave_time_required') !== false, 'clock out refuses to record now for a stale punch');
-tc_assert(strpos($clockSrc, 'if ($markReview && !bakery_time_clock_overrides_ready($db))') !== false, 'a leave time is refused when the review columns are missing');
-tc_assert(strpos($clockPage, 'time_clock.review_help_held') !== false, 'the review help uses the held-hours key');
-tc_assert(
-    bakery_time_clock_flags(['clock_in_at' => '2026-12-14 06:00:00', 'clock_out_at' => '2026-12-14 18:00:00']) === ['long'],
-    'an exactly 12 hour closed shift is long'
-);
 tc_assert(strpos($clockPage, 'bakery_time_clock_punches_for_operating_day') !== false, 'today punches use the operating day');
 tc_assert(strpos($clockPage, 'bakery_time_clock_board_day') !== false, 'the manager board asks for the operating day');
 tc_assert(BAKERY_TIME_CLOCK_LONG_SHIFT_HOURS === 12, 'the long-shift constant is 12 hours');
 require_once $root . '/includes/morning_brief.php';
-tc_assert(BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS === 12, 'the morning brief uses the same 12 hour long-shift line');
+tc_assert(BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS === BAKERY_TIME_CLOCK_LONG_SHIFT_HOURS, 'the morning brief uses the time clock long-shift constant');
+tc_assert(!bakery_time_clock_shift_is_long(12 * 3600), 'an exactly 12 hour shift is not long');
+tc_assert(bakery_time_clock_shift_is_long(12 * 3600 + 1), 'a shift one second past 12 hours is long');
+tc_assert(!in_array('long', bakery_time_clock_flags(['clock_in_at' => '2026-12-14 06:00:00', 'clock_out_at' => '2026-12-14 18:00:00']), true), 'a closed 12 hour shift is not flagged long');
+tc_assert(strpos($clockSrc, 'function bakery_time_clock_fallback_strings') === false, 'the clock does not keep a second string catalog');
+tc_assert(strpos($clockPage, "bakery_t('time_clock.review_help_held')") !== false, 'the review help uses the new held-hours key');
+tc_assert(strpos($clockSrc, "\$markReview && !bakery_time_clock_overrides_ready") !== false, 'a stale leave time is refused when the review columns are missing');
 $_SESSION['locale'] = 'es';
 if (function_exists('bakery_locale')) {
     bakery_locale(true);
 }
-$whenLeftEs = function_exists('bakery_t') ? bakery_t('time_clock.when_left') : 'time_clock.when_left';
-tc_assert(
-    $whenLeftEs === 'time_clock.when_left' || $whenLeftEs === '¿A qué hora saliste?',
-    'Spanish when_left is the catalog sentence or the key until Integration adds it'
-);
+$esWhen = bakery_t('time_clock.when_left');
+tc_assert($esWhen === 'time_clock.when_left' || $esWhen === '¿A qué hora saliste?', 'Spanish leave-time label is the key until merge, or the Spanish sentence');
 $_SESSION['locale'] = 'en';
 if (function_exists('bakery_locale')) {
     bakery_locale(true);
 }
+$enWhen = bakery_t('time_clock.when_left');
+tc_assert($enWhen === 'time_clock.when_left' || $enWhen === 'When did you leave?', 'English leave-time label is the key until merge, or the English sentence');
 
 $db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $autoOther]);
 

@@ -28,10 +28,10 @@ function bakery_time_clock_long_shift_seconds(): int
     return BAKERY_TIME_CLOCK_LONG_SHIFT_HOURS * 3600;
 }
 
-/** A shift of 12 hours or longer is long, on the clock and on the morning brief. */
-function bakery_time_clock_is_long_seconds(int $seconds): bool
+/** A closed shift is long only when it runs past 12 hours. Exactly 12 hours is not long. */
+function bakery_time_clock_shift_is_long(int $seconds): bool
 {
-    return $seconds >= bakery_time_clock_long_shift_seconds();
+    return $seconds > bakery_time_clock_long_shift_seconds();
 }
 
 /**
@@ -127,7 +127,7 @@ function bakery_time_clock_needs_leave_time(array $punch, ?int $now = null): boo
     if (bakery_time_clock_is_earlier_open($punch, $now)) {
         return true;
     }
-    return bakery_time_clock_is_long_seconds($now - $inTs);
+    return ($now - $inTs) > bakery_time_clock_long_shift_seconds();
 }
 
 /**
@@ -478,7 +478,7 @@ function bakery_time_clock_out(PDO $db, int $userId, ?string $leaveAt = null, ?i
     if ($markReview && !bakery_time_clock_overrides_ready($db)) {
         return ['ok' => false, 'error' => 'not_ready'];
     }
-    if ($markReview && bakery_time_clock_overrides_ready($db)) {
+    if ($markReview) {
         $stmt = $db->prepare(
             'UPDATE time_clock_punches
              SET clock_out_at = ?,
@@ -768,11 +768,11 @@ function bakery_time_clock_flags(array $punch, ?int $now = null): array
     $outTs = ($outRaw !== null && $outRaw !== '') ? strtotime((string)$outRaw) : null;
     $flags = [];
     if ($outTs === null || $outTs === false) {
-        if (bakery_time_clock_operating_day($inTs) < date('Y-m-d', $now) || bakery_time_clock_is_long_seconds($now - $inTs)) {
+        if (bakery_time_clock_operating_day($inTs) < date('Y-m-d', $now) || ($now - $inTs) > bakery_time_clock_long_shift_seconds()) {
             $flags[] = 'no_out';
         }
     } else {
-        if (bakery_time_clock_is_long_seconds($outTs - $inTs)) {
+        if (bakery_time_clock_shift_is_long($outTs - $inTs)) {
             $flags[] = 'long';
         }
         if (date('Y-m-d', $inTs) !== date('Y-m-d', $outTs)) {
@@ -832,10 +832,6 @@ function bakery_time_clock_counts_for_payroll(array $punch, ?int $now = null): b
 {
     if (bakery_time_clock_manager_decided($punch)) {
         return true;
-    }
-    $outRaw = $punch['clock_out_at'] ?? null;
-    if ($outRaw === null || $outRaw === '') {
-        return false;
     }
     $flags = isset($punch['flags']) && is_array($punch['flags'])
         ? $punch['flags']
@@ -1350,7 +1346,7 @@ function bakery_time_clock_punches_for_operating_day(PDO $db, string $date): arr
 
 function bakery_time_clock_csv_cell(string $value): string
 {
-    if ($value !== '' && str_contains('=+-@', $value[0])) {
+    if ($value !== '' && preg_match('/^[=+\-@]/', $value) === 1) {
         $value = "'" . $value;
     }
     if (str_contains($value, '"') || str_contains($value, ',') || str_contains($value, "\n") || str_contains($value, "\r")) {
@@ -1431,15 +1427,15 @@ function bakery_time_clock_payroll_csv(PDO $db, string $role, string $week, ?int
             continue;
         }
         $row['flags'] = bakery_time_clock_flags($row, $now);
-        $counted = bakery_time_clock_counts_for_payroll($row, $now);
         $outRaw = $row['clock_out_at'] ?? null;
+        $open = $outRaw === null || $outRaw === '';
+        $counted = !$open && bakery_time_clock_counts_for_payroll($row, $now);
         $minutes = bakery_time_clock_minutes(
             (string)$row['clock_in_at'],
-            $outRaw !== null && $outRaw !== '' ? (string)$outRaw : null,
+            $open ? null : (string)$outRaw,
             $now
         );
         $hours = $counted ? number_format($minutes / 60, 2, '.', '') : '';
-        $open = $outRaw === null || $outRaw === '';
         if ($counted) {
             $totalMinutes += $minutes;
         } else {
