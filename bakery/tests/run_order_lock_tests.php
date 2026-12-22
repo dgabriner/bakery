@@ -108,7 +108,7 @@ try {
     $adminRole = (int)$db->query("SELECT id FROM roles WHERE slug = 'administrator' LIMIT 1")->fetchColumn();
     $managerRole = (int)$db->query("SELECT id FROM roles WHERE slug = 'manager' LIMIT 1")->fetchColumn();
     assert_true($doughId > 0 && $adminRole > 0 && $managerRole > 0, 'fixtures provide dough and staff roles');
-    $db->exec("DELETE FROM daily_orders WHERE order_date BETWEEN '2098-06-01' AND '2098-06-08'");
+    $db->exec("DELETE FROM daily_orders WHERE order_date BETWEEN '2098-06-01' AND '2098-06-11'");
 
     $insertUser = $db->prepare(
         'INSERT INTO users (email, password_hash, login_code, display_name, role_id) VALUES (?, ?, ?, ?, ?)'
@@ -434,6 +434,24 @@ try {
     assert_eq($conchaId, (int)$issueRow['product_id'], 'the service issue names the product');
     assert_eq(24, (int)ol_line($db, $invoicedId, $conchaId)['quantity'], 'the credit request does not rewrite the invoiced line');
     ol_money(16.56, ol_order($db, $invoicedId)['total_amount'], 'the invoiced total stays $16.56');
+
+    echo "\n=== Request credit refuses a store-credit line ===\n";
+    $creditOnlyId = $make('2098-06-11', 'invoiced', $conchaId, 4, 0.69, 2.76, '2098-06-11 08:00:00', null, 4);
+    $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id = ?')->execute([$creditOnlyId]);
+    $db->prepare(
+        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, delivered_quantity, is_store_credit)
+         VALUES (?, ?, 2, -0.69, -1.38, 2, 1)'
+    )->execute([$creditOnlyId, $bolilloId]);
+    $creditOnCredit = bakery_daily_orders_action_request_credit($db, [
+        'order_id' => $creditOnlyId,
+        'product_id' => $bolilloId,
+        'credit_pieces' => 1,
+        'description' => 'Do not credit a store-credit line.',
+    ], $admin);
+    assert_true(($creditOnCredit['success'] ?? true) === false, 'request credit refuses a store-credit line');
+    $creditIssueCount = $db->prepare('SELECT COUNT(*) FROM customer_delivery_issues WHERE daily_order_id = ?');
+    $creditIssueCount->execute([$creditOnlyId]);
+    assert_eq(0, (int)$creditIssueCount->fetchColumn(), 'a refused store-credit request creates no service issue');
 
     echo "\n=== Delivered delete needs an administrator and a typed reason ===\n";
     $emptyDelivered = $make('2098-06-08', 'delivered', $conchaId, 0, 0.69, 0.00, '2098-06-08 08:00:00', null, 0);
