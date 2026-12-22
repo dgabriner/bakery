@@ -60,6 +60,7 @@ function crew_apply_sql(PDO $db, string $path): void {
 crew_apply_sql($db, $root . '/database/schema/002_auth.sql');
 crew_apply_sql($db, $root . '/database/schema/007_baker_role.sql');
 crew_apply_sql($db, $root . '/database/schema/091_time_clock_punches.sql');
+crew_apply_sql($db, $root . '/database/schema/092_time_clock_overrides.sql');
 crew_apply_sql($db, $root . '/database/schema/116_production_day_crew.sql');
 
 function crew_user(PDO $db, string $email, string $name, string $roleSlug, string $code): int {
@@ -128,8 +129,43 @@ foreach ($day['people'] as $person) {
 }
 crew_assert(isset($byId[$bakerId]) && !empty($byId[$bakerId]['expected']) && !empty($byId[$bakerId]['punched']), 'suggested baker is expected and in');
 crew_assert((int)($byId[$bakerId]['minutes'] ?? 0) === 360, 'closed punch hours come from the clock');
+$insertPunch->execute([$bakerId, $bakeDate . ' 14:00:00', $bakeDate . ' 16:00:00']);
+$twoPunchDay = bakery_production_crew_for_day($db, $bakeDate);
+$twoBaker = null;
+foreach ($twoPunchDay['people'] as $person) {
+    if ((int)$person['user_id'] === $bakerId) {
+        $twoBaker = $person;
+    }
+}
+crew_assert(is_array($twoBaker) && (int)$twoBaker['minutes'] === 480, 'two punches 6 hours and 2 hours add up to 8 crew hours, not the last punch');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ? AND clock_in_at = ?')->execute([$bakerId, $bakeDate . ' 14:00:00']);
+$insertPunch->execute([$bakerId, $bakeDate . ' 06:00:00', $bakeDate . ' 10:00:00']);
+$insertPunch->execute([$bakerId, $bakeDate . ' 11:00:00', $bakeDate . ' 15:00:00']);
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ? AND clock_in_at = ?')->execute([$bakerId, $bakeDate . ' 07:30:00']);
+$splitDay = bakery_production_crew_for_day($db, $bakeDate);
+$splitBaker = null;
+foreach ($splitDay['people'] as $person) {
+    if ((int)$person['user_id'] === $bakerId) {
+        $splitBaker = $person;
+    }
+}
+crew_assert(is_array($splitBaker) && (int)$splitBaker['minutes'] === 480, 'punches 06:00-10:00 and 11:00-15:00 give 8 crew hours, not 4');
+crew_assert(($splitBaker['hours_label'] ?? '') === '8:00', 'the crew hours label is 8:00 for those two punches');
+$insertPunch->execute([$rareId, $bakeDate . ' 08:00:00', $bakeDate . ' 22:00:00']);
+$flaggedDay = bakery_production_crew_for_day($db, $bakeDate);
+$flaggedRare = null;
+foreach ($flaggedDay['people'] as $person) {
+    if ((int)$person['user_id'] === $rareId) {
+        $flaggedRare = $person;
+    }
+}
+crew_assert(is_array($flaggedRare) && !empty($flaggedRare['needs_review']), 'a long punch marks the crew row needs review');
+crew_assert(($flaggedRare['hours_label'] ?? '') === bakery_t('time_clock.needs_review'), 'a flagged punch shows Needs review instead of raw hours');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ? AND clock_in_at IN (?, ?, ?)')
+    ->execute([$bakerId, $bakeDate . ' 06:00:00', $bakeDate . ' 11:00:00', $bakeDate . ' 14:00:00']);
+$insertPunch->execute([$bakerId, $bakeDate . ' 07:30:00', $bakeDate . ' 13:30:00']);
 crew_assert(isset($byId[$rareId]) && !empty($byId[$rareId]['extra']) && empty($byId[$rareId]['clock_out_at']), 'open punch shows as in, not on the usual crew');
-crew_assert((int)($byId[$rareId]['minutes'] ?? 0) > 0, 'open punch counts hours so far');
+crew_assert(!empty($byId[$rareId]['needs_review']) || (int)($byId[$rareId]['minutes'] ?? 0) > 0, 'open punch counts hours so far, or says needs review when it is stale');
 crew_assert(!isset($byId[$driverId]), 'today\'s driver punch stays off the crew');
 
 crew_assert(bakery_production_crew_pin($db, $bakeDate, $packerId, 'add', $bakerId), 'manager can add someone for the day');

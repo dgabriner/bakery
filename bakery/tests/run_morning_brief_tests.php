@@ -167,7 +167,7 @@ $insertUser->execute([$prefix . '.short@example.test', 'x', $prefix . ' Elena', 
 $elenaId = (int)$db->lastInsertId();
 $insertPunch->execute([$carlaId, $yesterday . ' 08:00:00', null]);
 $insertPunch->execute([$diegoId, $yesterday . ' 04:00:00', $yesterday . ' 19:00:00']);
-$insertPunch->execute([$elenaId, $yesterday . ' 06:00:00', $yesterday . ' 19:00:00']);
+$insertPunch->execute([$elenaId, $yesterday . ' 06:00:00', $yesterday . ' 17:00:00']);
 
 $brief = bakery_morning_brief($db, $date);
 morning_brief_assert(!empty($brief['available']), 'the brief loads for the fixture day');
@@ -207,7 +207,8 @@ foreach (($brief['clock']['open_earlier'] ?? []) as $row) {
 }
 morning_brief_assert($carlaHours >= 14.0, 'the open punch carries its hours');
 morning_brief_assert(in_array($prefix . ' Diego', $longNames, true), 'Diego has a 15 h shift');
-morning_brief_assert(!in_array($prefix . ' Elena', $longNames, true), 'a 13 h closed shift is not listed');
+morning_brief_assert(!in_array($prefix . ' Elena', $longNames, true), 'an 11 h closed shift is not listed');
+morning_brief_assert(in_array($prefix . ' Diego', $longNames, true), 'a 15 h shift is listed at the 12 h line');
 $diegoHours = 0.0;
 foreach (($brief['clock']['long_shifts'] ?? []) as $shift) {
     if (($shift['name'] ?? '') === $prefix . ' Diego') {
@@ -338,7 +339,7 @@ morning_brief_assert(
     'the open punch name appears once'
 );
 morning_brief_assert(strpos($html, $prefix . ' Diego') !== false, 'the card names the long shift');
-morning_brief_assert(strpos($html, $prefix . ' Elena') === false, 'the 13 h shift is not named');
+morning_brief_assert(strpos($html, $prefix . ' Elena') === false, 'the 11 h shift is not named');
 morning_brief_assert(strpos($html, $prefix . ' Lapsed') !== false, 'the card names the lapsed store');
 morning_brief_assert(strpos($html, 'customer_record.php?customer_id=' . $lapsedId) !== false, 'a lapsed store links to its customer record');
 morning_brief_assert(strpos($html, 'account_health.php') === false, 'the lapsed row does not open the 56-day Account Health list');

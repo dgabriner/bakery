@@ -10,8 +10,7 @@
  *   BAKERY_MORNING_BRIEF_LAPSE_DAYS: standing-order store with no confirmed
  *     delivery in this many days. Default 14. Account Health uses 56.
  *   BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS: a shift this long or longer is
- *     listed. Default 14. Time Clock already flags 12 h as long and 14 h as
- *     a stale open punch.
+ *     listed. Default 12, the same long-shift line the time clock uses.
  */
 if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
@@ -26,7 +25,7 @@ require_once __DIR__ . '/order_goods.php';
 const BAKERY_MORNING_BRIEF_LAPSE_DAYS = 14;
 
 /** Owner decision: hours that make a shift worth listing on the morning brief. */
-const BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS = 14;
+const BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS = 12;
 
 function bakery_morning_brief_h($value): string
 {

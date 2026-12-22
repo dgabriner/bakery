@@ -160,7 +160,8 @@ $todayUsers = array_map(static function ($row) {
 tc_assert(in_array($managerId, $todayUsers, true), 'today includes punches that started today');
 tc_assert(!in_array($cashierId, $todayUsers, true), 'today omits a punch that started yesterday');
 
-bakery_time_clock_out($db, $cashierId);
+$leaveYesterday = date('Y-m-d H:i:s', strtotime($yesterday . ' +8 hours'));
+bakery_time_clock_out($db, $cashierId, $leaveYesterday);
 $still = bakery_time_clock_who_is_in($db);
 $stillIds = array_map(static function ($row) {
     return (int)$row['user_id'];
@@ -352,11 +353,18 @@ tc_assert(
 );
 tc_assert(
     array_column($split['earlier'], 'user_id') === [12, 13],
-    'split: punches from an earlier day move to Open from an earlier day'
+    'split: punches from an earlier operating day move to Open from an earlier day'
 );
 tc_assert(
-    ($split['earlier'][0]['week_monday'] ?? '') === '2098-03-17' && ($split['earlier'][1]['week_monday'] ?? '') === '2098-03-10',
-    'split: earlier punches carry the Monday of their own week for the correction link'
+    ($split['earlier'][0]['week_monday'] ?? '') === '2098-03-17' && ($split['earlier'][1]['week_monday'] ?? '') === '2098-03-17',
+    'split: earlier punches carry the Monday of their operating day for the correction link'
+);
+$nightSplit = bakery_time_clock_split_open([
+    ['id' => 5, 'user_id' => 15, 'clock_in_at' => '2098-03-17 22:00:00', 'display_name' => 'Night', 'role_slug' => 'baker'],
+], strtotime('2098-03-18 02:00:00'));
+tc_assert(
+    array_column($nightSplit['now'], 'user_id') === [15] && $nightSplit['earlier'] === [],
+    'split: a 10 PM punch is still Clocked in now at 2 AM'
 );
 tc_assert(
     bakery_time_clock_split_open([], $splitNow) === ['now' => [], 'earlier' => []],
@@ -383,7 +391,7 @@ if (function_exists('bakery_locale')) {
 }
 $earlierWhen = strtotime('2098-03-18 09:30:00');
 $stillOpen = bakery_time_clock_open_label(
-    ['clock_in_at' => '2098-03-17 22:16:00'],
+    ['clock_in_at' => '2098-03-17 14:10:00'],
     $earlierWhen
 );
 tc_assert(
@@ -391,12 +399,20 @@ tc_assert(
     'an open punch from an earlier day is one sentence, not Clocked in since'
 );
 tc_assert(
-    bakery_time_clock_nav_label(['clock_in_at' => '2098-03-17 22:16:00'], $earlierWhen) === $stillOpen,
+    bakery_time_clock_nav_label(['clock_in_at' => '2098-03-17 14:10:00'], $earlierWhen) === $stillOpen,
     'More uses the same earlier-day sentence'
+);
+tc_assert(
+    strpos(bakery_time_clock_open_label(['clock_in_at' => '2098-03-17 22:16:00'], $earlierWhen), 'Clocked in since') === 0,
+    'a 10 PM punch is still clocked in the next morning, not told to clock out to fix'
 );
 tc_assert(
     strpos(bakery_time_clock_open_label(['clock_in_at' => '2098-03-18 08:05:00'], $earlierWhen), 'Clocked in since') === 0,
     'a punch from today still says clocked in since'
+);
+tc_assert(
+    strpos(bakery_time_clock_open_label(['clock_in_at' => '2098-03-17 22:00:00'], strtotime('2098-03-18 02:00:00')), 'Clocked in since') === 0,
+    'a clock-in at 22:00 shows no clock out to fix prompt at 02:00'
 );
 tc_assert(strpos($tcPage, 'bakery_time_clock_open_label') !== false, 'the time clock page uses the shared open-punch sentence');
 tc_assert(strpos($tcEs['time_clock.status_in'], ':time.') === false, 'Spanish status does not add a second period after p. m.');
@@ -470,8 +486,9 @@ foreach ($capWeek['people'] as $person) {
         $capPerson = $person;
     }
 }
-tc_assert(is_array($capPerson) && (int)$capPerson['minutes'] === 480, 'week totals use the closed hours');
-tc_assert(($capPerson['days']['2026-11-17'] ?? 0) === 480, 'the closed hours land on the clock-in day');
+tc_assert(is_array($capPerson) && (int)$capPerson['minutes'] === 0, 'week totals wait until a manager keeps the auto-close');
+tc_assert(($capPerson['days']['2026-11-17'] ?? 0) === 0, 'the estimated hours stay off the clock-in day until Keep');
+tc_assert(!empty($capPerson['needs_review']), 'an auto-closed punch needs review');
 $capFlags = $capPerson['flagged'][0]['flags'] ?? [];
 tc_assert($capFlags === ['auto_closed'], 'the correction card says review instead of missing');
 
@@ -526,8 +543,8 @@ foreach ($quietWeek['people'] as $person) {
         $quietPerson = $person;
     }
 }
-tc_assert(is_array($quietPerson) && (int)$quietPerson['minutes'] === 480, 'the auto-close estimate of 8 hours stays in the payroll total');
-tc_assert(empty($quietPerson['needs_review']), 'the capped auto-close is not held out of payroll');
+tc_assert(is_array($quietPerson) && (int)$quietPerson['minutes'] === 0, 'the auto-close estimate of 8 hours stays out of the payroll total');
+tc_assert(!empty($quietPerson['needs_review']), 'the capped auto-close is held out of payroll until Keep');
 $quietReviewIds = array_map(static function ($row) {
     return (int)($row['id'] ?? 0);
 }, bakery_time_clock_review($db, strtotime('2026-11-17 13:00:00')));
@@ -729,9 +746,14 @@ tc_assert(in_array($saritaId, $saritaAutoIds, true), 'auto-close does close a sh
 tc_assert(($saritaSaved['clock_out_at'] ?? '') === '2026-12-10 13:09:00', 'yesterday 5:09 AM with no activity closes at 1:09 PM, 8 hours');
 tc_assert(($saritaSaved['override_note'] ?? '') === $systemNote, 'that close is the system estimate, not a manager');
 $saritaAfter = $personInWeek($db, '2026-12-07', $autoOther, $saritaNow);
-tc_assert(is_array($saritaAfter) && (int)$saritaAfter['minutes'] === 480, 'after auto-close, payroll counts 8 hours on Thursday');
-tc_assert(empty($saritaAfter['days_review']['2026-12-10']), 'the auto-closed Thursday is no longer held out of payroll');
-tc_assert(!in_array($saritaId, $reviewIds($db, $saritaNow), true), 'a same-day 8 hour auto-close leaves the review');
+tc_assert(is_array($saritaAfter) && (int)$saritaAfter['minutes'] === 0, 'after auto-close, payroll still waits for Keep');
+tc_assert(!empty($saritaAfter['days_review']['2026-12-10']), 'the auto-closed Thursday stays needs review until Keep');
+tc_assert(in_array($saritaId, $reviewIds($db, $saritaNow), true), 'a same-day 8 hour auto-close stays on the review until Keep');
+$saritaKeep = bakery_time_clock_review_keep($db, $managerId, 'manager', $saritaId);
+tc_assert(!empty($saritaKeep['ok']), 'a manager can keep the auto-close estimate');
+$saritaKept = $personInWeek($db, '2026-12-07', $autoOther, $saritaNow);
+tc_assert(is_array($saritaKept) && (int)$saritaKept['minutes'] === 480, 'after Keep, payroll counts 8 hours on Thursday');
+tc_assert(!in_array($saritaId, $reviewIds($db, $saritaNow), true), 'after Keep the auto-close leaves the review');
 
 $db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$autoUser]);
 $rosaNow = strtotime('2026-12-11 10:00:00');
@@ -828,8 +850,9 @@ tc_assert(!empty($liveFix['ok']), 'a manager can fix the clock in while the shif
 // The fixture moves the save back to one hour into the shift, when the manager made it.
 $db->prepare('UPDATE time_clock_punches SET overridden_at = ? WHERE id = ?')
     ->execute([date('Y-m-d H:i:s', strtotime($liveIn) + 3600), $liveId]);
-$liveOut = bakery_time_clock_out($db, $autoUser);
-tc_assert(!empty($liveOut['ok']), 'Rosa clocks out the next morning with the usual one tap');
+$liveLeave = date('Y-m-d H:i:s', strtotime($liveIn) + 24 * 3600);
+$liveOut = bakery_time_clock_out($db, $autoUser, $liveLeave);
+tc_assert(!empty($liveOut['ok']), 'Rosa clocks out the next morning with the leave time she typed');
 $liveRow = $fullPunch($db, $liveId);
 $liveNow = time();
 tc_assert(($liveRow['clock_out_at'] ?? null) !== null && in_array('long', bakery_time_clock_flags($liveRow, $liveNow), true), 'her shift is closed and flagged as long');
@@ -896,8 +919,10 @@ tc_assert(!empty($secondsClose['ok']), 'Close shift saves');
 $secondsRow = $fullPunch($db, $secondsId);
 tc_assert(($secondsRow['clock_in_at'] ?? '') === '2026-12-01 05:09:37', 'Close shift keeps the seconds of the clock in');
 tc_assert(($secondsRow['clock_out_at'] ?? '') === '2026-12-01 13:09:37', 'Close shift sets clock in plus 8 hours to the second');
-$racedId = $insertOpen($autoOther, date('Y-m-d H:i:s', time() - 16 * 3600));
-$racedOut = bakery_time_clock_out($db, $autoOther);
+$racedIn = date('Y-m-d H:i:s', time() - 16 * 3600);
+$racedId = $insertOpen($autoOther, $racedIn);
+$racedLeave = date('Y-m-d H:i:s', strtotime($racedIn) + 8 * 3600);
+$racedOut = bakery_time_clock_out($db, $autoOther, $racedLeave);
 tc_assert(!empty($racedOut['ok']), 'the person clocks out first');
 $racedBefore = $fullPunch($db, $racedId);
 $raced = bakery_time_clock_save_punch(
@@ -938,6 +963,182 @@ $clockCss = (string)file_get_contents($root . '/css/time_clock.css');
 tc_assert(strpos($clockCss, 'time-clock--manager') !== false, 'managers get a wide time clock layout');
 tc_assert(strpos($clockCss, 'font-size: max(1rem, 1em)') !== false, 'time fields stay at least 16px');
 tc_assert(strpos($clockCss, '.time-clock__punch') !== false, 'the punch button styles stay on the page');
+
+echo "\n=== Leave time, payroll CSV, and 12 hour stale clock-out ===\n";
+
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $autoOther]);
+$leaveNow = strtotime('2026-12-16 16:00:00');
+$leaveId = $insertOpen($autoUser, '2026-12-15 06:00:00');
+$silentNow = bakery_time_clock_out($db, $autoUser, null, $leaveNow);
+tc_assert(empty($silentNow['ok']) && ($silentNow['error'] ?? '') === 'leave_time_required', 'a punch open since yesterday 06:00 will not clock out at now');
+tc_assert(($fullPunch($db, $leaveId)['clock_out_at'] ?? null) === null, 'the refused clock-out leaves the punch open');
+$typedLeave = bakery_time_clock_out($db, $autoUser, '2026-12-15 14:30:00', $leaveNow);
+tc_assert(!empty($typedLeave['ok']), 'clocking out with left at 14:30 saves');
+$leaveRow = $fullPunch($db, $leaveId);
+tc_assert(($leaveRow['clock_out_at'] ?? '') === '2026-12-15 14:30:00', 'left at 14:30 stores 14:30, not now');
+tc_assert(($leaveRow['clock_out_at'] ?? '') !== '2026-12-16 16:00:00', 'the stale punch does not store the current time');
+tc_assert(($leaveRow['override_note'] ?? '') === bakery_time_clock_staff_leave_note(), 'the leave time is marked needs review');
+tc_assert(($leaveRow['overridden_by_user_id'] ?? null) === null, 'the staff leave time is not a manager decision');
+$leaveFlags = bakery_time_clock_flags($leaveRow, $leaveNow);
+tc_assert(in_array('estimated', $leaveFlags, true), 'the leave-time punch is flagged estimated');
+tc_assert(!bakery_time_clock_counts_for_payroll($leaveRow, $leaveNow), 'the leave-time punch waits for a manager');
+tc_assert(in_array($leaveId, $reviewIds($db, $leaveNow), true), 'the leave-time punch is on the review list');
+
+$nightLabelNow = strtotime('2026-12-16 02:00:00');
+tc_assert(
+    !bakery_time_clock_needs_leave_time(['clock_in_at' => '2026-12-15 22:00:00', 'clock_out_at' => null], $nightLabelNow),
+    'a 22:00 clock-in is not stale at 02:00'
+);
+tc_assert(
+    !bakery_time_clock_is_earlier_open(['clock_in_at' => '2026-12-15 22:00:00'], $nightLabelNow),
+    'a 22:00 clock-in is not an earlier operating day at 02:00'
+);
+
+$csvUser = $autoOther;
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $csvUser]);
+$db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
+    ->execute([$csvUser, '2026-12-14 08:00:00', '2026-12-14 16:00:00']);
+$csvAutoId = $insertOpen($csvUser, '2026-12-15 06:00:00');
+bakery_time_clock_autoclose_stale($db, strtotime('2026-12-16 10:00:00'), false);
+$csvBefore = bakery_time_clock_payroll_csv($db, 'manager', '2026-12-14', strtotime('2026-12-16 10:00:00'));
+tc_assert((int)$csvBefore['status'] === 200, 'a manager can download the weekly payroll CSV');
+tc_assert(strpos($csvBefore['body'], 'Clock Auto Other') !== false, 'the CSV names the person');
+tc_assert(strpos($csvBefore['body'], '2026-12-14 08:00:00') !== false && strpos($csvBefore['body'], '2026-12-14 16:00:00') !== false, 'the CSV lists the Monday 8 hour punch');
+tc_assert(strpos($csvBefore['body'], '8.00') !== false, 'the Monday punch is 8.00 hours');
+$csvAuto = $fullPunch($db, $csvAutoId);
+tc_assert(($csvAuto['clock_out_at'] ?? '') === '2026-12-15 14:00:00', 'the Tuesday punch auto-closes at 8 hours');
+$csvTotal = static function (string $body): string {
+    foreach (preg_split("/\r\n|\n|\r/", $body) as $line) {
+        if (str_starts_with($line, 'time_clock.csv_total,') || str_starts_with($line, 'Total hours,')) {
+            $cols = str_getcsv($line);
+            return (string)($cols[5] ?? '');
+        }
+    }
+    return '';
+};
+$csvUnreviewed = static function (string $body): string {
+    foreach (preg_split("/\r\n|\n|\r/", $body) as $line) {
+        if (str_starts_with($line, 'time_clock.csv_unreviewed,') || str_starts_with($line, 'Unreviewed estimates,')) {
+            $cols = str_getcsv($line);
+            return (string)($cols[5] ?? '');
+        }
+    }
+    return '';
+};
+tc_assert($csvTotal($csvBefore['body']) === '8.00', 'before Keep the CSV total is 8.00 hours');
+tc_assert($csvUnreviewed($csvBefore['body']) === '1', 'before Keep the CSV counts 1 unreviewed estimate');
+$csvKeep = bakery_time_clock_review_keep($db, $managerId, 'manager', $csvAutoId);
+tc_assert(!empty($csvKeep['ok']), 'Keep accepts the auto-closed estimate');
+$csvAfter = bakery_time_clock_payroll_csv($db, 'manager', '2026-12-14', strtotime('2026-12-16 10:00:00'));
+tc_assert($csvTotal($csvAfter['body']) === '16.00', 'after Keep the CSV total is 16.00 hours');
+tc_assert($csvUnreviewed($csvAfter['body']) === '0', 'after Keep the unreviewed count is 0');
+$csvCashier = bakery_time_clock_payroll_csv($db, 'cashier', '2026-12-14');
+tc_assert((int)$csvCashier['status'] === 403 && $csvCashier['body'] === '', 'a cashier cannot download the payroll CSV');
+$csvBaker = bakery_time_clock_payroll_csv($db, 'baker', '2026-12-14');
+tc_assert((int)$csvBaker['status'] === 403, 'a baker cannot download the payroll CSV');
+tc_assert(strpos($clockPage, "export=csv") !== false, 'the manager week links the payroll CSV');
+tc_assert(strpos($clockPage, 'http_response_code') !== false && strpos($clockPage, "=== 'csv'") !== false, 'the page returns 403 for a non-manager CSV request');
+
+$httpGet = static function (string $url, string $cookie = '', string $body = ''): array {
+    $headers = "Accept: */*\r\n";
+    if ($cookie !== '') {
+        $headers .= 'Cookie: ' . $cookie . "\r\n";
+    }
+    $method = $body !== '' ? 'POST' : 'GET';
+    if ($body !== '') {
+        $headers .= "Content-Type: application/x-www-form-urlencoded\r\n";
+    }
+    $ctx = stream_context_create([
+        'http' => [
+            'method' => $method,
+            'header' => $headers,
+            'content' => $body,
+            'ignore_errors' => true,
+            'follow_location' => 0,
+            'timeout' => 8,
+        ],
+    ]);
+    $raw = @file_get_contents($url, false, $ctx);
+    $status = 0;
+    $cookieOut = $cookie;
+    foreach ($http_response_header ?? [] as $line) {
+        if (preg_match('#^HTTP/\S+\s+(\d+)#', $line, $m)) {
+            $status = (int)$m[1];
+        }
+        if (stripos($line, 'Set-Cookie:') === 0) {
+            $pair = trim(explode(';', substr($line, 11), 2)[0]);
+            $name = explode('=', $pair, 2)[0];
+            $parts = [];
+            foreach (array_filter(explode('; ', $cookieOut)) as $existing) {
+                if (stripos($existing, $name . '=') !== 0) {
+                    $parts[] = $existing;
+                }
+            }
+            $parts[] = $pair;
+            $cookieOut = implode('; ', $parts);
+        }
+    }
+    return ['status' => $status, 'body' => is_string($raw) ? $raw : '', 'cookie' => $cookieOut];
+};
+$serverProc = proc_open(
+    'exec "' . PHP_BINARY . '" -S 127.0.0.1:8127 -t ' . escapeshellarg($root),
+    [0 => ['pipe', 'r'], 1 => ['file', sys_get_temp_dir() . '/bakery-clock-server-out.log', 'w'], 2 => ['file', sys_get_temp_dir() . '/bakery-clock-server-err.log', 'w']],
+    $pipes,
+    $root
+);
+$httpReady = false;
+if (is_resource($serverProc)) {
+    for ($i = 0; $i < 20; $i++) {
+        $probe = $httpGet('http://127.0.0.1:8127/login.php');
+        if ($probe['status'] > 0) {
+            $httpReady = true;
+            break;
+        }
+        usleep(100000);
+    }
+}
+tc_assert($httpReady, 'the local time clock server starts for the CSV permission check');
+if ($httpReady) {
+    $loginPage = $httpGet('http://127.0.0.1:8127/login.php');
+    $csrf = '';
+    if (preg_match('/name="csrf_token"\s+value="([^"]+)"/', $loginPage['body'], $m)) {
+        $csrf = $m[1];
+    }
+    $cashierLogin = $httpGet(
+        'http://127.0.0.1:8127/login.php',
+        $loginPage['cookie'],
+        http_build_query(['csrf_token' => $csrf, 'code' => '6161', 'next' => '/time_clock.php'])
+    );
+    $cashierCsv = $httpGet('http://127.0.0.1:8127/time_clock.php?export=csv&week=2026-12-14', $cashierLogin['cookie']);
+    tc_assert($cashierCsv['status'] === 403, 'a cashier GET of the payroll CSV is 403');
+    $managerPage = $httpGet('http://127.0.0.1:8127/login.php');
+    $managerCsrf = '';
+    if (preg_match('/name="csrf_token"\s+value="([^"]+)"/', $managerPage['body'], $m)) {
+        $managerCsrf = $m[1];
+    }
+    $managerLogin = $httpGet(
+        'http://127.0.0.1:8127/login.php',
+        $managerPage['cookie'],
+        http_build_query(['csrf_token' => $managerCsrf, 'code' => '6162', 'next' => '/time_clock.php'])
+    );
+    $managerCsv = $httpGet('http://127.0.0.1:8127/time_clock.php?export=csv&week=2026-12-14', $managerLogin['cookie']);
+    tc_assert($managerCsv['status'] === 200, 'a manager GET of the payroll CSV is 200');
+    tc_assert(strpos($managerCsv['body'], 'time_clock.csv_total') !== false || strpos($managerCsv['body'], 'Total hours') !== false, 'the manager CSV includes the hours total line');
+}
+if (is_resource($serverProc)) {
+    $status = proc_get_status($serverProc);
+    if (!empty($status['pid'])) {
+        proc_terminate($serverProc);
+    }
+    proc_close($serverProc);
+}
+tc_assert(strpos($clockPage, 'name="leave_at"') !== false, 'a stale clock-out asks when they left');
+tc_assert(strpos($clockSrc, 'leave_time_required') !== false, 'clock out refuses to record now for a stale punch');
+tc_assert(BAKERY_TIME_CLOCK_LONG_SHIFT_HOURS === 12, 'the long-shift constant is 12 hours');
+require_once $root . '/includes/morning_brief.php';
+tc_assert(BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS === 12, 'the morning brief uses the same 12 hour long-shift line');
+
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $autoOther]);
 
 echo $failed === 0
     ? "Time clock tests passed ({$passed})\n"
