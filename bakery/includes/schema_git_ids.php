@@ -129,4 +129,5 @@ return [
     '127_customer_archive',
     '128_counted_separately_items',
     '129_lead_signups',
+    '130_delivery_manager_routes',
 ];

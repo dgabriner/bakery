@@ -123,44 +123,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $driverId = (int)($_POST['driver_id'] ?? 0);
                 $dayOfWeek = (int)($_POST['day_of_week'] ?? 0);
                 $customerIds = json_decode((string)($_POST['customer_ids'] ?? '[]'), true);
-                if ($dayOfWeek === 0) {
-                    $dayOfWeek = 7;
-                }
-                if ($driverId <= 0 || $dayOfWeek < 1 || $dayOfWeek > 7 || !is_array($customerIds)) {
+                if (!is_array($customerIds)) {
                     throw new Exception('Invalid route order request');
                 }
-
-                $customerIds = array_values(array_unique(array_filter(array_map('intval', $customerIds), function ($id) {
-                    return $id > 0;
-                })));
-                $daySql = $dayOfWeek === 7 ? 'day_of_week IN (0, 7)' : 'day_of_week = ?';
-                $params = $dayOfWeek === 7 ? [$driverId] : [$driverId, $dayOfWeek];
-                $check = $db->prepare("SELECT customer_id FROM standing_routes WHERE driver_id = ? AND $daySql");
-                $check->execute($params);
-                $existingIds = array_map('intval', $check->fetchAll(PDO::FETCH_COLUMN));
-                sort($existingIds);
-                $submittedIds = $customerIds;
-                sort($submittedIds);
-                if ($existingIds !== $submittedIds) {
-                    throw new Exception('The route changed while it was being reordered. Refresh and try again.');
-                }
-
-                $db->beginTransaction();
-                try {
-                    $offsetUpdate = $db->prepare("UPDATE standing_routes SET route_order = route_order + 10000 WHERE driver_id = ? AND $daySql");
-                    $offsetUpdate->execute($params);
-                    $update = $db->prepare("UPDATE standing_routes SET route_order = ? WHERE driver_id = ? AND customer_id = ? AND $daySql");
-                    foreach ($customerIds as $index => $id) {
-                        $updateParams = $dayOfWeek === 7
-                            ? [$index + 1, $driverId, $id]
-                            : [$index + 1, $driverId, $id, $dayOfWeek];
-                        $update->execute($updateParams);
-                    }
-                    $db->commit();
-                } catch (Exception $e) {
-                    $db->rollBack();
-                    throw $e;
-                }
+                // One writer for standing stop order (also used by the Delivery Manager).
+                require_once __DIR__ . '/includes/standing_route_analysis.php';
+                bakery_standing_route_save_order($db, $driverId, $dayOfWeek, $customerIds);
 
                 echo json_encode(['success' => true, 'message' => 'Standing route order saved']);
                 exit;

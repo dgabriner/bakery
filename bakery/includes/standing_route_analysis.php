@@ -357,6 +357,65 @@ function bakery_standing_route_save(PDO $db, int $customerId, int $driverId, int
 }
 
 /**
+ * Save the stop order of one driver's standing route for one weekday.
+ *
+ * The one writer for standing stop order (Driver Management and the Delivery
+ * Manager). The submitted stores must be exactly the stores on that route now,
+ * so a route that changed while someone reordered it is refused, not half-saved.
+ * Sunday is 7; legacy Sunday rows stored as 0 are included.
+ *
+ * @param list<int> $customerIds stores in the new visit order
+ */
+function bakery_standing_route_save_order(PDO $db, int $driverId, int $dayOfWeek, array $customerIds): void
+{
+    bakery_require_role(['administrator', 'manager']);
+    if ($dayOfWeek === 0) {
+        $dayOfWeek = 7;
+    }
+    if ($driverId <= 0 || $dayOfWeek < 1 || $dayOfWeek > 7) {
+        throw new InvalidArgumentException('Invalid route order request');
+    }
+    $customerIds = array_values(array_unique(array_filter(
+        array_map('intval', $customerIds),
+        static fn(int $id): bool => $id > 0
+    )));
+    $daySql = $dayOfWeek === 7 ? 'day_of_week IN (0, 7)' : 'day_of_week = ?';
+    $params = $dayOfWeek === 7 ? [$driverId] : [$driverId, $dayOfWeek];
+
+    $own = !$db->inTransaction();
+    if ($own) {
+        $db->beginTransaction();
+    }
+    try {
+        $check = $db->prepare("SELECT customer_id FROM standing_routes WHERE driver_id = ? AND $daySql FOR UPDATE");
+        $check->execute($params);
+        $existingIds = array_values(array_unique(array_map('intval', $check->fetchAll(PDO::FETCH_COLUMN))));
+        sort($existingIds);
+        $submittedIds = $customerIds;
+        sort($submittedIds);
+        if ($existingIds !== $submittedIds) {
+            throw new RuntimeException('The route changed while it was being reordered. Refresh and try again.');
+        }
+        $db->prepare("UPDATE standing_routes SET route_order = route_order + 10000 WHERE driver_id = ? AND $daySql")
+            ->execute($params);
+        $update = $db->prepare("UPDATE standing_routes SET route_order = ? WHERE driver_id = ? AND customer_id = ? AND $daySql");
+        foreach ($customerIds as $index => $customerId) {
+            $update->execute($dayOfWeek === 7
+                ? [$index + 1, $driverId, $customerId]
+                : [$index + 1, $driverId, $customerId, $dayOfWeek]);
+        }
+        if ($own) {
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($own && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
+    }
+}
+
+/**
  * Store-by-store comparison of standing, usual driver and standing orders.
  * Pass $onlyCustomerId to analyse one store (the page re-renders one row after a save).
  *

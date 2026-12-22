@@ -1,0 +1,717 @@
+<?php
+/**
+ * Delivery Manager: time model, optimizer, learned order, suggestions, the
+ * suggestion ledger, applying through the canonical route writers, rules,
+ * the day report (plan against actual), history, the route map, and wiring.
+ *
+ * Usage: php tests/run_delivery_manager_tests.php
+ * Database: bakerysf_test only (reset from schema + fixtures).
+ */
+if (PHP_SAPI !== 'cli') {
+    fwrite(STDERR, "CLI only\n");
+    exit(1);
+}
+
+putenv('USE_PROD_DB=false');
+$_ENV['USE_PROD_DB'] = 'false';
+$_SERVER['USE_PROD_DB'] = 'false';
+
+$root = dirname(__DIR__);
+require_once $root . '/tests/isolate_test_db.php';
+bakery_reset_isolated_test_db($root);
+
+/** @var PDO $db */
+$db = require $root . '/tests/harness.php';
+require_once $root . '/includes/delivery_manager.php';
+require_once $root . '/includes/navigation_catalog.php';
+require_once $root . '/includes/admin_workspace_mode.php';
+
+$_SESSION['user_id'] = 1;
+$_SESSION['user_email'] = 'delivery-manager@example.test';
+$_SESSION['user_display_name'] = 'Delivery Manager Test';
+$_SESSION['user_role_slug'] = 'administrator';
+
+$throws = static function (callable $fn): ?string {
+    try {
+        $fn();
+    } catch (Throwable $e) {
+        return $e->getMessage() === '' ? get_class($e) : $e->getMessage();
+    }
+    return null;
+};
+
+echo "=== Parsing, links and access ===\n";
+assert_eq('routes', bakery_dm_parse_view('Routes'), 'view parses case-insensitively');
+assert_eq('today', bakery_dm_parse_view('nope'), 'unknown view falls back to today');
+assert_eq('2026-12-14', bakery_dm_parse_date('2026-12-14', 'x'), 'valid date is kept');
+assert_eq('fallback', bakery_dm_parse_date('2026-02-30', 'fallback'), 'impossible date falls back');
+assert_eq(7, bakery_dm_parse_day('0', 1), 'legacy Sunday 0 is 7');
+assert_eq(3, bakery_dm_parse_day('', 3), 'empty day falls back');
+assert_eq(3, bakery_dm_parse_day('8', 3), 'out of range day falls back');
+assert_eq(12, bakery_dm_parse_weeks('12'), '12 weeks is allowed');
+assert_eq(8, bakery_dm_parse_weeks('5'), 'odd range falls back to 8 weeks');
+assert_eq(302, bakery_dm_access_status(null), 'signed out goes to login');
+assert_eq(200, bakery_dm_access_status(['role_slug' => 'manager']), 'managers may open it');
+assert_eq(200, bakery_dm_access_status(['role_slug' => 'administrator']), 'administrators may open it');
+assert_eq(403, bakery_dm_access_status(['role_slug' => 'driver']), 'drivers may not');
+$href = bakery_dm_href(['view' => 'today', 'date' => '2026-12-15', 'day' => null]);
+assert_true(substr($href, -strlen('delivery_manager.php?date=2026-12-15')) === 'delivery_manager.php?date=2026-12-15', 'today view is the default and drops from links');
+assert_eq([2, 1, 3], bakery_dm_nudge([1, 2, 3], 2, -1), 'nudge moves a stop up');
+assert_eq([1, 2, 3], bakery_dm_nudge([1, 2, 3], 3, 1), 'nudge past the end is a no-op');
+assert_eq(510, bakery_dm_clock_to_minutes('2026-12-14 08:30:00'), 'datetime to minutes');
+assert_eq(null, bakery_dm_clock_to_minutes(''), 'empty clock is null');
+
+echo "\n=== Time model ===\n";
+$point = static function (int $id, float $lat, float $lng, ?int $by = null, ?int $after = null, bool $active = true): array {
+    return ['id' => $id, 'name' => 'S' . $id, 'zone' => '', 'lat' => $lat, 'lng' => $lng, 'by' => $by, 'after' => $after, 'active' => $active];
+};
+$customers = [
+    1 => $point(1, 37.76, -122.52),
+    2 => $point(2, 37.76, -122.50),
+    3 => $point(3, 37.76, -122.48),
+    4 => $point(4, 37.76, -122.46),
+    5 => $point(5, 37.76, -122.44),
+    9 => ['id' => 9, 'name' => 'No map', 'zone' => '', 'lat' => null, 'lng' => null, 'by' => null, 'after' => null, 'active' => true],
+];
+$model = bakery_dm_model_build([
+    'settings' => ['default_service_minutes' => 20, 'default_drive_minutes' => 15, 'min_drive_samples' => 3, 'drive_speed_mph' => 15.0],
+    'overrides' => [2 => 7],
+    'service_stats' => [3 => ['median' => 11.6, 'samples' => 4]],
+    'drive_stats' => ['1:2' => ['median' => 30.0, 'samples' => 5], '2:3' => ['median' => 99.0, 'samples' => 1]],
+    'customers' => $customers,
+    'rules' => [],
+]);
+assert_eq(7, bakery_dm_service_minutes($model, 2), 'a manager override wins over history');
+assert_eq(12, bakery_dm_service_minutes($model, 3), 'learned service minutes are the rounded median');
+assert_eq(20, bakery_dm_service_minutes($model, 4), 'no history uses the default stop time');
+assert_eq(30, bakery_dm_drive($model, 1, 2)['minutes'], 'enough drive samples use the learned median');
+assert_eq('history', bakery_dm_drive($model, 1, 2)['source'], 'learned leg says history');
+$straight = bakery_dm_drive($model, 2, 3);
+assert_true($straight['source'] === 'distance' && $straight['minutes'] < 99, 'too few samples fall back to straight-line distance');
+assert_eq(15, bakery_dm_drive($model, 1, 9)['minutes'], 'a store without coordinates uses the default drive');
+assert_eq(0, bakery_dm_drive($model, 0, 3)['minutes'], 'without a start point the first stop has no drive');
+$depotModel = bakery_dm_model_build(['customers' => $customers, 'rules' => [
+    ['type' => 'route_start', 'lat' => 37.76, 'lng' => -122.54, 'day' => null, 'customer_id' => 0, 'driver_id' => 0, 'other_customer_id' => 0, 'time' => null, 'note' => '', 'id' => 1, 'active' => true, 'created_at' => ''],
+]]);
+assert_true(bakery_dm_drive($depotModel, 0, 1)['minutes'] > 0, 'a route start point adds the first drive');
+
+echo "\n=== Simulation with windows ===\n";
+$windowModel = bakery_dm_model_build(['customers' => [
+    1 => $point(1, 37.76, -122.52, 480),
+    2 => $point(2, 37.76, -122.50, null, 600),
+]]);
+$windowMatrix = bakery_dm_matrix($windowModel, [1, 2]);
+$windows = bakery_dm_windows($windowModel, [1, 2], 2);
+$sim = bakery_dm_simulate($windowMatrix, [2, 1], 540, $windows);
+assert_eq(60, (int)$sim['wait'], 'arriving before an arrive-after time waits for it');
+assert_eq(1, (int)$sim['late_count'], 'arriving after an arrive-by time is late');
+assert_true((int)$sim['stops'][1]['late'] > 0, 'the late stop carries how late it is');
+foreach ([[2, 1], [1, 2]] as $probe) {
+    assert_eq(bakery_dm_cost(bakery_dm_simulate($windowMatrix, $probe, 540, $windows)), bakery_dm_quick_cost($windowMatrix, $probe, 540, $windows), 'the lean cost equals the full simulation for ' . implode(',', $probe));
+}
+$ruleWindows = bakery_dm_windows(bakery_dm_model_build(['customers' => $windowModel['customers'], 'rules' => [
+    ['type' => 'arrive_by', 'customer_id' => 1, 'time' => 450, 'day' => 2, 'driver_id' => 0, 'other_customer_id' => 0, 'lat' => null, 'lng' => null, 'note' => '', 'id' => 1, 'active' => true, 'created_at' => ''],
+]]), [1, 2], 2);
+assert_eq(450, $ruleWindows['by'][1], 'a tighter manager rule wins over the customer record');
+$ruleWindowsOtherDay = bakery_dm_windows(bakery_dm_model_build(['customers' => $windowModel['customers'], 'rules' => [
+    ['type' => 'arrive_by', 'customer_id' => 1, 'time' => 450, 'day' => 3, 'driver_id' => 0, 'other_customer_id' => 0, 'lat' => null, 'lng' => null, 'note' => '', 'id' => 1, 'active' => true, 'created_at' => ''],
+]]), [1, 2], 2);
+assert_eq(480, $ruleWindowsOtherDay['by'][1], 'a Wednesday rule does not touch Tuesday');
+
+echo "\n=== Optimizer ===\n";
+$lineModel = bakery_dm_model_build(['customers' => $customers]);
+$lineMatrix = bakery_dm_matrix($lineModel, [1, 2, 3, 4, 5]);
+$noWindows = ['by' => [], 'after' => []];
+$free = ['locked' => false, 'first' => [], 'last' => [], 'before' => []];
+$crossed = [1, 4, 2, 5, 3];
+$best = bakery_dm_optimize($lineMatrix, $crossed, 480, $noWindows, $free, microtime(true) + 2);
+$crossedSim = bakery_dm_simulate($lineMatrix, $crossed, 480, $noWindows);
+assert_true(in_array($best['order'], [[1, 2, 3, 4, 5], [5, 4, 3, 2, 1]], true), 'a crossed route straightens out');
+assert_true((int)$best['sim']['total'] < (int)$crossedSim['total'], 'the straightened route is shorter');
+$already = bakery_dm_optimize($lineMatrix, [1, 2, 3, 4, 5], 480, $noWindows, $free, microtime(true) + 2);
+assert_eq([1, 2, 3, 4, 5], $already['order'], 'an already-best route keeps its order');
+$pinned = bakery_dm_optimize($lineMatrix, $crossed, 480, $noWindows, ['locked' => false, 'first' => [3 => true], 'last' => [1 => true], 'before' => []], microtime(true) + 2);
+assert_eq(3, $pinned['order'][0], 'a first-stop pin leads');
+assert_eq(1, $pinned['order'][4], 'a last-stop pin closes');
+$precedence = bakery_dm_optimize($lineMatrix, [1, 2, 3, 4, 5], 480, $noWindows, ['locked' => false, 'first' => [], 'last' => [], 'before' => [[5, 1]]], microtime(true) + 2);
+$position = array_flip($precedence['order']);
+assert_true($position[5] < $position[1], 'visit-before is honored even when it costs time');
+assert_true(bakery_dm_order_breaks_rules([1, 2, 3], ['first' => [3 => true], 'last' => [], 'before' => []]), 'a pinned store that is not first breaks the rules');
+assert_true(!bakery_dm_order_breaks_rules([3, 1, 2], ['first' => [3 => true], 'last' => [], 'before' => []]), 'a pinned store that is first keeps the rules');
+assert_eq([2, 1, 3], bakery_dm_precedence_repair([1, 2, 3], [[2, 1]]), 'precedence repair moves only what it must');
+$late = bakery_dm_optimize(
+    bakery_dm_matrix($windowModel, [1, 2]),
+    [2, 1],
+    420,
+    bakery_dm_windows($windowModel, [1, 2], 2),
+    $free,
+    microtime(true) + 2
+);
+assert_eq([1, 2], $late['order'], 'an arrive-by store moves ahead of an arrive-after store');
+$insertion = bakery_dm_best_insertion($lineMatrix, [1, 2, 4, 5], 3, 480, $noWindows, $free);
+assert_eq([1, 2, 3, 4, 5], $insertion['order'], 'a new store goes where it costs the least');
+$lockModel = bakery_dm_model_build(['customers' => $customers, 'rules' => [
+    ['type' => 'lock_order', 'driver_id' => 7, 'day' => null, 'customer_id' => 0, 'other_customer_id' => 0, 'time' => null, 'lat' => null, 'lng' => null, 'note' => '', 'id' => 1, 'active' => true, 'created_at' => ''],
+]]);
+assert_true(bakery_dm_constraints($lockModel, 7, 2, [1, 2])['locked'], 'a lock rule locks that driver every day');
+assert_true(!bakery_dm_constraints($lockModel, 8, 2, [1, 2])['locked'], 'a lock rule leaves other drivers alone');
+
+echo "\n=== Agreement and the order drivers really run ===\n";
+assert_eq(1.0, bakery_dm_order_agreement([1, 2, 3], [1, 2, 3]), 'same order agrees fully');
+assert_eq(0.0, bakery_dm_order_agreement([1, 2, 3], [3, 2, 1]), 'reversed order agrees not at all');
+assert_eq(null, bakery_dm_order_agreement([1, 2, 3], [2]), 'one shared stop cannot be compared');
+$learned = bakery_dm_learned_order([[3, 1, 2], [3, 1, 2], [3, 2, 1]], [1, 2, 3]);
+assert_eq([3, 1, 2], $learned['order'], 'the learned order follows the usual real order');
+assert_eq(3, $learned['runs'], 'every usable run counts');
+assert_eq([4, 2, 1, 3], bakery_dm_merge_dated_order([
+    ['daily_order_id' => 1, 'customer_id' => 10],
+    ['daily_order_id' => 2, 'customer_id' => 99],
+    ['daily_order_id' => 3, 'customer_id' => 11],
+    ['daily_order_id' => 4, 'customer_id' => 12],
+], [12, 10, 11]), 'a built route takes the new standing order and keeps one-off stops in their slots');
+assert_eq(['2026-12-15'], bakery_dm_upcoming_dates('2026-12-14', 2, 7), 'upcoming dates skip today and stay in the horizon');
+
+echo "\n=== Route map ===\n";
+$svg = bakery_dm_map_svg([
+    1 => ['lat' => 37.76, 'lng' => -122.52, 'label' => '<b>1</b>', 'done' => true],
+    2 => ['lat' => 37.77, 'lng' => -122.50, 'label' => '2', 'late' => true],
+], [1, 2], [2, 1], 'Map "test"');
+assert_true(strpos($svg, '<svg class="dm-map"') === 0, 'the map is an inline svg');
+assert_true(strpos($svg, 'dm-map__plan') !== false && strpos($svg, 'dm-map__actual') !== false, 'both the planned and real paths are drawn');
+assert_true(strpos($svg, '&lt;b&gt;1&lt;/b&gt;') !== false && strpos($svg, '<b>') === false, 'pin labels are escaped');
+assert_true(strpos($svg, 'aria-label="Map &quot;test&quot;"') !== false, 'the label is escaped');
+assert_true(strpos($svg, 'is-late') !== false && strpos($svg, 'is-done') !== false, 'late and done pins are marked');
+assert_eq('', bakery_dm_map_svg([1 => ['lat' => null, 'lng' => null, 'label' => '1']], [1], [], 'x'), 'no coordinates means no map');
+
+echo "\n=== Scenario: drivers, stores, standing routes, eight weeks of history ===\n";
+$today = '2026-12-14';
+$ready = bakery_dm_ready($db);
+assert_true($ready['rules'] && $ready['suggestions'] && $ready['changes'] && $ready['refreshes'], 'schema 130 tables exist');
+
+$mkDriver = static function (string $name) use ($db): int {
+    $db->prepare('INSERT INTO drivers (name) VALUES (?)')->execute([$name]);
+    return (int)$db->lastInsertId();
+};
+$mkStore = static function (string $name, float $lat, float $lng, ?string $by = null, int $active = 1) use ($db): int {
+    $db->prepare('INSERT INTO customers (name, address, latitude, longitude, deliver_by, zone, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$name, '1 Test St', $lat, $lng, $by, 'Test', $active]);
+    return (int)$db->lastInsertId();
+};
+$setStanding = static function (int $day, int $driverId, array $customerIds) use ($db): void {
+    $stmt = $db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, ?)');
+    foreach (array_values($customerIds) as $index => $customerId) {
+        $stmt->execute([$day, $driverId, $customerId, $index + 1]);
+    }
+};
+$stop = static function (string $date, int $driverId, int $customerId, int $routeOrder, string $status, ?string $closedAt = null) use ($db): int {
+    $orderStatus = $status === 'delivered' ? 'delivered' : 'ready';
+    $db->prepare('INSERT INTO daily_orders (customer_id, order_date, status, delivery_confirmed_at, driver_id) VALUES (?, ?, ?, ?, ?)')
+        ->execute([$customerId, $date, $orderStatus, $closedAt === null ? null : $date . ' ' . $closedAt, $driverId]);
+    $orderId = (int)$db->lastInsertId();
+    $db->prepare('INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status) VALUES (?, ?, ?, ?, ?)')
+        ->execute([$orderId, $driverId, $date, $routeOrder, $status]);
+    return $orderId;
+};
+$standingOrder = static function (int $driverId, int $day) use ($db): array {
+    $daySql = $day === 7 ? 'day_of_week IN (0, 7)' : 'day_of_week = ?';
+    $stmt = $db->prepare("SELECT customer_id FROM standing_routes WHERE driver_id = ? AND $daySql ORDER BY route_order, id");
+    $stmt->execute($day === 7 ? [$driverId] : [$driverId, $day]);
+    return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+};
+$datedOrder = static function (int $driverId, string $date) use ($db): array {
+    $stmt = $db->prepare('SELECT o.customer_id FROM daily_order_assignments doa JOIN daily_orders o ON o.id = doa.daily_order_id WHERE doa.driver_id = ? AND doa.delivery_date = ? ORDER BY doa.route_order, doa.id');
+    $stmt->execute([$driverId, $date]);
+    return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+};
+
+// The demo fixtures carry their own standing routes and orders; this scenario
+// owns every route on the test database so the expectations are exact.
+$db->exec('DELETE FROM standing_routes');
+$db->exec('DELETE FROM standing_orders');
+
+$ana = $mkDriver('DM Ana');
+$beto = $mkDriver('DM Beto');
+$caro = $mkDriver('DM Caro');
+
+// Tuesday: Ana has the west stores in a crossed order with one east store in the
+// middle; Beto has the east cluster; one inactive store and one store with a
+// regular order but no route.
+$w1 = $mkStore('DM West 1', 37.76, -122.52);
+$w2 = $mkStore('DM West 2', 37.76, -122.50);
+$w3 = $mkStore('DM West 3', 37.76, -122.48);
+$w4 = $mkStore('DM West 4', 37.76, -122.46);
+$e1 = $mkStore('DM East 1', 37.76, -122.400);
+$e2 = $mkStore('DM East 2', 37.76, -122.395);
+$e3 = $mkStore('DM East 3', 37.76, -122.390);
+$e4 = $mkStore('DM East 4', 37.76, -122.405);
+$u1 = $mkStore('DM East Unrouted', 37.76, -122.385);
+$i1 = $mkStore('DM Closed Store', 37.70, -122.45, null, 0);
+$setStanding(2, $ana, [$w1, $e4, $w3, $w2, $w4, $i1]);
+$setStanding(2, $beto, [$e1, $e2, $e3]);
+$db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, 1, 2, 6)')->execute([$u1]);
+foreach (['2026-12-08', '2026-12-01', '2026-11-24', '2026-11-17'] as $date) {
+    $stop($date, $caro, $e3, 1, 'delivered', '09:00:00');
+}
+
+// Wednesday: four stores at one corner; Beto always runs them in reverse.
+$m1 = $mkStore('DM Corner 1', 37.77, -122.45);
+$m2 = $mkStore('DM Corner 2', 37.77, -122.45);
+$m3 = $mkStore('DM Corner 3', 37.77, -122.45);
+$m4 = $mkStore('DM Corner 4', 37.77, -122.45);
+$setStanding(3, $beto, [$m1, $m2, $m3, $m4]);
+foreach (['2026-12-09', '2026-12-02', '2026-11-25'] as $date) {
+    $stop($date, $beto, $m1, 1, 'delivered', '10:15:00');
+    $stop($date, $beto, $m2, 2, 'delivered', '09:50:00');
+    $stop($date, $beto, $m3, 3, 'delivered', '09:25:00');
+    $stop($date, $beto, $m4, 4, 'delivered', '09:00:00');
+}
+
+// Thursday: Ana's last stop must arrive by 7:30 and is always late.
+$l1 = $mkStore('DM Early 1', 37.78, -122.430);
+$l3 = $mkStore('DM Early 3', 37.78, -122.429);
+$l4 = $mkStore('DM Early 4', 37.78, -122.428);
+$l2 = $mkStore('DM Early Deadline', 37.78, -122.427, '07:30:00');
+$setStanding(4, $ana, [$l1, $l3, $l4, $l2]);
+foreach (['2026-12-10', '2026-12-03', '2026-11-26'] as $date) {
+    $stop($date, $ana, $l1, 1, 'delivered', '07:05:00');
+    $stop($date, $ana, $l3, 2, 'delivered', '07:30:00');
+    $stop($date, $ana, $l4, 3, 'delivered', '07:55:00');
+    $stop($date, $ana, $l2, 4, 'delivered', '08:20:00');
+}
+
+// Friday: one of Beto's stores is skipped most weeks.
+$r1 = $mkStore('DM Friday 1', 37.75, -122.410);
+$r2 = $mkStore('DM Friday Often Skipped', 37.75, -122.411);
+$setStanding(5, $beto, [$r1, $r2]);
+foreach (['2026-12-11' => 'cancelled', '2026-12-04' => 'cancelled', '2026-11-27' => 'cancelled', '2026-11-20' => 'delivered'] as $date => $r2Status) {
+    $stop($date, $beto, $r1, 1, 'delivered', '09:00:00');
+    $stop($date, $beto, $r2, 2, $r2Status, $r2Status === 'delivered' ? '09:30:00' : null);
+}
+
+// Saturday: the manager knows K1 belongs with Beto.
+$k1 = $mkStore('DM Saturday Kept', 37.74, -122.42);
+$k2 = $mkStore('DM Saturday Beto', 37.74, -122.421);
+$setStanding(6, $ana, [$k1]);
+$setStanding(6, $beto, [$k2]);
+$keepRuleId = bakery_dm_rule_save($db, ['rule_type' => 'keep_driver', 'customer_id' => $k1, 'driver_id' => $beto, 'day_of_week' => '6', 'note' => 'Owner only opens for Beto'], 1);
+assert_true($keepRuleId > 0, 'a keep-driver rule saves');
+
+// Next Tuesday is already built in the old crossed order.
+$builtTuesday = '2026-12-15';
+foreach ([$w1, $e4, $w3, $w2, $w4] as $index => $customerId) {
+    $stop($builtTuesday, $ana, $customerId, $index + 1, 'pending');
+}
+foreach ([$e1, $e2, $e3] as $index => $customerId) {
+    $stop($builtTuesday, $beto, $customerId, $index + 1, 'pending');
+}
+
+echo "\n=== Suggestions ===\n";
+$data = bakery_dm_load_data($db, $today);
+assert_eq('2026-10-19', $data['history_from'], 'history looks back 56 days');
+assert_eq('2026-12-13', $data['history_to'], 'history stops yesterday');
+$items = bakery_dm_suggest($data);
+$find = static function (array $items, string $prefix, ?string $kind = null): ?array {
+    foreach ($items as $item) {
+        if (strpos((string)$item['key'], $prefix) === 0 && ($kind === null || $item['kind'] === $kind)) {
+            return $item;
+        }
+    }
+    return null;
+};
+$tuesdayOrder = $find($items, 'order|2|' . $ana . '|');
+assert_true($tuesdayOrder !== null && $tuesdayOrder['kind'] === 'faster_order', 'Ana\'s crossed Tuesday gets a faster order');
+assert_true($tuesdayOrder !== null && $tuesdayOrder['minutes_saved'] >= 8, 'the faster order saves real minutes (' . ($tuesdayOrder['minutes_saved'] ?? 'none') . ')');
+assert_true($tuesdayOrder !== null && !in_array($i1, $tuesdayOrder['payload']['proposed'], true), 'an inactive store is not planned into the order');
+$better = $find($items, 'move|2|' . $e4 . '|' . $beto);
+assert_true($better !== null && $better['kind'] === 'better_driver', 'the east store on Ana\'s west route fits Beto better');
+assert_true($better !== null && (int)$better['payload']['net_minutes'] >= 15, 'moving it saves at least 15 minutes net');
+$usual = $find($items, 'move|2|' . $e3 . '|' . $caro);
+assert_true($usual !== null && $usual['kind'] === 'usual_driver', 'a store Caro always delivers moves to Caro');
+assert_true($usual !== null && (int)$usual['payload']['visits'] === 4 && (int)$usual['payload']['total'] === 4, 'the usual-driver evidence counts the visits');
+$inactive = $find($items, 'inactive|2|' . $i1);
+assert_true($inactive !== null && $inactive['apply'] === 'remove_route', 'an inactive store on a route is suggested for removal');
+$unrouted = $find($items, 'move|2|' . $u1 . '|');
+assert_true($unrouted !== null && $unrouted['kind'] === 'route_store' && (int)$unrouted['payload']['to_driver_id'] === $beto, 'a store with a regular order and no route goes to the nearest route');
+$match = $find($items, 'order|3|' . $beto . '|');
+assert_true($match !== null && $match['kind'] === 'match_actual', 'Beto\'s Wednesday plan should match how he runs it');
+assert_true($match !== null && $match['payload']['proposed'] === [$m4, $m3, $m2, $m1], 'the learned order is the real order');
+$thursday = $find($items, 'order|4|' . $ana . '|');
+assert_eq([$l1, $l2, $l3, $l4], $thursday['payload']['proposed'] ?? null, 'the late stop moves only as far forward as it needs to');
+assert_eq('on_time_order', $thursday['kind'] ?? null, 'an order that is not shorter but fixes lateness is an on-time order');
+assert_true($thursday !== null && (int)$thursday['payload']['proposed_late'] === 0 && (int)$thursday['payload']['current_late'] === 1, 'the new order is on time in the plan');
+assert_true($find($items, 'late|4|' . $l2) === null, 'a late stop the order suggestion fixes is not suggested twice');
+$misses = $find($items, 'misses|5|' . $r2);
+assert_true($misses !== null && (int)$misses['payload']['missed'] === 3 && $misses['apply'] === 'none', 'a store skipped 3 of the last 4 Fridays is flagged for review');
+assert_true($find($items, 'misses|5|' . $r1) === null, 'a store delivered every week is not flagged');
+$rule = $find($items, 'move|6|' . $k1 . '|' . $beto);
+assert_true($rule !== null && $rule['kind'] === 'follow_rules', 'the manager\'s keep-driver rule becomes a suggestion');
+$scores = array_map(static fn(array $item): int => (int)$item['score'], $items);
+$sorted = $scores;
+rsort($sorted);
+assert_eq($sorted, $scores, 'suggestions come highest score first');
+assert_true(($rule['score'] ?? 0) > ($tuesdayOrder['score'] ?? PHP_INT_MAX) || ($tuesdayOrder['minutes_saved'] ?? 0) > 50, 'following a rule ranks above a small saving');
+$title = bakery_dm_suggestion_title($usual ?? [], bakery_dm_all_driver_names($db));
+assert_true(strpos($title, 'DM East 3') !== false && strpos($title, 'DM Caro') !== false && strpos($title, 'DM Beto') !== false, 'the title names the store and both drivers');
+
+$lockedData = $data;
+$lockedData['model']['rules'][] = ['type' => 'lock_order', 'driver_id' => $ana, 'day' => 2, 'customer_id' => 0, 'other_customer_id' => 0, 'time' => null, 'lat' => null, 'lng' => null, 'note' => '', 'id' => 0, 'active' => true, 'created_at' => ''];
+assert_true($find(bakery_dm_suggest($lockedData), 'order|2|' . $ana . '|') === null, 'a locked route gets no order suggestion');
+$pinnedData = $data;
+$pinnedData['model']['rules'][] = ['type' => 'pin_first', 'customer_id' => $w4, 'driver_id' => 0, 'day' => null, 'other_customer_id' => 0, 'time' => null, 'lat' => null, 'lng' => null, 'note' => '', 'id' => 0, 'active' => true, 'created_at' => ''];
+$pinnedOrder = $find(bakery_dm_suggest($pinnedData), 'order|2|' . $ana . '|');
+assert_true($pinnedOrder !== null && $pinnedOrder['kind'] === 'follow_rules_order' && (int)$pinnedOrder['payload']['proposed'][0] === $w4, 'a pinned first stop that is not first is put first');
+
+echo "\n=== Ledger: refresh, dismiss, snooze, reopen ===\n";
+$first = bakery_dm_suggestions_refresh($db, $today, 'manual', $data);
+assert_true($first['persisted'], 'the ledger is written');
+assert_eq(count($items), $first['new'], 'every suggestion is new on the first refresh');
+$second = bakery_dm_suggestions_refresh($db, $today, 'cron', $data);
+assert_eq(0, $second['new'], 'nothing is new on the next refresh');
+assert_eq($first['open'], $second['open'], 'the open count holds');
+$last = bakery_dm_last_refresh($db);
+assert_true($last !== null && $last['source'] === 'cron', 'each refresh is logged with its source');
+assert_true(!bakery_dm_needs_refresh($db, $today, date('Y-m-d H:i:s')), 'a fresh refresh with the same routes is not repeated');
+$ledger = [];
+foreach (bakery_dm_suggestions_list($db, ['open']) as $row) {
+    $ledger[$row['key']] = $row;
+}
+$inactiveRow = $ledger['inactive|2|' . $i1] ?? null;
+$missesRow = $ledger['misses|5|' . $r2] ?? null;
+assert_true($inactiveRow !== null && $missesRow !== null, 'open suggestions read back from the ledger');
+bakery_dm_suggestion_decide($db, (int)$missesRow['id'], 'dismiss', 'Store closes Fridays in winter', 1, $today);
+bakery_dm_suggestions_refresh($db, $today, 'manual', $data);
+$dismissed = bakery_dm_suggestion_find($db, (int)$missesRow['id']);
+assert_eq('dismissed', $dismissed['status'], 'a dismissed suggestion stays dismissed after a refresh');
+assert_eq('Store closes Fridays in winter', $dismissed['status_note'], 'the reason is kept');
+assert_eq(0, count(array_filter(bakery_dm_suggestions_list($db, ['open']), static fn(array $s): bool => $s['key'] === 'misses|5|' . $r2)), 'it is not listed as open');
+bakery_dm_suggestion_decide($db, (int)$inactiveRow['id'], 'snooze', '', 1, $today);
+$snoozed = bakery_dm_suggestion_find($db, (int)$inactiveRow['id']);
+assert_eq('snoozed', $snoozed['status'], 'not now snoozes');
+assert_eq('2026-12-28', $snoozed['snooze_until'], 'not now lasts two weeks');
+bakery_dm_suggestions_refresh($db, $today, 'manual', $data);
+assert_eq('snoozed', bakery_dm_suggestion_find($db, (int)$inactiveRow['id'])['status'], 'a snoozed suggestion stays quiet before its date');
+bakery_dm_suggestions_refresh($db, '2026-12-28', 'manual', $data);
+assert_eq('open', bakery_dm_suggestion_find($db, (int)$inactiveRow['id'])['status'], 'it comes back on its date');
+bakery_dm_suggestion_decide($db, (int)$missesRow['id'], 'reopen', '', 1, $today);
+assert_eq('open', bakery_dm_suggestion_find($db, (int)$missesRow['id'])['status'], 'a dismissed suggestion can be brought back');
+assert_true($throws(static fn() => bakery_dm_suggestion_decide($db, (int)$missesRow['id'], 'maybe', '', 1, $today)) !== null, 'an unknown decision is refused');
+$fewer = $data;
+$fewer['model']['customers'][$i1]['active'] = true;
+$expired = bakery_dm_suggestions_refresh($db, $today, 'manual', $fewer);
+assert_true($expired['expired'] >= 1, 'a suggestion that no longer applies expires');
+assert_eq('expired', bakery_dm_suggestion_find($db, (int)$inactiveRow['id'])['status'], 'the store that became active is no longer suggested for removal');
+bakery_dm_suggestions_refresh($db, $today, 'manual', $data);
+assert_eq('open', bakery_dm_suggestion_find($db, (int)$inactiveRow['id'])['status'], 'an expired suggestion opens again when it applies again');
+
+echo "\n=== Plan against actual, before any change ===\n";
+$names = bakery_dm_all_driver_names($db);
+$model = bakery_dm_model($db);
+$standing = bakery_dm_standing_routes($db);
+$wednesday = bakery_dm_day_report($db, '2026-12-09', $today, $model, $standing, $names);
+$betoWed = $wednesday['drivers'][$beto] ?? null;
+assert_true($betoWed !== null && $betoWed['built'], 'the Wednesday route is there');
+assert_eq([$m4, $m3, $m2, $m1], $betoWed['actual'], 'the real order comes from delivery times');
+assert_eq(0.0, $betoWed['agreement'], 'the real order is the plan reversed');
+assert_eq(4, (int)$wednesday['totals']['delivered'], 'four stops delivered');
+$m1Row = null;
+foreach ($betoWed['stops'] as $row) {
+    if ($row['customer_id'] === $m1) {
+        $m1Row = $row;
+    }
+}
+assert_true($m1Row !== null && $m1Row['planned_pos'] === 1 && $m1Row['actual_pos'] === 4 && in_array('out_of_order', $m1Row['flags'], true), 'a stop planned first but done last is out of order');
+assert_true((int)$betoWed['minutes'] === 75, 'real time runs from the first stop to the last (' . (int)$betoWed['minutes'] . ')');
+$tuesdayPast = bakery_dm_day_report($db, '2026-12-08', $today, $model, $standing, $names);
+assert_true(isset($tuesdayPast['drivers'][$ana]) && !$tuesdayPast['drivers'][$ana]['built'], 'Ana had no Tuesday route built');
+assert_eq(5, count($tuesdayPast['drivers'][$ana]['missing']), 'her five active Tuesday stores show as planned but not routed');
+$caroRow = $tuesdayPast['drivers'][$caro]['stops'][0] ?? null;
+assert_true($caroRow !== null && in_array('other_driver', $caroRow['flags'], true), 'Caro delivering Beto\'s store is flagged against the plan');
+$thursdayPast = bakery_dm_day_report($db, '2026-12-10', $today, $model, $standing, $names);
+$lateRow = null;
+foreach ($thursdayPast['drivers'][$ana]['stops'] as $row) {
+    if ($row['customer_id'] === $l2) {
+        $lateRow = $row;
+    }
+}
+assert_true($lateRow !== null && (int)$lateRow['late_by'] === 50 && in_array('late', $lateRow['flags'], true), 'arriving at 8:20 for a 7:30 deadline is 50 minutes late');
+$nextTuesday = bakery_dm_day_report($db, $builtTuesday, $today, $model, $standing, $names);
+$anaNext = $nextTuesday['drivers'][$ana] ?? null;
+assert_true($anaNext !== null && is_array($anaNext['better']), 'a built route in a crossed order gets a better order for today');
+assert_true($anaNext !== null && $anaNext['better']['saving'] >= 10, 'the better order saves at least 10 minutes');
+assert_true($anaNext !== null && $anaNext['projected'] !== null && (int)$anaNext['projected']['total'] > 0, 'the planned time is projected');
+
+echo "\n=== Apply: canonical writers, built routes, change log ===\n";
+$ledger = [];
+foreach (bakery_dm_suggestions_list($db, ['open']) as $row) {
+    $ledger[$row['key']] = $row;
+}
+$orderRow = null;
+foreach ($ledger as $key => $row) {
+    if (strpos($key, 'order|2|' . $ana . '|') === 0) {
+        $orderRow = $row;
+    }
+}
+assert_true($orderRow !== null, 'Ana\'s Tuesday order is in the ledger');
+$applied = bakery_dm_suggestion_apply($db, (int)$orderRow['id'], true, 1, $today);
+$expectedStanding = array_merge($orderRow['payload']['proposed'], [$i1]);
+assert_eq($expectedStanding, $standingOrder($ana, 2), 'the standing route takes the suggested order, inactive store kept last');
+assert_eq(1, $applied['built'], 'next Tuesday\'s built route changed too');
+assert_eq($orderRow['payload']['proposed'], $datedOrder($ana, $builtTuesday), 'next Tuesday\'s stops follow the new order');
+assert_eq('applied', bakery_dm_suggestion_find($db, (int)$orderRow['id'])['status'], 'the suggestion is marked applied');
+$change = bakery_dm_changes_recent($db, 1)[0] ?? null;
+assert_true($change !== null && $change['change_kind'] === 'suggestion_reorder' && (int)$change['suggestion_id'] === (int)$orderRow['id'], 'the change log names the suggestion');
+assert_true($change !== null && (int)$change['minutes_after'] < (int)$change['minutes_before'], 'the change log records the planned time going down');
+assert_true($throws(static fn() => bakery_dm_suggestion_apply($db, (int)$orderRow['id'], true, 1, $today)) !== null, 'an applied suggestion cannot be applied twice');
+
+$usualRow = $ledger['move|2|' . $e3 . '|' . $caro] ?? null;
+assert_true($usualRow !== null, 'the usual-driver move is in the ledger');
+$moved = bakery_dm_suggestion_apply($db, (int)$usualRow['id'], true, 1, $today);
+$standing = bakery_dm_standing_routes($db);
+assert_eq($caro, (int)$standing['by_customer'][2][$e3], 'the store moves to Caro on Tuesdays');
+assert_true(!in_array($e3, $standingOrder($beto, 2), true), 'and leaves Beto\'s Tuesday route');
+assert_eq(1, $moved['built'], 'next Tuesday\'s built stop moved too');
+assert_eq([$e3], $datedOrder($caro, $builtTuesday), 'Caro has the stop next Tuesday');
+assert_true(!in_array($e3, $datedOrder($beto, $builtTuesday), true), 'Beto no longer has it next Tuesday');
+
+$removeRow = $ledger['inactive|2|' . $i1] ?? null;
+bakery_dm_suggestion_apply($db, (int)$removeRow['id'], false, 1, $today);
+assert_true(!in_array($i1, $standingOrder($ana, 2), true), 'the inactive store is taken off the route');
+
+$adviceRow = $ledger['misses|5|' . $r2] ?? null;
+assert_true($throws(static fn() => bakery_dm_suggestion_apply($db, (int)$adviceRow['id'], false, 1, $today)) !== null, 'advice-only suggestions cannot be applied');
+
+$matchRow = null;
+foreach ($ledger as $key => $row) {
+    if (strpos($key, 'order|3|' . $beto . '|') === 0) {
+        $matchRow = $row;
+    }
+}
+bakery_standing_route_save_order($db, $beto, 3, [$m2, $m1, $m3, $m4]);
+$stale = $throws(static fn() => bakery_dm_suggestion_apply($db, (int)$matchRow['id'], false, 1, $today));
+assert_eq(bakery_t('delivery_manager.error.route_changed'), $stale, 'a suggestion for a route that changed is refused');
+
+echo "\n=== Set routes by hand ===\n";
+$saved = bakery_dm_save_route_order($db, $beto, 3, [$m4, $m3, $m2, $m1], false, 1, $today);
+assert_eq([$m4, $m3, $m2, $m1], $standingOrder($beto, 3), 'a manual order saves');
+assert_true(isset($saved['minutes_before'], $saved['minutes_after']), 'the planned time before and after is reported');
+assert_eq(bakery_t('delivery_manager.error.route_changed'), $throws(static fn() => bakery_dm_save_route_order($db, $beto, 3, [$m4, $m3, $w1], false, 1, $today)), 'a store that is not on the route is refused');
+$added = bakery_dm_move_store($db, $u1, 2, $beto, false, 1, $today, null, null, 'add');
+assert_true(in_array($u1, $standingOrder($beto, 2), true), 'an unrouted store is added');
+assert_true($added['position'] >= 1, 'it lands at its best position');
+assert_eq(bakery_t('delivery_manager.error.same_driver'), $throws(static fn() => bakery_dm_move_store($db, $u1, 2, $beto, false, 1, $today)), 'moving a store to its own driver is refused');
+bakery_dm_remove_store($db, $u1, 2, 1);
+assert_true(!isset(bakery_dm_standing_routes($db)['by_customer'][2][$u1]), 'a store can be taken off a day');
+assert_eq(bakery_t('delivery_manager.error.not_on_route'), $throws(static fn() => bakery_dm_remove_store($db, $u1, 2, 1)), 'taking off a store that is not routed is refused');
+
+echo "\n=== Today: reorder the rest of a built route ===\n";
+$betoOpen = [];
+foreach (bakery_dm_dated_stops($db, $beto, $builtTuesday) as $row) {
+    $betoOpen[] = (int)$row['daily_order_id'];
+}
+assert_eq(bakery_t('delivery_manager.error.route_changed'), $throws(static fn() => bakery_dm_apply_day_reorder($db, $beto, $builtTuesday, [$betoOpen[0]], 1)), 'a partial stop list is refused');
+bakery_dm_apply_day_reorder($db, $beto, $builtTuesday, array_reverse($betoOpen), 1);
+$after = [];
+foreach (bakery_dm_dated_stops($db, $beto, $builtTuesday) as $row) {
+    $after[] = (int)$row['daily_order_id'];
+}
+assert_eq(array_reverse($betoOpen), $after, 'the remaining stops take the new order');
+assert_eq('day_reorder', (string)(bakery_dm_changes_recent($db, 1)[0]['change_kind'] ?? ''), 'the day reorder is logged');
+
+echo "\n=== One writer for standing stop order (Sunday included) ===\n";
+$sun1 = $mkStore('DM Sunday 1', 37.73, -122.41);
+$sun2 = $mkStore('DM Sunday 2', 37.73, -122.42);
+$db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (0, ?, ?, 1), (7, ?, ?, 2)')
+    ->execute([$caro, $sun1, $caro, $sun2]);
+bakery_standing_route_save_order($db, $caro, 0, [$sun2, $sun1]);
+assert_eq([$sun2, $sun1], $standingOrder($caro, 7), 'legacy Sunday 0 and Sunday 7 rows reorder together');
+assert_true($throws(static fn() => bakery_standing_route_save_order($db, $caro, 7, [$sun1])) !== null, 'a partial list is refused, not half-saved');
+assert_eq([$sun2, $sun1], $standingOrder($caro, 7), 'the refused save changed nothing');
+$driversPage = (string)file_get_contents($root . '/drivers.php');
+assert_true(strpos($driversPage, 'bakery_standing_route_save_order(') !== false && strpos($driversPage, 'route_order + 10000') === false, 'Driver Management uses the shared order writer');
+
+echo "\n=== Rules ===\n";
+assert_true($throws(static fn() => bakery_dm_rule_save($db, ['rule_type' => 'pin_first'], 1)) !== null, 'a rule without its store is refused');
+assert_true($throws(static fn() => bakery_dm_rule_save($db, ['rule_type' => 'teleport', 'customer_id' => $w1], 1)) !== null, 'an unknown rule type is refused');
+assert_true($throws(static fn() => bakery_dm_rule_save($db, ['rule_type' => 'arrive_by', 'customer_id' => $w1, 'time_value' => '25:00'], 1)) !== null, 'a bad time is refused');
+$beforeId = bakery_dm_rule_save($db, ['rule_type' => 'visit_before', 'customer_id' => $w1, 'other_customer_id' => $w2], 1);
+assert_true($beforeId > 0, 'visit-before saves');
+assert_true($throws(static fn() => bakery_dm_rule_save($db, ['rule_type' => 'visit_before', 'customer_id' => $w2, 'other_customer_id' => $w1], 1)) !== null, 'the reverse rule would loop and is refused');
+assert_true($throws(static fn() => bakery_dm_rule_save($db, ['rule_type' => 'route_start', 'latitude' => '0', 'longitude' => '0'], 1)) !== null, 'a 0,0 start point is refused');
+bakery_dm_rule_save($db, ['rule_type' => 'route_start', 'latitude' => '37.7599', 'longitude' => '-122.4148'], 1);
+bakery_dm_rule_save($db, ['rule_type' => 'route_start', 'latitude' => '37.7600', 'longitude' => '-122.4100'], 1);
+$starts = array_values(array_filter(bakery_dm_rules_load($db), static fn(array $r): bool => $r['type'] === 'route_start'));
+assert_eq(1, count($starts), 'only one route start point is active');
+assert_true(abs((float)bakery_dm_model($db)['depot']['lng'] - (-122.41)) < 0.0001, 'the newest start point feeds the time model');
+$noteId = bakery_dm_rule_save($db, ['rule_type' => 'arrive_by', 'customer_id' => $w1, 'time_value' => '07:15', 'day_of_week' => '2', 'note' => 'Opens early'], 1);
+$noteRule = null;
+foreach (bakery_dm_rules_load($db) as $r) {
+    if ($r['id'] === $noteId) {
+        $noteRule = $r;
+    }
+}
+assert_true($noteRule !== null && $noteRule['time'] === 435 && $noteRule['day'] === 2, 'time and weekday are stored');
+$label = bakery_dm_rule_label($noteRule, [$w1 => 'DM West 1'], $names);
+assert_true(strpos($label, 'DM West 1') !== false && strpos($label, '7:15 AM') !== false, 'the rule reads as a sentence (' . $label . ')');
+bakery_dm_rule_remove($db, $keepRuleId, 1);
+assert_true(!in_array($keepRuleId, array_map(static fn(array $r): int => $r['id'], bakery_dm_rules_load($db)), true), 'a removed rule stops applying');
+assert_true(in_array($keepRuleId, array_map(static fn(array $r): int => $r['id'], bakery_dm_rules_load($db, true)), true), 'but stays on record');
+$kinds = array_map(static fn(array $c): string => (string)$c['change_kind'], bakery_dm_changes_recent($db, 10));
+assert_true(in_array('rule_add', $kinds, true) && in_array('rule_remove', $kinds, true), 'rule changes are logged');
+assert_true(bakery_dm_needs_refresh($db, $today, date('Y-m-d H:i:s')), 'a rule change makes the suggestions refresh');
+
+echo "\n=== History ===\n";
+$runs = bakery_dm_history_runs($db, '2026-10-19', '2026-12-13');
+$history = bakery_dm_history_report($runs, bakery_dm_model($db));
+$wedGroup = null;
+foreach ($history['groups'] as $group) {
+    if ($group['driver_id'] === $beto && $group['day'] === 3) {
+        $wedGroup = $group;
+    }
+}
+assert_true($wedGroup !== null && $wedGroup['runs'] === 3, 'three Wednesday routes for Beto');
+assert_eq(0, $wedGroup['follows_plan_pct'] ?? null, 'he never followed the old Wednesday plan');
+assert_eq(75, $wedGroup['avg_minutes'] ?? null, 'average real time is 75 minutes');
+$thuGroup = null;
+foreach ($history['groups'] as $group) {
+    if ($group['driver_id'] === $ana && $group['day'] === 4) {
+        $thuGroup = $group;
+    }
+}
+assert_true($thuGroup !== null && $thuGroup['on_time_pct'] === 0, 'Ana was never on time for the 7:30 store');
+assert_eq('2026-12-11', $history['rows'][0]['date'] ?? '', 'routes list newest first');
+$effect = bakery_dm_change_effect($runs, ['driver_id' => $beto, 'day_of_week' => 3, 'created_at' => '2026-12-05 12:00:00']);
+assert_eq(['before' => 75, 'after' => 75, 'before_runs' => 2, 'after_runs' => 1], $effect, 'the real effect of a change compares runs before and after it');
+
+echo "\n=== Wiring: navigation, modes, deploy, assets, strings ===\n";
+assert_eq(['administrator', 'manager'], bakery_navigation_roles_for_script('delivery_manager.php'), 'administrators and managers may open the page');
+assert_true(in_array('delivery_manager.php', bakery_navigation_scripts_for_role('manager'), true), 'managers have the page');
+assert_true(!in_array('delivery_manager.php', bakery_navigation_scripts_for_role('driver'), true), 'drivers do not');
+assert_eq('delivery_manager.php', bakery_admin_workspace_mode_home('driver'), 'Driver Manager mode opens on the Delivery Manager');
+assert_true(bakery_admin_workspace_mode_allows('driver', 'delivery_manager.php'), 'Driver Manager mode keeps the page');
+assert_true(!bakery_admin_workspace_mode_allows('production', 'delivery_manager.php'), 'Production Manager mode does not');
+$manifest = (string)file_get_contents($root . '/scripts/deploy_manifest.ps1');
+assert_true(strpos($manifest, "'delivery_manager.php'") !== false, 'the page is in the deploy manifest');
+$page = (string)file_get_contents($root . '/delivery_manager.php');
+assert_true(strpos($page, "bakery_asset_href('css/delivery_manager.css')") !== false && strpos($page, "bakery_asset_href('includes/delivery_manager.js')") !== false, 'the page loads its own css and js');
+assert_true(strpos($page, '<style') === false, 'no inline style block');
+assert_true(preg_match('/<script(?![^>]*src=)[^>]*>/i', $page) !== 1, 'no inline script block');
+$cronKit = (string)file_get_contents($root . '/docs/CRON_KIT.md');
+assert_true(strpos($cronKit, 'delivery_manager_suggestions.php') !== false, 'the nightly refresh is in the cron kit');
+
+$en = require $root . '/lang/en.php';
+$es = require $root . '/lang/es.php';
+$sources = (string)file_get_contents($root . '/delivery_manager.php') . (string)file_get_contents($root . '/includes/delivery_manager.php');
+preg_match_all("/\\\$t\\('([a-z0-9_.]+)'/", $page, $pageKeys);
+preg_match_all("/bakery_t\\('(delivery_manager\\.[a-z0-9_.]+)'/", $sources, $libKeys);
+$used = array_unique(array_merge(
+    array_map(static fn(string $k): string => 'delivery_manager.' . $k, $pageKeys[1]),
+    $libKeys[1]
+));
+$families = [
+    'kind' => ['faster_order', 'on_time_order', 'match_actual', 'follow_rules_order', 'late_window', 'usual_driver', 'follow_rules', 'better_driver', 'balance', 'route_store', 'inactive_stop', 'repeat_misses'],
+    'kind_title' => ['faster_order', 'on_time_order', 'match_actual', 'follow_rules_order', 'late_window', 'usual_driver', 'follow_rules', 'better_driver', 'balance', 'route_store', 'inactive_stop', 'repeat_misses'],
+    'rule' => array_keys(bakery_dm_rule_types()),
+    'rule_type' => array_keys(bakery_dm_rule_types()),
+    'status' => ['delivered', 'failed', 'cancelled', 'pending', 'in_transit', 'rescheduled'],
+    'flag' => ['not_standing', 'other_driver', 'delivered_by_other', 'late', 'out_of_order'],
+    'stage_state' => ['complete', 'empty', 'needs_attention', 'in_progress', 'not_started', 'unavailable'],
+    'confidence' => ['learned', 'mixed', 'estimate'],
+    'filter' => array_merge(['all'], array_keys(bakery_dm_kind_groups())),
+    'refresh_source' => ['page', 'manual', 'cron', 'change'],
+];
+foreach ($families as $family => $members) {
+    foreach ($members as $member) {
+        $used[] = 'delivery_manager.' . $family . '.' . $member;
+    }
+}
+$used = array_values(array_filter(array_unique($used), static fn(string $k): bool => substr($k, -1) !== '.'));
+foreach (['page.delivery_manager', 'nav.item.delivery_manager', 'nav.item_desc.delivery_manager', 'mode.bar.delivery_manager', 'manager_phone.delivery_manager'] as $key) {
+    $used[] = $key;
+}
+$missingEn = array_values(array_filter($used, static fn(string $k): bool => !isset($en[$k])));
+$missingEs = array_values(array_filter($used, static fn(string $k): bool => !isset($es[$k])));
+assert_eq([], $missingEn, 'every Delivery Manager string has English');
+assert_eq([], $missingEs, 'every Delivery Manager string has Spanish');
+// Words spelled the same in both languages (Plan, Real, regular) or only placeholders.
+$sameInBoth = [
+    'delivery_manager.legend_plan', 'delivery_manager.legend_actual',
+    'delivery_manager.flag.other_driver', 'delivery_manager.change_projection',
+    'delivery_manager.rule.note', 'delivery_manager.duration_min', 'delivery_manager.duration_h_min',
+    'delivery_manager.minutes',
+];
+$identical = [];
+foreach ($used as $key) {
+    if (isset($en[$key], $es[$key]) && $en[$key] === $es[$key] && !in_array($key, $sameInBoth, true)) {
+        $identical[] = $key;
+    }
+}
+assert_eq([], $identical, 'Spanish is a translation, not an English copy');
+assert_true(count(array_filter(array_keys($en), static fn(string $k): bool => strpos($k, 'delivery_manager.') === 0)) === count(array_filter(array_keys($es), static fn(string $k): bool => strpos($k, 'delivery_manager.') === 0)), 'English and Spanish have the same Delivery Manager keys');
+
+echo "\n=== Every tab renders for an administrator ===\n";
+$bootstrap = tempnam(sys_get_temp_dir(), 'dmrender');
+file_put_contents($bootstrap, '<?php
+$root = ' . var_export($root, true) . ';
+putenv("USE_PROD_DB=false");
+$_ENV["USE_PROD_DB"] = "false";
+require $root . "/tests/isolate_test_db.php";
+define("ACCESS_ALLOWED", true);
+// The page defines ACCESS_ALLOWED itself; only that one repeat is expected here.
+set_error_handler(static function (int $no, string $message): bool {
+    return strpos($message, "ACCESS_ALLOWED already defined") !== false;
+});
+$_SERVER["REQUEST_METHOD"] = "GET";
+$_SERVER["SCRIPT_NAME"] = "/delivery_manager.php";
+$_SERVER["PHP_SELF"] = "/delivery_manager.php";
+$_SERVER["REQUEST_URI"] = "/delivery_manager.php";
+$_SERVER["HTTP_HOST"] = "localhost";
+$_SERVER["HTTP_USER_AGENT"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+parse_str((string)($argv[1] ?? ""), $_GET);
+require_once $root . "/includes/config.php";
+require_once $root . "/includes/database.php";
+// CLI does not open the web connection; do what the web branch of database.php does.
+$db = check_mysql_connection();
+$GLOBALS["db"] = $db;
+require_once $root . "/includes/common_functions.php";
+require_once $root . "/includes/auth.php";
+$_SESSION["user_id"] = 1;
+$_SESSION["user_role_slug"] = "administrator";
+$_SESSION["user_display_name"] = "Render Test";
+$_SESSION["user_email"] = "render@example.test";
+chdir($root);
+require $root . "/delivery_manager.php";
+');
+$views = [
+    'view=today&date=2026-12-09',
+    'view=today&date=' . $builtTuesday,
+    'view=suggestions',
+    'view=suggestions&kind=order',
+    'view=routes&day=2',
+    'view=routes&day=2&optimize=' . $ana,
+    'view=history&weeks=12',
+    'view=knowledge',
+];
+foreach ($views as $query) {
+    $output = [];
+    $code = 0;
+    exec('"' . PHP_BINARY . '" ' . escapeshellarg($bootstrap) . ' ' . escapeshellarg($query) . ' 2>&1', $output, $code);
+    $html = implode("\n", $output);
+    $clean = $code === 0
+        && strpos($html, 'class="dm-page"') !== false
+        && preg_match('/(Fatal error|Warning:|Notice:|Deprecated:|Parse error|Uncaught)/', $html) !== 1;
+    if (!$clean) {
+        echo substr($html, 0, 1500) . "\n";
+    }
+    assert_true($clean, "renders cleanly: $query");
+    if ($query === 'view=routes&day=2&optimize=' . $ana) {
+        assert_true(strpos($html, 'id="dm-preview-title"') !== false, 'the best-order preview shows');
+    }
+    if ($query === 'view=today&date=2026-12-09') {
+        assert_true(strpos($html, '<svg class="dm-map"') !== false, 'the Today tab draws the route map');
+        assert_true(strpos($html, 'dm-flag--out_of_order') !== false, 'out-of-order stops are flagged on Today');
+    }
+}
+@unlink($bootstrap);
+
+echo "\nPASS: {$GLOBALS['TEST_PASS']}  FAIL: {$GLOBALS['TEST_FAIL']}\n";
+exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);

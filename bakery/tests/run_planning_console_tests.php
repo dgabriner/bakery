@@ -649,7 +649,7 @@ assert_true(!bakery_admin_request_is_computer([]), 'no user agent (command line)
 assert_eq('planning_console.php', bakery_admin_workspace_mode_home('full', $desktopUa), 'Full Admin home on a computer is the Planning Console');
 assert_eq('index.php', bakery_admin_workspace_mode_home('full', $phoneUa), 'Full Admin home on a phone stays the Operations Dashboard');
 assert_eq('index.php', bakery_admin_workspace_mode_home('full', []), 'Full Admin home with no user agent stays the Operations Dashboard');
-assert_eq('route_manager.php', bakery_admin_workspace_mode_home('driver', $desktopUa), 'Driver Manager home is unchanged');
+assert_eq('delivery_manager.php', bakery_admin_workspace_mode_home('driver', $desktopUa), 'Driver Manager home is the Delivery Manager');
 assert_eq('standing_orders_manager.php', bakery_admin_workspace_mode_home('production', $desktopUa), 'Production Manager home is unchanged');
 foreach (['driver', 'production'] as $focusMode) {
     $focusPages = bakery_admin_workspace_mode_pages($focusMode);

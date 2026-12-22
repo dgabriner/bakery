@@ -702,6 +702,16 @@ if (!bakery_manager_is_phone_workspace()) {
         <h2 id="driver-board-title">Driver board</h2>
       </div>
       <div class="manager-section__actions">
+        <?php
+          require_once __DIR__ . '/includes/delivery_manager.php';
+          $deliveryManagerOpen = 0;
+          try {
+              $deliveryManagerOpen = bakery_dm_open_count($db);
+          } catch (Throwable $e) {
+              $deliveryManagerOpen = 0;
+          }
+        ?>
+        <a class="sf-btn sf-btn--primary sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>delivery_manager.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars($deliveryManagerOpen > 0 ? bakery_t_count('delivery_manager.manager_link_count_one', 'delivery_manager.manager_link_count', $deliveryManagerOpen) : bakery_t('nav.item.delivery_manager')); ?></a>
         <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_manager.php?date=<?php echo urlencode($selectedDate); ?>">Route manager</a>
         <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_summary.php?date=<?php echo urlencode($selectedDate); ?>">Route summary</a>
         <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_health.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('page.route_health')); ?></a>
