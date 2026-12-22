@@ -800,7 +800,10 @@ function bakery_pack_can_open_driver_loads(): bool
 }
 
 /**
- * A driver workspace keeps only that driver's route sheet.
+ * A driver workspace keeps that driver's route sheet, plus the unassigned
+ * sheet when it still has lines. Demand is already limited to that driver,
+ * so an unassigned sheet here is that driver's own stop with no route row.
+ * Other drivers' sheets stay out.
  *
  * @param list<array<string,mixed>> $byRouteList
  * @return list<array<string,mixed>>
@@ -812,7 +815,8 @@ function bakery_pack_routes_for_driver(array $byRouteList, int $driverId): array
     }
     $kept = [];
     foreach ($byRouteList as $route) {
-        if ((int)($route['driver_id'] ?? 0) === $driverId) {
+        $routeDriverId = (int)($route['driver_id'] ?? 0);
+        if ($routeDriverId === $driverId || $routeDriverId === 0) {
             $kept[] = $route;
         }
     }

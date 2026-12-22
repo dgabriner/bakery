@@ -103,10 +103,18 @@ $assert(bakery_pack_should_render_route_sheets('product', true) === true, 'print
 $assert(bakery_pack_wants_print('1') === true && bakery_pack_wants_print('') === false, 'print flag is print=1');
 $filtered = bakery_pack_routes_for_driver([
     ['driver_id' => 1, 'driver_name' => 'A'],
+    ['driver_id' => 0, 'driver_name' => 'Unassigned'],
     ['driver_id' => 2, 'driver_name' => 'B'],
 ], 1);
-$assert(count($filtered) === 1 && (int)$filtered[0]['driver_id'] === 1, 'driver route filter keeps only that driver');
+$filteredIds = array_map(static function ($route) {
+    return (int)$route['driver_id'];
+}, $filtered);
+$assert($filteredIds === [1, 0], 'driver route filter keeps that driver and the unassigned sheet');
+$assert(!in_array(2, $filteredIds, true), 'driver route filter drops the other driver');
 $assert(bakery_pack_routes_for_driver([['driver_id' => 2]], 0) === [], 'driver route filter drops every sheet when the driver id is missing');
+$assert(strpos($packSrc, 'var printing = false') !== false, 'Pack List tracks a printing flag');
+$assert(strpos($packSrc, 'packPrintLocksStoreLists') !== false, 'Pack List skips phone collapse while printing');
+$assert(strpos($packSrc, 'history.replaceState') !== false, 'Pack List drops print=1 after printing');
 $assert(strpos(bakery_pack_print_href(['date' => '2099-01-02', 'view' => 'product']), 'print=1') !== false, 'print href carries print=1');
 $assert(function_exists('bakery_pack_phone_focus_keys'), 'phone focus keys helper exists');
 $assert(bakery_pack_phone_focus_keys('product', [['product_id' => 9], ['product_id' => 3]], [], []) === [9, 3], 'product focus keys');

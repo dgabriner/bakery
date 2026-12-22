@@ -1430,7 +1430,10 @@ require_once 'includes/nav.php';
     // Check-offs persist server-side per date; initial state is rendered by PHP.
     var pending = {};
 
+    var printing = false;
+
     function openPackSheetsForPrint() {
+        printing = true;
         root.querySelectorAll('.pack-driver-product').forEach(function (el) {
             if (!el.open) {
                 el.setAttribute('data-print-closed', '1');
@@ -1444,6 +1447,13 @@ require_once 'includes/nav.php';
             el.open = false;
             el.removeAttribute('data-print-closed');
         });
+        printing = false;
+        if (root.getAttribute('data-print') === '1' && window.history && history.replaceState) {
+            var printed = new URL(window.location.href);
+            printed.searchParams.delete('print');
+            history.replaceState(null, '', printed.pathname + printed.search + printed.hash);
+            root.setAttribute('data-print', '0');
+        }
     }
 
     window.addEventListener('beforeprint', openPackSheetsForPrint);
@@ -1454,19 +1464,23 @@ require_once 'includes/nav.php';
     }
 
     var phoneStoreLists = window.matchMedia('(max-width: 720px)');
+    function packPrintLocksStoreLists() {
+        return printing || root.getAttribute('data-print') === '1';
+    }
     function closeOtherStoreLists(opened) {
-        if (!phoneStoreLists.matches) return;
+        if (packPrintLocksStoreLists() || !phoneStoreLists.matches) return;
         root.querySelectorAll('.pack-driver-product').forEach(function (el) {
             if (el !== opened) el.open = false;
         });
     }
     root.querySelectorAll('.pack-driver-product').forEach(function (el) {
         el.addEventListener('toggle', function () {
+            if (packPrintLocksStoreLists()) return;
             if (el.open) closeOtherStoreLists(el);
         });
     });
     function collapseStoreListsOnPhone() {
-        if (!phoneStoreLists.matches) return;
+        if (packPrintLocksStoreLists() || !phoneStoreLists.matches) return;
         root.querySelectorAll('.pack-driver-product').forEach(function (el) {
             el.open = false;
         });
