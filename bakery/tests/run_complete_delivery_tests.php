@@ -504,5 +504,24 @@ if (function_exists('bakery_delivery_pricing_label_display') && function_exists(
     );
 }
 
+$libraryOnlyScript = sys_get_temp_dir() . '/bakery_delivery_library_only_' . getmypid() . '.php';
+file_put_contents(
+    $libraryOnlyScript,
+    "<?php\n"
+    . "define('BAKERY_DELIVERY_LIBRARY_ONLY', true);\n"
+    . "define('ACCESS_ALLOWED', true);\n"
+    . "require " . var_export($root . '/complete_delivery.php', true) . ";\n"
+    . "if (!function_exists('bakery_confirm_delivery')) {\n"
+    . "    fwrite(STDERR, \"missing bakery_confirm_delivery\\n\");\n"
+    . "    exit(2);\n"
+    . "}\n"
+);
+$libraryOnlyOutput = [];
+$libraryOnlyCode = 0;
+exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($libraryOnlyScript) . ' 2>/dev/null', $libraryOnlyOutput, $libraryOnlyCode);
+@unlink($libraryOnlyScript);
+$assert($libraryOnlyCode === 0, 'complete_delivery.php can be required with BAKERY_DELIVERY_LIBRARY_ONLY');
+$assert($libraryOnlyOutput === [], 'library-only require of complete_delivery.php echoes nothing');
+
 echo "\n=== complete_delivery characterization: $pass passed, $fail failed ===\n";
 exit($fail > 0 ? 1 : 0);

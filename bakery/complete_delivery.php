@@ -108,7 +108,7 @@ function bakery_delivery_pricing_label_display(string $label): string
     return bakery_t($map[$label]);
 }
 
-if (PHP_SAPI !== 'cli') {
+if (PHP_SAPI !== 'cli' && !defined('BAKERY_DELIVERY_LIBRARY_ONLY')) {
     $browserMethod = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     if ($browserMethod === 'GET' || $browserMethod === 'HEAD') {
         $browserDb = $GLOBALS['db'] ?? check_mysql_connection();
@@ -1914,7 +1914,7 @@ function bakery_confirm_delivery(
     ];
 }
 
-if (PHP_SAPI !== 'cli') {
+if (PHP_SAPI !== 'cli' && !defined('BAKERY_DELIVERY_LIBRARY_ONLY')) {
 try {
     $db = $GLOBALS['db'] ?? check_mysql_connection();
 
