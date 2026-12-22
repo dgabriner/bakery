@@ -75,9 +75,31 @@ $importLeadId = (int)$db->lastInsertId();
 $db->prepare(
     'INSERT INTO lead_activity (lead_id, activity_date, user_id, note, stage_from, stage_to) VALUES (?, ?, ?, NULL, NULL, ?)'
 )->execute([$importLeadId, $today, $repId, 'New']);
+$managerRoleId = (int)$db->query("SELECT id FROM roles WHERE slug = 'manager' LIMIT 1")->fetchColumn();
+assert_true($managerRoleId > 0, 'manager role exists');
+$db->prepare(
+    'INSERT INTO users (email, password_hash, display_name, role_id, is_active) VALUES (?, ?, ?, ?, 1)'
+)->execute(['sales-board-mgr-touch@example.test', 'test', 'SalesBoard Touch Manager', $managerRoleId]);
+$touchManagerId = (int)$db->lastInsertId();
 $db->prepare(
     'INSERT INTO lead_activity (lead_id, activity_date, user_id, note) VALUES (?, ?, ?, ?)'
-)->execute([$importLeadId, $today, $repId, 'Zone set to North Zone']);
+)->execute([$importLeadId, $today, $touchManagerId, 'Zone set to North Zone']);
+$db->prepare(
+    "INSERT INTO leads (customer_name, contact_name, status, stage, external_id, priority)
+     VALUES ('SalesBoard Test Stale', 'Casey', 'new', 'New', 'SFL-BD3', 'A')"
+)->execute();
+$staleLeadId = (int)$db->lastInsertId();
+$forty = date('Y-m-d', strtotime($today . ' -40 days'));
+$log->execute([$staleLeadId, $forty, $repId, 'Called forty days ago']);
+$db->prepare(
+    'INSERT INTO lead_activity (lead_id, activity_date, user_id, note) VALUES (?, ?, ?, ?)'
+)->execute([$staleLeadId, $today, $touchManagerId, 'Linked to customer #9 Archive']);
+$db->prepare(
+    "INSERT INTO leads (customer_name, contact_name, status, stage, external_id, priority)
+     VALUES ('SalesBoard Test Fresh', 'Casey', 'new', 'Contacted', 'SFL-BD4', 'B')"
+)->execute();
+$freshLeadId = (int)$db->lastInsertId();
+$log->execute([$freshLeadId, $six, $repId, 'Called six days ago']);
 
 sales_board_session('sales', $repId);
 assert_eq(null, bakery_sales_board_load($db, $today), 'sales does not receive the board');
@@ -106,14 +128,46 @@ if (is_array($board)) {
         }
     }
 }
-assert_eq(1, $repSeven, 'the rep 7-day count includes the row from 6 days ago and not the row from 8 days ago');
+assert_eq(2, $repSeven, 'the rep 7-day count includes both sales notes from 6 days ago and not the row from 8 days ago');
 $touches = is_array($board) ? ($board['last_touches'] ?? []) : [];
 assert_true(!isset($touches[$importLeadId]), 'an import row and a zone clean-up row are not touches');
+assert_eq($forty, (string)($touches[$staleLeadId] ?? ''), 'a manager clean-up row does not replace the last sales touch');
+assert_eq($six, (string)($touches[$freshLeadId] ?? ''), 'a sales note six days ago is the last touch');
+assert_eq($six, (string)($touches[$leadId] ?? ''), 'the cafe last touch is the sales note from six days ago');
 require_once $root . '/includes/sales_data_checks.php';
 $never = bakery_sales_data_counts($db, is_array($touches) ? $touches : []);
 assert_true((int)$never['never_contacted'] >= 1, 'Never contacted counts an imported lead nobody has visited');
+assert_true(bakery_sales_data_missing(['id' => $importLeadId], 'never', $touches), 'the imported lead is in the Never contacted filter');
+assert_true(bakery_sales_board_is_stale($touches[$importLeadId] ?? null, $today), 'Stale includes an imported lead with no sales touch');
+assert_true(bakery_sales_board_is_stale($touches[$staleLeadId] ?? null, $today), 'Stale includes a lead whose last sales touch is 40 days ago');
+assert_true(!bakery_sales_board_is_stale($touches[$freshLeadId] ?? null, $today), 'Stale leaves out a lead touched six days ago');
+assert_true(!bakery_sales_board_is_stale($touches[$leadId] ?? null, $today), 'Stale leaves out the cafe touched six days ago');
 $touchSql = bakery_sales_touch_where_sql('a', $db);
-assert_true(strpos($touchSql, 'user_id IS NOT NULL') !== false, 'the shared touch rule requires a signed-in person');
+assert_true(strpos($touchSql, "sr.slug = 'sales'") !== false, 'the shared touch rule requires a sales-role user');
+assert_true(strpos($touchSql, 'note IS NULL AND a.stage_from IS NULL') !== false, 'the shared touch rule excludes the creation row');
+$_SESSION['locale'] = 'en';
+if (function_exists('bakery_locale')) {
+    bakery_locale(true);
+}
+assert_eq('Visit', bakery_sales_board_kind_label('visit'), 'an English kind label is readable before the lang key lands');
+assert_true(bakery_sales_board_kind_label('visit') !== 'visit', 'a kind label is not only the raw code');
+$_SESSION['locale'] = 'es';
+if (function_exists('bakery_locale')) {
+    bakery_locale(true);
+}
+assert_eq('Visita', bakery_sales_board_kind_label('visit'), 'a Spanish kind label is readable before the lang key lands');
+$_SESSION['locale'] = 'en';
+if (function_exists('bakery_locale')) {
+    bakery_locale(true);
+}
+$_SERVER['SCRIPT_NAME'] = '/leads.php';
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_GET = [];
+$dupPlain = bakery_sales_leads_duplicate_index($db);
+$_GET = ['cleanup' => '1'];
+$dupCleanup = bakery_sales_leads_duplicate_index($db);
+$_GET = [];
+assert_eq($dupPlain, $dupCleanup, 'duplicate matching does not depend on the request URL');
 
 $html = is_array($board) ? bakery_sales_board_html($board) : '';
 assert_true(strpos($html, 'data-sales-board="1"') !== false, 'the board markup is marked for the manager page');
@@ -223,7 +277,7 @@ if (is_resource($proc)) {
 }
 
 sales_board_cleanup($db);
-$db->exec("DELETE FROM users WHERE email = 'sales-board-mgr@example.test'");
+$db->exec("DELETE FROM users WHERE email IN ('sales-board-mgr@example.test', 'sales-board-mgr-touch@example.test')");
 
 echo "\n{$GLOBALS['TEST_PASS']} passed, {$GLOBALS['TEST_FAIL']} failed\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);

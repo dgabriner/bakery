@@ -303,7 +303,7 @@ $viewHelpKeys = [
     'followups' => 'leads.view_followups_help',
     'won' => 'leads.view_won_help',
 ];
-$duplicateIndex = ($ready && ($editing || $_SERVER['REQUEST_METHOD'] === 'POST' || (string)($_GET['cleanup'] ?? '') === '1')) ? bakery_sales_leads_duplicate_index($db) : [];
+$duplicateIndex = $ready ? bakery_sales_leads_duplicate_index($db) : [];
 $recordWonReadOnly = $salesUser && is_array($lead) && (string)($lead['stage'] ?? '') === 'Won';
 $showWriterTools = !$salesUser || in_array($view, ['leads', 'prospects'], true);
 $canMerge = bakery_sales_leads_can_merge();
@@ -968,7 +968,11 @@ $exportQuery = http_build_query(array_filter([
         <?php if (is_array($salesBoard)): ?>
             <?php echo bakery_sales_board_html($salesBoard); ?>
         <?php endif; ?>
-        <?php $signupsWaiting = bakery_lead_signup_waiting($db); ?>
+        <?php
+        $signupsWaiting = (is_array($salesBoard) && isset($salesBoard['signups_waiting']) && is_array($salesBoard['signups_waiting']))
+            ? $salesBoard['signups_waiting']
+            : bakery_lead_signup_waiting($db);
+        ?>
         <?php if ($signupsWaiting !== []): ?>
             <section class="sales-signup-waiting" data-signup-waiting="1">
                 <h2><?php echo bakery_sales_leads_h(bakery_t('signup.waiting_title')); ?> (<?php echo count($signupsWaiting); ?>)</h2>

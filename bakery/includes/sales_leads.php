@@ -1776,10 +1776,10 @@ function bakery_sales_leads_normalize_match_text(?string $value): string
 }
 
 /**
- * SQL condition for a human contact touch. Loop 07 calls this when it exists.
- * A touch is a signed-in person's contact row. Creation rows, import rows,
- * and clean-up rows are not touches. When lead_activity.kind exists, a
- * one-tap kind counts even if the note is empty.
+ * SQL condition for a human sales touch. Loop 07 calls this when it exists.
+ * A touch is an activity row whose user has the sales role, excluding the
+ * creation row (note IS NULL AND stage_from IS NULL). Import rows match that
+ * creation shape. Clean-up rows are written by a manager, so they do not count.
  */
 function bakery_sales_touch_where_sql(string $alias = 'a', ?PDO $db = null): string
 {
@@ -1787,36 +1787,12 @@ function bakery_sales_touch_where_sql(string $alias = 'a', ?PDO $db = null): str
     if ($alias === '') {
         $alias = 'a';
     }
-    $system = [
-        $alias . ".note NOT LIKE 'Merged lead %'",
-        $alias . ".note NOT LIKE 'Se unió el lead %'",
-        $alias . ".note NOT LIKE 'Linked to customer %'",
-        $alias . ".note NOT LIKE 'Ligado al cliente %'",
-        $alias . ".note NOT LIKE 'Zone set to %'",
-        $alias . ".note NOT LIKE 'Zona puesta en %'",
-        $alias . ".note NOT LIKE 'Marked lost:%'",
-        $alias . ".note NOT LIKE 'Marcado perdido:%'",
-        $alias . ".note NOT LIKE 'Converted to customer %'",
-        $alias . ".note NOT LIKE 'Convertido al cliente %'",
-        $alias . ".note NOT LIKE 'Sample drop order %'",
-        $alias . ".note NOT LIKE 'Pedido de muestra %'",
-    ];
-    $humanNote = '(' . $alias . '.note IS NOT NULL AND ' . $alias . ".note <> '' AND " . implode(' AND ', $system) . ')';
-    $contact = $humanNote;
-    $hasKind = false;
-    if ($db instanceof PDO && function_exists('bakery_schema_table_columns')) {
-        $columns = bakery_schema_table_columns($db, 'lead_activity');
-        $hasKind = is_array($columns) && isset($columns['kind']);
-    } elseif ($db instanceof PDO && function_exists('column_exists')) {
-        $hasKind = column_exists($db, 'lead_activity', 'kind');
-    }
-    if ($hasKind) {
-        $kinds = "'visit','call','text','email','sample','no_answer','not_interested'";
-        $contact = '(' . $alias . '.kind IN (' . $kinds . ') OR ((' . $alias . '.kind IS NULL OR ' . $alias . ".kind = '') AND " . $humanNote . '))';
-    }
-    return $alias . '.user_id IS NOT NULL'
-        . ' AND NOT (' . $alias . '.note IS NULL AND ' . $alias . '.stage_from IS NULL)'
-        . ' AND ' . $contact;
+    unset($db);
+    return 'EXISTS ('
+        . 'SELECT 1 FROM users su'
+        . ' INNER JOIN roles sr ON sr.id = su.role_id'
+        . ' WHERE su.id = ' . $alias . ".user_id AND sr.slug = 'sales'"
+        . ') AND NOT (' . $alias . '.note IS NULL AND ' . $alias . '.stage_from IS NULL)';
 }
 
 /**
