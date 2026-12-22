@@ -1,6 +1,7 @@
 <?php
 /**
  * Product catalog photo API (manager / administrator / cashier).
+ * Uploads are stored as a square JPEG at 1200 px plus a 400 px copy.
  */
 define('ACCESS_ALLOWED', true);
 
