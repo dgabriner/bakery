@@ -21,6 +21,8 @@ bakery_assert_local_test_target($db);
 
 require_once __DIR__ . '/../includes/twilio_config.php';
 require_once __DIR__ . '/../includes/text_comms.php';
+require_once __DIR__ . '/../includes/customer_notifications.php';
+require_once __DIR__ . '/../includes/delivery_recovery.php';
 
 $pass = 0;
 $fail = 0;
@@ -475,6 +477,22 @@ try {
     $assert($afterOne === $beforeRows + 1, 'one attempt leaves exactly one ledger row');
     $lastRowStmt = $db->query("SELECT id FROM text_messages WHERE body LIKE 'CLI smoke%' ORDER BY id DESC LIMIT 1");
     $cleanupMessageIds[] = (int)$lastRowStmt->fetchColumn();
+
+    $health = bakery_customer_notice_health($db);
+    $assert(isset($health['email']['ready'], $health['email']['reason']), 'health card can read email readiness');
+    $assert(array_key_exists('queued_7d', $health) && array_key_exists('sent_7d', $health), 'health card counts queued and sent notices');
+    $assert(array_key_exists('sms_queued', $health) && array_key_exists('twilio_callback_seen', $health), 'health card reports stuck SMS and Twilio callback');
+    $assert(isset($health['cron']['customer_notice_send']) || array_key_exists('customer_notice_send', $health['cron']), 'health card looks for the notice send cron');
+    $pageSrc = (string)file_get_contents(dirname(__DIR__) . '/text_comms.php');
+    $assert(strpos($pageSrc, 'bakery_customer_notice_health') !== false, 'text_comms.php renders the health card helper');
+    $recoverySrc = (string)file_get_contents(dirname(__DIR__) . '/includes/delivery_recovery.php');
+    $assert(strpos($recoverySrc, "in_array(\$textStatus, ['sent', 'delivered'], true)") !== false, 'recovery marks contacted only when the text status is sent or delivered');
+    $loggedSend = bakery_text_send($db, '+14155550077', 'Recovery honesty check', [
+        'context_type' => 'recovery',
+        'operating_date' => '2026-08-23',
+    ]);
+    $cleanupMessageIds[] = $loggedSend['id'];
+    $assert(($loggedSend['status'] ?? '') === 'logged' && empty($loggedSend['ok']), 'unconfigured recovery-style text is logged, not sent');
 } finally {
     $GLOBALS['bakery_twilio_api_handler'] = null;
     $GLOBALS['bakery_text_force_record_only'] = null;

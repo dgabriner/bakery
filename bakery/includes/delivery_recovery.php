@@ -451,15 +451,26 @@ function bakery_delivery_recovery_text_customer(PDO $db, int $caseId, array $inp
         throw new RuntimeException('Could not record the customer text');
     }
     $note = $data['manager_note'] !== '' ? $data['manager_note'] : (string)($case['manager_note'] ?? '');
-    $commNote = $data['communication_note'] !== ''
-        ? $data['communication_note']
-        : ('Texted customer (message #' . (int)$send['id'] . ')');
+    $textStatus = strtolower(trim((string)($send['status'] ?? '')));
+    $reallySent = !empty($send['ok']) && in_array($textStatus, ['sent', 'delivered'], true);
+    $previousStatus = strtolower(trim((string)($case['customer_communication_status'] ?? 'pending')));
+    if ($previousStatus === '') {
+        $previousStatus = 'pending';
+    }
+    $commStatus = $reallySent ? 'contacted' : $previousStatus;
+    if ($data['communication_note'] !== '') {
+        $commNote = $data['communication_note'];
+    } elseif ($reallySent) {
+        $commNote = 'Texted customer (message #' . (int)$send['id'] . ')';
+    } else {
+        $commNote = 'Text recorded, not delivered (message #' . (int)$send['id'] . ', status ' . ($textStatus !== '' ? $textStatus : 'unknown') . ')';
+    }
     $stmt = $db->prepare(
         'UPDATE delivery_recovery_cases
          SET manager_note=?, customer_communication_status=?, customer_communication_note=?
          WHERE id=?'
     );
-    $stmt->execute([$note, 'contacted', $commNote, $caseId]);
+    $stmt->execute([$note, $commStatus, $commNote, $caseId]);
     $updated = bakery_delivery_recovery_case($db, $caseId);
     bakery_delivery_recovery_event($db, $updated, 'text_customer', [
         'text_message_id' => (int)$send['id'],

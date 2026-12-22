@@ -1266,10 +1266,20 @@ function bakery_billing_recent_exports(PDO $db, $limit = 20) {
  * Whether real customer email delivery is configured (not test-only / log driver).
  */
 function bakery_billing_email_ready() {
+    if (!function_exists('bakery_email_ready')) {
+        $noticePath = __DIR__ . '/customer_notifications.php';
+        if (is_readable($noticePath)) {
+            require_once $noticePath;
+        }
+    }
+    if (function_exists('bakery_email_ready')) {
+        $info = bakery_email_ready();
+        return !empty($info['ready']);
+    }
     if (defined('MAIL_DRIVER') && MAIL_DRIVER === 'log') {
         return false;
     }
-    return defined('SMTP_HOST') && SMTP_HOST !== '';
+    return defined('SMTP_HOST') && SMTP_HOST !== '' && SMTP_HOST !== '127.0.0.1';
 }
 
 /**
@@ -1508,17 +1518,25 @@ function bakery_billing_deliver_invoice_mail($toEmail, $toName, $subject, $html,
     }
 
     if (!bakery_billing_email_ready()) {
-        $line = sprintf(
-            "[%s] MAIL_DRIVER=log canonical_invoice=%s customer=%s to=%s total=%s daily_order_id=%s\n",
-            date('c'),
-            $meta['invoice_number'] ?? '',
-            $toName,
-            $toEmail,
-            $meta['amount'] ?? '',
-            $meta['daily_order_id'] ?? ''
-        );
-        bakery_billing_append_mail_log($line);
-        return 'log';
+        $readyInfo = function_exists('bakery_email_ready')
+            ? bakery_email_ready()
+            : ['ready' => false, 'mode' => (defined('MAIL_DRIVER') ? strtolower((string)MAIL_DRIVER) : 'log'), 'reason' => ''];
+        $mode = (string)($readyInfo['mode'] ?? '');
+        if ($mode === 'log' || (defined('MAIL_DRIVER') && strtolower((string)MAIL_DRIVER) === 'log')) {
+            $line = sprintf(
+                "[%s] MAIL_DRIVER=log canonical_invoice=%s customer=%s to=%s total=%s daily_order_id=%s\n",
+                date('c'),
+                $meta['invoice_number'] ?? '',
+                $toName,
+                $toEmail,
+                $meta['amount'] ?? '',
+                $meta['daily_order_id'] ?? ''
+            );
+            bakery_billing_append_mail_log($line);
+            return 'log';
+        }
+        $reason = trim((string)($readyInfo['reason'] ?? ''));
+        throw new RuntimeException($reason !== '' ? $reason : 'Email isn\'t set up yet');
     }
 
     $GLOBALS['bakery_billing_smtp_attempted'] = true;

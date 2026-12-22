@@ -24,6 +24,7 @@ Staging and Live cron installs are not performed from GitHub.
 | `scripts/survey_dual_open.php` | Opens the next sell day's dual survey (lock stores and set order) for HQ and each active driver so end-of-day texts can carry the Ajustes link. Records `cron_run`. Does not send texts. | 5:00 PM America/Los_Angeles |
 | `scripts/delivery_manager_suggestions.php` | Recomputes the Delivery Manager's route suggestions from the last 8 weeks and writes only the suggestion ledger. Never changes a route. Records `cron_run` + `storage/cron/delivery_manager_suggestions.json`. Without the line, `delivery_manager.php` still refreshes when it opens and the last refresh is over 6 hours old or a route or rule changed. | Nightly, after the demand scheduler (PT) |
 | `scripts/log_retention.php` | Dry-run by default. `--apply` deletes old `client_errors` (180 days), then `login_audit_activity` and `login_audit` (400 days), in batches of 2,000, and closes sign-in rows whose last seen time is more than a day old. `field_audit` and `operational_events` stay off until the owner decides. | Nightly, after the suggestions job (PT) |
+| `scripts/customer_notice_send.php` | Sends one digest email per customer for queued notices. Dry-run by default. `--send` delivers. `--prune` deletes notices older than 180 days. Queued notices older than 48 hours expire and are not sent. Records `cron_run`. **Not installed.** | Once a day, after email is configured (PT) |
 
 ## Install (DreamHost panel → Cron Jobs)
 
@@ -44,11 +45,17 @@ The Live tree is `/home/dh_dp755h/bakery.sourflour.org/bake`. Add this line if i
 
 # Log retention and stale sign-in close, 03:40 America/Los_Angeles
 40 3 * * * /usr/local/bin/php /home/dh_dp755h/bakery.sourflour.org/bake/scripts/log_retention.php --apply >> /home/dh_dp755h/cron_log_retention.log 2>&1
+
+# Customer notice digest — NOT INSTALLED. Add only after email is configured.
+# 07:00 America/Los_Angeles
+# 0 7 * * * /usr/local/bin/php /home/dh_dp755h/bakery.sourflour.org/bake/scripts/customer_notice_send.php --send --prune >> /home/dh_dp755h/cron_customer_notice.log 2>&1
 ```
 
 Local dress rehearsal for the suggestions line: `DB_NAME=bakerysf_test USE_PROD_DB=false php scripts/delivery_manager_suggestions.php --force --json`.
 
 Local dress rehearsal for log retention (prints counts, deletes nothing): `DB_NAME=bakerysf_test USE_PROD_DB=false php scripts/log_retention.php`. Add `--apply` only when you mean to delete.
+
+Local dress rehearsal for customer notices (sends nothing): `DB_NAME=bakerysf_test USE_PROD_DB=false php scripts/customer_notice_send.php --force --json`. `--send` is required to deliver, and still sends nothing while email is not ready.
 
 The 5:00 PM line is also in the script header. Do not open the dual survey from a GET.
 

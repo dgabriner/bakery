@@ -132,4 +132,5 @@ return [
     '130_delivery_manager_routes',
     '131_product_make_ahead',
     '132_driver_photo_date_index',
+    '134_customer_notice_delivery',
 ];
