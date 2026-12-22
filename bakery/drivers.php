@@ -616,10 +616,10 @@ require_once 'includes/nav.php';
         <h2 id="archive-warning-title"><?php bakery_te('drivers.archive_title'); ?></h2>
         <p id="archive-warning-body"></p>
         <p id="archive-warning-hold" hidden></p>
-        <p><a id="archive-warning-link" href="standing_routes.php?view=board" hidden><?php bakery_te('drivers.archive_review'); ?></a></p>
+        <p><a id="archive-warning-link" href="standing_routes.php?view=board" hidden><?php echo htmlspecialchars(bakery_drivers_board_plain('drivers.archive_review', 'See these stores on Standing Routes', [], 'Ver estas tiendas en Rutas recurrentes')); ?></a></p>
         <div class="archive-warning-actions">
             <button type="button" class="btn btn-secondary" id="archive-warning-cancel" data-sf-overlay-close><?php bakery_te('drivers.cancel'); ?></button>
-            <button type="button" class="btn btn-primary" id="archive-warning-go"><?php bakery_te('drivers.archive_anyway'); ?></button>
+            <button type="button" class="btn btn-primary" id="archive-warning-go"><?php echo htmlspecialchars(bakery_drivers_board_plain('drivers.archive_anyway', 'Archive anyway', [], 'Archivar de todos modos')); ?></button>
         </div>
     </div>
 </div>
@@ -643,7 +643,7 @@ $driversBoot = [
     'strings' => [
         'stopsOne' => bakery_t('drivers.stops_one'),
         'stopsMany' => bakery_t('drivers.stops_many'),
-        'stopLimit' => bakery_t('drivers.stop_limit'),
+        'stopLimit' => bakery_drivers_board_plain('drivers.stop_limit', ':stops / :limit', [], ':stops / :limit'),
         'stopLimitOver' => bakery_t('standing_routes.load_over'),
         'estimateRoutine' => bakery_t('drivers.estimate_routine'),
         'estimateDirections' => bakery_t('drivers.estimate_directions'),
@@ -688,9 +688,9 @@ $driversBoot = [
         'update' => bakery_t('drivers.update'),
         'deleteConfirm' => bakery_t('drivers.delete_confirm'),
         'archiveConfirm' => bakery_t('drivers.archive_confirm'),
-        'archiveHolds' => bakery_t('drivers.archive_holds'),
-        'archiveHoldsNone' => bakery_t('drivers.archive_holds_none'),
-        'archiveReview' => bakery_t('drivers.archive_review'),
+        'archiveHolds' => bakery_drivers_board_plain('drivers.archive_holds', ':name still holds :stores stores across :days weekdays. Archiving does not move them.', [], ':name todavía tiene :stores tiendas en :days días de la semana. Archivarlo no las mueve.'),
+        'archiveHoldsNone' => bakery_drivers_board_plain('drivers.archive_holds_none', ':name has no standing stores.', [], ':name no tiene tiendas en la ruta fija.'),
+        'archiveReview' => bakery_drivers_board_plain('drivers.archive_review', 'See these stores on Standing Routes', [], 'Ver estas tiendas en Rutas recurrentes'),
         'zoneCountOne' => bakery_t('drivers.zone_count_one'),
         'zoneCountMany' => bakery_t('drivers.zone_count_many'),
         'orderFillConfirm' => bakery_t('drivers.order_fill_confirm'),

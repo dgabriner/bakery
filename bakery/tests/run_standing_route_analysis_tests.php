@@ -430,5 +430,28 @@ $db->prepare("DELETE FROM field_audit WHERE entity_type = 'standing_route' AND e
 $db->prepare('DELETE FROM standing_routes WHERE customer_id = ?')->execute([$labelCustomer]);
 $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$labelCustomer]);
 
+echo "\n=== Spanish fallbacks ===\n";
+$_SESSION['locale'] = 'es';
+bakery_reset_locale_cache();
+assert_eq('Último cambio', bakery_standing_route_plain('standing_routes.last_change', 'Last change', [], 'Último cambio'), 'Standing Routes last-change fallback is Spanish');
+assert_eq('Todavía no hay un cambio registrado para este día.', bakery_standing_route_plain('standing_routes.last_none', 'No change recorded for this day yet.', [], 'Todavía no hay un cambio registrado para este día.'), 'Standing Routes empty last-change fallback is Spanish');
+assert_eq('Pasó de Ava a Ben · mar', bakery_standing_route_plain('standing_routes.last_moved', 'Moved from :from to :to · :day', ['from' => 'Ava', 'to' => 'Ben', 'day' => 'mar'], 'Pasó de :from a :to · :day'), 'Standing Routes moved fallback is Spanish');
+assert_eq('Mostrando solo a Ava', bakery_standing_route_plain('standing_routes.filter_driver', 'Showing :driver only', ['driver' => 'Ava'], 'Mostrando solo a :driver'), 'Standing Routes driver filter fallback is Spanish');
+assert_true(strpos($src, 'Último cambio') !== false, 'standing_routes.php carries the Spanish last-change fallback');
+assert_true(strpos($src, 'Mostrar todos los repartidores') !== false, 'standing_routes.php carries the Spanish clear-filter fallback');
+assert_true(strpos($src, 'Si una tienda tiene poco historial') !== false, 'standing_routes.php carries the Spanish zone-help fallback');
+$movedEs = bakery_standing_route_last_change_label(
+    ['day' => 3, 'driver_id' => 1, 'route_order' => 1],
+    ['day' => 3, 'driver_id' => 2, 'route_order' => 1],
+    [1 => 'Ava', 2 => 'Ben'],
+    'mié',
+    'Laura',
+    '22 dic 5:40'
+);
+assert_true(strpos($movedEs, 'Pasó de Ava a Ben') !== false, 'the Spanish last-change fallback still reads moved from one driver to the other');
+assert_true(strpos($movedEs, 'Laura') !== false && strpos($movedEs, '22 dic 5:40') !== false, 'the last-change label still names the person and the time');
+$_SESSION['locale'] = 'en';
+bakery_reset_locale_cache();
+
 echo "\n{$GLOBALS['TEST_PASS']} passed, {$GLOBALS['TEST_FAIL']} failed\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);

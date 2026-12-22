@@ -404,31 +404,31 @@ function bakery_standing_route_last_change_label(
 ): string {
     $oldName = $old['driver_id'] ? ($driverNames[$old['driver_id']] ?? ('#' . $old['driver_id'])) : '';
     $newName = $new['driver_id'] ? ($driverNames[$new['driver_id']] ?? ('#' . $new['driver_id'])) : '';
-    $none = bakery_t('standing_routes.no_driver');
+    $none = bakery_standing_route_plain('standing_routes.no_driver', 'No driver', [], 'Sin repartidor');
     if ($old['driver_id'] !== $new['driver_id']) {
         if ($old['driver_id'] === null) {
-            $line = bakery_t('standing_routes.last_added', [
+            $line = bakery_standing_route_plain('standing_routes.last_added', 'Added to :to · :day', [
                 'to' => $newName !== '' ? $newName : $none,
                 'day' => $dayLabel,
-            ]);
+            ], 'Se agregó a :to · :day');
         } elseif ($new['driver_id'] === null) {
-            $line = bakery_t('standing_routes.last_removed', [
+            $line = bakery_standing_route_plain('standing_routes.last_removed', 'Taken off :from · :day', [
                 'from' => $oldName !== '' ? $oldName : $none,
                 'day' => $dayLabel,
-            ]);
+            ], 'Se quitó de :from · :day');
         } else {
-            $line = bakery_t('standing_routes.last_moved', [
+            $line = bakery_standing_route_plain('standing_routes.last_moved', 'Moved from :from to :to · :day', [
                 'from' => $oldName,
                 'to' => $newName,
                 'day' => $dayLabel,
-            ]);
+            ], 'Pasó de :from a :to · :day');
         }
     } else {
-        $line = bakery_t('standing_routes.last_reordered', [
+        $line = bakery_standing_route_plain('standing_routes.last_reordered', 'Stop :from_pos → :to_pos · :day', [
             'from_pos' => $old['route_order'] === null ? '–' : (string)$old['route_order'],
             'to_pos' => $new['route_order'] === null ? '–' : (string)$new['route_order'],
             'day' => $dayLabel,
-        ]);
+        ], 'Parada :from_pos → :to_pos · :day');
     }
     if ($who !== '' && $when !== '') {
         $line .= ' · ' . $who . ', ' . $when;
@@ -438,6 +438,24 @@ function bakery_standing_route_last_change_label(
         $line .= ' · ' . $when;
     }
     return $line;
+}
+
+/** Translate when the key is already in the catalog; otherwise use the locale fallback. */
+function bakery_standing_route_plain(string $key, string $fallback, array $params = [], string $fallbackEs = ''): string
+{
+    if (function_exists('bakery_t')) {
+        $text = bakery_t($key, $params);
+        if ($text !== $key) {
+            return $text;
+        }
+    }
+    if ($fallbackEs !== '' && function_exists('bakery_locale') && bakery_locale() === 'es') {
+        $fallback = $fallbackEs;
+    }
+    foreach ($params as $name => $value) {
+        $fallback = str_replace(':' . ltrim((string)$name, ':'), (string)$value, $fallback);
+    }
+    return $fallback;
 }
 
 /**
