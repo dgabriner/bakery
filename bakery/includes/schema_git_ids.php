@@ -126,5 +126,8 @@ return [
     '121_driver_photo_integrity',
     '122_square_portal_tips',
     '125_carry_only_real_misses',
-    '126_delivery_manager_routes',
+    '127_customer_archive',
+    '128_counted_separately_items',
+    '129_lead_signups',
+    '130_delivery_manager_routes',
 ];

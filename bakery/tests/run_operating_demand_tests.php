@@ -417,6 +417,47 @@ try {
     $qtyStmt->execute([$genOrderId, $productId]);
     $assert((int)$qtyStmt->fetchColumn() === 9, 'scenario G regenerated quantity matches standing');
 
+    if (bakery_customer_archive_ready($db)) {
+        $archState = $db->prepare('SELECT is_active, archived_at, inactive_reason FROM customers WHERE id = ?');
+        $notArchived = $db->prepare(
+            'SELECT COUNT(*) FROM customers c WHERE c.id = ? AND ' . bakery_customer_not_archived_sql($db, 'c')
+        );
+
+        $arch = bakery_customer_set_archived($db, $genId, true, 'store closed');
+        $archState->execute([$genId]);
+        $row = $archState->fetch(PDO::FETCH_ASSOC);
+        $assert((int)$row['is_active'] === 0, 'scenario H archiving an active customer makes them inactive');
+        $assert($row['archived_at'] !== null, 'scenario H archive stamps archived_at');
+        $assert($row['inactive_reason'] === 'store closed', 'scenario H archive reason is kept as the inactive reason');
+        $assert((int)($arch['retired']['orders_retired'] ?? 0) >= 1, 'scenario H archive retires future demand');
+        $itemCount->execute([$genOrderId]);
+        $assert((int)$itemCount->fetchColumn() === 0, 'scenario H archive cleared future items');
+        $notArchived->execute([$genId]);
+        $assert((int)$notArchived->fetchColumn() === 0, 'scenario H list filter leaves the archived customer out');
+        $stampedAt = $row['archived_at'];
+
+        $archAgain = bakery_customer_set_archived($db, $genId, true, 'store closed');
+        $archState->execute([$genId]);
+        $assert($archAgain['retired'] === null && $archState->fetch(PDO::FETCH_ASSOC)['archived_at'] === $stampedAt,
+            'scenario H second archive is a no-op');
+
+        bakery_customer_set_archived($db, $genId, false);
+        $archState->execute([$genId]);
+        $row = $archState->fetch(PDO::FETCH_ASSOC);
+        $assert($row['archived_at'] === null, 'scenario H unarchive clears archived_at');
+        $assert((int)$row['is_active'] === 0, 'scenario H unarchive leaves the customer inactive');
+        $notArchived->execute([$genId]);
+        $assert((int)$notArchived->fetchColumn() === 1, 'scenario H unarchived customer is back in lists');
+
+        bakery_customer_set_archived($db, $genId, true, '');
+        bakery_customer_apply_active_status($db, $genId, true, '');
+        $archState->execute([$genId]);
+        $row = $archState->fetch(PDO::FETCH_ASSOC);
+        $assert((int)$row['is_active'] === 1 && $row['archived_at'] === null, 'scenario H reactivating also unarchives');
+    } else {
+        echo "NOTE  customers.archived_at missing (migration 127) — skip archive scenario H\n";
+    }
+
     bakery_customer_apply_active_status($db, $editId, true, '');
     $db->prepare('UPDATE daily_orders SET status = ? WHERE id = ?')->execute(['out_for_delivery', $editOrderId]);
     $db->prepare(

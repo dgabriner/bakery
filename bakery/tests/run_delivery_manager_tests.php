@@ -186,7 +186,7 @@ assert_eq('', bakery_dm_map_svg([1 => ['lat' => null, 'lng' => null, 'label' => 
 echo "\n=== Scenario: drivers, stores, standing routes, eight weeks of history ===\n";
 $today = '2026-12-14';
 $ready = bakery_dm_ready($db);
-assert_true($ready['rules'] && $ready['suggestions'] && $ready['changes'] && $ready['refreshes'], 'schema 126 tables exist');
+assert_true($ready['rules'] && $ready['suggestions'] && $ready['changes'] && $ready['refreshes'], 'schema 130 tables exist');
 
 $mkDriver = static function (string $name) use ($db): int {
     $db->prepare('INSERT INTO drivers (name) VALUES (?)')->execute([$name]);

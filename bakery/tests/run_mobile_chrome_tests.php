@@ -50,6 +50,21 @@ $assert(strpos($shell, "document.addEventListener('toggle'") !== false, 'shell.j
 $assert((bool)preg_match("/addEventListener\('click', function \(event\) \{\s*var open = openMoreSheets\(\);.*?closeMoreSheets\(\);.*?closest\('\.bakery-nav'\).*?preventDefault\(\);/s", $shell), 'an outside tap closes the sheet without pressing what sat behind it; a tab tap still goes through');
 $assert(strpos($shell, "event.key === 'Escape'") !== false, 'Escape closes the sheet');
 
+// ---- Driver phone: the Navigate dock and the stop's own sheets --------------
+$driverRouteJs = $read('includes/driver_route.js');
+$assert((bool)preg_match('/body\.driver-workflow-page \.route-sticky-dock \{\s*z-index: 1200;\s*bottom: var\(--driver-nav-h,/', $driverCss), 'the Navigate dock sits on the measured bottom bar, with no see-through strip and no overlap');
+$assert(strpos($driverRouteJs, "document.body.style.setProperty('--driver-nav-h'") !== false && strpos($driverRouteJs, 'new window.ResizeObserver(syncDriverChrome)') !== false && strpos($driverRouteJs, "window.addEventListener('orientationchange', syncDriverChrome)") !== false, 'the bar height is measured again when the bar or the screen changes');
+$controlSheetZ = $zIndexFor($driverCss, '.driver-control-sheet');
+$assert($controlSheetZ > $openNavZ && $controlSheetZ > $dockZ, 'a driver sheet paints above the docks and an open More menu (' . $controlSheetZ . ' > ' . max($openNavZ, $dockZ) . ')');
+$narrowPhoneCss = preg_match_all('/@media \(max-width: 393px\) \{(.*?)\n\}/s', $driverCss, $narrowBlocks) ? implode("\n", $narrowBlocks[1]) : '';
+$assert(strpos($narrowPhoneCss, '.driver-control-sheet') === false, 'no narrow-phone override pushes the sheet back under the dock');
+$assert((bool)preg_match('/\.bakery-nav__more-choice button \{[^}]*min-height:\s*44px/', $driverCss), 'data saver and maps choices in More are 44px targets');
+$assert((bool)preg_match('/\.now-card-head \.next-stop-phone \{[^}]*min-height:\s*44px/', $driverCss), 'Call store on the Now card is a 44px target');
+$assert((bool)preg_match('/#deliveryPhotoModal \.photo-modal-close \{[^}]*min-width: 72px;[^}]*min-height: 44px;/', $driverCss), 'Cancel on the stop is a labelled 44px button at every width');
+$assert((bool)preg_match('/@media \(max-height: 500px\) \{\s*#deliveryPhotoModal\.photo-modal:not\(\.is-inline\) \{\s*padding: 0;/', $driverCss), 'a phone held sideways gets the whole height for the stop');
+$assert((bool)preg_match('/\n\.stop-row-actions \{\s*display: flex;\s*flex-wrap: wrap;/', $driverCss), 'stop buttons wrap at every width instead of squeezing the words on a narrow card');
+$assert((bool)preg_match('/body\.driver-control-open \.sf-quick-photo-fab \{\s*display: none !important;/', $driverCss), 'the floating Photo button steps aside while a driver sheet is open');
+
 // ---- Inputs that made iPhone Safari zoom (under 16px) ----------------------
 $dashboard = $read('css/dashboard.css');
 $assert((bool)preg_match('/\.ops-date-jump input\[type="date"\]\s*\{[^}]*font-size:\s*1rem/', $dashboard), 'the dashboard date jump is 16px');

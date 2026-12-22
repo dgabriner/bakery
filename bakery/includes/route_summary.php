@@ -106,6 +106,258 @@ function bakery_route_summary_stop_time(array $stop): string
     return '';
 }
 
+/**
+ * When the driver closed the stop: the confirmation stamp, else the assignment's delivery time.
+ */
+function bakery_route_summary_closeout_at(array $delivery, string $date = ''): ?string
+{
+    $confirmed = trim((string)($delivery['delivery_confirmed_at'] ?? ''));
+    if ($confirmed !== '' && $confirmed !== '0000-00-00 00:00:00') {
+        return $confirmed;
+    }
+    $actual = trim((string)($delivery['actual_delivery_time'] ?? ''));
+    if ($actual === '') {
+        return null;
+    }
+    if (preg_match('/^\d{1,2}:\d{2}(:\d{2})?$/', $actual)) {
+        return $date !== '' ? $date . ' ' . $actual : null;
+    }
+    return $actual;
+}
+
+/**
+ * Whole minutes from one clock to a later one. Null when either is missing or the order is backwards.
+ */
+function bakery_route_summary_minutes_between(?string $from, ?string $to): ?int
+{
+    $from = trim((string)$from);
+    $to = trim((string)$to);
+    if ($from === '' || $to === '') {
+        return null;
+    }
+    $start = strtotime($from);
+    $end = strtotime($to);
+    if ($start === false || $end === false || $end < $start) {
+        return null;
+    }
+    return (int)floor(($end - $start) / 60);
+}
+
+/**
+ * Arrival, departure and minutes in the store for one stop.
+ *
+ * Arrival is the first Arrival (Before) photo. Delivered is the departure photo (the last
+ * After, else the last Receipt) or the closeout, whichever came first. Most stops have the
+ * two within a minute. When they differ, the earlier one is the visit: a late closeout or a
+ * photo sent hours later must not move a stop down the day.
+ *
+ * @param array<int, array<string, mixed>> $photos
+ * @return array{arrived_at:?string,left_at:?string,left_source:?string,store_minutes:?int,order_at:?string}
+ */
+function bakery_route_summary_stop_clock(array $photos, ?string $closeoutAt): array
+{
+    $arrived = null;
+    $after = null;
+    $receipt = null;
+    foreach ($photos as $photo) {
+        if (!is_array($photo)) {
+            continue;
+        }
+        $at = trim((string)($photo['created_at'] ?? ''));
+        $stamp = $at !== '' ? strtotime($at) : false;
+        if ($stamp === false) {
+            continue;
+        }
+        $type = strtolower(bakery_stop_proof_photo_type($photo));
+        if ($type === 'before') {
+            if ($arrived === null || $stamp < strtotime($arrived)) {
+                $arrived = $at;
+            }
+        } elseif ($type === 'after') {
+            if ($after === null || $stamp > strtotime($after)) {
+                $after = $at;
+            }
+        } elseif ($type === 'receipt') {
+            if ($receipt === null || $stamp > strtotime($receipt)) {
+                $receipt = $at;
+            }
+        }
+    }
+
+    $closeoutAt = trim((string)$closeoutAt);
+    if ($closeoutAt !== '' && strtotime($closeoutAt) === false) {
+        $closeoutAt = '';
+    }
+    $photoLeft = $after ?? $receipt;
+    $left = null;
+    $source = null;
+    if ($photoLeft !== null && ($closeoutAt === '' || strtotime($photoLeft) <= strtotime($closeoutAt))) {
+        $left = $photoLeft;
+        $source = 'photo';
+    } elseif ($closeoutAt !== '') {
+        $left = $closeoutAt;
+        $source = 'closeout';
+    }
+
+    return [
+        'arrived_at' => $arrived,
+        'left_at' => $left,
+        'left_source' => $source,
+        'store_minutes' => bakery_route_summary_minutes_between($arrived, $left),
+        'order_at' => $left ?? $arrived,
+    ];
+}
+
+/**
+ * Put one driver's stops in the order they were delivered and note the time between them.
+ *
+ * Stops with a time come first, by departure (or arrival when that is all there is).
+ * Stops with no time follow in planned route order, and cancelled stops go last.
+ * The gap is a drive when the last stop has a departure and this one has an arrival.
+ * Otherwise it is the time since the last stop, which also holds time spent in a store.
+ *
+ * @param array<int, array<string, mixed>> $stops
+ * @return array<int, array<string, mixed>>
+ */
+function bakery_route_summary_order_by_delivery(array $stops): array
+{
+    $timed = [];
+    $waiting = [];
+    $cancelled = [];
+    foreach ($stops as $stop) {
+        if ((string)($stop['delivery_status'] ?? '') === 'cancelled') {
+            $cancelled[] = $stop;
+        } elseif (($stop['order_at'] ?? null) !== null) {
+            $timed[] = $stop;
+        } else {
+            $waiting[] = $stop;
+        }
+    }
+    $byRoute = static function (array $a, array $b): int {
+        $order = ((int)($a['route_order'] ?? 0)) <=> ((int)($b['route_order'] ?? 0));
+        if ($order !== 0) {
+            return $order;
+        }
+        return strcasecmp((string)($a['customer_name'] ?? ''), (string)($b['customer_name'] ?? ''));
+    };
+    usort($timed, static function (array $a, array $b) use ($byRoute): int {
+        $ta = strtotime((string)$a['order_at']) ?: 0;
+        $tb = strtotime((string)$b['order_at']) ?: 0;
+        if ($ta !== $tb) {
+            return $ta <=> $tb;
+        }
+        return $byRoute($a, $b);
+    });
+    usort($waiting, $byRoute);
+    usort($cancelled, $byRoute);
+
+    $previous = null;
+    foreach ($timed as $index => &$stop) {
+        $stop['visit_number'] = $index + 1;
+        $stop['gap_kind'] = null;
+        $stop['gap_minutes'] = null;
+        $stop['gap_from'] = '';
+        if ($previous !== null) {
+            $drive = $previous['left_at'] !== null && $stop['arrived_at'] !== null;
+            $from = $previous['left_at'] ?? $previous['arrived_at'];
+            $to = $stop['arrived_at'] ?? $stop['left_at'];
+            $minutes = bakery_route_summary_minutes_between($from, $to);
+            if ($minutes !== null) {
+                $stop['gap_kind'] = $drive ? 'drive' : 'since';
+                $stop['gap_minutes'] = $minutes;
+                $stop['gap_from'] = (string)($previous['customer_name'] ?? '');
+            }
+        }
+        $previous = $stop;
+    }
+    unset($stop);
+
+    $untimed = static function (array $stop): array {
+        $stop['visit_number'] = null;
+        $stop['gap_kind'] = null;
+        $stop['gap_minutes'] = null;
+        $stop['gap_from'] = '';
+        return $stop;
+    };
+
+    return array_merge($timed, array_map($untimed, $waiting), array_map($untimed, $cancelled));
+}
+
+/**
+ * First and last clock of a driver's day, plus the known store and drive minutes.
+ *
+ * @param array<int, array<string, mixed>> $stops Already ordered by delivery.
+ * @return array{first_at:?string,last_at:?string,span_minutes:?int,store_minutes:int,store_stops:int,drive_minutes:int,drives:int}
+ */
+function bakery_route_summary_driver_clock(array $stops): array
+{
+    $first = null;
+    $last = null;
+    $store = 0;
+    $storeStops = 0;
+    $drive = 0;
+    $drives = 0;
+    foreach ($stops as $stop) {
+        $start = $stop['arrived_at'] ?? $stop['left_at'] ?? null;
+        $end = $stop['left_at'] ?? $stop['arrived_at'] ?? null;
+        if ($start !== null && ($first === null || strtotime((string)$start) < strtotime($first))) {
+            $first = (string)$start;
+        }
+        if ($end !== null && ($last === null || strtotime((string)$end) > strtotime($last))) {
+            $last = (string)$end;
+        }
+        if (($stop['store_minutes'] ?? null) !== null) {
+            $store += (int)$stop['store_minutes'];
+            $storeStops++;
+        }
+        if (($stop['gap_kind'] ?? null) === 'drive') {
+            $drive += (int)$stop['gap_minutes'];
+            $drives++;
+        }
+    }
+    return [
+        'first_at' => $first,
+        'last_at' => $last,
+        'span_minutes' => bakery_route_summary_minutes_between($first, $last),
+        'store_minutes' => $store,
+        'store_stops' => $storeStops,
+        'drive_minutes' => $drive,
+        'drives' => $drives,
+    ];
+}
+
+function bakery_route_summary_duration_label(?int $minutes): string
+{
+    if ($minutes === null) {
+        return '';
+    }
+    if ($minutes < 1) {
+        return bakery_t('route_summary.under_one_minute');
+    }
+    if ($minutes >= 60) {
+        return bakery_t('route_summary.hours_minutes', ['h' => intdiv($minutes, 60), 'm' => $minutes % 60]);
+    }
+    return bakery_t('route_summary.minutes', ['n' => $minutes]);
+}
+
+/**
+ * The line between two stops: ":duration drive from Golden Gate".
+ *
+ * @param array<string, mixed> $stop
+ */
+function bakery_route_summary_gap_label(array $stop): string
+{
+    $kind = (string)($stop['gap_kind'] ?? '');
+    if ($kind === '' || ($stop['gap_minutes'] ?? null) === null) {
+        return '';
+    }
+    $params = [
+        'duration' => bakery_route_summary_duration_label((int)$stop['gap_minutes']),
+        'store' => (string)($stop['gap_from'] ?? ''),
+    ];
+    return bakery_t($kind === 'drive' ? 'route_summary.gap_drive' : 'route_summary.gap_since', $params);
+}
+
 function bakery_route_summary_photo_type_key(string $type): string
 {
     $normalized = strtolower(trim($type));
@@ -233,9 +485,10 @@ function bakery_route_summary_matches_filter(array $stop, string $filter): bool
  *
  * @param array<int, array<string, mixed>> $driversData
  * @param array<string, array<int, array<string, mixed>>> $photosByStop
+ * @param string $date Delivery date, so a closeout saved as a bare time gets its day.
  * @return array<string, mixed>
  */
-function bakery_route_summary_build_day(array $driversData, array $photosByStop, string $filter = 'all'): array
+function bakery_route_summary_build_day(array $driversData, array $photosByStop, string $filter = 'all', string $date = ''): array
 {
     $filter = bakery_route_summary_parse_filter($filter);
     $drivers = [];
@@ -298,6 +551,7 @@ function bakery_route_summary_build_day(array $driversData, array $photosByStop,
             $stop['sold_amount'] = $sold;
             $stop['pieces'] = $pieces;
             $stop['show_time'] = bakery_route_summary_stop_time($stop);
+            $stop += bakery_route_summary_stop_clock($photos, bakery_route_summary_closeout_at($delivery, $date));
             $stop['counts_toward_sold'] = bakery_route_summary_counts_toward_sold($stop);
 
             $stats['stops']++;
@@ -334,6 +588,11 @@ function bakery_route_summary_build_day(array $driversData, array $photosByStop,
             }
 
             $driverAllStops[] = $stop;
+        }
+
+        // Gaps come from the whole day, so a filter does not invent a drive between two far-apart stops.
+        $driverAllStops = bakery_route_summary_order_by_delivery($driverAllStops);
+        foreach ($driverAllStops as $stop) {
             if (bakery_route_summary_matches_filter($stop, $filter)) {
                 $visibleStops[] = $stop;
             }
@@ -357,6 +616,7 @@ function bakery_route_summary_build_day(array $driversData, array $photosByStop,
             'missing_photos' => $driverMissing,
             'proof_counts' => bakery_stop_proof_report_counts($driverAllStops),
             'cash_summary' => $cashSummary,
+            'clock' => bakery_route_summary_driver_clock($driverAllStops),
         ];
     }
 
@@ -439,7 +699,7 @@ function bakery_route_summary_load(PDO $db, string $date, array $driverIds = [],
 {
     $driversData = route_manager_fetch_deliveries($db, $date, $driverIds);
     $photosByStop = route_manager_fetch_photos_for_date($db, $date, $driverIds);
-    $day = bakery_route_summary_build_day($driversData, $photosByStop, $filter);
+    $day = bakery_route_summary_build_day($driversData, $photosByStop, $filter, $date);
     $day['date'] = $date;
     $day['photos_available'] = table_exists($db, 'driver_photos');
     return $day;

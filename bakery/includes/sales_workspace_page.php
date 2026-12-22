@@ -58,6 +58,9 @@ $salesText = static function (string $value): string {
         <?php if ($duplicateOthers !== []): ?>
             <p class="sales-leads-duplicate" role="status"><?php echo $salesText(bakery_t('leads.duplicate_flag')); ?></p>
         <?php endif; ?>
+        <?php if (is_array($lead)): ?>
+            <?php echo bakery_lead_signup_card_html($db, $lead, ['lead_key' => $leadKey, 'can_confirm' => false]); ?>
+        <?php endif; ?>
         <a class="sales-home__add" data-sales-add="1" href="<?php echo $salesText(BASE_URL . 'leads.php?lead=new'); ?>"><?php echo $salesText(bakery_t('sales_home.add')); ?></a>
         <form class="sales-home__form" method="post" action="<?php echo $salesText(BASE_URL . 'leads.php?lead=' . rawurlencode($leadKey !== '' ? $leadKey : 'new')); ?>">
             <?php echo bakery_csrf_field(); ?>

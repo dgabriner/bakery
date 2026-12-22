@@ -201,6 +201,20 @@ $qtyStmt = $db->prepare('SELECT quantity FROM daily_order_items WHERE daily_orde
 $qtyStmt->execute([$pendingA, $productId]);
 control_assert(4, (int)$qtyStmt->fetchColumn(), 'quantity edit saves a whole number on today\'s stop');
 
+// The owner's "Drive as" phone shows these controls so the screen matches the
+// driver's. A save still belongs to the driver on the route.
+$_SESSION['user_role_slug'] = 'administrator';
+control_throws(
+    static function () use ($db, $pendingA, $productId): void {
+        bakery_driver_route_control_save_quantities($db, $pendingA, [$productId => '9']);
+    },
+    'own route',
+    'quantity edit rejects an administrator previewing the driver phone'
+);
+$qtyStmt->execute([$pendingA, $productId]);
+control_assert(4, (int)$qtyStmt->fetchColumn(), 'the previewing administrator changed nothing');
+control_login($driverA);
+
 control_throws(
     static function () use ($db, $deliveredA, $driverB): void {
         bakery_driver_route_control_move($db, $deliveredA, $driverB);
@@ -384,6 +398,73 @@ if (count($panRows) >= 1) {
     }
 }
 
+// ---- A stop whose order has no lines still takes pieces ---------------------
+// The driver's only stop had no order, so today's pickup load was empty and
+// Change quantities had nothing to add. The store's usual products fill it.
+$driverPhpSource = (string)file_get_contents($root . '/driver.php');
+$usualPos = strpos($driverPhpSource, 'function bakery_driver_route_stop_usual_products(');
+control_assert(true, $usualPos !== false, 'driver.php lists each stop\'s usual products');
+if ($usualPos !== false && !function_exists('bakery_driver_route_stop_usual_products')) {
+    if (preg_match('/\r?\n\}\r?\n/', $driverPhpSource, $usualEndMatch, PREG_OFFSET_CAPTURE, $usualPos) === 1) {
+        $usualEnd = (int)$usualEndMatch[0][1] + strlen($usualEndMatch[0][0]);
+        eval(substr($driverPhpSource, $usualPos, $usualEnd - $usualPos));
+    }
+}
+$secondProductStmt = $db->prepare('SELECT id FROM products WHERE id <> ? ORDER BY id LIMIT 1');
+$secondProductStmt->execute([$productId]);
+$secondProductId = (int)$secondProductStmt->fetchColumn();
+$unusedProductStmt = $db->prepare('SELECT id FROM products WHERE id NOT IN (?, ?) ORDER BY id LIMIT 1');
+$unusedProductStmt->execute([$productId, $secondProductId]);
+$unusedProductId = (int)$unusedProductStmt->fetchColumn();
+if (function_exists('bakery_driver_route_stop_usual_products') && $secondProductId > 0) {
+    if ($hasOrigin) {
+        $insertCustomer->execute(['Control Customer Empty', 'Test', 'human']);
+    } else {
+        $insertCustomer->execute(['Control Customer Empty', 'Test']);
+    }
+    $emptyCustomer = (int)$db->lastInsertId();
+    $customerIds[] = $emptyCustomer;
+    $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, 1, 5)')
+        ->execute([$emptyCustomer, $productId]);
+    $lastWeek = (new DateTimeImmutable($today))->modify('-7 days')->format('Y-m-d');
+    $makeOrder($db, $emptyCustomer, $lastWeek, $driverA, 'delivered', $secondProductId, 3);
+    $db->prepare(
+        'INSERT INTO daily_orders (customer_id, order_date, status, total_amount, credits_taken_back)
+         VALUES (?, ?, \'pending\', 0, 0)'
+    )->execute([$emptyCustomer, $today]);
+    $emptyOrder = (int)$db->lastInsertId();
+    $createdOrders[] = $emptyOrder;
+    $db->prepare(
+        'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, 99, \'pending\')'
+    )->execute([$emptyOrder, $driverA, $today]);
+
+    $usualByOrder = bakery_driver_route_stop_usual_products($db, $driverA, $today);
+    $usualIds = array_map(static function (array $row): int {
+        return (int)$row['product_id'];
+    }, $usualByOrder[$emptyOrder] ?? []);
+    sort($usualIds);
+    $expectedUsual = [$productId, $secondProductId];
+    sort($expectedUsual);
+    control_assert($expectedUsual, $usualIds, 'an order with no lines offers the store\'s standing and recent products');
+    if ($unusedProductId > 0) {
+        control_assert(false, in_array($unusedProductId, $usualIds, true), 'a product the store never takes is not offered');
+    }
+    control_assert([], bakery_driver_route_stop_usual_products($db, $driverB, $today)[$emptyOrder] ?? [], 'another driver\'s route does not list this stop');
+
+    bakery_driver_route_control_save_quantities($db, $emptyOrder, [$productId => '6', $secondProductId => '0']);
+    $emptyLines = $db->prepare('SELECT product_id, quantity, unit_price, line_total FROM daily_order_items WHERE daily_order_id = ? ORDER BY product_id');
+    $emptyLines->execute([$emptyOrder]);
+    $emptyRows = $emptyLines->fetchAll(PDO::FETCH_ASSOC);
+    control_assert(1, count($emptyRows), 'saving the usual list adds only the product with pieces');
+    control_assert(6, (int)($emptyRows[0]['quantity'] ?? 0), 'the empty order now has the 6 pieces the driver typed');
+    control_assert(
+        round(6 * (float)($emptyRows[0]['unit_price'] ?? 0), 2),
+        round((float)($emptyRows[0]['line_total'] ?? -1), 2),
+        'the new line is priced for this customer'
+    );
+}
+
 } finally {
 foreach ($createdOrders as $orderId) {
     $db->prepare('DELETE FROM daily_order_assignments WHERE daily_order_id = ?')->execute([$orderId]);
@@ -403,6 +484,44 @@ $source = (string)file_get_contents($root . '/includes/driver_route_control.php'
     . (string)file_get_contents($root . '/includes/customer_order_mutations.php');
 control_assert(true, strpos($source, 'bakery_customer_notify_daily_changed') === false || strpos((string)file_get_contents($root . '/includes/driver_route_control.php'), 'bakery_customer_notify') === false, 'driver quantity edits do not call customer notify');
 control_assert(true, strpos((string)file_get_contents($root . '/includes/driver_route.js'), "name === 'control'") !== false, 'Back closes the driver control sheet');
+
+// ---- The sheet on a phone (static) ------------------------------------------
+$routeJs = (string)file_get_contents($root . '/includes/driver_route.js');
+$driverPhp = (string)file_get_contents($root . '/driver.php');
+$driverCss = (string)file_get_contents($root . '/css/driver.css');
+$navPhp = (string)file_get_contents($root . '/includes/nav.php');
+$sheetZ = preg_match('/\.driver-control-sheet \{[^}]*z-index:\s*(\d+)/', $driverCss, $m) ? (int)$m[1] : 0;
+$backdropZ = preg_match('/\.driver-control-backdrop \{[^}]*z-index:\s*(\d+)/', $driverCss, $m) ? (int)$m[1] : 0;
+control_assert(true, $sheetZ > 1250 && $backdropZ > 1250 && $sheetZ > $backdropZ, 'the sheet and its backdrop sit above the bottom bar, the Navigate dock and an open More menu (' . $backdropZ . ' < ' . $sheetZ . ')');
+control_assert(true, strpos($driverPhp, 'id="driverControlBackdrop"') !== false && strpos($driverPhp, 'role="dialog" aria-modal="true" aria-labelledby="driverControlTitle"') !== false, 'the sheet is a dialog with a backdrop');
+control_assert(true, strpos($driverPhp, 'class="driver-control-footer"') !== false && preg_match('/\.driver-control-body \{[^}]*overflow-y:\s*auto/', $driverCss) === 1, 'the list scrolls and Save stays at the bottom of the sheet');
+control_assert(true, strpos($driverCss, '--driver-control-vh') !== false && strpos($routeJs, 'function syncDriverControlViewport()') !== false, 'the sheet follows the visible screen when the keyboard opens');
+control_assert(true, strpos($routeJs, "closeMoreMenuForLayer('control')") !== false, 'opening a sheet from More closes the More menu that covered it');
+control_assert(true, strpos($driverPhp, 'id="driverControlStore"') !== false, 'the sheet names the store it is changing');
+control_assert(true, strpos($driverPhp, 'function bakery_driver_route_stop_edit_lines(') !== false && strpos($driverPhp, 'data-edit-lines="') !== false && strpos($routeJs, "getAttribute('data-edit-lines')") !== false, 'Change quantities lists the lines at 0, not only the lines with pieces');
+control_assert(true, strpos($routeJs, 'id="driverControlAddPick"') !== false && strpos($routeJs, 'function addDriverControlProduct(') !== false, 'Change quantities can add a product from the pickup load');
+control_assert(true, strpos($driverPhp, 'data-usual-products="') !== false && strpos($routeJs, "getAttribute('data-usual-products')") !== false && strpos($routeJs, 'canSave = lines.length > 0 || prefilled > 0;') !== false, 'an order with no lines lists the store\'s usual products at 0 and can be saved');
+control_assert(true, strpos($routeJs, '(config.load || []).concat(driverControlUsual)') !== false, 'a usual product that is not on the van can be added');
+control_assert(true, strpos($routeJs, 'data-control-step') !== false && strpos($routeJs, 'inputmode="numeric"') !== false, 'each count has − and + and a number keypad');
+control_assert(true, strpos($routeJs, 'function driverControlButtonsHtml(') !== false, 'a stop card redrawn on the phone keeps Move stop and Change quantities');
+
+control_assert(true, strpos($driverPhp, 'name="return_view" id="driverControlReturnView"') !== false && strpos($driverPhp, "\$driverControlReturn['view'] = 'route';") !== false && strpos($routeJs, 'returnView.value = currentRouteView();') !== false, 'a save returns to the list it was made from, not to the Now card');
+control_assert(true, strpos($driverPhp, 'class="exception-desk__reported driver-saved-notice"') !== false && preg_match('/body\.driver-workflow-page \.driver-saved-notice \{[^}]*font-weight:\s*750/', $driverCss) === 1, 'the saved confirmation is a readable notice');
+
+// ---- The owner's "Drive as" phone is view-only ------------------------------
+control_assert(true, strpos($driverPhp, "\$driverPreviewControls = !\$isAuthenticatedDriver") !== false && strpos($driverPhp, "bakery_admin_craft_preview() === 'driver'") !== false, 'only the Drive as preview turns the view-only controls on');
+control_assert(true, strpos($driverPhp, "id=\"driverControlSubmit\"<?php echo \$driverPreviewControls ? ' disabled' : ''; ?>") !== false, 'Save is disabled in the preview');
+control_assert(true, strpos($routeJs, 'submit.disabled = !!config.preview') !== false && strpos($routeJs, '(window.__DRIVER_CONTROL__ || {}).preview) event.preventDefault();') !== false, 'the preview never posts a driver change');
+control_assert(true, strpos($navPhp, "!empty(\$driverPreviewControls)") !== false, 'the preview shows Edit pickup load in More');
+$controlEn = include $root . '/lang/en.php';
+$controlEs = include $root . '/lang/es.php';
+foreach ([
+    'driver.control_preview_note', 'driver.control_step_down', 'driver.control_step_up',
+    'driver.qty_add_product', 'driver.qty_add_pick', 'driver.qty_empty_order',
+    'driver.qty_no_products', 'driver.load_no_products',
+] as $controlKey) {
+    control_assert(true, !empty($controlEn[$controlKey]) && !empty($controlEs[$controlKey]), "EN and ES have {$controlKey}");
+}
 
 if ($failures > 0) {
     echo "{$failures} failed\n";

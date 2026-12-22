@@ -1536,6 +1536,17 @@ function bakery_driver_add_customer_to_route(
             }
         }
 
+        // A new route day with nothing chosen starts from the store's regular
+        // order, or the Pan Dulce standard for a Pan Dulce store.
+        $startingSource = 'none';
+        if ($saveStandingRoute && !$applyPanDulceStandard && $standingOrderLines === []) {
+            $seed = bakery_customer_seed_route_day_standing($db, $customerId, $dayOfWeek);
+            $startingSource = (string)$seed['source'];
+            if (empty($options['keep_empty'])) {
+                $standingOrdersUpdated += (int)$seed['lines_written'];
+            }
+        }
+
         require_once __DIR__ . '/customer_order_mutations.php';
         $existingOrder = bakery_customer_daily_order_row($db, $customerId, $deliveryDate);
         $hadExistingOrder = (bool)$existingOrder;
@@ -1544,6 +1555,18 @@ function bakery_driver_add_customer_to_route(
             $dailyOrderId = (int)$existingOrder['id'];
         } else {
             $dailyOrderId = bakery_customer_ensure_daily_order($db, $customer, $deliveryDate);
+            if (!$saveStandingRoute) {
+                // This day only: fill the new dated order without writing standing.
+                $filled = bakery_customer_fill_empty_dated_order_from_standard(
+                    $db,
+                    $dailyOrderId,
+                    $deliveryDate,
+                    $customer
+                );
+                if (!empty($filled['filled'])) {
+                    $startingSource = (string)$filled['source'];
+                }
+            }
         }
 
         if ($hadExistingOrder && $standingOrdersUpdated > 0) {
@@ -1623,7 +1646,11 @@ function bakery_driver_add_customer_to_route(
     if ($saveStandingRoute) {
         $message .= ' and saved to the ' . date('l', strtotime($deliveryDate)) . ' standing route';
     }
-    if ($standingOrdersUpdated > 0) {
+    if ($startingSource === 'regular_day') {
+        $message .= ', starting from the store\'s regular order';
+    } elseif ($startingSource === 'pan_dulce_1x') {
+        $message .= ', starting from the Pan Dulce standard';
+    } elseif ($standingOrdersUpdated > 0) {
         $message .= ' with standing order updated';
     }
 
@@ -1640,6 +1667,7 @@ function bakery_driver_add_customer_to_route(
                     'source' => 'add_customer_to_route',
                     'standing_route_saved' => $saveStandingRoute,
                     'standing_orders_updated' => $standingOrdersUpdated,
+                    'starting_order' => $startingSource,
                 ],
             ]
         );
@@ -1651,6 +1679,7 @@ function bakery_driver_add_customer_to_route(
         'message' => $message,
         'standing_route_saved' => $saveStandingRoute,
         'standing_orders_updated' => $standingOrdersUpdated,
+        'starting_order' => $startingSource,
     ];
 }
 

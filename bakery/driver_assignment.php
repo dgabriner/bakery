@@ -1,6 +1,6 @@
 <?php
 define('ACCESS_ALLOWED', true);
-define('BAKERY_PAGE_BUILD', 'driver-assignment-append-20260801');
+define('BAKERY_PAGE_BUILD', 'driver-assignment-board-20261220');
 
 require_once 'includes/config.php';
 require_once 'includes/database.php';
@@ -64,33 +64,72 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     exit;
 }
 
-// Get selected date (default to tomorrow)
+/** Short page text with an English fallback, so a missing key never shows its name. */
+function da_t(string $key, array $params = [], string $fallback = ''): string
+{
+    return bakery_route_load_text('driver_assignment.ui.' . $key, $params, $fallback);
+}
+
+function da_h(string $value): string
+{
+    return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+}
+
+/** Minutes from midnight as a clock in the active language: 6:40 AM, 6:40 a. m. */
+function da_clock(int $minutes): string
+{
+    $mins = (($minutes % 1440) + 1440) % 1440;
+    $hour = intdiv($mins, 60);
+    $hour12 = $hour % 12 === 0 ? 12 : $hour % 12;
+    return $hour12 . ':' . str_pad((string)($mins % 60), 2, '0', STR_PAD_LEFT) . ' ' . bakery_locale_meridiem($hour);
+}
+
+function da_stops_label(int $count): string
+{
+    return $count === 1
+        ? da_t('stops_one', [], '1 stop')
+        : da_t('stops_many', ['count' => $count], ':count stops');
+}
+
+// Selected date (default tomorrow)
 $selectedDate = (string)($_GET['date'] ?? date('Y-m-d', strtotime('+1 day')));
 try {
     $selectedDate = bakery_driver_validate_delivery_date($selectedDate);
 } catch (RuntimeException $e) {
     $selectedDate = date('Y-m-d', strtotime('+1 day'));
 }
+$todayDate = date('Y-m-d');
+$tomorrowDate = date('Y-m-d', strtotime('+1 day'));
 $returnTarget = bakery_ops_return_resolve($_GET['return'] ?? null, $selectedDate);
 $filterUnassigned = (string)($_GET['filter'] ?? '') === 'unassigned';
 $attentionFailed = (string)($_GET['attention'] ?? '') === 'failed' || (string)($_GET['filter'] ?? '') === 'failed';
 $attentionLabel = '';
 if ($filterUnassigned) {
-    $attentionLabel = function_exists('bakery_t') ? bakery_t('ops.attention.unassigned') : 'Showing unassigned orders only';
+    $attentionLabel = bakery_t('ops.attention.unassigned');
 } elseif ($attentionFailed) {
-    $attentionLabel = function_exists('bakery_t') ? bakery_t('ops.attention.failed') : 'Showing failed stops';
+    $attentionLabel = bakery_t('ops.attention.failed');
 }
 $pageReturnKey = $returnTarget['key'] ?? null;
-$dayName = date('l', strtotime($selectedDate));
-$dayOfWeek = date('N', strtotime($selectedDate)); // 1=Monday, 7=Sunday
+$selectedDateObject = new DateTimeImmutable($selectedDate);
+$dayOfWeek = (int)$selectedDateObject->format('N'); // 1=Monday, 7=Sunday
+$dayNamesLong = bakery_day_names(false);
+$dayName = (string)($dayNamesLong[$dayOfWeek] ?? date('l', strtotime($selectedDate)));
+if (bakery_locale() === 'es') {
+    // Spanish weekdays are lowercase inside a sentence: "la ruta habitual del martes".
+    $dayName = function_exists('mb_strtolower') ? mb_strtolower($dayName, 'UTF-8') : strtolower($dayName);
+}
+$selectedDateLabel = bakery_localized_date_label($selectedDateObject, true, true);
+if (bakery_locale() !== 'es') {
+    $selectedDateLabel = $dayName . ', ' . bakery_localized_date_label($selectedDateObject, true);
+}
 $pageLoadError = null;
 $drivers = [];
 $dailyOrders = [];
 $standingRoutes = [];
 $ordersByDriver = [];
 $unassignedOrders = [];
-$otherUnassignedOrders = [];
 $standingCustomerIds = [];
+$standingDriverByCustomer = [];
 $routeRestoreByDriver = [];
 $standingRoutesByDriver = [];
 $weeklyStandingRoutesByCustomer = [];
@@ -102,25 +141,24 @@ $assignedCustomerIdsToday = [];
 $pageExceptions = [];
 $driverAppUse = [];
 $routeMaxStops = 15;
-$standingLimitLines = [];
+$routeLoadSettings = [];
+$routeLoadByDriver = [];
+$routeLoadStops = [];
+$etaByOrder = [];
+$panCarryLabels = [];
+$routeLoadStores = [];
+$weekStrip = [];
+$canSeeLoad = bakery_route_load_viewer_may_see_warning(bakery_current_user());
 $stopLimitPattern = bakery_route_load_text(
     'route_load.stop_limit',
     ['name' => '__NAME__', 'stops' => '__STOPS__', 'limit' => '__LIMIT__'],
     '__NAME__: __STOPS__ stops, limit __LIMIT__'
 );
-$suggestHeading = bakery_route_load_text('driver_assignment.suggest_heading', [], 'Suggested stop order');
-$suggestHelp = bakery_route_load_text(
-    'driver_assignment.suggest_help',
-    [],
-    'Stops that must be delivered by a time come first, earliest first. The other stops stay in today\'s order. Drag a stop if you want a different order, then save.'
-);
-$suggestNoTime = bakery_route_load_text('driver_assignment.suggest_no_time', [], 'No deliver-by time');
-$suggestBy = bakery_route_load_text('driver_assignment.suggest_by', ['time' => '__TIME__'], 'Deliver by __TIME__');
 $routedZeroCount = 0;
 $routedZeroHref = '';
 $driverColors = [
-    '#007bff', '#28a745', '#dc3545', '#fd7e14', '#6f42c1',
-    '#20c997', '#ffc107', '#e83e8c', '#6c757d', '#17a2b8',
+    '#1f6fb2', '#0b7a43', '#b42318', '#c2620a', '#6b3fa0',
+    '#0f7c7a', '#8a6d00', '#b3266e', '#55606b', '#2b7a99',
 ];
 
 require_once 'includes/header.php';
@@ -139,7 +177,7 @@ try {
     }
 
     $stmt = $db->prepare("
-        SELECT 
+        SELECT
             do.*,
             c.name as customer_name,
             c.address,
@@ -166,7 +204,7 @@ try {
     $dailyOrders = $stmt->fetchAll();
 
     $stmt = $db->prepare("
-        SELECT 
+        SELECT
             sr.customer_id,
             sr.driver_id,
             sr.route_order,
@@ -220,6 +258,7 @@ try {
 
     foreach ($standingRoutes as $route) {
         $standingCustomerIds[(int)$route['customer_id']] = true;
+        $standingDriverByCustomer[(int)$route['customer_id']] = (int)$route['driver_id'];
         $driverId = $route['driver_id'];
         if (!isset($standingRoutesByDriver[$driverId])) {
             $standingRoutesByDriver[$driverId] = [];
@@ -227,25 +266,20 @@ try {
         $standingRoutesByDriver[$driverId][] = $route;
     }
 
-    foreach ($unassignedOrders as $order) {
-        if (!isset($standingCustomerIds[(int)$order['customer_id']])) {
-            $otherUnassignedOrders[] = $order;
-        }
-    }
-
-    if (!empty($otherUnassignedOrders)) {
-        $otherCustomerIds = array_values(array_unique(array_map(
+    // Usual driver for every weekday, for each order that is not on a route.
+    if (!empty($unassignedOrders)) {
+        $unroutedCustomerIds = array_values(array_unique(array_map(
             static fn($order) => (int)$order['customer_id'],
-            $otherUnassignedOrders
+            $unassignedOrders
         )));
-        $placeholders = implode(',', array_fill(0, count($otherCustomerIds), '?'));
+        $placeholders = implode(',', array_fill(0, count($unroutedCustomerIds), '?'));
         $stmt = $db->prepare("
             SELECT sr.customer_id, sr.day_of_week, sr.driver_id, d.name AS driver_name
             FROM standing_routes sr
             LEFT JOIN drivers d ON d.id = sr.driver_id
             WHERE sr.customer_id IN ($placeholders)
         ");
-        $stmt->execute($otherCustomerIds);
+        $stmt->execute($unroutedCustomerIds);
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $routeRow) {
             $customerId = (int)$routeRow['customer_id'];
             $routeDay = bakery_normalize_standing_day((int)$routeRow['day_of_week']);
@@ -254,12 +288,11 @@ try {
             $weeklyStandingRoutesByCustomer[$customerId][$routeDay] = [
                 'driver_id' => $routeDriverId,
                 'driver_name' => $routeRow['driver_name'] ?: '',
-                'driver_color' => $driverInfo['color'] ?? '#6c757d',
+                'driver_color' => $driverInfo['color'] ?? '#55606b',
             ];
         }
     }
 
-    $routeRestoreByDriver = [];
     foreach (bakery_route_missing_standing_by_driver($db, $selectedDate) as $restoreGroup) {
         $routeRestoreByDriver[(int)$restoreGroup['driver_id']] = $restoreGroup;
     }
@@ -268,6 +301,10 @@ try {
         if (!empty($order['assigned_driver_id'])) {
             $assignedCustomerIdsToday[(int)$order['customer_id']] = (int)$order['assigned_driver_id'];
         }
+        $routeLoadStores[(int)$order['customer_id']] = [
+            'id' => (int)$order['customer_id'],
+            'name' => (string)$order['customer_name'],
+        ];
     }
 
     $activeCustomers = $db->query("
@@ -300,21 +337,296 @@ try {
         error_log('driver_assignment routed zero count: ' . $routedZeroError->getMessage());
     }
     $driverAppUse = bakery_driver_last_app_use($db);
-    $routeMaxStops = (int)bakery_route_load_settings($db)['max_stops'];
-    foreach ($standingRoutesByDriver as $limitDriverId => $limitRoutes) {
-        $limitName = (string)($driversById[(int)$limitDriverId]['name'] ?? '');
-        $limitLine = bakery_route_stop_limit_line($limitName, count($limitRoutes), $routeMaxStops);
-        if ($limitLine !== null) {
-            $standingLimitLines[] = $limitLine;
+    $routeLoadSettings = bakery_route_load_settings($db);
+    $routeMaxStops = (int)$routeLoadSettings['max_stops'];
+
+    // One time estimate for the whole page: the route-load projection.
+    // Arrival at a stop = start + every drive up to it + every earlier stop's service.
+    $routeLoadReport = bakery_route_load_report($db, $selectedDate);
+    foreach ($routeLoadReport['drivers'] as $routeLoadDriver) {
+        $routeLoadByDriver[(int)$routeLoadDriver['driver_id']] = $routeLoadDriver;
+        $clock = bakery_route_load_clock_minutes((string)($routeLoadDriver['start'] ?? $routeLoadSettings['route_start']));
+        $previousCustomer = 0;
+        foreach ($routeLoadDriver['stops'] as $routeLoadStop) {
+            $routeLoadStop['prev_customer'] = $previousCustomer;
+            $previousCustomer = (int)$routeLoadStop['customer_id'];
+            $clock += max(0, (int)$routeLoadStop['drive']);
+            $etaByOrder[(int)$routeLoadStop['daily_order_id']] = $clock;
+            $clock += max(0, (int)$routeLoadStop['service']);
+            $routeLoadStops[(int)$routeLoadStop['daily_order_id']] = $routeLoadStop;
         }
+    }
+    $panCarryLabels = bakery_pan_carry_labels_for_date($db, $selectedDate);
+
+    // Week strip: stops on a route for each day of the selected week.
+    $weekStart = $selectedDateObject->modify('-' . ($dayOfWeek - 1) . ' days');
+    $weekEnd = $weekStart->modify('+6 days');
+    $weekCounts = [];
+    $stmt = $db->prepare(
+        "SELECT delivery_date, COUNT(*) AS stops
+         FROM daily_order_assignments
+         WHERE delivery_date BETWEEN ? AND ? AND COALESCE(delivery_status, 'pending') <> 'cancelled'
+         GROUP BY delivery_date"
+    );
+    $stmt->execute([$weekStart->format('Y-m-d'), $weekEnd->format('Y-m-d')]);
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $weekCounts[substr((string)$row['delivery_date'], 0, 10)] = (int)$row['stops'];
+    }
+    for ($i = 0; $i < 7; $i++) {
+        $day = $weekStart->modify('+' . $i . ' days');
+        $iso = $day->format('Y-m-d');
+        $weekStrip[] = [
+            'date' => $iso,
+            'label' => (string)($weekDayLabels[(int)$day->format('N')] ?? $day->format('D')),
+            'day' => $day->format('j'),
+            'stops' => $weekCounts[$iso] ?? 0,
+            'today' => $iso === $todayDate,
+            'selected' => $iso === $selectedDate,
+        ];
     }
 } catch (Throwable $e) {
     $pageLoadError = bakery_error_message_for_user($e);
     error_log('driver_assignment.php load failed: ' . $e->getMessage());
 }
+
+$dateHref = static function (string $date): string {
+    return '?' . http_build_query(bakery_ops_workflow_query(['date' => $date]));
+};
+$appUseNote = static function (int $driverId) use ($driverAppUse): array {
+    $activity = $driverAppUse[$driverId] ?? ['label' => '', 'stale' => true];
+    $label = trim((string)($activity['label'] ?? ''));
+    if ($label === '') {
+        return ['text' => da_t('app_never', [], 'Has never opened the driver app'), 'stale' => true];
+    }
+    $stamp = strtotime((string)($activity['last_used_at'] ?? ''));
+    $short = $stamp ? bakery_localized_date_label((new DateTimeImmutable())->setTimestamp($stamp), false) : $label;
+    return [
+        'text' => !empty($activity['stale'])
+            ? da_t('app_stale', ['date' => $short], 'Last opened the driver app :date')
+            : da_t('app_recent', ['date' => $short], 'Opened the driver app :date'),
+        'stale' => !empty($activity['stale']),
+    ];
+};
+$statusLabels = [
+    'delivered' => da_t('status_delivered', [], 'Delivered'),
+    'in_transit' => da_t('status_in_transit', [], 'On the way'),
+    'failed' => da_t('status_failed', [], 'Not delivered'),
+];
+$editOrderHref = static function (int $orderId) use ($selectedDate): string {
+    return 'daily_orders.php?date=' . urlencode($selectedDate) . '&view=edit&review=all#order-' . $orderId;
+};
+$finishAfterMinutes = bakery_route_load_clock_minutes((string)($routeLoadSettings['finish_after'] ?? '17:00:00'));
+
+// Drivers with stops (or usual stops today) get a full route card. The rest are drop targets.
+$activeDrivers = [];
+$idleDrivers = [];
+foreach ($drivers as $driver) {
+    $id = (int)$driver['id'];
+    if (!empty($ordersByDriver[$id]['orders']) || !empty($standingRoutesByDriver[$id]) || isset($routeRestoreByDriver[$id])) {
+        $activeDrivers[] = $driver;
+    } else {
+        $idleDrivers[] = $driver;
+    }
+}
+$routedCount = 0;
+foreach ($ordersByDriver as $bundle) {
+    $routedCount += count($bundle['orders']);
+}
+
+// Everything the script needs, in one JSON block (also re-read after a quiet refresh).
+$driverPicker = [];
+foreach ($drivers as $driver) {
+    $id = (int)$driver['id'];
+    $note = $appUseNote($id);
+    $driverPicker[] = [
+        'id' => $id,
+        'name' => (string)$driver['name'],
+        'color' => $driversById[$id]['color'] ?? '#55606b',
+        'app' => $note['stale'] ? $note['text'] : '',
+        'finish' => isset($routeLoadByDriver[$id]) ? da_clock((int)$routeLoadByDriver[$id]['finish_minutes']) : '',
+    ];
+}
+$daText = [];
+foreach ([
+    'move_heading' => 'Move :store to',
+    'move_many_heading' => 'Move :count stops to',
+    'assign_heading' => 'Put :store on',
+    'assign_many_heading' => 'Put :count stops on',
+    'this_route' => 'this route',
+    'stops_one' => '1 stop',
+    'stops_many' => ':count stops',
+    'no_stops' => 'No stops yet',
+    'finish' => 'done ~:time',
+    'moved_one' => 'Moved :store to :driver',
+    'moved_many' => 'Moved :count stops to :driver',
+    'assigned_one' => 'Put :store on :driver\'s route',
+    'assigned_many' => 'Put :count stops on :driver\'s route',
+    'order_saved' => 'New stop order saved for :driver',
+    'unassigned' => 'Took :store off the route',
+    'undo' => 'Undo',
+    'undone' => 'Undone',
+    'working' => 'Saving…',
+    'failed' => 'Could not save: :error',
+    'refresh_failed' => 'Saved. Reload the page to see the latest times.',
+    'none_movable' => 'There are no stops here that can move.',
+    'selected' => ':count selected',
+    'search_count' => ':count found',
+    'search_none' => 'No store matches',
+    'locked_skip' => 'Delivered and on-the-way stops stay where they are.',
+    'save_weekday_confirm' => 'Make today\'s routes the usual :day routes? Every future :day starts from them.',
+    'close' => 'Close',
+    'remove' => 'Remove',
+    'edit_stop_number' => 'Stop number',
+    'edit_time' => 'Planned time',
+    'edit_add' => 'Add an order that is not on a route…',
+    'signed_out' => 'You were signed out. Reload the page and sign in again.',
+] as $key => $fallback) {
+    $daText[$key] = da_t($key, [], $fallback);
+}
+$daConfig = [
+    'selectedDate' => $selectedDate,
+    'prevDate' => $selectedDateObject->modify('-1 day')->format('Y-m-d'),
+    'nextDate' => $selectedDateObject->modify('+1 day')->format('Y-m-d'),
+    'todayDate' => $todayDate,
+    'apiKey' => GOOGLE_MAPS_API_KEY,
+    'dailyOrders' => $dailyOrders,
+    'ordersByDriver' => $ordersByDriver,
+    'driversById' => $driversById,
+    'drivers' => $driverPicker,
+    'dayOfWeek' => $dayOfWeek,
+    'dayName' => $dayName,
+    'activeCustomers' => $activeCustomers,
+    'productsForStanding' => $productsForStanding,
+    'assignedCustomerIdsToday' => $assignedCustomerIdsToday,
+    'routeStart' => bakery_route_load_clock_minutes((string)($routeLoadSettings['route_start'] ?? '06:40:00')),
+    'speedMph' => (float)($routeLoadSettings['drive_speed_mph'] ?? 0),
+    'defaultDrive' => (int)($routeLoadSettings['default_drive_minutes'] ?? 10),
+    'meridiem' => [bakery_locale_meridiem(9), bakery_locale_meridiem(15)],
+    'buildConfirm' => bakery_t('driver_assignment.build_confirm'),
+    'unassignConfirm' => bakery_t('driver_assignment.unassign_confirm'),
+    'emptyOrderWarning' => bakery_t('driver_assignment.empty_order_warning', ['customer' => '']),
+    'maxStops' => $routeMaxStops,
+    'stopLimitPattern' => $stopLimitPattern,
+    'suggestHeading' => bakery_route_load_text('driver_assignment.suggest_heading', [], 'Suggested stop order'),
+    'suggestHelp' => bakery_route_load_text('driver_assignment.suggest_help', [], 'Stops that must be delivered by a time come first, earliest first. The other stops stay in today\'s order. Drag a stop if you want a different order, then save.'),
+    'suggestNoTime' => bakery_route_load_text('driver_assignment.suggest_no_time', [], 'No deliver-by time'),
+    'suggestBy' => bakery_route_load_text('driver_assignment.suggest_by', ['time' => '__TIME__'], 'Deliver by __TIME__'),
+    'text' => $daText,
+];
+
+/**
+ * One stop row on a driver's route.
+ */
+$renderStop = static function (array $order, int $driverId, int $position) use (
+    $selectedDate, $pageExceptions, $pageReturnKey, $panCarryLabels, $routeLoadStops, $etaByOrder,
+    $canSeeLoad, $statusLabels, $editOrderHref
+): string {
+    $orderId = (int)$order['id'];
+    $status = (string)($order['delivery_status'] ?? 'pending');
+    $isLocked = in_array($status, ['delivered', 'in_transit'], true);
+    $isFailed = $status === 'failed';
+    $loadStop = $routeLoadStops[$orderId] ?? null;
+    $search = strtolower(trim((string)$order['customer_name'] . ' ' . (string)$order['address']));
+    $classes = 'da-stop' . ($isLocked ? ' is-locked' : '') . ($isFailed ? ' is-failed ops-attention-row' : '');
+    ob_start();
+    ?>
+    <li class="<?= $classes ?>"
+        id="order-<?= $orderId ?>"
+        data-order-id="<?= $orderId ?>"
+        data-customer-id="<?= (int)$order['customer_id'] ?>"
+        data-name="<?= da_h((string)$order['customer_name']) ?>"
+        data-search="<?= da_h($search) ?>"
+        data-lat="<?= da_h((string)($order['latitude'] ?? '')) ?>"
+        data-lng="<?= da_h((string)($order['longitude'] ?? '')) ?>"
+        data-service="<?= is_array($loadStop) ? (int)$loadStop['service'] : (int)$order['delivery_time'] ?>"
+        data-drive="<?= is_array($loadStop) ? (int)$loadStop['drive'] : 0 ?>"
+        data-prev="<?= is_array($loadStop) ? (int)$loadStop['prev_customer'] : 0 ?>"
+        data-scheduled="<?= da_h((string)($order['scheduled_delivery_time'] ?? '')) ?>"
+        data-status="<?= da_h($status) ?>"
+        draggable="<?= $isLocked ? 'false' : 'true' ?>">
+        <?php if (!$isLocked): ?>
+            <label class="da-check" title="<?= da_h(da_t('select_stop', [], 'Select this stop')) ?>">
+                <input type="checkbox" class="da-stop-check" value="<?= $orderId ?>" aria-label="<?= da_h(da_t('select_named', ['store' => (string)$order['customer_name']], 'Select :store')) ?>">
+            </label>
+            <span class="da-grip" aria-hidden="true" title="<?= da_h(da_t('drag_hint', [], 'Drag to reorder or onto another driver')) ?>"></span>
+        <?php else: ?>
+            <span class="da-check da-lock" title="<?= da_h(da_t('locked_help', [], 'Delivered and on-the-way stops stay on their route')) ?>" aria-hidden="true">&#128274;</span>
+            <span></span>
+        <?php endif; ?>
+        <span class="da-stop-num"><?= $position ?></span>
+        <div class="da-stop-main">
+            <div class="da-stop-name customer-name">
+                <?= bakery_customer_record_link_html((int)$order['customer_id'], $order['customer_name'], $selectedDate) ?>
+                <?php if ($isLocked || $isFailed): ?>
+                    <span class="da-badge da-badge-<?= da_h($status) ?>"><?= da_h($statusLabels[$status] ?? $status) ?></span>
+                <?php endif; ?>
+                <?php
+                $orderFlags = [];
+                if ($isFailed) {
+                    $orderFlags['failed_delivery'] = true;
+                }
+                echo bakery_ops_render_row_chips($pageExceptions, [
+                    'customer_id' => (int)$order['customer_id'],
+                    'daily_order_id' => $orderId,
+                    'driver_id' => $driverId,
+                    'flags' => $orderFlags,
+                ], ['date' => $selectedDate, 'return' => (string)$pageReturnKey, 'daily_order_id' => $orderId]);
+                $carryRow = $panCarryLabels[(int)$order['customer_id']] ?? null;
+                if (is_array($carryRow)) {
+                    echo bakery_pan_carry_stop_badge_html([
+                        'carry_label' => (string)($carryRow['label'] ?? ''),
+                        'carry_id' => (int)($carryRow['id'] ?? 0),
+                    ], $selectedDate, bakery_current_user());
+                }
+                ?>
+            </div>
+            <div class="da-stop-meta">
+                <span class="da-stop-address"><?= da_h((string)$order['address']) ?></span>
+                <?php if (!empty($order['deliver_by'])): ?>
+                    <span class="da-chip da-chip-deadline"><?= da_h(da_t('deliver_by', ['time' => da_clock(bakery_route_load_clock_minutes((string)$order['deliver_by']))], 'by :time')) ?></span>
+                <?php endif; ?>
+                <?php if (is_array($loadStop) && $canSeeLoad): ?>
+                    <span class="da-stop-load" title="<?= da_h(bakery_route_load_estimate_label((int)$loadStop['service'], (string)$loadStop['service_source'], (int)$loadStop['service_samples'])) ?>">
+                        <?= da_h(da_t('service', ['min' => (int)$loadStop['service']], ':min min there')) ?>
+                    </span>
+                    <?php if ((string)$loadStop['drive_source'] !== 'first'): ?>
+                        <span class="da-stop-load" title="<?= da_h(bakery_route_load_estimate_label((int)$loadStop['drive'], (string)$loadStop['drive_source'], (int)$loadStop['drive_samples'])) ?>">
+                            <?= da_h(da_t('drive', ['min' => (int)$loadStop['drive']], ':min min drive')) ?>
+                        </span>
+                    <?php endif; ?>
+                <?php endif; ?>
+            </div>
+        </div>
+        <div class="da-stop-time" title="<?= da_h(da_t('eta_title', [], 'Estimated arrival')) ?>">
+            <?php if (isset($etaByOrder[$orderId])): ?>
+                <span class="delivery-time">~<?= da_h(da_clock($etaByOrder[$orderId])) ?></span>
+            <?php endif; ?>
+            <span class="da-stop-amount">$<?= number_format((float)$order['total_amount'], 2) ?></span>
+        </div>
+        <div class="da-stop-actions">
+            <?php if ($isLocked): ?>
+                <span class="da-locked-note route-stop-lock-note"><?= da_h(da_t('locked', [], 'Locked')) ?></span>
+            <?php else: ?>
+                <button type="button" class="da-btn da-btn-move" data-da-move="<?= $orderId ?>" aria-haspopup="menu"
+                        aria-label="<?= da_h(da_t('move_aria', ['store' => (string)$order['customer_name']], 'Move :store to another driver')) ?>">
+                    <?= da_h(da_t('move', [], 'Move')) ?> <span aria-hidden="true">&#9662;</span>
+                </button>
+                <details class="da-menu">
+                    <summary class="da-btn da-btn-icon" aria-label="<?= da_h(da_t('more_for', ['name' => (string)$order['customer_name']], 'More for :name')) ?>">&#8943;</summary>
+                    <div class="da-menu-panel" role="menu">
+                        <a role="menuitem" href="<?= da_h($editOrderHref($orderId)) ?>"><?= da_h(bakery_t('driver_assignment.edit_dated_order')) ?></a>
+                        <button type="button" role="menuitem" class="da-danger" data-da-unassign="<?= $orderId ?>"><?= da_h(bakery_t('driver_assignment.unassign_stop')) ?></button>
+                    </div>
+                </details>
+            <?php endif; ?>
+        </div>
+    </li>
+    <?php
+    return (string)ob_get_clean();
+};
 ?>
 
-<!-- BUILD: driver-assignment-append-20260801 -->
+<!-- BUILD: driver-assignment-board-20261220 -->
 
 <?php if ($pageLoadError): ?>
 <div class="container" style="padding:1.5rem;">
@@ -326,435 +638,399 @@ try {
 </div>
 <?php require_once 'includes/footer.php'; exit; endif; ?>
 
-<div class="container<?php echo $filterUnassigned ? ' driver-assignment-filter-active' : ''; ?><?php echo $attentionFailed ? ' driver-assignment-failed-active' : ''; ?>">
+<div class="container da-page<?php echo $filterUnassigned ? ' da-filter-unassigned' : ''; ?><?php echo $attentionFailed ? ' da-filter-failed' : ''; ?>" id="da-page">
     <?php echo bakery_ops_render_return_banner($returnTarget, $attentionLabel); ?>
-    <div class="page-header">
-        <h1>🚚 Driver Assignment</h1>
-        <div class="button-group">
-            <button type="button" class="btn btn-primary" onclick="autoAssignFromStandingRoutes()">
-                Build Route Plan
-            </button>
-            <?php if (!empty($ordersByDriver)): ?>
-                <button type="button" class="btn btn-success" onclick="saveAsStandingRoute()">
-                    Save This Route for <?= htmlspecialchars($dayName) ?>
-                </button>
-            <?php else: ?>
-                <button type="button" class="btn btn-success" disabled title="Build the dated route first">
-                    Save Route After Building
-                </button>
-            <?php endif; ?>
-            <button type="button" class="btn btn-secondary" onclick="showDatePicker()">
-                Change Date
-            </button>
-        </div>
-    </div>
+    <?php echo bakery_ops_render_flash(bakery_ops_read_flash()); ?>
 
+    <header class="da-top">
+        <div class="da-title-row">
+            <div class="da-title">
+                <h1><?= da_h(bakery_t('page.driver_assignment')) ?></h1>
+                <p class="da-date-label" id="da-date-label"><?= da_h($selectedDateLabel) ?></p>
+            </div>
+            <div class="da-top-actions">
+                <button type="button" class="da-btn da-btn-primary" data-da-build title="<?= da_h(bakery_t('driver_assignment.build_confirm')) ?>">
+                    <?= da_h(da_t('build', [], 'Build route plan')) ?>
+                </button>
+                <?php if (!empty($ordersByDriver)): ?>
+                    <button type="button" class="da-btn" data-da-save-weekday>
+                        <?= da_h(da_t('save_weekday', ['day' => $dayName], 'Save as the usual :day route')) ?>
+                    </button>
+                <?php endif; ?>
+                <details class="da-menu da-menu-right">
+                    <summary class="da-btn"><?= da_h(da_t('more', [], 'More')) ?> <span aria-hidden="true">&#9662;</span></summary>
+                    <div class="da-menu-panel da-menu-wide" role="menu">
+                        <div class="da-menu-item-form">
+                            <?php echo bakery_build_from_standing_button($selectedDate, 'da-menu-button'); ?>
+                            <small><?= da_h(da_t('build_from_standing_hint', [], 'Adds missing orders and stops. Keeps what is already there.')) ?></small>
+                        </div>
+                        <a role="menuitem" href="daily_orders.php?date=<?= urlencode($selectedDate) ?>"><?= da_h(da_t('open_daily_orders', [], 'Open Daily Orders for this day')) ?></a>
+                        <a role="menuitem" href="#da-tools"><?= da_h(da_t('route_settings', [], 'Route time settings')) ?></a>
+                    </div>
+                </details>
+            </div>
+        </div>
+
+        <nav class="da-datebar" aria-label="<?= da_h(da_t('date_nav', [], 'Choose a day')) ?>">
+            <a class="da-btn da-btn-icon da-day-step" href="<?= da_h($dateHref($daConfig['prevDate'])) ?>" data-da-day="prev"
+               aria-label="<?= da_h(da_t('prev_day', [], 'Previous day')) ?>" title="<?= da_h(da_t('prev_day', [], 'Previous day')) ?> (&larr;)">&lsaquo;</a>
+            <ol class="da-week">
+                <?php foreach ($weekStrip as $weekDay): ?>
+                    <li>
+                        <a class="da-week-day<?= $weekDay['selected'] ? ' is-selected' : '' ?><?= $weekDay['today'] ? ' is-today' : '' ?>"
+                           href="<?= da_h($dateHref($weekDay['date'])) ?>"
+                           <?= $weekDay['selected'] ? 'aria-current="date"' : '' ?>>
+                            <span class="da-week-name"><?= da_h($weekDay['label']) ?></span>
+                            <span class="da-week-num"><?= da_h($weekDay['day']) ?></span>
+                            <span class="da-week-stops"><?= $weekDay['stops'] > 0 ? da_h(da_stops_label((int)$weekDay['stops'])) : '&mdash;' ?></span>
+                        </a>
+                    </li>
+                <?php endforeach; ?>
+            </ol>
+            <a class="da-btn da-btn-icon da-day-step" href="<?= da_h($dateHref($daConfig['nextDate'])) ?>" data-da-day="next"
+               aria-label="<?= da_h(da_t('next_day', [], 'Next day')) ?>" title="<?= da_h(da_t('next_day', [], 'Next day')) ?> (&rarr;)">&rsaquo;</a>
+            <div class="da-date-jump">
+                <a class="da-btn da-btn-small<?= $selectedDate === $todayDate ? ' is-active' : '' ?>" href="<?= da_h($dateHref($todayDate)) ?>"><?= da_h(bakery_t('common.today')) ?></a>
+                <a class="da-btn da-btn-small<?= $selectedDate === $tomorrowDate ? ' is-active' : '' ?>" href="<?= da_h($dateHref($tomorrowDate)) ?>"><?= da_h(bakery_t('common.tomorrow')) ?></a>
+                <label class="da-date-picker">
+                    <span class="da-sr"><?= da_h(da_t('pick_date', [], 'Pick a date')) ?></span>
+                    <input type="date" id="da-date-input" value="<?= da_h($selectedDate) ?>" aria-label="<?= da_h(da_t('pick_date', [], 'Pick a date')) ?>">
+                </label>
+            </div>
+        </nav>
+    </header>
+
+    <div id="da-board-root">
     <?php if ($routedZeroCount > 0 && $routedZeroHref !== ''): ?>
-        <div class="ops-alert ops-alert-danger" role="alert" style="background:#f8d8d5;color:#6e221b;padding:0.85rem 1rem;border-radius:6px;margin:0.75rem 0;">
+        <div class="ops-alert ops-alert-danger da-alert" role="alert">
             <?php echo htmlspecialchars(bakery_t('driver_assignment.routed_zero_count', ['count' => $routedZeroCount])); ?>
             <a href="<?php echo htmlspecialchars($routedZeroHref); ?>"><?php bakery_te('driver_assignment.routed_zero_link'); ?></a>
         </div>
     <?php endif; ?>
+    <?php $routeLoadNotice = (string)($_GET['route_load'] ?? ''); ?>
+    <?php if ($routeLoadNotice === 'saved'): ?>
+        <div class="ops-alert ops-alert-success da-alert" role="status"><?= htmlspecialchars(bakery_t('route_load.saved')) ?></div>
+    <?php elseif ($routeLoadNotice === 'error'): ?>
+        <div class="ops-alert ops-alert-danger da-alert" role="alert"><?= htmlspecialchars((string)($_GET['msg'] ?? '')) ?></div>
+    <?php endif; ?>
 
-    <!-- Date Navigation -->
-    <div class="date-navigation">
-        <div class="date-info">
-            <h2>Assignments for <?= date('l, F j, Y', strtotime($selectedDate)) ?></h2>
-            <div class="route-summary">
-                <span class="route-count">Standing-route stops: <?= count($standingRoutes) ?></span>
-                <span class="order-count">Daily order records: <?= count($dailyOrders) ?></span>
-            </div>
-        </div>
-        <?php if ($standingLimitLines !== []): ?>
-            <div class="route-stop-limit-banner" role="status">
-                <?php foreach ($standingLimitLines as $standingLimitLine): ?>
-                    <p class="route-stop-limit"><?= htmlspecialchars($standingLimitLine) ?></p>
-                <?php endforeach; ?>
-            </div>
-        <?php endif; ?>
-        <div class="date-controls">
-            <?php echo bakery_build_from_standing_button($selectedDate, 'btn btn-primary'); ?>
-            <a href="?<?php echo htmlspecialchars(http_build_query(bakery_ops_workflow_query(['date' => date('Y-m-d', strtotime($selectedDate . ' -1 day'))]))); ?>" class="btn btn-outline">← Previous Day</a>
-            <a href="?<?php echo htmlspecialchars(http_build_query(bakery_ops_workflow_query(['date' => date('Y-m-d')]))); ?>" class="btn btn-primary">Today</a>
-            <a href="?<?php echo htmlspecialchars(http_build_query(bakery_ops_workflow_query(['date' => date('Y-m-d', strtotime($selectedDate . ' +1 day'))]))); ?>" class="btn btn-outline">Next Day →</a>
-        </div>
-    </div>
-
-    <div class="route-first-guide">
-        <strong><?= htmlspecialchars(bakery_t('driver_assignment.workflow_title')) ?></strong>
-        <span><?= htmlspecialchars(bakery_t('driver_assignment.workflow_help')) ?></span>
-        <span class="guide-save">When the route is right, save it back to the weekday template for next week.</span>
-        <?php if (!empty($standingRoutes)): ?>
-            <span class="guide-status">Configured for this day: <?= count($standingRoutes) ?> stops across <?= count($standingRoutesByDriver) ?> drivers</span>
-        <?php else: ?>
-            <span class="guide-status warning">No standing-route stops are configured for this weekday.</span>
-        <?php endif; ?>
-    </div>
-    
     <?php if (empty($drivers)): ?>
-        <div class="empty-state">
-            <h3>No drivers configured</h3>
-            <p>Add drivers before assigning routes.</p>
+        <div class="da-empty">
+            <h3><?= da_h(da_t('no_drivers', [], 'No drivers yet')) ?></h3>
+            <p><?= da_h(da_t('no_drivers_help', [], 'Add drivers before assigning routes.')) ?></p>
         </div>
     <?php else: ?>
-        <?php if (empty($dailyOrders) && empty($standingRoutes)): ?>
-            <div class="empty-state empty-state-compact">
-                <p>No route stops yet for <?= htmlspecialchars($dayName) ?>.
-                   Use <strong>+ Add One-Time Stop</strong> on a driver below to add someone directly,
-                   or configure standing routes first.</p>
+
+        <section class="da-summary" aria-label="<?= da_h(da_t('summary', [], 'Day at a glance')) ?>">
+            <div class="da-summary-totals">
+                <span class="da-total"><strong><?= count($dailyOrders) ?></strong> <?= da_h(da_t('sum_orders', [], 'orders')) ?></span>
+                <span class="da-total"><strong><?= $routedCount ?></strong> <?= da_h(da_t('sum_routed', [], 'on a route')) ?></span>
+                <?php if (!empty($unassignedOrders)): ?>
+                    <a class="da-total da-total-warn" href="#unassigned-orders"><strong><?= count($unassignedOrders) ?></strong> <?= da_h(da_t('sum_unrouted', [], 'not on a route')) ?></a>
+                <?php endif; ?>
+                <span class="da-total da-total-muted" title="<?= da_h(da_t('sum_standing_help', ['day' => $dayName], 'Stops on the usual :day routes')) ?>">
+                    <strong><?= count($standingRoutes) ?></strong> <?= da_h(da_t('sum_standing', ['day' => $dayName], 'usual :day stops')) ?>
+                </span>
             </div>
-        <?php endif; ?>
-        <?php
-        $routeLoadNotice = (string)($_GET['route_load'] ?? '');
-        $routeLoadStops = [];
-        $panCarryLabels = function_exists('bakery_pan_carry_labels_for_date')
-            ? bakery_pan_carry_labels_for_date($db, $selectedDate)
-            : [];
-        $routeLoadReport = function_exists('bakery_route_load_report')
-            ? bakery_route_load_report($db, $selectedDate)
-            : ['drivers' => [], 'warnings' => []];
-        foreach ($routeLoadReport['drivers'] as $routeLoadDriver) {
-            foreach ($routeLoadDriver['stops'] as $routeLoadStop) {
-                $routeLoadStops[(int)$routeLoadStop['daily_order_id']] = $routeLoadStop;
-            }
-        }
-        $routeLoadStores = [];
-        foreach ($dailyOrders as $routeLoadOrder) {
-            $routeLoadStores[(int)$routeLoadOrder['customer_id']] = [
-                'id' => (int)$routeLoadOrder['customer_id'],
-                'name' => (string)$routeLoadOrder['customer_name'],
-            ];
-        }
-        ?>
-        <?php if ($routeLoadNotice === 'saved'): ?>
-            <div class="ops-alert ops-alert-success" role="status"><?= htmlspecialchars(bakery_t('route_load.saved')) ?></div>
-        <?php elseif ($routeLoadNotice === 'error'): ?>
-            <div class="ops-alert ops-alert-danger" role="alert"><?= htmlspecialchars((string)($_GET['msg'] ?? '')) ?></div>
-        <?php endif; ?>
-        <?php
-        if (function_exists('bakery_route_load_warning_html')) {
-            echo bakery_route_load_warning_html($db, $selectedDate, bakery_current_user());
-        }
-        if (function_exists('bakery_pan_carry_board_html')) {
-            echo bakery_pan_carry_board_html($db, $selectedDate, bakery_current_user());
-        }
-        if (function_exists('bakery_route_load_settings_panel_html')) {
-            echo bakery_route_load_settings_panel_html($db, $selectedDate, array_values($routeLoadStores), bakery_current_user());
-        }
-        ?>
-        <div class="route-plan-heading">
-            <h2>Route Plan for <?= htmlspecialchars(date('F j', strtotime($selectedDate))) ?></h2>
-            <p>Each driver section is a delivery route. Reorder stops here; use Daily Orders separately to manage products and quantities.</p>
-        </div>
-        <?php if ($filterUnassigned && !empty($unassignedOrders)): ?>
-            <div class="unassigned-section ops-attention-row" id="unassigned-orders">
-                <div class="unassigned-header">
-                    <h3>Unassigned orders (<?= count($unassignedOrders) ?>)</h3>
-                    <p class="unassigned-hint">These dated orders have no driver for this date. Build from standing or assign below.</p>
-                </div>
-                <div class="unassigned-orders">
-                    <?php foreach ($unassignedOrders as $order): ?>
-                        <div class="order-item unassigned-item ops-attention-row" id="order-<?= (int)$order['id'] ?>" data-order-id="<?= (int)$order['id'] ?>" data-customer-id="<?= (int)$order['customer_id'] ?>">
-                            <div class="order-info">
-                                <div class="customer-name"><?= bakery_customer_record_link_html((int)$order['customer_id'], $order['customer_name'], $selectedDate) ?>
-                                <?php
-                                echo bakery_ops_render_row_chips($pageExceptions, [
-                                    'customer_id' => (int)$order['customer_id'],
-                                    'daily_order_id' => (int)$order['id'],
-                                    'flags' => ['unassigned' => true],
-                                ], ['date' => $selectedDate, 'return' => (string)$pageReturnKey, 'daily_order_id' => (int)$order['id']]);
-                                ?>
-                                </div>
-                                <div class="customer-address"><?= htmlspecialchars($order['address']) ?></div>
-                            </div>
-                        </div>
+            <?php if (!empty($activeDrivers)): ?>
+                <ul class="da-cards">
+                    <?php foreach ($activeDrivers as $driver): ?>
+                        <?php
+                        $id = (int)$driver['id'];
+                        $stopCount = count($ordersByDriver[$id]['orders'] ?? []);
+                        $load = $routeLoadByDriver[$id] ?? null;
+                        $overStops = $routeMaxStops > 0 && $stopCount > $routeMaxStops;
+                        $overTime = is_array($load) && !empty($load['over_time']);
+                        $missing = isset($routeRestoreByDriver[$id]) ? count($routeRestoreByDriver[$id]['stops']) : 0;
+                        $fill = $routeMaxStops > 0 ? min(100, (int)round($stopCount / $routeMaxStops * 100)) : 0;
+                        ?>
+                        <li>
+                            <a class="da-card<?= ($overStops || $overTime) ? ' is-warn' : '' ?>" href="#driver-<?= $id ?>" data-da-card="<?= $id ?>"
+                               style="--da-driver: <?= da_h($driversById[$id]['color'] ?? '#55606b') ?>">
+                                <span class="da-card-name"><?= da_h((string)$driver['name']) ?></span>
+                                <span class="da-card-stops"><span data-da-count="<?= $id ?>"><?= $stopCount ?></span><?php if ($routeMaxStops > 0): ?><span class="da-card-limit">/<?= $routeMaxStops ?></span><?php endif; ?></span>
+                                <span class="da-meter" aria-hidden="true"><span style="width: <?= $fill ?>%"></span></span>
+                                <?php if (is_array($load) && $canSeeLoad): ?>
+                                    <span class="da-card-finish<?= $overTime ? ' is-late' : '' ?>"><?= da_h(da_t('finish', ['time' => da_clock((int)$load['finish_minutes'])], 'done ~:time')) ?></span>
+                                <?php elseif ($stopCount === 0): ?>
+                                    <span class="da-card-finish"><?= da_h(da_t('no_stops', [], 'No stops yet')) ?></span>
+                                <?php endif; ?>
+                                <?php if ($missing > 0): ?>
+                                    <span class="da-card-flag"><?= da_h($missing === 1 ? da_t('missing_one', [], '1 usual stop missing') : da_t('missing_short', ['count' => $missing], ':count usual stops missing')) ?></span>
+                                <?php elseif ($overStops): ?>
+                                    <span class="da-card-flag"><?= da_h(da_t('over_limit', ['limit' => $routeMaxStops], 'Over the :limit-stop limit')) ?></span>
+                                <?php elseif ($overTime): ?>
+                                    <span class="da-card-flag"><?= da_h(da_t('over_time', ['time' => da_clock($finishAfterMinutes)], 'Finishes after :time')) ?></span>
+                                <?php elseif ($routeMaxStops > 0 && count($standingRoutesByDriver[$id] ?? []) > $routeMaxStops): ?>
+                                    <span class="da-card-flag"><?= da_h(da_t('usual_over_limit', ['limit' => $routeMaxStops, 'day' => $dayName], 'Usual :day route is over the :limit-stop limit')) ?></span>
+                                <?php endif; ?>
+                            </a>
+                        </li>
                     <?php endforeach; ?>
-                </div>
+                </ul>
+            <?php endif; ?>
+            <?php
+            if ($canSeeLoad) {
+                echo bakery_pan_carry_board_html($db, $selectedDate, bakery_current_user());
+            }
+            ?>
+        </section>
+
+        <?php if (empty($dailyOrders) && empty($standingRoutes)): ?>
+            <div class="da-empty da-empty-compact">
+                <p><?= da_h(da_t('empty_day', ['day' => $dayName], 'Nothing is planned for this :day yet. Use Add stop on a driver, or set up the usual routes first.')) ?></p>
+            </div>
+        <?php elseif (empty($dailyOrders)): ?>
+            <div class="da-empty da-empty-compact">
+                <p><?= da_h(da_t('not_built', ['count' => count($standingRoutes), 'day' => $dayName], 'The usual :day routes have :count stops. Build the route plan to put them on this date.')) ?></p>
+                <button type="button" class="da-btn da-btn-primary" data-da-build><?= da_h(da_t('build', [], 'Build route plan')) ?></button>
             </div>
         <?php endif; ?>
-        <div class="driver-assignments">
-            <?php foreach ($drivers as $driver): ?>
+
+        <div class="da-toolbar">
+            <label class="da-search">
+                <span class="da-sr"><?= da_h(da_t('search_label', [], 'Find a store')) ?></span>
+                <input type="search" id="da-search" placeholder="<?= da_h(da_t('search', [], 'Find a store')) ?>  ( / )" autocomplete="off">
+                <span class="da-search-count" id="da-search-count" aria-live="polite"></span>
+            </label>
+            <button type="button" class="da-btn da-btn-small" data-da-collapse="all"><?= da_h(da_t('collapse_all', [], 'Collapse all')) ?></button>
+            <button type="button" class="da-btn da-btn-small" data-da-collapse="none"><?= da_h(da_t('expand_all', [], 'Expand all')) ?></button>
+            <details class="da-help">
+                <summary><?= da_h(da_t('how_title', [], 'How this page works')) ?></summary>
+                <p><?= da_h(bakery_t('driver_assignment.workflow_help')) ?></p>
+                <p><?= da_h(da_t('how_move', [], 'To move a stop, press Move and pick a driver, or drag it onto another driver. Tick several stops to move them together. Every move can be undone from the message at the bottom.')) ?></p>
+                <p><?= da_h(da_t('how_weekday', ['day' => $dayName], 'When the routes are right, Save as the usual :day route makes them the starting point for every :day.')) ?></p>
+                <p class="da-keys"><?= da_h(da_t('keys_hint', [], 'Keys: ← → change day, T today, / find a store, Esc close')) ?></p>
+            </details>
+        </div>
+
+        <div class="da-board">
+            <?php foreach ($activeDrivers as $driver): ?>
                 <?php
-                $standingDriverRoutes = $standingRoutesByDriver[$driver['id']] ?? [];
-                $restoreGroup = $routeRestoreByDriver[(int)$driver['id']] ?? null;
+                $id = (int)$driver['id'];
+                $driverName = (string)$driver['name'];
+                $standingDriverRoutes = $standingRoutesByDriver[$id] ?? [];
+                $restoreGroup = $routeRestoreByDriver[$id] ?? null;
                 $missingRouteCount = $restoreGroup ? count($restoreGroup['stops']) : 0;
                 $restoreLabel = $restoreGroup['label'] ?? '';
                 $restoreConfirm = $restoreGroup['confirm'] ?? '';
-                $driverOrders = $ordersByDriver[$driver['id']] ?? ['orders' => []];
+                $driverOrders = $ordersByDriver[$id]['orders'] ?? [];
+                $stopCount = count($driverOrders);
+                $load = $routeLoadByDriver[$id] ?? null;
+                $note = $appUseNote($id);
+                $limitLine = bakery_route_stop_limit_line($driverName, $stopCount, $routeMaxStops);
+                $start = is_array($load)
+                    ? bakery_route_load_clock_minutes((string)$load['start'])
+                    : (int)$daConfig['routeStart'];
                 ?>
-                <div class="driver-section" data-driver-id="<?= $driver['id'] ?>">
-                    <div class="driver-header">
-                        <div class="driver-heading">
-                            <h3><?= htmlspecialchars($driver['name']) ?></h3>
-                            <?= bakery_driver_last_used_html($driverAppUse[(int)$driver['id']] ?? ['label' => '', 'stale' => true]) ?>
-                            <?php
-                            $datedStopCount = count($driverOrders['orders']);
-                            $datedLimitLine = bakery_route_stop_limit_line((string)$driver['name'], $datedStopCount, $routeMaxStops);
-                            if ($datedLimitLine !== null):
-                            ?>
-                                <p class="route-stop-limit" role="status"><?= htmlspecialchars($datedLimitLine) ?></p>
+                <section class="da-driver driver-section" id="driver-<?= $id ?>" data-driver-id="<?= $id ?>"
+                         data-driver-name="<?= da_h($driverName) ?>" data-start="<?= $start ?>"
+                         style="--da-driver: <?= da_h($driversById[$id]['color'] ?? '#55606b') ?>">
+                    <header class="da-driver-head">
+                        <button type="button" class="da-collapse" data-da-toggle="<?= $id ?>" aria-expanded="true"
+                                aria-controls="da-list-<?= $id ?>" aria-label="<?= da_h(da_t('toggle', ['name' => $driverName], 'Show or hide :name\'s stops')) ?>"></button>
+                        <div class="da-driver-title">
+                            <h2><?= da_h($driverName) ?></h2>
+                            <p class="da-driver-facts">
+                                <span class="da-fact"><span data-da-count="<?= $id ?>"><?= $stopCount ?></span> <?= da_h($stopCount === 1 ? da_t('stop_word', [], 'stop') : da_t('stops_word', [], 'stops')) ?></span>
+                                <?php if (is_array($load) && $canSeeLoad): ?>
+                                    <span class="da-fact<?= !empty($load['over_time']) ? ' is-late' : '' ?>" title="<?= da_h(da_t('finish_help', ['start' => da_clock($start)], 'Starts :start. Uses past visit times when there are enough.')) ?>">
+                                        <?= da_h(da_t('finish', ['time' => da_clock((int)$load['finish_minutes'])], 'done ~:time')) ?>
+                                    </span>
+                                <?php endif; ?>
+                                <?php if (!empty($standingDriverRoutes)): ?>
+                                    <?php $usualLimitLine = bakery_route_stop_limit_line($driverName, count($standingDriverRoutes), $routeMaxStops); ?>
+                                    <span class="da-fact <?= $usualLimitLine !== null ? 'is-late' : 'da-fact-muted' ?>"<?= $usualLimitLine !== null ? ' title="' . da_h(da_t('usual_over_limit', ['limit' => $routeMaxStops, 'day' => $dayName], 'Usual :day route is over the :limit-stop limit')) . '"' : '' ?>><?= da_h(da_t('usual_count', ['count' => count($standingDriverRoutes), 'day' => $dayName], ':count on the usual :day route')) ?></span>
+                                <?php endif; ?>
+                                <?php if ($note['stale']): ?>
+                                    <span class="da-fact da-app-note"><?= da_h($note['text']) ?></span>
+                                <?php endif; ?>
+                            </p>
+                            <?php if ($limitLine !== null): ?>
+                                <p class="da-limit route-stop-limit" role="status"><?= da_h($limitLine) ?></p>
                             <?php endif; ?>
                         </div>
-                        <div class="driver-controls">
+                        <div class="da-driver-actions">
                             <?php if ($missingRouteCount > 0): ?>
-                                <button class="btn btn-sm btn-warning restore-missing-stops" data-confirm="<?= htmlspecialchars($restoreConfirm, ENT_QUOTES) ?>" data-add-count="<?= (int)$missingRouteCount ?>" onclick="assignFromStandingRoutes(<?= (int)$driver['id'] ?>, this)">
+                                <button type="button" class="da-btn da-btn-warn restore-missing-stops" data-confirm="<?= htmlspecialchars($restoreConfirm, ENT_QUOTES) ?>" data-add-count="<?= (int)$missingRouteCount ?>" data-da-restore="<?= $id ?>">
                                     <?= htmlspecialchars($restoreLabel) ?>
                                 </button>
                             <?php endif; ?>
-                            <?php if (!empty($driverOrders['orders'])): ?>
-                                <select class="driver-select move-all-select" id="move-all-select-<?= $driver['id'] ?>" title="Move all stops to another driver">
-                                    <option value="">Move all to…</option>
-                                    <?php foreach ($drivers as $otherDriver): ?>
-                                        <?php if ((int)$otherDriver['id'] !== (int)$driver['id']): ?>
-                                            <option value="<?= (int)$otherDriver['id'] ?>"><?= htmlspecialchars(bakery_driver_choice_label((string)$otherDriver['name'], $driverAppUse[(int)$otherDriver['id']] ?? ['label' => '', 'stale' => true])) ?></option>
-                                        <?php endif; ?>
-                                    <?php endforeach; ?>
-                                </select>
-                                <button type="button" class="btn btn-sm btn-outline-primary" onclick="moveAllStops(<?= $driver['id'] ?>)">
-                                    Move all
-                                </button>
+                            <button type="button" class="da-btn" data-da-add="<?= $id ?>">+ <?= da_h(da_t('add_stop', [], 'Add stop')) ?></button>
+                            <?php if ($stopCount > 1): ?>
+                                <button type="button" class="da-btn" data-da-optimize="<?= $id ?>" title="<?= da_h(da_t('optimize_help', [], 'Suggest a faster order that keeps deliver-by times')) ?>"><?= da_h(da_t('optimize', [], 'Suggest order')) ?></button>
                             <?php endif; ?>
-                            <button class="btn btn-sm btn-outline-primary" onclick="openAddCustomerModal(<?= $driver['id'] ?>)">
-                                + Add One-Time Stop
-                            </button>
-                            <button class="btn btn-sm btn-primary" onclick="optimizeRoute(<?= $driver['id'] ?>)">
-                                🚀 Optimize Route
-                            </button>
-                            <button class="btn btn-sm btn-secondary" onclick="editAssignments(<?= $driver['id'] ?>)">
-                                ✏️ Edit
-                            </button>
-                        </div>
-                    </div>
-                    
-                    <div class="driver-orders">
-                        <div class="driver-stop-summary">
-                            <?= count($driverOrders['orders']) ?> assigned stop<?= count($driverOrders['orders']) === 1 ? '' : 's' ?>
-                            <?php if (!empty($standingDriverRoutes)): ?>
-                                · <?= count($standingDriverRoutes) ?> standing-route stop<?= count($standingDriverRoutes) === 1 ? '' : 's' ?>
-                            <?php endif; ?>
-                            <?php if (!empty($driverOrders['orders'])): ?>
-                                · <span class="route-time-estimate" title="Calculating route times…"></span>
-                            <?php endif; ?>
-                        </div>
-                        
-                        <div class="orders-list">
-                            <div class="route-order-list<?= empty($driverOrders['orders']) ? ' route-order-list-empty' : '' ?>" data-driver-id="<?= $driver['id'] ?>">
-                            <?php if (empty($driverOrders['orders'])): ?>
-                                <div class="no-orders no-orders-inline">
-                                    <?php if (!empty($standingDriverRoutes)): ?>
-                                        <p class="route-stop-count"><?= count($standingDriverRoutes) ?> standing-route stop<?= count($standingDriverRoutes) === 1 ? '' : 's' ?> configured</p>
-                                        <?php if (empty($dailyOrders)): ?>
-                                            <p>Click <strong>Build Route Plan</strong> above to create the dated route.</p>
-                                        <?php elseif ($missingRouteCount > 0): ?>
-                                            <p><?= htmlspecialchars(bakery_t('driver_assignment.restore_missing_hint', ['label' => $restoreLabel])) ?></p>
-                                        <?php else: ?>
-                                            <p class="drop-hint">Drop stops here to assign to this driver</p>
-                                        <?php endif; ?>
-                                    <?php else: ?>
-                                        <p>No standing-route stops for this driver on <?= htmlspecialchars($dayName) ?>.</p>
-                                        <p class="drop-hint">Drop stops here to assign to this driver</p>
+                            <details class="da-menu da-menu-right">
+                                <summary class="da-btn da-btn-icon" aria-label="<?= da_h(da_t('more_for', ['name' => $driverName], 'More for :name')) ?>">&#8943;</summary>
+                                <div class="da-menu-panel" role="menu">
+                                    <?php if ($stopCount > 0): ?>
+                                        <button type="button" role="menuitem" data-da-move-all="<?= $id ?>"><?= da_h(da_t('move_all', [], 'Move all stops to another driver')) ?></button>
+                                        <button type="button" role="menuitem" data-da-select-all="<?= $id ?>"><?= da_h(da_t('select_all_route', [], 'Select all stops on this route')) ?></button>
                                     <?php endif; ?>
+                                    <button type="button" role="menuitem" data-da-edit="<?= $id ?>"><?= da_h(da_t('edit_times', [], 'Edit stop numbers and times')) ?></button>
                                 </div>
+                            </details>
+                        </div>
+                    </header>
+                    <ol class="da-stops route-order-list<?= $stopCount === 0 ? ' is-empty' : '' ?>" id="da-list-<?= $id ?>" data-driver-id="<?= $id ?>">
+                        <?php foreach ($driverOrders as $index => $order): ?>
+                            <?= $renderStop($order, $id, $index + 1) ?>
+                        <?php endforeach; ?>
+                        <li class="da-drop-hint" aria-hidden="true">
+                            <?php if ($stopCount === 0 && $missingRouteCount > 0): ?>
+                                <?= da_h(bakery_t('driver_assignment.restore_missing_hint', ['label' => $restoreLabel])) ?>
+                            <?php elseif ($stopCount === 0 && empty($dailyOrders) && !empty($standingDriverRoutes)): ?>
+                                <?= da_h(da_t('build_hint', [], 'Build the route plan to fill this route.')) ?>
                             <?php else: ?>
-                                    <?php foreach ($driverOrders['orders'] as $order): ?>
-                                        <?php
-                                        $isLocked = in_array($order['delivery_status'] ?? '', ['delivered', 'in_transit'], true);
-                                        ?>
-                                        <div class="order-item<?= $isLocked ? ' order-item-locked' : '' ?><?= (($order['delivery_status'] ?? '') === 'failed') ? ' ops-attention-row' : '' ?>"
-                                             id="order-<?= (int)$order['id'] ?>"
-                                             data-order-id="<?= $order['id'] ?>"
-                                             data-address="<?= htmlspecialchars($order['address']) ?>"
-                                             data-delivery-minutes="<?= (int)$order['delivery_time'] ?>"
-                                             data-deliver-by="<?= htmlspecialchars($order['deliver_by'] ?? '') ?>"
-                                             data-deliver-after="<?= htmlspecialchars($order['deliver_after'] ?? '') ?>"
-                                             data-delivery-status="<?= htmlspecialchars($order['delivery_status'] ?? 'pending') ?>"
-                                             draggable="<?= $isLocked ? 'false' : 'true' ?>">
-                                            <div class="drag-handle"><?= $isLocked ? '🔒' : '⋮⋮' ?></div>
-                                            <div class="order-info">
-                                                <div class="customer-name"><?= bakery_customer_record_link_html((int)$order['customer_id'], $order['customer_name'], $selectedDate) ?>
-                                                <?php
-                                                $orderFlags = [];
-                                                if (($order['delivery_status'] ?? '') === 'failed') {
-                                                    $orderFlags['failed_delivery'] = true;
-                                                }
-                                                echo bakery_ops_render_row_chips($pageExceptions, [
-                                                    'customer_id' => (int)$order['customer_id'],
-                                                    'daily_order_id' => (int)$order['id'],
-                                                    'driver_id' => (int)($order['assigned_driver_id'] ?? 0),
-                                                    'flags' => $orderFlags,
-                                                ], ['date' => $selectedDate, 'return' => (string)$pageReturnKey, 'daily_order_id' => (int)$order['id']]);
-                                                ?>
-                                                </div>
-                                                <div class="customer-address"><?= htmlspecialchars($order['address']) ?></div>
-                                                <?php
-                                                $carryRow = $panCarryLabels[(int)$order['customer_id']] ?? null;
-                                                if (is_array($carryRow)) {
-                                                    echo bakery_pan_carry_stop_badge_html([
-                                                        'carry_label' => (string)($carryRow['label'] ?? ''),
-                                                        'carry_id' => (int)($carryRow['id'] ?? 0),
-                                                    ], $selectedDate, bakery_current_user());
-                                                }
-                                                $loadStop = $routeLoadStops[(int)$order['id']] ?? null;
-                                                ?>
-                                                <div class="order-details">
-                                                    <span class="route-order">#<?= $order['route_order'] ?></span>
-                                                    <span class="delivery-time"><?= $order['scheduled_delivery_time'] ?: 'TBD' ?></span>
-                                                    <span class="order-amount">$<?= number_format($order['total_amount'], 2) ?></span>
-                                                    <?php if (is_array($loadStop) && bakery_route_load_viewer_may_see_warning(bakery_current_user())): ?>
-                                                        <span class="route-load-estimate"><?= htmlspecialchars(bakery_route_load_estimate_label((int)$loadStop['service'], (string)$loadStop['service_source'], (int)$loadStop['service_samples'])) ?></span>
-                                                        <?php if ((string)$loadStop['drive_source'] !== 'first'): ?>
-                                                            <span class="route-load-estimate"><?= htmlspecialchars(bakery_route_load_estimate_label((int)$loadStop['drive'], (string)$loadStop['drive_source'], (int)$loadStop['drive_samples'])) ?></span>
-                                                        <?php endif; ?>
-                                                    <?php endif; ?>
-                                                    <?php if ($isLocked): ?>
-                                                        <span class="delivery-status-badge"><?= htmlspecialchars($order['delivery_status']) ?></span>
-                                                    <?php endif; ?>
-                                                </div>
-                                            </div>
-                                            <div class="order-actions">
-                                                <?php if (!$isLocked): ?>
-                                                    <select class="driver-select move-stop-select"
-                                                            title="Move to another driver"
-                                                            onchange="moveStopToDriver(<?= $order['id'] ?>, <?= $driver['id'] ?>, this)">
-                                                        <option value="">Move to…</option>
-                                                        <?php foreach ($drivers as $otherDriver): ?>
-                                                            <?php if ((int)$otherDriver['id'] !== (int)$driver['id']): ?>
-                                                                <option value="<?= (int)$otherDriver['id'] ?>"><?= htmlspecialchars(bakery_driver_choice_label((string)$otherDriver['name'], $driverAppUse[(int)$otherDriver['id']] ?? ['label' => '', 'stale' => true])) ?></option>
-                                                            <?php endif; ?>
-                                                        <?php endforeach; ?>
-                                                    </select>
-                                                <?php endif; ?>
-                                                <?php if ($isLocked): ?>
-                                                    <span class="route-stop-lock-note" title="Completed and in-transit stops stay on their recorded route">Locked</span>
-                                                <?php else: ?>
-                                                    <a class="btn btn-sm btn-outline-primary"
-                                                       href="daily_orders.php?date=<?= urlencode($selectedDate) ?>&view=edit&review=all#order-<?= (int)$order['id'] ?>">
-                                                        <?= htmlspecialchars(bakery_t('driver_assignment.edit_dated_order')) ?>
-                                                    </a>
-                                                    <button class="btn btn-sm btn-outline-danger" onclick="removeAssignmentFromDatabase(<?= $order['id'] ?>)">
-                                                        <?= htmlspecialchars(bakery_t('driver_assignment.unassign_stop')) ?>
-                                                    </button>
-                                                <?php endif; ?>
-                                            </div>
-                                        </div>
-                                    <?php endforeach; ?>
+                                <?= da_h(da_t('drop_here', ['name' => $driverName], 'Drop a stop here to give it to :name')) ?>
                             <?php endif; ?>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+                        </li>
+                    </ol>
+                </section>
             <?php endforeach; ?>
-            
-            <!-- Unassigned Orders -->
-            <?php if (!empty($otherUnassignedOrders)): ?>
-                <div class="unassigned-section">
-                    <div class="unassigned-header">
-                        <h3>Other Daily Orders (<?= count($otherUnassignedOrders) ?>)</h3>
-                        <p class="unassigned-hint"><?= htmlspecialchars(bakery_t('driver_assignment.other_orders_help', ['day' => $dayName])) ?></p>
-                    </div>
-                    <div class="bulk-assign-bar">
-                        <label class="bulk-select-all">
-                            <input type="checkbox" id="select-all-unassigned" onchange="toggleSelectAllUnassigned(this.checked)">
-                            Select all
-                        </label>
-                        <span class="bulk-selected-count" id="bulk-selected-count">0 selected</span>
-                        <select id="bulk-driver-select" class="driver-select">
-                            <option value="">Assign selected to…</option>
-                            <?php foreach ($drivers as $driver): ?>
-                                <option value="<?= $driver['id'] ?>"><?= htmlspecialchars(bakery_driver_choice_label((string)$driver['name'], $driverAppUse[(int)$driver['id']] ?? ['label' => '', 'stale' => true])) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                        <button type="button" class="btn btn-primary" onclick="assignSelectedToDriver()">
-                            Assign selected
-                        </button>
-                    </div>
-                    <div class="unassigned-week-header">
-                        <div class="unassigned-week-header-store">Store</div>
-                        <div class="unassigned-week-header-days">
-                            <?php foreach ($weekDayLabels as $dayNum => $dayLabel): ?>
-                                <div class="unassigned-week-header-day<?= (int)$dayNum === (int)$dayOfWeek ? ' is-current-day' : '' ?>">
-                                    <?= htmlspecialchars($dayLabel) ?>
+
+            <?php if (!empty($idleDrivers)): ?>
+                <section class="da-idle" aria-label="<?= da_h(da_t('idle_heading', ['day' => $dayName], 'Not driving this :day')) ?>">
+                    <h2 class="da-idle-title"><?= da_h(da_t('idle_heading', ['day' => $dayName], 'Not driving this :day')) ?></h2>
+                    <ul class="da-idle-list">
+                        <?php foreach ($idleDrivers as $driver): ?>
+                            <?php $id = (int)$driver['id']; $note = $appUseNote($id); ?>
+                            <li class="da-idle-driver driver-section" id="driver-<?= $id ?>" data-driver-id="<?= $id ?>"
+                                data-driver-name="<?= da_h((string)$driver['name']) ?>" data-start="<?= (int)$daConfig['routeStart'] ?>"
+                                style="--da-driver: <?= da_h($driversById[$id]['color'] ?? '#55606b') ?>">
+                                <div class="da-idle-head">
+                                    <strong><?= da_h((string)$driver['name']) ?></strong>
+                                    <?php if ($note['stale']): ?><span class="da-app-note"><?= da_h($note['text']) ?></span><?php endif; ?>
                                 </div>
-                            <?php endforeach; ?>
+                                <button type="button" class="da-btn da-btn-small" data-da-add="<?= $id ?>">+ <?= da_h(da_t('add_stop', [], 'Add stop')) ?></button>
+                                <ol class="da-stops route-order-list is-empty" data-driver-id="<?= $id ?>">
+                                    <li class="da-drop-hint" aria-hidden="true"><?= da_h(da_t('drop_here_short', [], 'Drop a stop here')) ?></li>
+                                </ol>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                </section>
+            <?php endif; ?>
+
+            <?php if (!empty($unassignedOrders)): ?>
+                <section class="da-unrouted<?= $filterUnassigned ? ' ops-attention-row' : '' ?>" id="unassigned-orders">
+                    <header class="da-unrouted-head">
+                        <div>
+                            <h2><?= da_h(da_t('unrouted_title', ['count' => count($unassignedOrders)], 'Not on a route (:count)')) ?></h2>
+                            <p><?= da_h(bakery_t('driver_assignment.other_orders_help', ['day' => $dayName])) ?></p>
                         </div>
-                        <div class="unassigned-week-header-actions">Actions</div>
-                    </div>
-                    <div class="unassigned-orders">
-                        <?php foreach ($otherUnassignedOrders as $order): ?>
+                        <div class="da-unrouted-bulk">
+                            <label class="da-select-all">
+                                <input type="checkbox" id="select-all-unassigned" data-da-select-unrouted>
+                                <?= da_h(da_t('select_all', [], 'Select all')) ?>
+                            </label>
+                        </div>
+                    </header>
+                    <ul class="da-unrouted-list unassigned-orders">
+                        <?php foreach ($unassignedOrders as $order): ?>
                             <?php
+                            $orderId = (int)$order['id'];
                             $customerId = (int)$order['customer_id'];
                             $customerWeeklyRoutes = $weeklyStandingRoutesByCustomer[$customerId] ?? [];
+                            $usualDriverId = (int)($standingDriverByCustomer[$customerId] ?? ($customerWeeklyRoutes[$dayOfWeek]['driver_id'] ?? 0));
+                            $usualDriverName = (string)($driversById[$usualDriverId]['name'] ?? '');
+                            $search = strtolower(trim((string)$order['customer_name'] . ' ' . (string)$order['address']));
                             ?>
-                            <div class="order-item unassigned-item" id="order-<?= (int)$order['id'] ?>" data-order-id="<?= $order['id'] ?>" data-customer-id="<?= $customerId ?>">
-                                <label class="order-check">
-                                    <input type="checkbox"
-                                           class="unassigned-checkbox"
-                                           value="<?= (int)$order['id'] ?>"
-                                           onchange="updateBulkSelectedCount()">
+                            <li class="da-unrouted-item unassigned-item" id="order-<?= $orderId ?>" data-order-id="<?= $orderId ?>"
+                                data-customer-id="<?= $customerId ?>" data-name="<?= da_h((string)$order['customer_name']) ?>" data-search="<?= da_h($search) ?>">
+                                <label class="da-check">
+                                    <input type="checkbox" class="da-unrouted-check unassigned-checkbox" value="<?= $orderId ?>"
+                                           aria-label="<?= da_h(da_t('select_named', ['store' => (string)$order['customer_name']], 'Select :store')) ?>">
                                 </label>
-                                <div class="order-info">
-                                    <div class="customer-name"><?= bakery_customer_record_link_html((int)$order['customer_id'], $order['customer_name'], $selectedDate) ?>
-                                    <?php
-                                    echo bakery_ops_render_row_chips($pageExceptions, [
-                                        'customer_id' => $customerId,
-                                        'daily_order_id' => (int)$order['id'],
-                                        'flags' => ['unassigned' => true],
-                                    ], ['date' => $selectedDate, 'return' => (string)$pageReturnKey, 'daily_order_id' => (int)$order['id']]);
-                                    ?>
-                                    </div>
-                                    <div class="customer-address"><?= htmlspecialchars($order['address']) ?></div>
-                                    <div class="order-details">
-                                        <span class="order-amount">$<?= number_format($order['total_amount'], 2) ?></span>
-                                    </div>
-                                </div>
-                                <div class="weekly-standing-routes">
-                                    <?php foreach ($weekDayLabels as $dayNum => $dayLabel): ?>
+                                <div class="da-stop-main">
+                                    <div class="da-stop-name customer-name">
+                                        <?= bakery_customer_record_link_html($customerId, $order['customer_name'], $selectedDate) ?>
                                         <?php
-                                        $routeInfo = $customerWeeklyRoutes[(int)$dayNum] ?? null;
-                                        $selectedDriverId = $routeInfo['driver_id'] ?? 0;
-                                        $dayClass = (int)$dayNum === (int)$dayOfWeek ? ' is-current-day' : '';
-                                        $selectStyle = $selectedDriverId > 0
-                                            ? 'background-color:' . htmlspecialchars($routeInfo['driver_color']) . ';color:#fff;border-color:transparent;'
-                                            : '';
+                                        echo bakery_ops_render_row_chips($pageExceptions, [
+                                            'customer_id' => $customerId,
+                                            'daily_order_id' => $orderId,
+                                            'flags' => [],
+                                        ], ['date' => $selectedDate, 'return' => (string)$pageReturnKey, 'daily_order_id' => $orderId]);
                                         ?>
-                                        <div class="weekly-route-day<?= $dayClass ?>">
-                                            <select class="standing-route-select driver-select"
-                                                    data-customer-id="<?= $customerId ?>"
-                                                    data-day="<?= (int)$dayNum ?>"
-                                                    title="<?= htmlspecialchars($dayLabel) ?> standing route"
-                                                    style="<?= $selectStyle ?>"
-                                                    onchange="saveStandingRoute(this)">
- <option value="0">-</option>
-                                                <?php foreach ($drivers as $driver): ?>
-                                                    <option value="<?= (int)$driver['id'] ?>"<?= $selectedDriverId === (int)$driver['id'] ? ' selected' : '' ?>>
-                                                        <?= htmlspecialchars(bakery_driver_choice_label((string)$driver['name'], $driverAppUse[(int)$driver['id']] ?? ['label' => '', 'stale' => true])) ?>
-                                                    </option>
+                                    </div>
+                                    <div class="da-stop-meta">
+                                        <span class="da-stop-address"><?= da_h((string)$order['address']) ?></span>
+                                        <span class="da-stop-amount">$<?= number_format((float)$order['total_amount'], 2) ?></span>
+                                    </div>
+                                    <details class="da-weekly">
+                                        <summary><?= da_h(da_t('weekly_label', [], 'Usual driver each week')) ?>
+                                            <span class="da-weekly-preview">
+                                                <?php foreach ($weekDayLabels as $dayNum => $dayLabel): ?>
+                                                    <?php $routeInfo = $customerWeeklyRoutes[(int)$dayNum] ?? null; ?>
+                                                    <span class="da-weekly-dot<?= $routeInfo ? ' is-set' : '' ?>" style="<?= $routeInfo ? '--da-driver:' . da_h((string)$routeInfo['driver_color']) : '' ?>"
+                                                          title="<?= da_h($dayLabel . ': ' . ($routeInfo['driver_name'] ?? '—')) ?>"><?= da_h(function_exists('mb_substr') ? mb_substr($dayLabel, 0, 1) : substr($dayLabel, 0, 1)) ?></span>
                                                 <?php endforeach; ?>
-                                            </select>
+                                            </span>
+                                        </summary>
+                                        <div class="da-weekly-grid">
+                                            <?php foreach ($weekDayLabels as $dayNum => $dayLabel): ?>
+                                                <?php
+                                                $routeInfo = $customerWeeklyRoutes[(int)$dayNum] ?? null;
+                                                $selectedDriverId = (int)($routeInfo['driver_id'] ?? 0);
+                                                ?>
+                                                <label class="da-weekly-day<?= (int)$dayNum === $dayOfWeek ? ' is-current-day' : '' ?>">
+                                                    <span><?= da_h($dayLabel) ?></span>
+                                                    <select class="standing-route-select" data-customer-id="<?= $customerId ?>" data-day="<?= (int)$dayNum ?>"
+                                                            style="<?= $selectedDriverId > 0 ? '--da-driver:' . da_h((string)$routeInfo['driver_color']) : '' ?>"
+                                                            data-da-standing>
+                                                        <option value="0">&mdash;</option>
+                                                        <?php foreach ($drivers as $optionDriver): ?>
+                                                            <option value="<?= (int)$optionDriver['id'] ?>"<?= $selectedDriverId === (int)$optionDriver['id'] ? ' selected' : '' ?>><?= da_h((string)$optionDriver['name']) ?></option>
+                                                        <?php endforeach; ?>
+                                                    </select>
+                                                </label>
+                                            <?php endforeach; ?>
                                         </div>
-                                    <?php endforeach; ?>
+                                    </details>
                                 </div>
-                                <div class="unassigned-row-actions">
-                                    <a class="btn btn-sm btn-outline-primary"
-                                       href="daily_orders.php?date=<?= urlencode($selectedDate) ?>&view=edit&review=all#order-<?= (int)$order['id'] ?>">
-                                        <?= htmlspecialchars(bakery_t('driver_assignment.edit_dated_order')) ?>
-                                    </a>
+                                <div class="da-stop-actions">
+                                    <?php if ($usualDriverId > 0 && $usualDriverName !== ''): ?>
+                                        <button type="button" class="da-btn da-btn-primary da-btn-small" data-da-assign-to="<?= $usualDriverId ?>" data-order="<?= $orderId ?>"
+                                                title="<?= da_h(da_t('usual_driver', ['name' => $usualDriverName, 'day' => $dayName], 'Usually on :name\'s :day route')) ?>">
+                                            <?= da_h(da_t('add_to', ['name' => $usualDriverName], 'Add to :name')) ?>
+                                        </button>
+                                    <?php endif; ?>
+                                    <button type="button" class="da-btn da-btn-small" data-da-assign="<?= $orderId ?>" aria-haspopup="menu">
+                                        <?= da_h(da_t('assign', [], 'Assign')) ?> <span aria-hidden="true">&#9662;</span>
+                                    </button>
+                                    <a class="da-btn da-btn-small da-btn-quiet" href="<?= da_h($editOrderHref($orderId)) ?>"><?= da_h(bakery_t('driver_assignment.edit_dated_order')) ?></a>
                                 </div>
-                            </div>
+                            </li>
                         <?php endforeach; ?>
-                    </div>
-                </div>
+                    </ul>
+                </section>
             <?php endif; ?>
         </div>
+
+        <?php if ($canSeeLoad): ?>
+            <section class="da-tools" id="da-tools">
+                <?php echo bakery_route_load_settings_panel_html($db, $selectedDate, array_values($routeLoadStores), bakery_current_user()); ?>
+            </section>
+        <?php endif; ?>
     <?php endif; ?>
+    </div>
 </div>
+
+<div class="da-selection" id="da-selection" hidden>
+    <span class="da-selection-count" id="da-selection-count"></span>
+    <button type="button" class="da-btn da-btn-primary" data-da-move-selected><?= da_h(da_t('move_selected', [], 'Move to…')) ?></button>
+    <button type="button" class="da-btn" data-da-unassign-selected><?= da_h(da_t('unassign_selected', [], 'Take off route')) ?></button>
+    <button type="button" class="da-btn da-btn-quiet" data-da-clear-selection><?= da_h(da_t('clear_selection', [], 'Clear')) ?></button>
+</div>
+<div class="da-picker" id="da-picker" role="menu" hidden></div>
+<div class="da-toasts" id="da-toasts" aria-live="polite"></div>
 
 <!-- Route Optimization Modal -->
 <div id="route-modal" class="modal-overlay" style="display: none;">
     <div class="modal">
         <div class="modal-header">
-            <h3>Route Optimization</h3>
-            <button class="close-btn" onclick="closeRouteModal()">&times;</button>
+            <h3><?= da_h(da_t('optimize_title', [], 'Suggested order')) ?></h3>
+            <button type="button" class="close-btn" onclick="closeRouteModal()" aria-label="<?= da_h($daText['close']) ?>">&times;</button>
         </div>
         <div class="modal-body">
             <div id="route-map" style="height: 400px; width: 100%; margin-bottom: 20px;"></div>
@@ -762,8 +1038,8 @@ try {
             <div id="route-list"></div>
         </div>
         <div class="modal-footer">
-            <button class="btn btn-primary" onclick="saveOptimizedRoute()">Save Route</button>
-            <button class="btn btn-secondary" onclick="closeRouteModal()">Cancel</button>
+            <button type="button" class="btn btn-primary" onclick="saveOptimizedRoute()"><?= da_h(da_t('use_order', [], 'Use this order')) ?></button>
+            <button type="button" class="btn btn-secondary" onclick="closeRouteModal()"><?= da_h(da_t('cancel', [], 'Cancel')) ?></button>
         </div>
     </div>
 </div>
@@ -772,34 +1048,33 @@ try {
 <div id="add-customer-modal" class="modal-overlay" style="display: none;">
     <div class="modal add-customer-modal">
         <div class="modal-header">
-            <h3>Add a One-Time Stop</h3>
-            <button type="button" class="close-btn" onclick="closeAddCustomerModal()">&times;</button>
+            <h3><?= da_h(da_t('add_title', [], 'Add a stop for this day')) ?></h3>
+            <button type="button" class="close-btn" onclick="closeAddCustomerModal()" aria-label="<?= da_h($daText['close']) ?>">&times;</button>
         </div>
         <div class="modal-body">
             <p class="add-customer-intro">
-                Choose the customer and they will be added to this driver's route for
-                <?= htmlspecialchars(date('l, F j', strtotime($selectedDate))) ?> only.
+                <?= da_h(da_t('add_intro', ['date' => $selectedDateLabel], 'The store is added to this driver\'s route for :date only.')) ?>
             </p>
             <input type="hidden" id="add-customer-driver-id" value="">
             <label class="add-customer-field">
-                <span>Driver</span>
+                <span><?= da_h(da_t('driver', [], 'Driver')) ?></span>
                 <select id="add-customer-driver-select" class="driver-select">
                     <?php foreach ($drivers as $driver): ?>
-                        <option value="<?= (int)$driver['id'] ?>"><?= htmlspecialchars(bakery_driver_choice_label((string)$driver['name'], $driverAppUse[(int)$driver['id']] ?? ['label' => '', 'stale' => true])) ?></option>
+                        <option value="<?= (int)$driver['id'] ?>"><?= da_h((string)$driver['name']) ?></option>
                     <?php endforeach; ?>
                 </select>
             </label>
             <label class="add-customer-field">
-                <span>Customer</span>
+                <span><?= da_h(da_t('store', [], 'Store')) ?></span>
                 <input type="search" id="add-customer-search" class="add-customer-search"
-                       placeholder="Search by name, address, or zone…" autocomplete="off">
+                       placeholder="<?= da_h(da_t('store_search', [], 'Search by name, address, or zone…')) ?>" autocomplete="off">
                 <select id="add-customer-select" size="8" required>
                     <?php foreach ($activeCustomers as $customer): ?>
                         <?php
                         $custId = (int)$customer['id'];
                         $assignedDriverId = $assignedCustomerIdsToday[$custId] ?? 0;
                         $statusHint = $assignedDriverId > 0
-                            ? ' (on route today)'
+                            ? ' (' . da_t('on_route_of', ['name' => (string)($driversById[$assignedDriverId]['name'] ?? '')], 'on :name\'s route') . ')'
                             : '';
                         $searchBlob = strtolower(trim(
                             ($customer['name'] ?? '') . ' '
@@ -810,10 +1085,7 @@ try {
                         <option value="<?= $custId ?>"
                                 data-search="<?= htmlspecialchars($searchBlob, ENT_QUOTES) ?>"
                                 data-assigned-driver="<?= $assignedDriverId ?>">
-                            <?= htmlspecialchars($customer['name']) ?><?= $statusHint ?>
-                            <?php if (!empty($customer['address'])): ?>
-                                - <?= htmlspecialchars($customer['address']) ?>
-                            <?php endif; ?>
+                            <?= htmlspecialchars($customer['name']) ?><?= htmlspecialchars($statusHint) ?><?php if (!empty($customer['address'])): ?> - <?= htmlspecialchars($customer['address']) ?><?php endif; ?>
                         </option>
                     <?php endforeach; ?>
                 </select>
@@ -821,19 +1093,19 @@ try {
             <label class="add-customer-checkbox">
                 <input type="checkbox" id="add-customer-save-standing-route"
                        onchange="setAddCustomerStandingOptionsVisibility()">
-                Also make this a recurring <?= htmlspecialchars($dayName) ?> stop
+                <?= da_h(da_t('add_recurring', ['day' => $dayName], 'Also add this store to the usual :day route')) ?>
             </label>
             <div id="add-customer-standing-section" class="add-customer-standing-section" hidden>
                 <div class="add-customer-standing-header">
-                    <strong>Standing order for <?= htmlspecialchars($dayName) ?></strong>
- <span class="add-customer-standing-hint">Optional. Set products for future weeks too</span>
+                    <strong><?= da_h(da_t('add_standing_title', ['day' => $dayName], 'Standing order for :day')) ?></strong>
+                    <span class="add-customer-standing-hint"><?= da_h(da_t('add_standing_hint', [], 'Optional. Set the products for future weeks too.')) ?></span>
                 </div>
                 <div class="add-customer-standing-actions">
                     <button type="button" class="btn btn-sm btn-outline-secondary" onclick="applyPanDulceInAddModal()">
-                        Apply Pan Dulce standard
+                        <?= da_h(da_t('pan_dulce', [], 'Apply Pan Dulce standard')) ?>
                     </button>
                     <button type="button" class="btn btn-sm btn-outline-primary" onclick="addStandingOrderRow()">
-                        + Add product
+                        + <?= da_h(da_t('add_product', [], 'Add product')) ?>
                     </button>
                 </div>
                 <div id="add-customer-standing-rows" class="add-customer-standing-rows"></div>
@@ -847,8 +1119,8 @@ try {
             </div>
         </div>
         <div class="modal-footer">
-            <button type="button" class="btn btn-primary" onclick="submitAddCustomerToRoute()">Add Stop to Today’s Route</button>
-            <button type="button" class="btn btn-secondary" onclick="closeAddCustomerModal()">Cancel</button>
+            <button type="button" class="btn btn-primary" onclick="submitAddCustomerToRoute()"><?= da_h(da_t('add_submit', [], 'Add stop')) ?></button>
+            <button type="button" class="btn btn-secondary" onclick="closeAddCustomerModal()"><?= da_h(da_t('cancel', [], 'Cancel')) ?></button>
         </div>
     </div>
 </div>
@@ -857,49 +1129,23 @@ try {
 <div id="edit-modal" class="modal-overlay" style="display: none;">
     <div class="modal">
         <div class="modal-header">
-            <h3>Edit Driver Assignments</h3>
-            <button class="close-btn" onclick="closeEditModal()">&times;</button>
+            <h3><?= da_h(da_t('edit_times', [], 'Edit stop numbers and times')) ?></h3>
+            <button type="button" class="close-btn" onclick="closeEditModal()" aria-label="<?= da_h($daText['close']) ?>">&times;</button>
         </div>
         <div class="modal-body">
             <div id="edit-assignments-content"></div>
         </div>
         <div class="modal-footer">
-            <button class="btn btn-primary" onclick="saveAssignments()">Save Changes</button>
-            <button class="btn btn-secondary" onclick="closeEditModal()">Cancel</button>
+            <button type="button" class="btn btn-primary" onclick="saveAssignments()"><?= da_h(da_t('save', [], 'Save')) ?></button>
+            <button type="button" class="btn btn-secondary" onclick="closeEditModal()"><?= da_h(da_t('cancel', [], 'Cancel')) ?></button>
         </div>
     </div>
 </div>
 
-
+<script type="application/json" id="da-config"><?php echo bakery_json_for_html($daConfig, '{}'); ?></script>
 <script>
-window.__DRIVER_ASSIGNMENT__ = {
-    selectedDate: <?php echo bakery_json_for_html($selectedDate, '""'); ?>,
-    apiKey: <?php echo bakery_json_for_html(GOOGLE_MAPS_API_KEY, '""'); ?>,
-    standingRoutes: <?php echo bakery_json_for_html($standingRoutes, '[]'); ?>,
-    dailyOrders: <?php echo bakery_json_for_html($dailyOrders, '[]'); ?>,
-    ordersByDriver: <?php echo bakery_json_for_html($ordersByDriver, '{}'); ?>,
-    driversById: <?php echo bakery_json_for_html($driversById, '{}'); ?>,
-    dayOfWeek: <?php echo (int)$dayOfWeek; ?>,
-    dayName: <?php echo bakery_json_for_html($dayName, '""'); ?>,
-    activeCustomers: <?php echo bakery_json_for_html($activeCustomers, '[]'); ?>,
-    productsForStanding: <?php echo bakery_json_for_html($productsForStanding, '[]'); ?>,
-    assignedCustomerIdsToday: <?php echo bakery_json_for_html($assignedCustomerIdsToday, '{}'); ?>,
-    buildConfirm: <?php echo bakery_json_for_html(bakery_t('driver_assignment.build_confirm'), '""'); ?>,
-    unassignConfirm: <?php echo bakery_json_for_html(bakery_t('driver_assignment.unassign_confirm'), '""'); ?>,
-    emptyOrderWarning: <?php echo bakery_json_for_html(bakery_t('driver_assignment.empty_order_warning', ['customer' => '']), '""'); ?>,
-    restoreStanding: <?php echo bakery_json_for_html(bakery_t('driver_assignment.restore_standing'), '""'); ?>,
-    addWithoutRestore: <?php echo bakery_json_for_html(bakery_t('driver_assignment.add_without_restore'), '""'); ?>,
-    maxStops: <?php echo (int)$routeMaxStops; ?>,
-    stopLimitPattern: <?php echo bakery_json_for_html($stopLimitPattern, '""'); ?>,
-    suggestHeading: <?php echo bakery_json_for_html($suggestHeading, '""'); ?>,
-    suggestHelp: <?php echo bakery_json_for_html($suggestHelp, '""'); ?>,
-    suggestNoTime: <?php echo bakery_json_for_html($suggestNoTime, '""'); ?>,
-    suggestBy: <?php echo bakery_json_for_html($suggestBy, '""'); ?>
-};
+window.__DRIVER_ASSIGNMENT__ = JSON.parse(document.getElementById('da-config').textContent || '{}');
 </script>
 <script src="<?php echo bakery_asset_href('includes/driver_assignment.js'); ?>" defer></script>
-
-
-
 
 <?php require_once 'includes/footer.php'; ?>

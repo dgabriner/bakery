@@ -205,6 +205,13 @@ Violating these breaks operations even if the code "works."
    assignment delivered, and posts FG credit returns. Billable math stays
    `billable_pieces = delivered_pieces - credits_taken_back`. Obsolete delivery mutations
    were removed; callers use this one confirmation transaction.
+   **Pieces and the product split (#213):** pieces are pan dulce pieces. A total above or
+   below the order is split across the products in the order's own mix and marked
+   estimated, unless the driver types each product's count; every delivered piece lands on
+   a priced line. Products with `products.counted_separately = 1` (Barras, Bolillo; 128)
+   are not pieces: they stay out of the piece total, the piece price, the split and door
+   credits, and the driver counts each on its own line at its own price. A store with its
+   own price for one is asked for it at every stop; anywhere else one tap adds it.
 10. **Invoice identity is computed, not stored:** `INV-YYYYMMDD-{orderId padded 5}`, one
     invoice per confirmed delivery. Legacy period generators (`simple_invoice.php`,
     `generate_invoice_simple.php`, `generate_invoice.php`) redirect to Billing Center;
@@ -216,8 +223,9 @@ Violating these breaks operations even if the code "works."
     **computed-only** (Billing Center settlement row + COD turn-in via `cod_turnins`);
     no AR/payments ledger table and no weekly rollup invoices in this phase. COD cash is
     tracked on the order, turned in per driver/day, and summarized in Route Manager.
-12. **Pricing tiers:** zone pricing (Pan Dulce), per-customer overrides (`customer_pricing.php`,
-    tier `custom`), per-customer default Pan Dulce price. Snapshot at delivery time wins forever.
+12. **Pricing tiers:** zone pricing (Pan Dulce), per-customer store prices (`customer_pricing.php`,
+    any tier since 128), per-customer default Pan Dulce price. A counted-separately product
+    never takes the store's pan dulce piece price. Snapshot at delivery time wins forever.
 13. **Weekday encoding:** Sunday = `7` (legacy `0` readable via compat helpers). Use
     `bakery_standing_day_from_date()` / `bakery_standing_day_in_clause()`.
 14. **Zones have two sources of truth:** `zones` table (zones.php) vs hardcoded zone list in
@@ -255,7 +263,7 @@ Compact map — entry points only, not every file.
 | Cashier | `counter_orders.php`, `includes/counter_orders.php`, `cashier_shop_photos.php`, `cashier_add_product.php`, `includes/cashier_catalog.php` | Counter pickup slips (date, Capp / Panadería / Delivery, what they want, paid / unpaid / other, contact, optional photo) for the manager’s pending list and bakers. Cashiers mark a slip done. **Decided:** these slips are operational notes — they do not write Square sales or finished goods. Retail Square sales stay out of scope. |
 | Driver Assignment | `driver_assignment.php`, `includes/driver_assignments.php` | Canonical route board: prepare demand + build from standing, drag, transfer, unassign without deleting demand |
 | Route tools | `standing_routes.php` (recurring plan; one writer `bakery_standing_route_save`, also used by `drivers.php`, `customer_routes.php` and the Delivery Manager; stop order has its own writer `bakery_standing_route_save_order`), `route_manager.php` (also COD cash), `route_summary.php` (photo-first day review), `drivers.php`, `map.php`, `zones.php` | Template routes, live monitoring, views |
-| Delivery Manager | `delivery_manager.php`, `includes/delivery_manager.php`, `scripts/delivery_manager_suggestions.php`, schema 126 | Where deliveries are run from: plan against actual per driver and day, route suggestions from the last 8 weeks (a ledger the manager applies, snoozes or dismisses), set regular routes (order, move, add, take off; optionally carried to routes already built), history with the real effect of each change, and manager rules every suggestion follows. Writes only through the standing-route and route-board writers. Home of the Driver Manager admin mode. See `docs/DELIVERY_MANAGER.md`. |
+| Delivery Manager | `delivery_manager.php`, `includes/delivery_manager.php`, `scripts/delivery_manager_suggestions.php`, schema 130 | Where deliveries are run from: plan against actual per driver and day, route suggestions from the last 8 weeks (a ledger the manager applies, snoozes or dismisses), set regular routes (order, move, add, take off; optionally carried to routes already built), history with the real effect of each change, and manager rules every suggestion follows. Writes only through the standing-route and route-board writers. Home of the Driver Manager admin mode. See `docs/DELIVERY_MANAGER.md`. |
 | Driver app | `driver.php`, `complete_delivery.php`, `upload_driver_photo.php`, `includes/driver_route_map.js` | Stops, remaining-stop map + reorder, confirm wizard, photos, GPS |
 | Driver Loads | `driver_load.php` | Pickup quantities; reserves FG; sets orders out_for_delivery |
 | Billing | `billing_center.php`, `includes/billing*.php`, `billing_api.php`, `billing_export.php`, `customer_statement.php`, `customer_invoice.php` | Reconcile, mark invoiced, send/record the portal invoice, statements, QuickBooks CSV |

@@ -17,6 +17,36 @@ header('Expires: 0');
 
 $page_title = bakery_t('page.customer_record');
 
+// Archive / unarchive. CSRF is checked globally for POST; sales is lookup only.
+if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST'
+    && in_array($_POST['action'] ?? '', ['archive_customer', 'unarchive_customer'], true)) {
+    if ($salesLookup) {
+        http_response_code(403);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo bakery_t('customers.sales_forbidden') . "\n";
+        exit;
+    }
+    require_once __DIR__ . '/includes/customer_order_mutations.php';
+    require_once __DIR__ . '/includes/audit_log.php';
+    $archiveCustomerId = max(0, (int)($_POST['customer_id'] ?? 0));
+    $archive = ($_POST['action'] ?? '') === 'archive_customer';
+    $archiveQuery = ['customer_id' => $archiveCustomerId];
+    try {
+        bakery_customer_set_archived(
+            $db,
+            $archiveCustomerId,
+            $archive,
+            mb_substr(trim((string)($_POST['reason'] ?? '')), 0, 255)
+        );
+        $archiveQuery['archive_result'] = $archive ? 'archived' : 'unarchived';
+    } catch (Throwable $e) {
+        error_log('customer_record archive: ' . $e->getMessage());
+        $archiveQuery['archive_result'] = 'failed';
+    }
+    header('Location: customer_record.php?' . http_build_query($archiveQuery));
+    exit;
+}
+
 $customerId = max(0, (int)($_GET['customer_id'] ?? 0));
 $selectedDate = trim((string)($_GET['date'] ?? ''));
 if ($selectedDate === '') {
@@ -42,9 +72,22 @@ if ($customerId > 0) {
     }
 }
 
-$customerList = $db->query(
-    'SELECT id, name, zone, is_active FROM customers ORDER BY name'
-)->fetchAll(PDO::FETCH_ASSOC);
+require_once __DIR__ . '/includes/customer_order_mutations.php';
+$archiveReady = bakery_customer_archive_ready($db);
+// Archived customers leave the picker; the one being viewed stays selectable.
+if ($archiveReady) {
+    $customerListStmt = $db->prepare(
+        'SELECT id, name, zone, is_active, archived_at FROM customers
+         WHERE archived_at IS NULL OR id = ?
+         ORDER BY name'
+    );
+    $customerListStmt->execute([$customerId]);
+    $customerList = $customerListStmt->fetchAll(PDO::FETCH_ASSOC);
+} else {
+    $customerList = $db->query(
+        'SELECT id, name, zone, is_active FROM customers ORDER BY name'
+    )->fetchAll(PDO::FETCH_ASSOC);
+}
 
 $dayShort = bakery_customer_record_day_short_labels();
 $dayLong = bakery_customer_record_day_labels();
@@ -179,6 +222,20 @@ require_once __DIR__ . '/includes/nav.php';
 }
 .cr-status-active { background: #c3f6db; color: #22553a; }
 .cr-status-inactive { background: #fed8d4; color: #762922; }
+.cr-status-archived { background: #e4e0dc; color: #4a3124; }
+.cr-archive {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid #ece6e1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    font-size: 0.88rem;
+    color: #5d5349;
+}
+.cr-archive form { margin: 0; }
+.cr-btn-archive { background: #fff; color: #762922; border-color: #f0b8b1; }
 .cr-hints {
     list-style: none;
     margin: 0;
@@ -416,6 +473,17 @@ require_once __DIR__ . '/includes/nav.php';
     <?php if (!empty($_GET['created']) && !$salesLookup): ?>
     <div class="cr-success">Customer created. Review the record below, then use the jump links for standing orders, pricing, or schedule.</div>
     <?php endif; ?>
+    <?php
+    $archiveResult = (string)($_GET['archive_result'] ?? '');
+    $archiveResultName = $record ? (string)$record['customer']['name'] : '';
+    ?>
+    <?php if ($archiveResult === 'archived' || $archiveResult === 'unarchived'): ?>
+    <div class="cr-success" data-archive-result="<?php echo htmlspecialchars($archiveResult, ENT_QUOTES, 'UTF-8'); ?>"><?php
+        echo htmlspecialchars(bakery_t($archiveResult === 'archived' ? 'customer_archive.done' : 'customer_archive.undone', ['name' => $archiveResultName]));
+    ?></div>
+    <?php elseif ($archiveResult === 'failed'): ?>
+    <div class="cr-error" data-archive-result="failed"><?php echo htmlspecialchars(bakery_t('customer_archive.failed')); ?></div>
+    <?php endif; ?>
     <?php if ($salesLookup): ?>
     <p class="cr-sales-readonly" data-sales-readonly="1"><?php echo htmlspecialchars(bakery_t('customer_record.sales_readonly')); ?></p>
     <?php endif; ?>
@@ -432,7 +500,7 @@ require_once __DIR__ . '/includes/nav.php';
                     data-search="<?php echo htmlspecialchars(strtolower(trim($c['name'] . ' ' . ($c['zone'] ?? '') . (!(bool)$c['is_active'] ? ' inactive' : ''))), ENT_QUOTES, 'UTF-8'); ?>"
                     <?php echo (int)$c['id'] === $customerId ? 'selected' : ''; ?>>
                     <?php echo htmlspecialchars($c['name']); ?>
-                    <?php if (!(bool)$c['is_active']): ?> (inactive)<?php endif; ?>
+                    <?php if (!empty($c['archived_at'])): ?> <?php echo htmlspecialchars(bakery_t('customer_archive.picker_suffix')); ?><?php elseif (!(bool)$c['is_active']): ?> (inactive)<?php endif; ?>
                     <?php if (!empty($c['zone'])): ?> - <?php echo htmlspecialchars($c['zone']); ?><?php endif; ?>
                 </option>
                 <?php endforeach; ?>
@@ -486,6 +554,7 @@ require_once __DIR__ . '/includes/nav.php';
         $ctx = $record['date_context'];
         $zoneLabel = $record['zone_label'];
         $isActive = (bool)($cust['is_active'] ?? 1);
+        $isArchived = $archiveReady && !empty($cust['archived_at']);
         $deliverWindow = '';
         if (!empty($cust['deliver_by']) || !empty($cust['deliver_after'])) {
             $parts = [];
@@ -517,9 +586,13 @@ require_once __DIR__ . '/includes/nav.php';
                 <div class="cr-meta-item">
                     <span class="label">Status</span>
                     <span class="value">
+                        <?php if ($isArchived): ?>
+                        <span class="cr-status-badge cr-status-archived" data-archived="1"><?php echo htmlspecialchars(bakery_t('customer_archive.badge')); ?></span>
+                        <?php else: ?>
                         <span class="cr-status-badge <?php echo $isActive ? 'cr-status-active' : 'cr-status-inactive'; ?>">
                             <?php echo $isActive ? 'Active' : 'Inactive'; ?>
                         </span>
+                        <?php endif; ?>
                     </span>
                 </div>
                 <div class="cr-meta-item">
@@ -602,6 +675,48 @@ require_once __DIR__ . '/includes/nav.php';
                 <a class="cr-btn cr-btn-ghost" href="customer_overview.php">Zone overview</a>
                 <a class="cr-btn cr-btn-ghost" href="map.php">Map / coordinates</a>
             </div>
+            <?php if ($archiveReady): ?>
+            <div class="cr-archive" data-customer-archive="1">
+                <?php if ($isArchived): ?>
+                <span><?php echo htmlspecialchars(bakery_t('customer_archive.notice', [
+                    'date' => date('M j, Y', strtotime((string)$cust['archived_at'])),
+                ])); ?>
+                <?php if (trim((string)($cust['inactive_reason'] ?? '')) !== ''): ?>
+                    <?php echo htmlspecialchars(bakery_t('customer_archive.reason', ['reason' => (string)$cust['inactive_reason']])); ?>
+                <?php endif; ?></span>
+                <form method="post" action="customer_record.php">
+                    <?php echo bakery_csrf_field(); ?>
+                    <input type="hidden" name="action" value="unarchive_customer">
+                    <input type="hidden" name="customer_id" value="<?php echo (int)$customerId; ?>">
+                    <button type="submit" class="cr-btn cr-btn-secondary"><?php echo htmlspecialchars(bakery_t('customer_archive.unarchive')); ?></button>
+                </form>
+                <?php else: ?>
+                <form method="post" action="customer_record.php" id="crArchiveForm"
+                      data-confirm="<?php echo htmlspecialchars(bakery_t('customer_archive.confirm', ['name' => (string)$cust['name']]), ENT_QUOTES, 'UTF-8'); ?>"
+                      data-reason-prompt="<?php echo htmlspecialchars(bakery_t('customer_archive.reason_prompt'), ENT_QUOTES, 'UTF-8'); ?>">
+                    <?php echo bakery_csrf_field(); ?>
+                    <input type="hidden" name="action" value="archive_customer">
+                    <input type="hidden" name="customer_id" value="<?php echo (int)$customerId; ?>">
+                    <input type="hidden" name="reason" value="">
+                    <button type="submit" class="cr-btn cr-btn-archive"><?php echo htmlspecialchars(bakery_t('customer_archive.button')); ?></button>
+                </form>
+                <script>
+                document.getElementById('crArchiveForm').addEventListener('submit', function (event) {
+                    if (!window.confirm(this.dataset.confirm)) {
+                        event.preventDefault();
+                        return;
+                    }
+                    var reason = window.prompt(this.dataset.reasonPrompt, '');
+                    if (reason === null) {
+                        event.preventDefault();
+                        return;
+                    }
+                    this.elements.reason.value = reason.trim();
+                });
+                </script>
+                <?php endif; ?>
+            </div>
+            <?php endif; ?>
             <?php endif; ?>
         </div>
 

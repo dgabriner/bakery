@@ -102,6 +102,16 @@ if (defined('IS_STAGING') && IS_STAGING && (string)($_GET['migration_status'] ??
     header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store, max-age=0');
     echo json_encode(bakery_hosted_migration_status(false, true) ?: ['status' => 'unavailable', 'message' => 'Live migration status is temporarily unavailable.']); exit;
 }
+if (defined('IS_STAGING') && IS_STAGING && (string)($_GET['live_history_files'] ?? '') === '1') {
+    if (!bakery_staging_live_approval_available()) { http_response_code(403); exit; }
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
+    header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store, max-age=0');
+    $historyFiles = bakery_staging_live_history_event_files((string)($_GET['id'] ?? ''));
+    if ($historyFiles === null) { http_response_code(404); }
+    echo json_encode($historyFiles ?? ['kind' => '', 'rows' => []], JSON_UNESCAPED_SLASHES); exit;
+}
 if (defined('IS_STAGING') && IS_STAGING && (string)($_GET['schema_compare'] ?? '') === '1') {
     bakery_hosted_live_schema_cache_clear();
 }
@@ -1060,26 +1070,13 @@ if (!bakery_manager_is_phone_workspace()) {
                   <div><dt><?php echo htmlspecialchars(bakery_t('manager.live_database')); ?></dt><dd><code><?php echo htmlspecialchars((string)$event['file']); ?></code></dd></div>
                 <?php endif; ?>
               </dl>
-              <?php if ($files !== []): ?>
-                <details>
-                  <summary><?php echo htmlspecialchars(bakery_t('manager.live_history_files_sent')); ?> (<?php echo number_format(count($files)); ?>)</summary>
-                  <ul class="manager-live-card__names">
-                    <?php foreach ($files as $fileRow):
-                        $path = is_array($fileRow) ? (string)($fileRow['path'] ?? '') : (string)$fileRow;
-                        $hash = is_array($fileRow) ? (string)($fileRow['sha256'] ?? '') : '';
-                    ?>
-                      <li><code><?php echo htmlspecialchars($path); ?></code><?php if ($hash !== ''): ?> <small><?php echo htmlspecialchars(substr($hash, 0, 12)); ?></small><?php endif; ?></li>
-                    <?php endforeach; ?>
-                  </ul>
-                </details>
-              <?php elseif ($changed !== []): ?>
-                <details>
-                  <summary><?php echo htmlspecialchars(bakery_t('manager.live_history_changed_files')); ?> (<?php echo number_format(count($changed)); ?>)</summary>
-                  <ul class="manager-live-card__names">
-                    <?php foreach ($changed as $path): ?>
-                      <li><code><?php echo htmlspecialchars((string)$path); ?></code></li>
-                    <?php endforeach; ?>
-                  </ul>
+              <?php if ($files !== [] || $changed !== []):
+                  // The list loads when the row opens: printing every list made Manager slow.
+                  $listLabel = $files !== [] ? 'manager.live_history_files_sent' : 'manager.live_history_changed_files';
+              ?>
+                <details data-history-files="<?php echo htmlspecialchars((string)($event['id'] ?? '')); ?>">
+                  <summary><?php echo htmlspecialchars(bakery_t($listLabel)); ?> (<?php echo number_format(count($files !== [] ? $files : $changed)); ?>)</summary>
+                  <ul class="manager-live-card__names"></ul>
                 </details>
               <?php endif; ?>
             </details>
@@ -1166,6 +1163,40 @@ if (!bakery_manager_is_phone_workspace()) {
     buttons.forEach(function (button) {
       button.addEventListener('click', function () {
         applyFilter(button.getAttribute('data-history-filter') || 'all');
+      });
+    });
+    function fillList(list, rows) {
+      list.textContent = '';
+      rows.forEach(function (row) {
+        var item = document.createElement('li');
+        var code = document.createElement('code');
+        code.textContent = row.path || '';
+        item.appendChild(code);
+        if (row.hash) {
+          var small = document.createElement('small');
+          small.textContent = row.hash;
+          item.appendChild(document.createTextNode(' '));
+          item.appendChild(small);
+        }
+        list.appendChild(item);
+      });
+    }
+    root.querySelectorAll('details[data-history-files]').forEach(function (box) {
+      box.addEventListener('toggle', function () {
+        if (!box.open || box.getAttribute('data-history-loaded') === '1' || !window.fetch) return;
+        box.setAttribute('data-history-loaded', '1');
+        var list = box.querySelector('ul');
+        list.textContent = <?php echo json_encode(bakery_t('common.loading')); ?>;
+        fetch('?live_history_files=1&id=' + encodeURIComponent(box.getAttribute('data-history-files') || ''), { cache: 'no-store', credentials: 'same-origin' })
+          .then(function (response) { return response.ok ? response.json() : null; })
+          .then(function (data) {
+            if (!data || !Array.isArray(data.rows)) throw new Error('unavailable');
+            fillList(list, data.rows);
+          })
+          .catch(function () {
+            list.textContent = <?php echo json_encode(bakery_t('common.unavailable')); ?>;
+            box.removeAttribute('data-history-loaded');
+          });
       });
     });
   }());

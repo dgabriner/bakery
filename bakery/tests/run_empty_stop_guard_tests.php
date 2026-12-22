@@ -444,7 +444,10 @@ $driverPage = (string)file_get_contents($root . '/driver.php')
 $driverJs = (string)file_get_contents($root . '/includes/driver_delivery.js');
 $assert(strpos($driverPage, "status !== 'office_flag'") !== false, 'driver route skips an office-flagged stop');
 $assert(strpos($driverJs, 'state.orderEmpty') !== false, 'empty orders do not use the over-delivery count gate');
-$assert(strpos($driverJs, 'askForCounts = !orderEmpty') !== false, 'the freeze gate is skipped for an empty order');
+$assert(
+    strpos($driverJs, "if (!state.orderEmpty && !state.splitTyped) return { ok: true, body: '' };") !== false,
+    'a non-empty order is never held for product counts; an empty order still is'
+);
 $assert(strpos($driverJs, 'flag_empty_order') !== false, 'the driver can flag an empty stop for the office');
 
 $es = include $root . '/lang/es.php';

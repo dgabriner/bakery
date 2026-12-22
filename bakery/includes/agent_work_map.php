@@ -173,6 +173,7 @@ function bakery_agent_work_map_core(): array
                 'tests/run_golden_day_qa.php',
                 'tests/run_delivery_pan_dulce_price_tests.php',
                 'tests/run_zero_price_confirm_tests.php',
+                'tests/run_delivery_counted_separately_tests.php',
             ],
             'invariants' => [
                 'Delivery confirmation creates the billable snapshot',
@@ -756,6 +757,7 @@ function bakery_agent_work_map_core(): array
                 'tests/run_demand_visit_compare_tests.php',
                 'tests/run_get_order_materialize_tests.php',
                 'tests/run_daily_order_skip_tests.php',
+                'tests/run_route_add_regular_order_tests.php',
             ],
             'invariants' => [
                 'Dated beats standing per customer, never all-or-nothing per date',
@@ -1046,6 +1048,7 @@ function bakery_agent_work_map_core(): array
             'tests' => [
                 'tests/run_standing_route_analysis_tests.php',
                 'tests/run_extract_assets_tests.php',
+                'tests/run_route_add_regular_order_tests.php',
             ],
             'invariants' => [
                 'Dated beats standing per customer',
@@ -1063,7 +1066,7 @@ function bakery_agent_work_map_core(): array
                 'includes/delivery_manager.js',
                 'css/delivery_manager.css',
                 'scripts/delivery_manager_suggestions.php',
-                'database/schema/126_delivery_manager_routes.sql',
+                'database/schema/130_delivery_manager_routes.sql',
                 'docs/DELIVERY_MANAGER.md',
             ],
             'tests' => [
@@ -1374,10 +1377,19 @@ function bakery_agent_work_map_core(): array
                 'docs/MODULE_ACCESS_GUIDE.md',
                 'tests/run_sales_role_tests.php',
                 'tests/run_sales_leads_tests.php',
+                'includes/lead_signup.php',
+                'includes/lead_signup_card.php',
+                'includes/lead_signup_page.php',
+                'includes/lead_signup_request.php',
+                'css/lead_signup.css',
+                'customer_qr_login.php',
+                'database/schema/129_lead_signups.sql',
+                'tests/run_lead_signup_tests.php',
             ],
             'tests' => [
                 'tests/run_sales_role_tests.php',
                 'tests/run_sales_leads_tests.php',
+                'tests/run_lead_signup_tests.php',
                 'tests/run_i18n_tests.php',
                 'tests/run_navigation_tests.php',
             ],

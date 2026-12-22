@@ -16,7 +16,7 @@ Administrators and managers open it. It is the home of the administrator's Drive
 | Drag and arrow reorder, confirms, rule form | `includes/delivery_manager.js` |
 | Styles (`dm-` prefix, tokens) | `css/delivery_manager.css` |
 | Nightly refresh | `scripts/delivery_manager_suggestions.php` |
-| Tables | `database/schema/126_delivery_manager_routes.sql` |
+| Tables | `database/schema/130_delivery_manager_routes.sql` |
 | Tests | `tests/run_delivery_manager_tests.php` |
 | Strings | `delivery_manager.*`, `page.delivery_manager`, `nav.item(_desc).delivery_manager`, `mode.bar.delivery_manager`, `manager_phone.delivery_manager` |
 | Agent mission | `delivery-manager` in `includes/agent_work_map.php` |

@@ -39,7 +39,7 @@ try {
     $today = bakery_cron_now()->format('Y-m-d');
     $ready = bakery_dm_ready($db);
     if (!$ready['suggestions']) {
-        $result = ['status' => 'unavailable', 'reason' => 'migration 126_delivery_manager_routes is not applied'];
+        $result = ['status' => 'unavailable', 'reason' => 'migration 130_delivery_manager_routes is not applied'];
         bakery_cron_record_run($db, 'delivery_manager_suggestions', 'skipped', $result);
         echo $json ? json_encode($result) . "\n" : "Skipped: suggestion tables are not installed.\n";
         exit(0);

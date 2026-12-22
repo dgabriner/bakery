@@ -302,39 +302,94 @@ function bakery_staging_live_history_path(): string {
     return bakery_staging_live_export_root() . DIRECTORY_SEPARATOR . 'operation_history.json';
 }
 
+/**
+ * The history file holds every send with its full file list (several MB on
+ * Staging). Decode it once per request: the copy is reused until the file
+ * changes on disk, and a write here replaces it.
+ *
+ * @return array{events:list<array<string,mixed>>,scanned:array<string,string>}
+ */
+function bakery_staging_live_history_document(?array $replace = null): array {
+    static $memo = [];
+    $path = bakery_staging_live_history_path();
+    clearstatcache(true, $path);
+    $stamp = is_file($path) ? ((int)@filemtime($path) . ':' . (int)@filesize($path)) : '';
+    if ($replace !== null) {
+        $memo[$path] = ['stamp' => $stamp, 'doc' => $replace];
+        return $replace;
+    }
+    if (isset($memo[$path]) && $memo[$path]['stamp'] === $stamp) {
+        return $memo[$path]['doc'];
+    }
+    $data = $stamp !== '' ? json_decode((string)@file_get_contents($path), true) : null;
+    $events = is_array($data) ? ($data['events'] ?? []) : [];
+    $scanned = is_array($data) ? ($data['scanned'] ?? []) : [];
+    $doc = [
+        'events' => is_array($events) ? array_values(array_filter($events, 'is_array')) : [],
+        'scanned' => is_array($scanned) ? array_map('strval', $scanned) : [],
+    ];
+    $memo[$path] = ['stamp' => $stamp, 'doc' => $doc];
+    return $doc;
+}
+
 /** @return list<array<string,mixed>> */
 function bakery_staging_live_history_read(): array {
-    $path = bakery_staging_live_history_path();
-    $data = is_file($path) ? json_decode((string)@file_get_contents($path), true) : null;
-    $events = is_array($data) ? ($data['events'] ?? []) : [];
-    return is_array($events) ? array_values(array_filter($events, 'is_array')) : [];
+    return bakery_staging_live_history_document()['events'];
 }
 
 /** @param array<string,mixed> $event */
 function bakery_staging_live_history_append(array $event): void {
-    $events = bakery_staging_live_history_read();
-    $id = (string)($event['id'] ?? '');
-    if ($id === '') {
-        return;
-    }
+    bakery_staging_live_history_append_many([$event]);
+}
+
+/**
+ * Add events whose id is not recorded yet, with one read and at most one
+ * write. $scanned records release.json files already read (path => stamp),
+ * so the next load can skip them.
+ *
+ * @param list<array<string,mixed>> $newEvents
+ * @param array<string,string> $scanned
+ */
+function bakery_staging_live_history_append_many(array $newEvents, array $scanned = []): void {
+    $doc = bakery_staging_live_history_document();
+    $events = $doc['events'];
+    $seen = [];
     foreach ($events as $existing) {
-        if ((string)($existing['id'] ?? '') === $id) {
-            return;
+        $seen[(string)($existing['id'] ?? '')] = true;
+    }
+    $changed = false;
+    foreach ($newEvents as $event) {
+        $id = is_array($event) ? (string)($event['id'] ?? '') : '';
+        if ($id === '' || isset($seen[$id])) {
+            continue;
+        }
+        $seen[$id] = true;
+        $events[] = $event;
+        $changed = true;
+    }
+    foreach ($scanned as $key => $stamp) {
+        if (($doc['scanned'][$key] ?? null) !== (string)$stamp) {
+            $doc['scanned'][$key] = (string)$stamp;
+            $changed = true;
         }
     }
-    $events[] = $event;
+    if (!$changed) {
+        return;
+    }
     if (count($events) > 400) {
         $events = array_slice($events, -400);
     }
+    $doc['events'] = $events;
     $path = bakery_staging_live_history_path();
     $dir = dirname($path);
     if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
         return;
     }
     $tmp = $path . '.tmp.' . bin2hex(random_bytes(3));
-    if (@file_put_contents($tmp, json_encode(['events' => $events], JSON_UNESCAPED_SLASHES) . "\n", LOCK_EX) !== false) {
+    if (@file_put_contents($tmp, json_encode($doc, JSON_UNESCAPED_SLASHES) . "\n", LOCK_EX) !== false) {
         @rename($tmp, $path);
         @unlink($tmp);
+        bakery_staging_live_history_document($doc);
     }
 }
 
@@ -383,10 +438,11 @@ function bakery_staging_live_history_ingest_live(array $status, string $kind): v
     $compact = function_exists('bakery_hosted_status_history_compact')
         ? bakery_hosted_status_history_compact($status, $kind)
         : null;
+    $batch = [];
     if (is_array($compact) && in_array((string)($compact['status'] ?? ''), ['succeeded', 'failed', 'rolled_back'], true)
         && (string)($compact['release_id'] ?? '') !== '') {
         $compact['source'] = 'live';
-        bakery_staging_live_history_append($compact);
+        $batch[] = $compact;
     }
     foreach ((array)($status['history'] ?? []) as $event) {
         if (!is_array($event)) {
@@ -397,15 +453,27 @@ function bakery_staging_live_history_ingest_live(array $status, string $kind): v
         if ((string)($event['id'] ?? '') === '') {
             $event['id'] = $event['kind'] . '|' . ($event['release_id'] ?? '') . '|' . ($event['status'] ?? '') . '|' . ($event['at'] ?? $event['completed_at'] ?? '');
         }
-        bakery_staging_live_history_append($event);
+        $batch[] = $event;
+    }
+    if ($batch !== []) {
+        bakery_staging_live_history_append_many($batch);
     }
 }
 
-function bakery_staging_live_history_scan_releases(string $root, string $kind): void {
+/**
+ * Release folders are written once. Read a release.json only when it is new
+ * or changed since the last scan; the stamp list lives in the history file.
+ *
+ * @param array<string,string> $scanned collects path => stamp for every release seen
+ * @return list<array<string,mixed>>
+ */
+function bakery_staging_live_history_scan_releases(string $root, string $kind, array &$scanned = []): array {
     $releases = $root . DIRECTORY_SEPARATOR . 'releases';
     if (!is_dir($releases)) {
-        return;
+        return [];
     }
+    $known = bakery_staging_live_history_document()['scanned'];
+    $events = [];
     foreach (scandir($releases) ?: [] as $name) {
         if ($name === '.' || $name === '..') {
             continue;
@@ -414,29 +482,71 @@ function bakery_staging_live_history_scan_releases(string $root, string $kind): 
         if (!is_file($json)) {
             continue;
         }
+        $key = $kind . '/' . $name;
+        $stamp = (int)@filemtime($json) . ':' . (int)@filesize($json);
+        $scanned[$key] = $stamp;
+        if (($known[$key] ?? null) === $stamp) {
+            continue;
+        }
         $record = json_decode((string)@file_get_contents($json), true);
         if (is_array($record)) {
-            bakery_staging_live_history_append(bakery_staging_live_history_from_approval($record, $kind));
+            $events[] = bakery_staging_live_history_from_approval($record, $kind);
         }
     }
+    return $events;
+}
+
+/**
+ * One history row's file list, fetched when the Manager opens that row.
+ * The board itself prints only the count: Staging keeps hundreds of sends,
+ * and printing every list made Manager take about 25 seconds to answer.
+ *
+ * @return array{kind:string,rows:list<array{path:string,hash:string}>}|null
+ */
+function bakery_staging_live_history_event_files(string $id): ?array {
+    if ($id === '') {
+        return null;
+    }
+    foreach (bakery_staging_live_history_read() as $event) {
+        if ((string)($event['id'] ?? '') !== $id) {
+            continue;
+        }
+        $rows = [];
+        $files = is_array($event['files'] ?? null) ? $event['files'] : [];
+        if ($files !== []) {
+            foreach ($files as $fileRow) {
+                $path = is_array($fileRow) ? (string)($fileRow['path'] ?? '') : (string)$fileRow;
+                $hash = is_array($fileRow) ? (string)($fileRow['sha256'] ?? '') : '';
+                $rows[] = ['path' => $path, 'hash' => substr($hash, 0, 12)];
+            }
+            return ['kind' => 'files', 'rows' => $rows];
+        }
+        foreach ((array)($event['changed_files'] ?? []) as $path) {
+            $rows[] = ['path' => (string)$path, 'hash' => ''];
+        }
+        return ['kind' => 'changed', 'rows' => $rows];
+    }
+    return null;
 }
 
 /** @return array{events:list<array<string,mixed>>,failed:int,files:int,database:int} */
 function bakery_staging_live_history_board(): array {
-    bakery_staging_live_history_scan_releases(bakery_staging_live_export_root(), 'files');
+    $scanned = [];
+    $batch = bakery_staging_live_history_scan_releases(bakery_staging_live_export_root(), 'files', $scanned);
     if (function_exists('bakery_hosted_migration_export_root')) {
-        bakery_staging_live_history_scan_releases(bakery_hosted_migration_export_root(), 'database');
+        $batch = array_merge($batch, bakery_staging_live_history_scan_releases(bakery_hosted_migration_export_root(), 'database', $scanned));
     }
     $latestFiles = bakery_staging_live_approval_latest();
     if (is_array($latestFiles)) {
-        bakery_staging_live_history_append(bakery_staging_live_history_from_approval($latestFiles, 'files'));
+        $batch[] = bakery_staging_live_history_from_approval($latestFiles, 'files');
     }
     if (function_exists('bakery_hosted_migration_latest')) {
         $latestMigration = bakery_hosted_migration_latest();
         if (is_array($latestMigration)) {
-            bakery_staging_live_history_append(bakery_staging_live_history_from_approval($latestMigration, 'database'));
+            $batch[] = bakery_staging_live_history_from_approval($latestMigration, 'database');
         }
     }
+    bakery_staging_live_history_append_many($batch, $scanned);
     $events = bakery_staging_live_history_read();
     usort($events, static function ($a, $b) {
         return strcmp((string)($b['at'] ?? $b['completed_at'] ?? ''), (string)($a['at'] ?? $a['completed_at'] ?? ''));

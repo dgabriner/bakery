@@ -84,6 +84,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     $stmt = $db->prepare('INSERT INTO standing_routes (customer_id, driver_id, day_of_week) VALUES (?, ?, ?)');
                     $stmt->execute([$customerId, $driverId, $dayOfWeek]);
                 }
+                // A new route day starts from the store's regular order.
+                require_once __DIR__ . '/includes/customer_order_mutations.php';
+                bakery_customer_seed_route_day_standing($db, (int)$customerId, (int)$dayOfWeek);
                 if ($ownTx) {
                     $db->commit();
                 }
@@ -111,7 +114,9 @@ $overviewStopCounts = [];
 $overviewMaxStops = 15;
 
 try {
-    // Get all customers with their delivery schedules and driver info
+    // Get all customers with their delivery schedules and driver info.
+    // Archived customers no longer exist, so they stay out of the overview.
+    $overviewNotArchived = bakery_customer_not_archived_sql($db, 'c');
     $stmt = $db->query("
         SELECT 
             c.id,
@@ -127,6 +132,7 @@ try {
         FROM customers c
         LEFT JOIN standing_routes sr ON c.id = sr.customer_id
         LEFT JOIN drivers d ON sr.driver_id = d.id
+        " . ($overviewNotArchived !== '' ? 'WHERE ' . $overviewNotArchived : '') . "
         ORDER BY 
             CASE 
                 WHEN c.zone IS NULL OR c.zone = '' THEN 'ZZZ_No Zone'

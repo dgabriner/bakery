@@ -54,11 +54,26 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
     font-size: 0.86rem;
   }
 
-  /* The ops top bar is sticky at z-index 1100 and two rows tall on a phone;
-     the button sits in its empty second row and must paint above it. */
+  /* The ops top bar is sticky at z-index 1100; the button must paint above it. */
   body.workspace-ops .sf-quick-photo-fab {
-    top: calc(56px + env(safe-area-inset-top, 0px));
     z-index: 1105;
+  }
+}
+
+/* Under 1181px the ops bar is one row, with Menu at its right end. Sit just
+   below the bar (nav_menus.js keeps --sf-nav-bottom current while a Staging
+   or Local banner scrolls away), never on top of Menu or the alerts bell. */
+@media (max-width: 1180px) {
+  body.workspace-ops .sf-quick-photo-fab {
+    top: calc(var(--sf-nav-bottom, 62px) + 8px);
+  }
+}
+
+/* On a computer the ops bar's first row has room at its right end. Ride in that
+   row (--sf-nav-top), so a Staging or Local banner never pushes Log out under it. */
+@media (min-width: 1181px) {
+  body.workspace-ops .sf-quick-photo-fab {
+    top: calc(var(--sf-nav-top, 56px) + 10px);
   }
 }
 

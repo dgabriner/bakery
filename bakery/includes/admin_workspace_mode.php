@@ -694,6 +694,10 @@ function bakery_admin_craft_preview_driver_scripts(): array
         'survey.php',
         'client_error_api.php',
         'login_audit_api.php',
+        // The local "Sync to staging" control in the header polls this on
+        // every page. It is not a page the admin opened, so it must not end
+        // the driver view.
+        'auto_push_api.php',
     ];
 }
 

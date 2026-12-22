@@ -1228,13 +1228,11 @@ function clearDayFilter() {
 }
 
 function updateAvailableCustomers() {
+    // All Days lists every store: a store on Wednesday can still be added to
+    // Monday. With one day filtered, hide only the stores already on that day.
     const assignedIds = new Set();
     if (filteredDay) {
         document.querySelectorAll('.day-cell[data-day="' + filteredDay + '"] .assigned-customer').forEach(el => {
-            assignedIds.add(el.getAttribute('data-customer-id'));
-        });
-    } else {
-        document.querySelectorAll('.day-cell[data-driver-id="' + selectedDriverId + '"] .assigned-customer').forEach(el => {
             assignedIds.add(el.getAttribute('data-customer-id'));
         });
     }

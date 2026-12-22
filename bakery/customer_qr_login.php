@@ -1,5 +1,9 @@
 <?php
-/** Customer-facing QR activation and sign-in. */
+/**
+ * Customer-facing QR activation and sign-in.
+ * ?signup=TOKEN is a sales lead's sign-up link: our catalog and self-setup
+ * for a new customer (includes/lead_signup_page.php).
+ */
 define('ACCESS_ALLOWED', true);
 define('BAKERY_SKIP_REQUEST_SECURITY', true);
 
@@ -7,6 +11,12 @@ require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/customer_qr_login.php';
+
+// A sales lead's sign-up link: catalog plus self-setup for a new customer (#229).
+if (isset($_GET['signup']) || isset($_POST['signup'])) {
+    require __DIR__ . '/includes/lead_signup_page.php';
+    exit;
+}
 
 if (function_exists('bakery_set_locale')) bakery_set_locale('en', false);
 if (bakery_portal_customer_id() > 0) {
