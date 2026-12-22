@@ -297,7 +297,17 @@ $sfOnly = bakery_baker_day_bake_day_names('2026-12-14', [BAKERY_PRODUCTION_CADEN
 assert_eq(['Sunday'], $sfOnly, 'a Sour Flour baker on Monday sees the Sunday bake');
 $mixed = bakery_baker_day_bake_day_names('2026-12-14', [BAKERY_PRODUCTION_CADENCE_DAILY, BAKERY_PRODUCTION_CADENCE_SOUR_FLOUR]);
 assert_true(in_array('Friday', $mixed, true) && in_array('Sunday', $mixed, true), 'a mixed baker on Monday sees both bake days');
-assert_true(strpos($pageSource, 'baker_day.make_ahead_already_made') !== false, 'pack stage can say a make-ahead product was already made');
+$laterAhead = [
+    'make_ahead_days' => 2,
+    'ahead_cover_dates' => ['2026-12-22', '2026-12-23', '2026-12-24'],
+    'ahead_quantity' => 120,
+    'made_on' => '2026-12-21',
+];
+$firstAhead = $laterAhead;
+$firstAhead['made_on'] = null;
+assert_true(!bakery_baker_day_pack_gap(0, 40, $laterAhead), 'a later covered day has no pack gap line');
+assert_true(bakery_baker_day_pack_gap(80, 40, $firstAhead), 'shaped 80 of a 120 make-ahead total shows the pack gap');
+assert_true(!bakery_baker_day_pack_gap(120, 40, $firstAhead), 'shaped 120 of a 120 make-ahead total has no pack gap');
 
 $aheadProduct = (int)$db->query('SELECT id FROM products WHERE id <> 5 ORDER BY id LIMIT 1')->fetchColumn();
 $otherProduct = (int)$db->query('SELECT id FROM products WHERE id <> 5 AND id <> ' . $aheadProduct . ' ORDER BY id LIMIT 1')->fetchColumn();
@@ -459,9 +469,21 @@ try {
     assert_true($bakeText !== '', 'the bake day has a make-ahead line for the baker');
 
     $emptyDate = '2026-12-23';
+    $savedItems = [];
     foreach ($coverDates as $coverDate) {
-        $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id IN (SELECT id FROM daily_orders WHERE order_date = ?)')->execute([$coverDate]);
-        $db->prepare('DELETE FROM daily_orders WHERE order_date = ?')->execute([$coverDate]);
+        $itemRead = $db->prepare(
+            'SELECT doi.daily_order_id, doi.product_id, doi.quantity, doi.unit_price, doi.line_total
+             FROM daily_order_items doi
+             JOIN daily_orders d ON d.id = doi.daily_order_id
+             WHERE d.order_date = ? AND doi.product_id = ?'
+        );
+        $itemRead->execute([$coverDate, $aheadProduct]);
+        foreach ($itemRead->fetchAll(PDO::FETCH_ASSOC) as $savedItem) {
+            $savedItems[] = $savedItem;
+        }
+        $db->prepare(
+            'DELETE FROM daily_order_items WHERE product_id = ? AND daily_order_id IN (SELECT id FROM daily_orders WHERE order_date = ?)'
+        )->execute([$aheadProduct, $coverDate]);
         $emptyDay = (int)date('N', strtotime($coverDate));
         $standingForDay = $db->prepare('SELECT customer_id FROM standing_orders WHERE product_id = ? AND day_of_week = ?');
         $standingForDay->execute([$aheadProduct, $emptyDay]);
@@ -479,6 +501,18 @@ try {
         }
     }
     assert_true($emptyRow === null || bakery_baker_day_make_ahead_text($emptyRow) === '', 'a make-ahead product with no orders shows no made-on line');
+    $restoreItem = $db->prepare(
+        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, ?, ?, ?)'
+    );
+    foreach ($savedItems as $savedItem) {
+        $restoreItem->execute([
+            (int)$savedItem['daily_order_id'],
+            (int)$savedItem['product_id'],
+            (int)$savedItem['quantity'],
+            $savedItem['unit_price'],
+            $savedItem['line_total'],
+        ]);
+    }
 } finally {
     if (!column_exists($db, 'products', 'make_ahead_days')) {
         $db->exec('ALTER TABLE products ADD COLUMN make_ahead_days TINYINT UNSIGNED NOT NULL DEFAULT 0');

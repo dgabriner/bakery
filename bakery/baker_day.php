@@ -1018,9 +1018,6 @@ require_once 'includes/nav.php';
             if (!$alreadyMade && $ordered > $effectiveOutput) {
                 $unconfirmedOrderedUnits += ($ordered - $effectiveOutput);
             }
-            if (!$alreadyMade && count($aheadRow['ahead_cover_dates'] ?? []) > 1 && empty($aheadRow['made_on'])) {
-                $shaped = max($shaped, (int)($aheadRow['ahead_quantity'] ?? 0));
-            }
             $name = $packed['product_name'] ?? '';
             if ($name === '') {
                 foreach ($batches as $batch) {
@@ -1039,7 +1036,7 @@ require_once 'includes/nav.php';
                 'ordered' => $ordered,
                 'made' => $made,
                 'covered' => $effectiveOutput,
-                'short_output' => max(0, $ordered - $effectiveOutput),
+                'short_output' => $alreadyMade ? 0 : max(0, $ordered - $effectiveOutput),
                 'extra_output' => max(0, $effectiveOutput - $ordered),
                 'piles' => $packed['piles'] ?? [],
                 'already_made' => $alreadyMade,
@@ -1339,12 +1336,18 @@ require_once 'includes/nav.php';
                                 <?php endif; ?>
                             </div>
                             <p class="bd-batch__meta"><?php echo htmlspecialchars($summary, ENT_QUOTES, 'UTF-8'); ?></p>
+                            <?php
+                            $aheadRow = $makeAheadByProduct[(int)$row['product_id']] ?? [];
+                            $gapNeeded = !empty($aheadRow['ahead_quantity']) && count($aheadRow['ahead_cover_dates'] ?? []) > 1 && empty($aheadRow['made_on'])
+                                ? (int)$aheadRow['ahead_quantity']
+                                : (int)$row['ordered'];
+                            ?>
                             <?php if (!empty($row['already_made'])): ?>
                                 <p class="bd-gap"><?php bakery_te('baker_day.make_ahead_already_made'); ?></p>
-                            <?php elseif ((int)$row['shaped'] !== (int)$row['ordered']): ?>
+                            <?php elseif (bakery_baker_day_pack_gap((int)$row['shaped'], (int)$row['ordered'], $aheadRow)): ?>
                                 <p class="bd-gap"><?php echo htmlspecialchars(bakery_t('baker_day.gap', [
                                     'bake' => number_format((int)$row['shaped']),
-                                    'orders' => number_format((int)$row['ordered']),
+                                    'orders' => number_format($gapNeeded),
                                 ]), ENT_QUOTES, 'UTF-8'); ?></p>
                             <?php endif; ?>
                         </div>
