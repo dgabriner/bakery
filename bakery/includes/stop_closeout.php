@@ -360,11 +360,12 @@ function bakery_stop_closeout_load_stop(PDO $db, int $assignmentId): array
 
 function bakery_stop_closeout_planned_pieces(PDO $db, int $dailyOrderId): int
 {
-    $piecesSql = bakery_stop_closeout_pieces_sql($db, 'doi');
+    // Goods only, minus products counted apart at the door.
+    $goodsSql = bakery_stop_closeout_pieces_sql($db, 'doi');
     $stmt = $db->prepare(
         "SELECT COALESCE(SUM(doi.quantity), 0)
          FROM daily_order_items doi
-         WHERE doi.daily_order_id = ? AND doi.quantity > 0{$piecesSql}"
+         WHERE doi.daily_order_id = ? AND doi.quantity > 0{$goodsSql}"
     );
     $stmt->execute([$dailyOrderId]);
     return (int)$stmt->fetchColumn();

@@ -341,7 +341,18 @@ assert_true(strpos($html, 'bc-variance-alert') !== false, 'panel paints the real
 assert_true(strpos($html, 'North Driver User') !== false, 'panel shows who recorded the driver turn-in');
 assert_true(strpos($html, 'South Manager User') !== false, 'panel shows who recorded the manager turn-in');
 assert_true(strpos($html, bakery_t('billing.money_expected')) !== false, 'panel shows expected cash');
-assert_true(strpos($html, bakery_t('ux.manager.cash_unrecorded_stops', ['n' => '1'])) !== false || strpos($html, 'billing.money_not_recorded') !== false, 'panel names stops whose cash was not recorded');
+$unrecordedDrivers = 0;
+$unrecordedShown = true;
+foreach ($extra['drivers'] as $unrecordedRow) {
+    $unrecordedN = (int)($unrecordedRow['cash_unrecorded'] ?? 0);
+    if ($unrecordedN > 0) {
+        $unrecordedDrivers++;
+        if (strpos($html, bakery_t('ux.manager.cash_unrecorded_stops', ['n' => (string)$unrecordedN])) === false) {
+            $unrecordedShown = false;
+        }
+    }
+}
+assert_true($unrecordedDrivers > 0 && $unrecordedShown, 'panel names how many stops per driver have no cash recorded');
 assert_true(strpos($html, bakery_t('billing.money_collected') . ': ' . bakery_t('billing.money_not_recorded')) === false, 'panel does not say collected and not recorded together');
 assert_true(strpos($html, 'name="cod_date"') !== false, 'panel keeps the date picker');
 assert_true(preg_match('/Pine Open Cash ' . preg_quote($suffix, '/') . '[\\s\\S]{0,900}' . preg_quote(bakery_t('billing.money_not_recorded'), '/') . '/', $html) === 1, 'the COD store with no cash shows not recorded');

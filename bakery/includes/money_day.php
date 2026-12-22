@@ -19,6 +19,7 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/billing.php';
+require_once __DIR__ . '/order_goods.php';
 require_once __DIR__ . '/billing_header.php';
 require_once __DIR__ . '/cod_square_guard.php';
 require_once __DIR__ . '/payment_terms.php';
@@ -85,9 +86,11 @@ function bakery_money_day(PDO $db, string $date): array
         : 'NULL AS cod_square_override_reason';
     $collectionSql = bakery_payment_terms_pan_dulce_collection_sql($db);
     $origin = bakery_sfb_ops_origin_clause('c', $db);
-    $creditPred = $has('daily_order_items', 'is_store_credit')
-        ? 'COALESCE(i.is_store_credit, 0) = 0'
-        : '1=1';
+    // Goods lines only (door credits are not ordered goods); the shared helper is column-guarded.
+    $goodsSql = bakery_order_goods_condition_sql($db, 'i');
+    if ($goodsSql === '') {
+        $goodsSql = '1=1';
+    }
     $noChargeSql = $has('daily_order_items', 'is_no_charge')
         ? 'COALESCE(i.is_no_charge, 0)'
         : '0';
@@ -127,10 +130,10 @@ function bakery_money_day(PDO $db, string $date): array
 
     $lineStmt = $db->prepare(
         "SELECT i.daily_order_id,
-                SUM(CASE WHEN {$creditPred} THEN i.quantity ELSE 0 END) AS pieces,
-                SUM(CASE WHEN {$creditPred} THEN i.quantity * COALESCE(i.unit_price, 0) ELSE 0 END) AS ordered_value,
-                SUM(CASE WHEN {$creditPred} THEN 1 ELSE 0 END) AS n_lines,
-                SUM(CASE WHEN {$creditPred} AND {$noChargeSql} = 0 AND i.quantity > 0 AND COALESCE(i.unit_price, 0) <= 0 THEN 1 ELSE 0 END) AS unpriced_lines
+                SUM(CASE WHEN {$goodsSql} THEN i.quantity ELSE 0 END) AS pieces,
+                SUM(CASE WHEN {$goodsSql} THEN i.quantity * COALESCE(i.unit_price, 0) ELSE 0 END) AS ordered_value,
+                SUM(CASE WHEN {$goodsSql} THEN 1 ELSE 0 END) AS n_lines,
+                SUM(CASE WHEN {$goodsSql} AND {$noChargeSql} = 0 AND i.quantity > 0 AND COALESCE(i.unit_price, 0) <= 0 THEN 1 ELSE 0 END) AS unpriced_lines
          FROM daily_order_items i
          INNER JOIN daily_orders o ON o.id = i.daily_order_id
          WHERE o.order_date = ?
