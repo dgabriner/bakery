@@ -4,8 +4,8 @@
  *
  * This is intentionally the single source of truth for the current workspace
  * navigation and the module guide.  The previous full navigation is preserved
- * separately in nav_historical.php and exposed to administrators through the
- * Historical Navigation page.
+ * in bakery_historical_navigation_catalog() and exposed to administrators
+ * through the Historical Navigation page.
  *
  * Item `usage` signals how often an Admin/Manager typically opens the screen:
  *   everyday   — most operating days
@@ -452,12 +452,12 @@ function &bakery_navigation_script_registry(): array
         }
         $managerApiRoles = ['administrator', 'manager'];
         foreach ([
-            'billing_api.php', 'daily_orders_api.php', 'standing_orders_manager_api.php', 'driver_assignment_api.php', 'production_center_api.php', 'daily_run_api.php', 'daily_status_api.php', 'sales_leads_api.php', 'text_comms_api.php', 'service_issues_api.php',
+            'billing_api.php', 'daily_orders_api.php', 'standing_orders_manager_api.php', 'daily_run_api.php', 'daily_status_api.php', 'sales_leads_api.php', 'text_comms_api.php', 'service_issues_api.php',
             'staff_alerts_api.php', 'auto_push_api.php', 'ping.php',
             'billing_export.php', 'generate_invoice.php',
             'generate_invoice_simple.php', 'simple_invoice.php',
             'invoice_center.php',
-            'text_media.php', 'ai_photo_text.php', 'customer_statement.php',
+            'text_media.php', 'customer_statement.php',
             'account_health.php', 'cost_margin.php', 'today.php', 'catalog_gaps.php',
         ] as $script) {
             $boot($registry, $script, $managerApiRoles);
@@ -470,10 +470,8 @@ function &bakery_navigation_script_registry(): array
         foreach ([
             'standing_orders.php', 'bread_distribution.php', 'orders.php', 'driver_overview.php', 'daily_route.php',
             'products_new.php',
-            'driver_pages_probe.php', 'trace_driver_list.php',
             'build_id.php', 'deploy_status.php', 'migration_status.php', 'schema_status.php',
-            'closeout_radar.php', 'playground.php',
-            'health_deploy.php', 'health_driver.php', 'health_prod.php',
+            'health_deploy.php',
             'sfb_admin_batch.php', 'sfb_admin_impersonate.php', 'sfb_admin_learn.php', 'sfb_admin_intensive.php',
             'sfb_admin_studio_baker.php',
         ] as $script) {

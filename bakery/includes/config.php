@@ -440,21 +440,6 @@ if (defined('IS_STAGING') && IS_STAGING && MAIL_DRIVER !== 'log') {
 }
 define('MAPS_ENABLED', filter_var(bakery_env('MAPS_ENABLED', IS_LOCAL ? 'false' : 'true'), FILTER_VALIDATE_BOOLEAN));
 
-function redirect($path) {
-    $url = BASE_URL . ltrim($path, '/');
-    $url = filter_var($url, FILTER_SANITIZE_URL);
-    header("Location: $url");
-    exit();
-}
-
-function sanitize_input($data) {
-    return htmlspecialchars(strip_tags(trim($data)), ENT_QUOTES, 'UTF-8');
-}
-
-function format_price($amount) {
-    return '$' . number_format((float)$amount, 2);
-}
-
 function format_date($date, $format = 'M j, Y') {
     try {
         if ($date === null || $date === '') {
@@ -467,16 +452,6 @@ function format_date($date, $format = 'M j, Y') {
     } catch (Exception $e) {
         return $date;
     }
-}
-
-function human_filesize($bytes) {
-    $units = ['B', 'KB', 'MB', 'GB'];
-    $factor = floor((strlen((string)$bytes) - 1) / 3);
-    return sprintf("%.1f", $bytes / pow(1024, $factor)) . ' ' . $units[$factor];
-}
-
-function generate_token($length = 32) {
-    return bin2hex(random_bytes($length));
 }
 
 function is_ajax_request() {

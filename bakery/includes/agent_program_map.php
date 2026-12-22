@@ -209,7 +209,7 @@ function bakery_agent_program_work_map(): array
         'extract-assets' => $m(
             'Move inline CSS/JS out of the six largest pages',
             ['50-extract-assets', 'prompt-50', 'inline-css', 'god-pages'],
-            ['route_manager.php', 'standing_orders_manager.php', 'driver_overview.php', 'driver_assignment.php', 'customer_schedule.php', 'standing_routes.php', 'css/route_manager.css', 'css/standing_orders_manager.css', 'css/driver_overview.css', 'css/driver_assignment.css', 'css/customer_schedule.css', 'css/standing_routes.css', 'includes/route_manager.js', 'includes/standing_orders_manager.js', 'includes/driver_overview.js', 'includes/driver_assignment.js', 'includes/customer_schedule.js', 'includes/standing_routes.js', 'includes/standing_route_analysis.php', 'scripts/deploy_manifest.ps1'],
+            ['route_manager.php', 'standing_orders_manager.php', 'driver_overview.php', 'driver_assignment.php', 'customer_schedule.php', 'standing_routes.php', 'css/route_manager.css', 'css/standing_orders_manager.css', 'css/driver_assignment.css', 'css/customer_schedule.css', 'css/standing_routes.css', 'includes/route_manager.js', 'includes/standing_orders_manager.js', 'includes/driver_assignment.js', 'includes/customer_schedule.js', 'includes/standing_routes.js', 'includes/standing_route_analysis.php', 'scripts/deploy_manifest.ps1'],
             ['tests/run_extract_assets_tests.php', 'tests/run_standing_route_analysis_tests.php', 'tests/run_route_manager_cash_tests.php', 'tests/run_route_manager_pickup_tests.php', 'tests/run_deploy_surface_tests.php', 'tests/run_status_alignment_tests.php', 'tests/run_standing_orders_manager_tests.php'],
             ['Zero behavior change per extraction', 'New assets listed in scripts/deploy_manifest.ps1'],
             'docs/prompts/50-extract-assets.md',
@@ -218,7 +218,7 @@ function bakery_agent_program_work_map(): array
         'split-actions' => $m(
             'Action handlers become includes/<page>_actions.php + thin *_api.php',
             ['51-split-actions', 'prompt-51', 'actions-split'],
-            ['includes/daily_orders_actions.php', 'includes/standing_orders_manager_actions.php', 'includes/driver_assignment_actions.php', 'includes/production_center_actions.php', 'daily_orders_api.php', 'standing_orders_manager_api.php', 'driver_assignment_api.php', 'production_center_api.php'],
+            ['includes/daily_orders_actions.php', 'includes/standing_orders_manager_actions.php', 'includes/driver_assignment_actions.php', 'includes/production_center_actions.php', 'daily_orders_api.php', 'standing_orders_manager_api.php'],
             ['tests/run_daily_orders_page_tests.php', 'tests/run_standing_orders_manager_tests.php', 'tests/run_production_center_tests.php', 'tests/run_deploy_surface_tests.php'],
             ['Pages authorize, validate, call includes/, render', 'Characterization suites stay green unchanged'],
             'docs/prompts/51-split-actions.md',

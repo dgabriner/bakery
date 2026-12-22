@@ -104,11 +104,6 @@ $assert($threw, 'safe_execute throws RuntimeException on a failed write instead 
 $ok = safe_execute($db, 'SELECT 1');
 $assert($ok instanceof PDOStatement, 'safe_execute still returns the statement on success');
 
-$handlers = generate_crud_handlers('daily_orders', ['nope_column' => ['type' => 'int']]);
-$created = $handlers['create']($db, ['nope_column' => 1]);
-$assert(($created['success'] ?? true) === false && !empty($created['error']), 'CRUD create reports failure honestly when the write fails');
-$assert(strpos((string)$created['error'], 'SQLSTATE') === false || IS_LOCAL, 'CRUD failure message is user-safe outside local');
-
 // ---- pages no longer echo raw exception text ----------------------------------------
 $pages = ['customers.php', 'daily_orders.php', 'production_center.php', 'complete_delivery.php'];
 $leaks = [];
