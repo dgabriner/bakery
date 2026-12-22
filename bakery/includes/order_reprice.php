@@ -196,65 +196,15 @@ function bakery_order_reprice_authorize(?array $user, bool $requireCsrf): array
     return ['ok' => true, 'error' => null, 'updated' => 0, 'message' => null];
 }
 
-/**
- * Spanish sentences used until the integrator adds the keys to lang/es.php.
- *
- * @return array<string, string>
- */
-function bakery_order_lock_spanish_fallbacks(): array
-{
-    return [
-        'order_lock.delivered_warn' => 'Entregado: el precio se queda como se entregó.',
-        'order_lock.invoiced_readonly' => 'Este pedido ya está facturado. Las líneas se quedan como se cobraron. Pida un crédito para cambiar el monto.',
-        'order_lock.invoiced_refused' => 'Este pedido ya está facturado. Pida un crédito para cambiarlo.',
-        'order_lock.invoiced_kept' => 'Este pedido facturado se conservó. Pida un crédito para cambiarlo.',
-        'order_lock.request_credit' => 'Pedir crédito',
-        'order_lock.delivered_bulk_refused' => 'Este pedido ya está entregado. Aplicar el pedido habitual, copiar ayer y poner cantidades de este día no pueden cambiarlo.',
-        'order_lock.delivered_no_charge' => 'Entregado: el precio se queda como se entregó.',
-        'order_lock.admin_only_delete' => 'Solo un administrador puede quitar un pedido entregado.',
-        'order_lock.admin_reason_required' => 'Escriba un motivo para quitar este pedido entregado.',
-        'order_lock.delete_reason_prompt' => 'Escriba un motivo para quitar este pedido entregado.',
-        'order_lock.kept_invoiced' => 'Se conservaron :count pedidos facturados.',
-        'order_lock.clear_done' => 'Se limpiaron :deleted pedido(s) de este día.',
-        'order_lock.credit_pieces' => '¿Cuántas piezas se deben acreditar?',
-        'order_lock.credit_reason' => '¿Por qué hace falta este crédito?',
-        'order_lock.credit_done' => 'Se guardó la solicitud de crédito. La factura no cambió.',
-        'order_lock.credit_invalid' => 'Elija un producto y cuántas piezas acreditar.',
-        'order_lock.credit_invoiced_only' => 'Pida un crédito en un pedido facturado.',
-        'order_lock.credit_too_many' => 'Las piezas de crédito no pueden ser más que las de esta línea.',
-        'order_lock.credit_default_reason' => 'El personal pidió un crédito desde Pedidos del día.',
-        'order_lock.missing' => 'No se encontró el pedido',
-        'order_lock.generate_kept_closed' => 'Se conservaron :count pedidos entregados o facturados.',
-    ];
-}
-
 function bakery_order_lock_text(string $key, string $fallback, array $params = []): string
 {
-    $text = $fallback;
-    $usedCatalog = false;
     if (function_exists('bakery_t')) {
-        $translated = bakery_t($key, $params);
-        if ($translated !== '' && $translated !== $key) {
-            $text = $translated;
-            $usedCatalog = true;
+        $text = bakery_t($key, $params);
+        if ($text !== '' && $text !== $key) {
+            return $text;
         }
     }
-    $locale = function_exists('bakery_locale') ? bakery_locale() : 'en';
-    if ($locale === 'es') {
-        $spanishCatalog = function_exists('bakery_load_lang_catalog')
-            ? bakery_load_lang_catalog('es')
-            : [];
-        $hasSpanishKey = isset($spanishCatalog[$key]) && (string)$spanishCatalog[$key] !== '';
-        if (!$hasSpanishKey) {
-            $spanish = bakery_order_lock_spanish_fallbacks()[$key] ?? null;
-            if (is_string($spanish) && $spanish !== '') {
-                $text = $spanish;
-                $usedCatalog = false;
-            }
-        } elseif (!$usedCatalog) {
-            $text = (string)$spanishCatalog[$key];
-        }
-    }
+    $text = $fallback;
     foreach ($params as $name => $value) {
         $token = ltrim((string)$name, ':');
         if ($token === '') {
@@ -281,6 +231,9 @@ function bakery_order_lock_snapshot_exists(array $row): bool
         return true;
     }
     if ((string)($row['status'] ?? '') === 'delivered') {
+        return true;
+    }
+    if (!empty($row['has_delivered_assignment'])) {
         return true;
     }
     return (string)($row['locked_assignment'] ?? '') === 'delivered';
@@ -460,8 +413,11 @@ function bakery_order_reprice_flag_sql(PDO $db): array
         WHERE doa.daily_order_id = do.id
           AND doa.delivery_status IN ('in_transit','delivered','failed','cancelled')
         ORDER BY doa.id DESC LIMIT 1) AS locked_assignment";
+    $deliveredAssignment = "EXISTS (SELECT 1 FROM daily_order_assignments delivered_doa
+        WHERE delivered_doa.daily_order_id = do.id
+          AND delivered_doa.delivery_status = 'delivered') AS has_delivered_assignment";
     return [
-        'select' => "{$confirmed}, {$square}, {$snapshot}, {$close}, {$sends}, {$locked}",
+        'select' => "{$confirmed}, {$square}, {$snapshot}, {$close}, {$sends}, {$locked}, {$deliveredAssignment}",
         'join' => $join,
     ];
 }

@@ -178,36 +178,67 @@ function bakery_daily_order_find_or_create(PDO $db, int $customerId, string $dat
 
 /**
  * Recompute daily_orders.total_amount from line items; returns the new total.
- * Daily Orders staff edits may recompute a delivered (not invoiced) header.
- * Other callers keep the confirmed snapshot frozen.
+ * Pass $allowDelivered true only from a Daily Orders staff edit of a delivered
+ * order. Other callers keep the confirmed snapshot frozen.
  */
-function bakery_daily_order_recompute_allow_delivered(?bool $allow = null): bool
-{
-    static $flag = false;
-    if ($allow !== null) {
-        $flag = $allow;
-    }
-    return $flag;
-}
-
-function bakery_daily_order_recompute_total(PDO $db, int $orderId): float
+function bakery_daily_order_recompute_total(PDO $db, int $orderId, bool $allowDelivered = false): float
 {
     $orderId = (int)$orderId;
     $get = $db->prepare('SELECT COALESCE(total_amount, 0) FROM daily_orders WHERE id = ? LIMIT 1');
+    $deliveredStaffEdit = false;
     if (bakery_billing_header_is_historical($db, $orderId)) {
-        $allowDelivered = bakery_daily_order_recompute_allow_delivered();
-        $deliveredOpen = false;
         if ($allowDelivered) {
             if (!function_exists('bakery_order_lock_state')) {
                 require_once __DIR__ . '/order_reprice.php';
             }
             $lock = bakery_order_lock_state($db, $orderId);
-            $deliveredOpen = ($lock['level'] === 'delivered');
+            $deliveredStaffEdit = ($lock['level'] === 'delivered');
         }
-        if (!$deliveredOpen) {
+        if (!$deliveredStaffEdit) {
             $get->execute([$orderId]);
             return (float)$get->fetchColumn();
         }
+    }
+
+    if ($deliveredStaffEdit) {
+        $orderStmt = $db->prepare(
+            'SELECT id, status, delivery_confirmed_at, delivery_order_total, total_amount
+             FROM daily_orders WHERE id = ? LIMIT 1'
+        );
+        $orderStmt->execute([$orderId]);
+        $order = $orderStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+        $noCharge = function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_no_charge')
+            ? 'is_no_charge'
+            : '0 AS is_no_charge';
+        $storeCredit = function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_store_credit')
+            ? 'is_store_credit'
+            : '0 AS is_store_credit';
+        $lineStmt = $db->prepare(
+            "SELECT quantity, delivered_quantity, unit_price, line_total, {$noCharge}, {$storeCredit}
+             FROM daily_order_items WHERE daily_order_id = ?"
+        );
+        $lineStmt->execute([$orderId]);
+        $panTotal = bakery_billing_header_from_lines($lineStmt->fetchAll(PDO::FETCH_ASSOC), $order);
+        if (!function_exists('bakery_special_order_chargeable_total')) {
+            $specialPath = __DIR__ . '/special_orders.php';
+            if (is_file($specialPath)) {
+                require_once $specialPath;
+            }
+        }
+        if (function_exists('bakery_special_order_chargeable_total')) {
+            $special = bakery_special_order_chargeable_total($db, $orderId, false);
+            if ($special > 0) {
+                $panTotal = round($panTotal + $special, 2);
+            }
+        }
+        if (function_exists('column_exists') && column_exists($db, 'daily_orders', 'delivery_order_total')) {
+            $db->prepare('UPDATE daily_orders SET total_amount = ?, delivery_order_total = ? WHERE id = ?')
+                ->execute([$panTotal, $panTotal, $orderId]);
+        } else {
+            $db->prepare('UPDATE daily_orders SET total_amount = ? WHERE id = ?')
+                ->execute([$panTotal, $orderId]);
+        }
+        return $panTotal;
     }
 
     $sumExpr = bakery_billing_chargeable_line_sum_sql($db);
@@ -236,14 +267,6 @@ function bakery_daily_order_recompute_total(PDO $db, int $orderId): float
             $db->prepare('UPDATE daily_orders SET total_amount = ? WHERE id = ?')
                 ->execute([$panTotal, $orderId]);
         }
-    }
-
-    if (bakery_daily_order_recompute_allow_delivered()
-        && function_exists('column_exists')
-        && column_exists($db, 'daily_orders', 'delivery_order_total')
-    ) {
-        $db->prepare('UPDATE daily_orders SET delivery_order_total = ? WHERE id = ?')
-            ->execute([$panTotal, $orderId]);
     }
 
     return $panTotal;

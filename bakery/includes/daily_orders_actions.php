@@ -70,17 +70,7 @@ function bakery_daily_orders_refuse_if_invoiced(PDO $db, int $orderId): ?array
 function bakery_daily_orders_update_order_total(PDO $db, int $orderId): void
 {
     $lock = bakery_daily_orders_lock_state($db, $orderId);
-    $allowDelivered = ($lock['level'] === 'delivered');
-    if ($allowDelivered && function_exists('bakery_daily_order_recompute_allow_delivered')) {
-        bakery_daily_order_recompute_allow_delivered(true);
-    }
-    try {
-        bakery_daily_order_recompute_total($db, $orderId);
-    } finally {
-        if ($allowDelivered && function_exists('bakery_daily_order_recompute_allow_delivered')) {
-            bakery_daily_order_recompute_allow_delivered(false);
-        }
-    }
+    bakery_daily_order_recompute_total($db, $orderId, $lock['level'] === 'delivered');
 }
 
 function bakery_daily_orders_validate_date(string $date): void
@@ -102,262 +92,6 @@ function bakery_daily_orders_action_preview_generate(PDO $db, array $input, ?arr
     ];
 }
 
-/**
- * Delivered and invoiced orders that generate-from-standing must leave alone.
- *
- * @param list<string> $dates
- * @return array<int, array{header:array<string,mixed>, items:list<array<string,mixed>>, assignments:list<array<string,mixed>>}>
- */
-function bakery_daily_orders_closed_snapshots(PDO $db, array $dates): array
-{
-    $dates = array_values(array_unique(array_filter(array_map('strval', $dates))));
-    if ($dates === []) {
-        return [];
-    }
-    $placeholders = implode(',', array_fill(0, count($dates), '?'));
-    $stmt = $db->prepare("SELECT id FROM daily_orders WHERE order_date IN ($placeholders)");
-    $stmt->execute($dates);
-    $ids = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
-    $locks = bakery_order_lock_states($db, $ids);
-    $closedIds = [];
-    foreach ($ids as $orderId) {
-        $level = $locks[$orderId]['level'] ?? 'open';
-        if ($level === 'delivered' || $level === 'invoiced') {
-            $closedIds[] = $orderId;
-        }
-    }
-    if ($closedIds === []) {
-        return [];
-    }
-
-    $idPlaceholders = implode(',', array_fill(0, count($closedIds), '?'));
-    $headerStmt = $db->prepare("SELECT * FROM daily_orders WHERE id IN ($idPlaceholders)");
-    $headerStmt->execute($closedIds);
-    $itemStmt = $db->prepare("SELECT * FROM daily_order_items WHERE daily_order_id IN ($idPlaceholders) ORDER BY id");
-    $itemStmt->execute($closedIds);
-    $assignmentsByOrder = [];
-    if (function_exists('table_exists') && table_exists($db, 'daily_order_assignments')) {
-        $assignmentStmt = $db->prepare(
-            "SELECT * FROM daily_order_assignments WHERE daily_order_id IN ($idPlaceholders) ORDER BY id"
-        );
-        $assignmentStmt->execute($closedIds);
-        foreach ($assignmentStmt->fetchAll(PDO::FETCH_ASSOC) as $assignment) {
-            $assignmentsByOrder[(int)$assignment['daily_order_id']][] = $assignment;
-        }
-    }
-
-    $itemsByOrder = [];
-    foreach ($itemStmt->fetchAll(PDO::FETCH_ASSOC) as $item) {
-        $itemsByOrder[(int)$item['daily_order_id']][] = $item;
-    }
-
-    $snapshots = [];
-    foreach ($headerStmt->fetchAll(PDO::FETCH_ASSOC) as $header) {
-        $orderId = (int)$header['id'];
-        $snapshots[$orderId] = [
-            'header' => $header,
-            'items' => $itemsByOrder[$orderId] ?? [],
-            'assignments' => $assignmentsByOrder[$orderId] ?? [],
-        ];
-    }
-    return $snapshots;
-}
-
-/**
- * @param array<string,mixed> $row
- * @param list<string> $ignore
- */
-function bakery_daily_orders_row_signature(array $row, array $ignore = []): string
-{
-    foreach ($ignore as $key) {
-        unset($row[$key]);
-    }
-    ksort($row);
-    return json_encode($row);
-}
-
-/**
- * @param array{header:array<string,mixed>, items:list<array<string,mixed>>, assignments:list<array<string,mixed>>} $snapshot
- */
-function bakery_daily_orders_closed_snapshot_matches(PDO $db, int $orderId, array $snapshot): bool
-{
-    $headerStmt = $db->prepare('SELECT * FROM daily_orders WHERE id = ?');
-    $headerStmt->execute([$orderId]);
-    $header = $headerStmt->fetch(PDO::FETCH_ASSOC);
-    if (!$header) {
-        return false;
-    }
-    if (bakery_daily_orders_row_signature($header, ['updated_at'])
-        !== bakery_daily_orders_row_signature($snapshot['header'], ['updated_at'])
-    ) {
-        return false;
-    }
-    $itemStmt = $db->prepare('SELECT * FROM daily_order_items WHERE daily_order_id = ? ORDER BY id');
-    $itemStmt->execute([$orderId]);
-    $items = $itemStmt->fetchAll(PDO::FETCH_ASSOC);
-    if (count($items) !== count($snapshot['items'])) {
-        return false;
-    }
-    foreach ($items as $index => $item) {
-        if (bakery_daily_orders_row_signature($item, ['updated_at'])
-            !== bakery_daily_orders_row_signature($snapshot['items'][$index], ['updated_at'])
-        ) {
-            return false;
-        }
-    }
-    if (function_exists('table_exists') && table_exists($db, 'daily_order_assignments')) {
-        $assignmentStmt = $db->prepare(
-            'SELECT * FROM daily_order_assignments WHERE daily_order_id = ? ORDER BY id'
-        );
-        $assignmentStmt->execute([$orderId]);
-        $assignments = $assignmentStmt->fetchAll(PDO::FETCH_ASSOC);
-        if (count($assignments) !== count($snapshot['assignments'])) {
-            return false;
-        }
-        foreach ($assignments as $index => $assignment) {
-            if (bakery_daily_orders_row_signature($assignment, ['updated_at'])
-                !== bakery_daily_orders_row_signature($snapshot['assignments'][$index], ['updated_at'])
-            ) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-/**
- * @param array<string,mixed> $row
- * @param list<string> $skip
- * @return array{0:string,1:list<mixed>}
- */
-function bakery_daily_orders_update_sql(string $table, array $row, array $skip): array
-{
-    $sets = [];
-    $params = [];
-    foreach ($row as $column => $value) {
-        if (in_array($column, $skip, true)) {
-            continue;
-        }
-        $sets[] = '`' . str_replace('`', '', (string)$column) . '` = ?';
-        $params[] = $value;
-    }
-    return [implode(', ', $sets), $params];
-}
-
-/**
- * Put a delivered or invoiced order back if generate-from-standing rewrote it.
- *
- * @param array<int, array{header:array<string,mixed>, items:list<array<string,mixed>>, assignments:list<array<string,mixed>>}> $snapshots
- */
-function bakery_daily_orders_restore_closed_snapshots(PDO $db, array $snapshots): int
-{
-    $restored = 0;
-    foreach ($snapshots as $orderId => $snapshot) {
-        $orderId = (int)$orderId;
-        if (bakery_daily_orders_closed_snapshot_matches($db, $orderId, $snapshot)) {
-            continue;
-        }
-        $exists = $db->prepare('SELECT id FROM daily_orders WHERE id = ?');
-        $exists->execute([$orderId]);
-        if (!$exists->fetchColumn()) {
-            continue;
-        }
-
-        [$headerSql, $headerParams] = bakery_daily_orders_update_sql(
-            'daily_orders',
-            $snapshot['header'],
-            ['id']
-        );
-        if ($headerSql !== '') {
-            $headerParams[] = $orderId;
-            $db->prepare("UPDATE daily_orders SET {$headerSql} WHERE id = ?")->execute($headerParams);
-        }
-
-        $keepItemIds = [];
-        foreach ($snapshot['items'] as $item) {
-            $itemId = (int)($item['id'] ?? 0);
-            if ($itemId <= 0) {
-                continue;
-            }
-            $keepItemIds[] = $itemId;
-            $itemExists = $db->prepare('SELECT id FROM daily_order_items WHERE id = ? AND daily_order_id = ?');
-            $itemExists->execute([$itemId, $orderId]);
-            if ($itemExists->fetchColumn()) {
-                [$itemSql, $itemParams] = bakery_daily_orders_update_sql(
-                    'daily_order_items',
-                    $item,
-                    ['id', 'daily_order_id']
-                );
-                if ($itemSql !== '') {
-                    $itemParams[] = $itemId;
-                    $db->prepare("UPDATE daily_order_items SET {$itemSql} WHERE id = ?")->execute($itemParams);
-                }
-            } else {
-                $columns = array_keys($item);
-                $quoted = implode(', ', array_map(static function ($column): string {
-                    return '`' . str_replace('`', '', (string)$column) . '`';
-                }, $columns));
-                $placeholders = implode(', ', array_fill(0, count($columns), '?'));
-                $db->prepare("INSERT INTO daily_order_items ({$quoted}) VALUES ({$placeholders})")
-                    ->execute(array_values($item));
-            }
-        }
-        if ($keepItemIds === []) {
-            $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id = ?')->execute([$orderId]);
-        } else {
-            $keepPlaceholders = implode(',', array_fill(0, count($keepItemIds), '?'));
-            $db->prepare(
-                "DELETE FROM daily_order_items WHERE daily_order_id = ? AND id NOT IN ($keepPlaceholders)"
-            )->execute(array_merge([$orderId], $keepItemIds));
-        }
-
-        if (function_exists('table_exists') && table_exists($db, 'daily_order_assignments')) {
-            $keepAssignmentIds = [];
-            foreach ($snapshot['assignments'] as $assignment) {
-                $assignmentId = (int)($assignment['id'] ?? 0);
-                if ($assignmentId <= 0) {
-                    continue;
-                }
-                $keepAssignmentIds[] = $assignmentId;
-                $assignmentExists = $db->prepare(
-                    'SELECT id FROM daily_order_assignments WHERE id = ? AND daily_order_id = ?'
-                );
-                $assignmentExists->execute([$assignmentId, $orderId]);
-                if ($assignmentExists->fetchColumn()) {
-                    [$assignmentSql, $assignmentParams] = bakery_daily_orders_update_sql(
-                        'daily_order_assignments',
-                        $assignment,
-                        ['id', 'daily_order_id']
-                    );
-                    if ($assignmentSql !== '') {
-                        $assignmentParams[] = $assignmentId;
-                        $db->prepare("UPDATE daily_order_assignments SET {$assignmentSql} WHERE id = ?")
-                            ->execute($assignmentParams);
-                    }
-                } else {
-                    $columns = array_keys($assignment);
-                    $quoted = implode(', ', array_map(static function ($column): string {
-                        return '`' . str_replace('`', '', (string)$column) . '`';
-                    }, $columns));
-                    $placeholders = implode(', ', array_fill(0, count($columns), '?'));
-                    $db->prepare("INSERT INTO daily_order_assignments ({$quoted}) VALUES ({$placeholders})")
-                        ->execute(array_values($assignment));
-                }
-            }
-            if ($keepAssignmentIds === []) {
-                $db->prepare('DELETE FROM daily_order_assignments WHERE daily_order_id = ?')->execute([$orderId]);
-            } else {
-                $keepPlaceholders = implode(',', array_fill(0, count($keepAssignmentIds), '?'));
-                $db->prepare(
-                    "DELETE FROM daily_order_assignments WHERE daily_order_id = ? AND id NOT IN ($keepPlaceholders)"
-                )->execute(array_merge([$orderId], $keepAssignmentIds));
-            }
-        }
-        $restored++;
-    }
-    return $restored;
-}
-
 function bakery_daily_orders_action_generate_from_standing(PDO $db, array $input, ?array $user = null): array
 {
     $date = $input['date'] ?? '';
@@ -368,19 +102,9 @@ function bakery_daily_orders_action_generate_from_standing(PDO $db, array $input
     }
 
     try {
-        $snapshots = bakery_daily_orders_closed_snapshots($db, [$date]);
         $result = bakery_generate_daily_orders_from_standing($db, $date, [
             'overwrite_changed' => $overwriteChanged,
         ]);
-        $keptClosed = bakery_daily_orders_restore_closed_snapshots($db, $snapshots);
-        if ($keptClosed > 0) {
-            $result['kept_closed'] = $keptClosed;
-            $result['message'] = trim((string)($result['message'] ?? '') . ' ' . bakery_order_lock_text(
-                'order_lock.generate_kept_closed',
-                'Kept :count delivered or invoiced orders.',
-                ['count' => (string)$keptClosed]
-            ));
-        }
 
         return array_merge(['success' => true], $result);
     } catch (Exception $e) {
@@ -403,26 +127,9 @@ function bakery_daily_orders_action_generate_week_from_standing(PDO $db, array $
     }
 
     try {
-        $weekStart = function_exists('bakery_week_start_monday')
-            ? bakery_week_start_monday($date)
-            : $date;
-        $weekDates = [];
-        for ($i = 0; $i < 7; $i++) {
-            $weekDates[] = date('Y-m-d', strtotime($weekStart . " +{$i} days"));
-        }
-        $snapshots = bakery_daily_orders_closed_snapshots($db, $weekDates);
         $result = bakery_generate_daily_orders_week($db, $date, [
             'overwrite_changed' => $overwriteChanged,
         ]);
-        $keptClosed = bakery_daily_orders_restore_closed_snapshots($db, $snapshots);
-        if ($keptClosed > 0) {
-            $result['kept_closed'] = $keptClosed;
-            $result['message'] = trim((string)($result['message'] ?? '') . ' ' . bakery_order_lock_text(
-                'order_lock.generate_kept_closed',
-                'Kept :count delivered or invoiced orders.',
-                ['count' => (string)$keptClosed]
-            ));
-        }
 
         return array_merge(['success' => true], $result);
     } catch (Exception $e) {
@@ -511,24 +218,44 @@ function bakery_daily_orders_action_update_quantity(PDO $db, array $input, ?arra
         'quantity' => $itemRow['quantity'],
         'unit_price' => $itemRow['unit_price'],
     ] : null;
+    $lock = $dailyOrderId ? bakery_daily_orders_lock_state($db, $dailyOrderId) : ['level' => 'open'];
+    $deliveredEdit = ($lock['level'] ?? '') === 'delivered';
 
     if ($quantity <= 0) {
         // A removed dated line stays as quantity 0. Deleting it looks like a
         // missing standing line, and the next sync copies standing back.
-        $stmt = $db->prepare('
-            UPDATE daily_order_items
-            SET quantity = 0, line_total = 0
-            WHERE id = ?
-        ');
+        if ($deliveredEdit) {
+            $stmt = $db->prepare('
+                UPDATE daily_order_items
+                SET quantity = 0, delivered_quantity = 0, line_total = 0
+                WHERE id = ?
+            ');
+        } else {
+            $stmt = $db->prepare('
+                UPDATE daily_order_items
+                SET quantity = 0, line_total = 0
+                WHERE id = ?
+            ');
+        }
         $stmt->execute([$itemId]);
         bakery_audit_daily_line_diff($db, $auditBefore, null);
     } else {
-        $stmt = $db->prepare('
-            UPDATE daily_order_items 
-            SET quantity = ?, line_total = quantity * unit_price
-            WHERE id = ?
-        ');
-        $stmt->execute([$quantity, $itemId]);
+        if ($deliveredEdit) {
+            // Billing charges delivered_quantity on a confirmed stop.
+            $stmt = $db->prepare('
+                UPDATE daily_order_items
+                SET quantity = ?, delivered_quantity = ?, line_total = ? * unit_price
+                WHERE id = ?
+            ');
+            $stmt->execute([$quantity, $quantity, $quantity, $itemId]);
+        } else {
+            $stmt = $db->prepare('
+                UPDATE daily_order_items 
+                SET quantity = ?, line_total = quantity * unit_price
+                WHERE id = ?
+            ');
+            $stmt->execute([$quantity, $itemId]);
+        }
         bakery_audit_daily_line_diff($db, $auditBefore, [
             'id' => $itemId,
             'quantity' => $quantity,
@@ -731,15 +458,16 @@ function bakery_daily_orders_action_add_item(PDO $db, array $input, ?array $user
     } else {
         $lineTotal = round($quantity * $unitPrice, 2);
         if (($lock['level'] ?? '') === 'delivered') {
-            // Keep the stored unit price on a line that already left the door.
+            // Keep the stored unit price. A new line is billed at the added count.
             $stmt = $db->prepare(
-                'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
-                 VALUES (?, ?, ?, ?, ?)
+                'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, delivered_quantity, unit_price, line_total)
+                 VALUES (?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
                     quantity = quantity + VALUES(quantity),
-                    line_total = quantity * unit_price'
+                    delivered_quantity = COALESCE(delivered_quantity, 0) + VALUES(quantity),
+                    line_total = COALESCE(delivered_quantity, quantity) * unit_price'
             );
-            $stmt->execute([$orderId, $productId, $quantity, $unitPrice, $lineTotal]);
+            $stmt->execute([$orderId, $productId, $quantity, $quantity, $unitPrice, $lineTotal]);
         } else {
             $stmt = $db->prepare(
                 'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
@@ -1236,9 +964,12 @@ function bakery_daily_orders_action_request_credit(PDO $db, array $input, ?array
         return ['success' => false, 'error' => 'Order not found'];
     }
 
+    $creditSelect = function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_store_credit')
+        ? 'quantity, delivered_quantity, is_store_credit'
+        : 'quantity, delivered_quantity, 0 AS is_store_credit';
     $lineStmt = $db->prepare(
-        'SELECT quantity, delivered_quantity FROM daily_order_items
-         WHERE daily_order_id = ? AND product_id = ? LIMIT 1'
+        "SELECT {$creditSelect} FROM daily_order_items
+         WHERE daily_order_id = ? AND product_id = ? LIMIT 1"
     );
     $lineStmt->execute([$orderId, $productId]);
     $line = $lineStmt->fetch(PDO::FETCH_ASSOC);
@@ -1246,6 +977,12 @@ function bakery_daily_orders_action_request_credit(PDO $db, array $input, ?array
         return ['success' => false, 'error' => bakery_order_lock_text(
             'order_lock.credit_invalid',
             'Choose a product and how many pieces to credit.'
+        )];
+    }
+    if ((int)($line['is_store_credit'] ?? 0) === 1) {
+        return ['success' => false, 'error' => bakery_order_lock_text(
+            'order_lock.credit_not_on_credit',
+            'A store-credit line cannot take another credit.'
         )];
     }
     $deliveredQty = $line['delivered_quantity'] !== null && $line['delivered_quantity'] !== ''

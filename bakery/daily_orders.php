@@ -1189,7 +1189,7 @@ $summary = $demandSummaryAll['summary'];
                                                 </td>
                                                 <td data-line-total="<?= (int)$item['id'] ?>">$<?= number_format((float)$item['line_total'], 2) ?></td>
                                                 <td>
-                                                    <?php if ($orderInvoiced): ?>
+                                                    <?php if ($orderInvoiced && (int)($item['is_store_credit'] ?? 0) !== 1): ?>
                                                         <button type="button" class="btn btn-small btn-outline order-lock-credit"
                                                                 onclick="requestOrderCredit(<?= (int)$order['id'] ?>, <?= (int)$item['product_id'] ?>, <?= (int)($item['delivered_quantity'] ?? $item['quantity']) ?>)">
                                                             <?= htmlspecialchars(bakery_order_lock_text('order_lock.request_credit', 'Request credit')) ?>
@@ -2652,11 +2652,7 @@ function clearSelectedDayRequest(date, confirmDelivered, reason) {
             return;
         }
         if (data.success) {
-            const kept = parseInt(data.kept_invoiced || 0, 10);
             let message = data.message || ('Cleared ' + data.deleted_count + ' daily order(s).');
-            if (kept > 0 && (!data.message || data.message.indexOf(String(kept)) === -1)) {
-                message += ' ' + kept + ' invoiced orders were kept.';
-            }
             if (window.BakeryUI && typeof BakeryUI.toast === 'function') {
                 BakeryUI.toast(message);
             } else {
@@ -2691,7 +2687,7 @@ function requestOrderCredit(orderId, productId, deliveredQty) {
     .then(response => response.json())
     .then(data => {
         if (data.success) {
-            const message = data.message || 'Credit request saved.';
+            const message = data.message || '';
             if (window.BakeryUI && typeof BakeryUI.toast === 'function') {
                 BakeryUI.toast(message);
             } else {

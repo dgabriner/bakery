@@ -192,7 +192,9 @@ $assert(strpos($ordersPage, 'requestOrderCredit') !== false, 'invoiced lines off
 $assert(strpos($ordersPage, 'request_credit') !== false, 'Request credit posts the Daily Orders action');
 $assert(strpos($actions, 'bakery_delivery_issue_submit') !== false, 'Request credit uses the existing service issue function');
 $assert(strpos($actions, 'kept_invoiced') !== false, 'Clear day reports invoiced orders that were kept');
-$assert(strpos($actions, 'bakery_daily_orders_restore_closed_snapshots') !== false, 'Generate from standing restores delivered and invoiced orders');
+$assert(strpos($actions, 'bakery_daily_orders_restore_closed_snapshots') === false, 'Generate from standing does not snapshot and restore closed orders');
+$generation = (string)file_get_contents($root . '/includes/daily_order_generation.php');
+$assert(strpos($generation, 'bakery_generation_protected_order_sql') !== false, 'Generate from standing leaves delivered and invoiced orders alone');
 $assert(strpos($actions, 'kept_invoiced') !== false && strpos($actions, 'bakery_daily_orders_action_skip_unassigned') !== false, 'Skip unassigned keeps invoiced orders');
 $assert(strpos($ordersPage, 'unassignedStops') !== false && strpos($ordersPage, "level !== 'invoiced'") !== false, 'Daily Orders hides invoiced stops from bulk skip');
 

@@ -28,6 +28,7 @@ require_once $root . '/includes/demand_review.php';
 require_once $root . '/includes/pan_dulce_standards.php';
 require_once $root . '/includes/customer_delivery_issues.php';
 require_once $root . '/includes/zazie_weekly_sheet.php';
+require_once $root . '/includes/billing_header.php';
 require_once $root . '/includes/daily_order_generation.php';
 require_once $root . '/includes/daily_order_skip.php';
 
@@ -197,6 +198,20 @@ try {
     assert_eq('invoiced', $invoicedLock['level'], 'invoiced status wins over the delivery snapshot');
     assert_eq('invoiced', bakery_order_lock_state($db, $squareId)['level'], 'a Square invoice id is invoiced');
     assert_eq('invoiced', bakery_order_lock_state($db, $sentId)['level'], 'a recorded invoice send is invoiced');
+    $driverIds = $db->query('SELECT id FROM drivers ORDER BY id LIMIT 2')->fetchAll(PDO::FETCH_COLUMN);
+    $driverId = (int)($driverIds[0] ?? 0);
+    $secondDriverId = (int)($driverIds[1] ?? 0);
+    assert_true($driverId > 0 && $secondDriverId > 0 && $secondDriverId !== $driverId, 'fixtures provide two drivers');
+    $reassignedId = $make('2098-06-10', 'ready', $conchaId, 6, 0.69);
+    $db->prepare(
+        'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, 9101, ?), (?, ?, ?, 9102, ?)'
+    )->execute([$reassignedId, $driverId, '2098-06-10', 'delivered', $reassignedId, $secondDriverId, '2098-06-10', 'cancelled']);
+    assert_eq(
+        'delivered',
+        bakery_order_lock_state($db, $reassignedId)['level'],
+        'a delivered assignment still locks after a newer cancelled assignment'
+    );
 
     echo "\n=== Delivered quantity keeps the booked price ===\n";
     $db->prepare('UPDATE products SET price = 0.75 WHERE id = ?')->execute([$conchaId]);
@@ -208,11 +223,25 @@ try {
     assert_true(($qtyEdit['success'] ?? false) === true, 'delivered quantity edit is allowed');
     $after = ol_line($db, $deliveredId, $conchaId);
     assert_eq(20, (int)$after['quantity'], 'delivered quantity becomes 20');
+    assert_eq(20, (int)$after['delivered_quantity'], 'delivered edit changes the billed delivered count to 20');
     ol_money(0.69, $after['unit_price'], 'delivered unit price stays $0.69 after the catalog moves to $0.75');
     ol_money(13.80, $after['line_total'], 'delivered line total is 20 × 0.69');
     $deliveredOrder = ol_order($db, $deliveredId);
     ol_money(13.80, $deliveredOrder['total_amount'], 'delivered order total becomes $13.80');
     ol_money(13.80, $deliveredOrder['delivery_order_total'], 'delivery snapshot follows the allowed edit');
+    $billLines = $db->prepare(
+        'SELECT quantity, delivered_quantity, unit_price, line_total, is_no_charge, is_store_credit
+         FROM daily_order_items WHERE daily_order_id = ?'
+    );
+    $billLines->execute([$deliveredId]);
+    $billHeader = bakery_billing_header_from_lines($billLines->fetchAll(PDO::FETCH_ASSOC), [
+        'status' => 'delivered',
+        'delivery_confirmed_at' => '2098-06-02 08:00:00',
+    ]);
+    assert_true(
+        bakery_billing_money_same($billHeader, $deliveredOrder['delivery_order_total']),
+        'Billing line header equals the stored delivered header after the 24 to 20 edit'
+    );
 
     echo "\n=== Add item on a delivered order ===\n";
     $db->prepare('UPDATE products SET price = 1.10 WHERE id = ?')->execute([$bolilloId]);
@@ -240,6 +269,33 @@ try {
     ol_money(round(2 * $customerPrice, 2), $newLine['line_total'], 'new line total is 2 times the customer price');
     $afterAdd = ol_order($db, $deliveredId);
     ol_money(round(13.80 + (2 * $customerPrice), 2), $afterAdd['total_amount'], 'delivered total follows the kept line plus the new line');
+
+    echo "\n=== Short delivery keeps the billed pieces ===\n";
+    $shortId = $make('2098-06-09', 'delivered', $conchaId, 24, 0.69, 13.80, '2098-06-09 08:00:00', null, 20);
+    $shortAdd = bakery_daily_orders_action_add_item($db, [
+        'order_id' => $shortId,
+        'product_id' => $bolilloId,
+        'quantity' => 2,
+    ], $admin);
+    assert_true(($shortAdd['success'] ?? false) === true, 'add_item on a short-delivered order succeeds');
+    $shortKept = ol_line($db, $shortId, $conchaId);
+    assert_eq(24, (int)$shortKept['quantity'], 'short-delivered ordered quantity stays 24');
+    assert_eq(20, (int)$shortKept['delivered_quantity'], 'short-delivered billed count stays 20');
+    $shortOrder = ol_order($db, $shortId);
+    ol_money(round(13.80 + (2 * $customerPrice), 2), $shortOrder['delivery_order_total'], 'short-delivered snapshot stays $13.80 plus the new line only');
+    $shortLines = $db->prepare(
+        'SELECT quantity, delivered_quantity, unit_price, line_total, is_no_charge, is_store_credit
+         FROM daily_order_items WHERE daily_order_id = ?'
+    );
+    $shortLines->execute([$shortId]);
+    $shortBill = bakery_billing_header_from_lines($shortLines->fetchAll(PDO::FETCH_ASSOC), [
+        'status' => 'delivered',
+        'delivery_confirmed_at' => '2098-06-09 08:00:00',
+    ]);
+    assert_true(
+        bakery_billing_money_same($shortBill, $shortOrder['delivery_order_total']),
+        'Billing line header equals the short-delivered stored header after add_item'
+    );
 
     echo "\n=== Invoiced orders refuse Daily Orders writes ===\n";
     $invLine = ol_line($db, $invoicedId, $conchaId);
@@ -462,24 +518,6 @@ try {
     ol_money((float)$invHeaderBeforeSkip['total_amount'], ol_order($db, $invoicedId)['total_amount'], 'generate_from_standing overwrite leaves the invoiced total');
     assert_eq('invoiced', (string)ol_order($db, $invoicedId)['status'], 'generate_from_standing overwrite leaves the invoiced status');
 
-    echo "\n=== Spanish lock fallbacks ===\n";
-    if (function_exists('bakery_set_locale')) {
-        bakery_set_locale('es', false);
-        $spanishLock = bakery_order_lock_state($db, $invoicedId);
-        assert_true(
-            strpos((string)$spanishLock['reason'], 'facturado') !== false,
-            'Spanish invoiced refusal uses the Spanish fallback sentence'
-        );
-        $spanishDelivered = bakery_order_lock_text(
-            'order_lock.delivered_warn',
-            'Delivered: the price stays as delivered.'
-        );
-        assert_true(
-            strpos($spanishDelivered, 'Entregado') !== false,
-            'Spanish delivered warning uses the Spanish fallback sentence'
-        );
-        bakery_set_locale('en', false);
-    }
 } catch (Throwable $e) {
     $cleanup();
     fwrite(STDERR, 'ERROR ' . $e->getMessage() . "\n" . $e->getTraceAsString() . "\n");
