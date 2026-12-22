@@ -559,6 +559,30 @@ $assert(strpos($managerPage, 'production_manager.tab_results') !== false, 'resul
 $assert(strpos($managerPage, 'bakery_pmd_results') !== false, 'results view loads the list-fit helper');
 $assert(strpos($managerPage, 'production_manager.why_differ') !== false, 'why-the-numbers-differ line is on the page');
 $assert(strpos($managerPage, 'bakery_ui_script_tag()') !== false, 'page loads the shared UI kit');
+$assert(strpos($managerPage, 'bakery_pmd_t(') !== false, 'page keeps English and Spanish fallbacks');
+$assert(strpos($managerPage, 'Did the list fit?') !== false, 'results tab fallback stays English until lang keys land');
+$assert(strpos($managerPage, '¿Alcanzó la lista?') !== false, 'results tab fallback stays Spanish until lang keys land');
+$assert(strpos($managerPage, 'bakery_localized_compact_date(') !== false, 'results sample dates use a localized compact date');
+$assert(strpos($managerPage, 'bakery_localized_date_label(new DateTimeImmutable((string)$sample') === false, 'results sample dates do not use the long date label');
+$dashboardSrc = (string)file_get_contents($root . '/includes/production_manager_dashboard.php');
+$assert(strpos($dashboardSrc, 'function bakery_pmd_t(') !== false, 'dashboard keeps the English and Spanish fallback helper');
+$assert(strpos($dashboardSrc, 'bakery_pmd_enable_demand_memo') === false, 'dashboard does not turn the demand memo on');
+bakery_set_locale('en', false);
+$assert(bakery_pmd_weekday_plural(5) === 'Fridays', 'English headline weekday is plural');
+bakery_set_locale('es', false);
+$assert(bakery_pmd_weekday_plural(5) === 'viernes', 'Spanish headline weekday is plural lowercase');
+$spanishHeadline = bakery_pmd_t(
+    'production_manager.results_over',
+    ['count' => '40', 'days' => bakery_pmd_weekday_plural(5), 'product' => 'Concha'],
+    ':product: over by about :count on :days',
+    ':product: unas :count de más los :days'
+);
+$assert(strpos($spanishHeadline, 'los viernes') !== false, 'Spanish headline uses los viernes');
+$compactEs = bakery_localized_compact_date(new DateTimeImmutable('2026-10-16'));
+$assert($compactEs === '16 oct', 'Spanish compact date is localized');
+bakery_set_locale('en', false);
+$compactEn = bakery_localized_compact_date(new DateTimeImmutable('2026-10-16'));
+$assert($compactEn === 'Oct 16', 'English compact date stays short');
 $assert(strpos((string)file_get_contents($root . '/includes/production_manager_dashboard.php'), 'bakery_operating_demand_by_product($db, $date)') === false
     || strpos((string)file_get_contents($root . '/includes/production_manager_dashboard.php'), 'usual means what was actually ordered') !== false,
     'past usual no longer reads operating demand');

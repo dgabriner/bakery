@@ -185,9 +185,11 @@ function bakery_pmd_dough_batch(?array $doughYield, int $pieces): array
         $out['pieces_per_tray'] = $ppt;
         $out['trays'] = intdiv($pieces, $ppt);
         $out['tray_remainder'] = $pieces % $ppt;
-        $trayBit = bakery_t(
+        $trayBit = bakery_pmd_t(
             $out['trays'] === 1 ? 'production_manager.batch_tray_one' : 'production_manager.batch_trays',
-            ['count' => (string)$out['trays']]
+            ['count' => (string)$out['trays']],
+            $out['trays'] . ' tray' . ($out['trays'] === 1 ? '' : 's'),
+            $out['trays'] . ' bandeja' . ($out['trays'] === 1 ? '' : 's')
         );
         if ($out['tray_remainder'] > 0) {
             $trayBit .= ' + ' . bakery_pmd_pcs_label((int)$out['tray_remainder']);
@@ -201,21 +203,48 @@ function bakery_pmd_dough_batch(?array $doughYield, int $pieces): array
         $out['trays_per_gallon'] = $tpg;
         $out['pcs_per_gallon'] = $perGal;
         $out['gallons'] = round($gals, 3);
-        $out['label'] = bakery_t('production_manager.batch_gal', [
+        $out['label'] = bakery_pmd_t('production_manager.batch_gal', [
             'gal' => bakery_pmd_fmt_qty($gals),
             'pcs' => number_format($pieces),
-        ]) . ($ppt > 1 ? (' · ' . bakery_t('production_manager.batch_trays', [
-            'count' => (string)($out['trays'] ?? 0),
-        ])) : '');
+        ], bakery_pmd_fmt_qty($gals) . ' gal · ' . number_format($pieces) . ' pcs', bakery_pmd_fmt_qty($gals) . ' gal · ' . number_format($pieces) . ' pzas')
+            . ($ppt > 1 ? (' · ' . bakery_pmd_t('production_manager.batch_trays', [
+                'count' => (string)($out['trays'] ?? 0),
+            ], (string)($out['trays'] ?? 0) . ' trays', (string)($out['trays'] ?? 0) . ' bandejas')) : '');
     }
     return $out;
 }
 
+/**
+ * Translate a Production Manager string. Falls back when i18n is not loaded
+ * (CLI tests) or when the integrator has not added the key yet.
+ *
+ * @param array<string,scalar> $params
+ */
+function bakery_pmd_t(string $key, array $params = [], string $fallback = '', string $fallbackEs = ''): string
+{
+    if (function_exists('bakery_t')) {
+        $text = bakery_t($key, $params);
+        if ($text !== $key) {
+            return $text;
+        }
+    }
+    $useEs = $fallbackEs !== '' && function_exists('bakery_locale') && bakery_locale() === 'es';
+    $text = $useEs ? $fallbackEs : ($fallback !== '' ? $fallback : $key);
+    foreach ($params as $name => $value) {
+        $token = ltrim((string)$name, ':');
+        if ($token === '') {
+            continue;
+        }
+        $text = str_replace(':' . $token, (string)$value, $text);
+    }
+    return $text;
+}
+
 function bakery_pmd_pcs_label(int $pieces): string
 {
-    return bakery_t('production_manager.pcs_label', [
+    return bakery_pmd_t('production_manager.pcs_label', [
         'count' => number_format($pieces),
-    ]);
+    ], number_format($pieces) . ' pcs', number_format($pieces) . ' pzas');
 }
 
 /**
@@ -507,26 +536,26 @@ function bakery_pmd_build(PDO $db, string $date, array $options = []): array
                 $batch['unit'] = $topUnit;
                 if ($topUnit === 'gallon') {
                     $batch['gallons'] = round($qtySum, 3);
-                    $batch['label'] = bakery_t('production_manager.batch_gal', [
+                    $batch['label'] = bakery_pmd_t('production_manager.batch_gal', [
                         'gal' => bakery_pmd_fmt_qty($qtySum),
                         'pcs' => number_format($pieces),
-                    ]);
+                    ], bakery_pmd_fmt_qty($qtySum) . ' gal · ' . number_format($pieces) . ' pcs', bakery_pmd_fmt_qty($qtySum) . ' gal · ' . number_format($pieces) . ' pzas');
                 } elseif ($topUnit === 'tray') {
                     $batch['trays'] = (int)round($qtySum);
-                    $batch['label'] = bakery_t('production_manager.batch_tray_qty', [
+                    $batch['label'] = bakery_pmd_t('production_manager.batch_tray_qty', [
                         'qty' => bakery_pmd_fmt_qty($qtySum, 1),
                         'pcs' => number_format($pieces),
-                    ]);
+                    ], bakery_pmd_fmt_qty($qtySum, 1) . ' trays · ' . number_format($pieces) . ' pcs', bakery_pmd_fmt_qty($qtySum, 1) . ' bandejas · ' . number_format($pieces) . ' pzas');
                 } elseif ($topUnit === 'barra') {
-                    $batch['label'] = bakery_t('production_manager.batch_barras', [
+                    $batch['label'] = bakery_pmd_t('production_manager.batch_barras', [
                         'qty' => bakery_pmd_fmt_qty($qtySum, 0),
                         'pcs' => number_format($pieces),
-                    ]);
+                    ], bakery_pmd_fmt_qty($qtySum, 0) . ' barras · ' . number_format($pieces) . ' pcs', bakery_pmd_fmt_qty($qtySum, 0) . ' barras · ' . number_format($pieces) . ' pzas');
                 }
                 if (count($labels) > 1 && $batch['label'] === bakery_pmd_pcs_label($pieces)) {
-                    $batch['label'] = bakery_t('production_manager.batch_mixed', [
+                    $batch['label'] = bakery_pmd_t('production_manager.batch_mixed', [
                         'pcs' => number_format($pieces),
-                    ]);
+                    ], number_format($pieces) . ' pcs (mixed SKU batches)', number_format($pieces) . ' pzas (bachas mixtas)');
                 }
             }
         }
@@ -538,14 +567,14 @@ function bakery_pmd_build(PDO $db, string $date, array $options = []): array
 
         $statuses = [];
         if ($pieces > 0 && $produced === 0) {
-            $statuses[] = ['code' => 'not_started', 'label' => bakery_t('production_manager.status_not_started'), 'tone' => 'warn'];
+            $statuses[] = ['code' => 'not_started', 'label' => bakery_pmd_t('production_manager.status_not_started', [], 'Not started', 'Sin empezar'), 'tone' => 'warn'];
         } elseif ($pieces > 0 && $produced > 0 && $produced < $pieces) {
-            $statuses[] = ['code' => 'partial', 'label' => bakery_t('production_manager.status_partial', ['count' => number_format($produced)]), 'tone' => 'info'];
+            $statuses[] = ['code' => 'partial', 'label' => bakery_pmd_t('production_manager.status_partial', ['count' => number_format($produced)], number_format($produced) . ' made', number_format($produced) . ' hechas'), 'tone' => 'info'];
         } elseif ($pieces > 0 && $produced >= $pieces) {
-            $statuses[] = ['code' => 'done', 'label' => bakery_t('production_manager.status_made'), 'tone' => 'ok'];
+            $statuses[] = ['code' => 'done', 'label' => bakery_pmd_t('production_manager.status_made', [], 'Made', 'Hecho'), 'tone' => 'ok'];
         }
         if ($demand > 0 && $pieces < $demand) {
-            $statuses[] = ['code' => 'under', 'label' => bakery_t('production_manager.status_under'), 'tone' => 'danger'];
+            $statuses[] = ['code' => 'under', 'label' => bakery_pmd_t('production_manager.status_under', [], 'Bake below demand', 'Horneado bajo demanda'), 'tone' => 'danger'];
         }
 
         $doughs[] = [
@@ -1827,11 +1856,11 @@ function bakery_pmd_bake_day(PDO $db, string $bakeDate, array $options = []): ar
         );
         $statuses = [];
         if ($pieces > 0 && $produced === 0) {
-            $statuses[] = ['code' => 'not_started', 'label' => bakery_t('production_manager.status_not_started'), 'tone' => 'warn'];
+            $statuses[] = ['code' => 'not_started', 'label' => bakery_pmd_t('production_manager.status_not_started', [], 'Not started', 'Sin empezar'), 'tone' => 'warn'];
         } elseif ($pieces > 0 && $produced > 0 && $produced < $pieces) {
-            $statuses[] = ['code' => 'partial', 'label' => bakery_t('production_manager.status_partial', ['count' => number_format($produced)]), 'tone' => 'info'];
+            $statuses[] = ['code' => 'partial', 'label' => bakery_pmd_t('production_manager.status_partial', ['count' => number_format($produced)], number_format($produced) . ' made', number_format($produced) . ' hechas'), 'tone' => 'info'];
         } elseif ($pieces > 0 && $produced >= $pieces) {
-            $statuses[] = ['code' => 'done', 'label' => bakery_t('production_manager.status_made'), 'tone' => 'ok'];
+            $statuses[] = ['code' => 'done', 'label' => bakery_pmd_t('production_manager.status_made', [], 'Made', 'Hecho'), 'tone' => 'ok'];
         }
         $usualLast = (int)($doughUsual['last'] ?? 0);
         $doughs[] = [
@@ -2526,21 +2555,21 @@ function bakery_pmd_list_fit(PDO $db, string $bakeDate, int $weeks = 8): array
         $top = $rows[0];
         $gap = $top['median_gap'];
         if ($gap !== null && (int)$gap > 0) {
-            $headline = bakery_t('production_manager.results_over', [
+            $headline = bakery_pmd_t('production_manager.results_over', [
                 'count' => (string)(int)$gap,
                 'days' => $weekdayLabel,
                 'product' => (string)$top['name'],
-            ]);
+            ], ':product: over by about :count on :days', ':product: unas :count de más los :days');
         } elseif ($gap !== null && (int)$gap < 0) {
-            $headline = bakery_t('production_manager.results_under', [
+            $headline = bakery_pmd_t('production_manager.results_under', [
                 'count' => (string)abs((int)$gap),
                 'days' => $weekdayLabel,
                 'product' => (string)$top['name'],
-            ]);
+            ], ':product: short by about :count on :days', ':product: unas :count de menos los :days');
         } elseif ($gap !== null) {
-            $headline = bakery_t('production_manager.results_fit', [
+            $headline = bakery_pmd_t('production_manager.results_fit', [
                 'days' => $weekdayLabel,
-            ]);
+            ], 'The list matched orders on :days', 'La lista coincidió con los pedidos los :days');
         }
     }
 
