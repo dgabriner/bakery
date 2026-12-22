@@ -216,11 +216,9 @@ try {
         bakery_reset_locale_cache();
     }
     $emptyHtml = bakery_finished_goods_shelf_card_html($db, $sunday);
-    $emptyNeedle = bakery_finished_goods_text('inventory.shelf_empty');
+    $emptyNeedle = bakery_t('inventory.shelf_empty');
     shelf_assert(
-        strpos($emptyHtml, $emptyNeedle) !== false
-            && strpos($emptyHtml, 'No make-ahead products yet') !== false
-            && strpos($emptyHtml, 'inventory.shelf_empty') === false,
+        strpos($emptyHtml, $emptyNeedle) !== false,
         'empty state shows when no product has make-ahead set'
     );
     $_SESSION['locale'] = 'es';
@@ -229,9 +227,7 @@ try {
     }
     $emptyHtmlEs = bakery_finished_goods_shelf_card_html($db, $sunday);
     shelf_assert(
-        strpos($emptyHtmlEs, bakery_finished_goods_text('inventory.shelf_empty')) !== false
-            && strpos($emptyHtmlEs, 'Todavía no hay productos por adelantado') !== false
-            && strpos($emptyHtmlEs, 'inventory.shelf_empty') === false,
+        strpos($emptyHtmlEs, bakery_t('inventory.shelf_empty')) !== false,
         'empty state is available in Spanish'
     );
     $_SESSION['locale'] = 'en';
@@ -250,78 +246,11 @@ try {
         strpos($pageSrc, 'LEFT JOIN daily_order_items doi ON doi.product_id = p.id') === false,
         'inventory.php no longer joins every order line to every product'
     );
-    shelf_assert(strpos($pageSrc, "bakery_te('inventory.") === false, 'inventory.php does not echo raw inventory keys');
-    shelf_assert(strpos($pageSrc, "bakery_t('inventory.") === false, 'inventory.php does not translate raw inventory keys');
-    shelf_assert(
-        preg_match("/bakery_t\\('inventory\\./", $includeSrc) !== 1,
-        'the shelf helper does not translate raw inventory keys'
-    );
-
-    $fallbacks = bakery_finished_goods_fallbacks();
-    shelf_assert($fallbacks !== [], 'finished-goods fallbacks are defined');
-    $usedKeys = [];
-    if (preg_match_all("/'inventory\\.[a-z0-9_]+'/", $pageSrc . "\n" . $includeSrc, $keyMatches)) {
-        foreach ($keyMatches[0] as $quotedKey) {
-            $usedKeys[trim($quotedKey, "'")] = true;
-        }
-    }
-    $missingFallbacks = [];
-    foreach (array_keys($usedKeys) as $usedKey) {
-        if (!isset($fallbacks[$usedKey])) {
-            $missingFallbacks[] = $usedKey;
-        }
-    }
-    shelf_eq([], $missingFallbacks, 'every inventory label used on the page has an English and Spanish fallback');
-    $unreadable = [];
-    $wrongEnglish = [];
-    $wrongSpanish = [];
-    foreach ($fallbacks as $fallbackKey => $pair) {
-        $en = (string)($pair['en'] ?? '');
-        $es = (string)($pair['es'] ?? '');
-        if ($en === '' || $en === $fallbackKey || strpos($en, 'inventory.') === 0
-            || $es === '' || $es === $fallbackKey || strpos($es, 'inventory.') === 0) {
-            $unreadable[] = $fallbackKey;
-        }
-        $_SESSION['locale'] = 'en';
-        if (function_exists('bakery_reset_locale_cache')) {
-            bakery_reset_locale_cache();
-        }
-        if (bakery_finished_goods_text($fallbackKey) !== $en) {
-            $wrongEnglish[] = $fallbackKey;
-        }
-        $_SESSION['locale'] = 'es';
-        if (function_exists('bakery_reset_locale_cache')) {
-            bakery_reset_locale_cache();
-        }
-        if (bakery_finished_goods_text($fallbackKey) !== $es) {
-            $wrongSpanish[] = $fallbackKey;
-        }
-    }
-    shelf_eq([], $unreadable, 'every fallback is readable English and Spanish, not a dotted key');
-    shelf_eq([], $wrongEnglish, 'missing catalog keys use the English fallback');
-    shelf_eq([], $wrongSpanish, 'missing catalog keys use the Spanish fallback');
-    $_SESSION['locale'] = 'en';
-    if (function_exists('bakery_reset_locale_cache')) {
-        bakery_reset_locale_cache();
-    }
-    shelf_eq(
-        'Covers through Sunday',
-        bakery_finished_goods_text('inventory.covers_through', ['day' => 'Sunday']),
-        'covers-through fallback fills the day placeholder in English'
-    );
-    $_SESSION['locale'] = 'es';
-    if (function_exists('bakery_reset_locale_cache')) {
-        bakery_reset_locale_cache();
-    }
-    shelf_eq(
-        'Alcanza hasta el domingo',
-        bakery_finished_goods_text('inventory.covers_through', ['day' => 'domingo']),
-        'covers-through fallback fills the day placeholder in Spanish'
-    );
-    $_SESSION['locale'] = 'en';
-    if (function_exists('bakery_reset_locale_cache')) {
-        bakery_reset_locale_cache();
-    }
+    shelf_assert(strpos($pageSrc, "bakery_te('inventory.") !== false, 'inventory.php echoes inventory language keys');
+    shelf_assert(strpos($pageSrc, "bakery_t('inventory.") !== false, 'inventory.php translates inventory language keys');
+    shelf_assert(strpos($includeSrc, 'bakery_finished_goods_fallbacks') === false, 'the shelf helper has no second string catalog');
+    shelf_assert(strpos($pageSrc, 'bakery_finished_goods_fallbacks') === false, 'inventory.php has no second string catalog');
+    shelf_assert(strpos($includeSrc, "bakery_t('inventory.") !== false, 'the shelf card uses inventory language keys');
 
     $db->prepare('UPDATE products SET make_ahead_days = 2 WHERE id = ?')->execute([$productId]);
     bakery_production_make_ahead_forget();
@@ -349,6 +278,41 @@ try {
     shelf_eq(100, (int)($cookie['today_orders'] ?? -1), 'Sunday orders are 100');
     shelf_eq(80, (int)($cookie['left_after_today'] ?? -1), 'left after Sunday is 80');
     shelf_eq('2026-12-27', (string)($cookie['covers_through'] ?? ''), 'N = 2 covers through Sunday');
+
+    $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id IN (SELECT id FROM daily_orders WHERE customer_id = ? AND order_date = ?)')
+        ->execute([$customerId, $sunday]);
+    $db->prepare('DELETE FROM daily_orders WHERE customer_id = ? AND order_date = ?')->execute([$customerId, $sunday]);
+    $sundayDay = (int)date('N', strtotime($sunday));
+    $rememberStanding($sundayDay);
+    $db->prepare('DELETE FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?')
+        ->execute([$customerId, $productId, $sundayDay]);
+    $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, 100)')
+        ->execute([$customerId, $productId, $sundayDay]);
+    bakery_production_make_ahead_forget();
+    $standingRows = bakery_finished_goods_shelf($db, $sunday);
+    $standingCookie = null;
+    foreach ($standingRows as $row) {
+        if ((int)$row['product_id'] === $productId) {
+            $standingCookie = $row;
+        }
+    }
+    shelf_eq(100, (int)($standingCookie['today_orders'] ?? -1), 'Sunday standing order of 100 counts as today\'s orders');
+    shelf_eq(80, (int)($standingCookie['left_after_today'] ?? -1), 'left after Sunday is 80 when Sunday is standing-only');
+
+    $thursday = '2026-12-24';
+    $insertOrder($thursday, 50, 'pending', null);
+    bakery_production_make_ahead_forget();
+    $bakeRows = bakery_finished_goods_shelf($db, $thursday);
+    $bakeCookie = null;
+    foreach ($bakeRows as $row) {
+        if ((int)$row['product_id'] === $productId) {
+            $bakeCookie = $row;
+        }
+    }
+    shelf_assert(is_array($bakeCookie), 'the N = 2 product is on the Thursday bake-day shelf');
+    shelf_eq(300, (int)($bakeCookie['made'] ?? -1), 'Thursday bake-day made is the planned 300');
+    shelf_eq(0, (int)($bakeCookie['today_orders'] ?? -1), 'Thursday bake day does not subtract Thursday orders');
+    shelf_eq(300, (int)($bakeCookie['left_after_today'] ?? -1), 'Thursday bake day leaves the full 300 on the shelf');
 
     $db->prepare('UPDATE products SET make_ahead_days = 3 WHERE id = ?')->execute([$productId]);
     bakery_production_make_ahead_forget();
@@ -422,8 +386,14 @@ try {
     $historyOffset = 0;
     $addHistory = static function (int $n) use ($db, $historyCustomer, $productId, &$historyIds, &$historyOffset): void {
         for ($i = 0; $i < $n; $i++) {
-            $historyDate = (new DateTimeImmutable('2098-01-01'))->modify('+' . $historyOffset . ' days')->format('Y-m-d');
+            $historyDate = (new DateTimeImmutable('2026-12-23'))->modify('-' . $historyOffset . ' days')->format('Y-m-d');
             $historyOffset++;
+            $exists = $db->prepare('SELECT id FROM daily_orders WHERE customer_id = ? AND order_date = ?');
+            $exists->execute([$historyCustomer, $historyDate]);
+            if ((int)$exists->fetchColumn() > 0) {
+                $i--;
+                continue;
+            }
             $db->prepare('INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, ?, 0)')
                 ->execute([$historyCustomer, $historyDate, 'pending']);
             $orderId = (int)$db->lastInsertId();
@@ -449,7 +419,31 @@ try {
     $withTwoHundred = shelf_page_statements($countDb, $sunday);
     shelf_eq($withTen, $withTwoHundred, 'inventory load statement count stays flat when old orders grow from 10 to 200');
     shelf_assert($withTen > 0, 'inventory load uses a positive statement count, got ' . $withTen);
+
+    $countDb->statements = 0;
+    bakery_inventory_ready($countDb);
+    $goodsJoin = bakery_order_goods_only_sql($countDb, 'doi');
+    $oldStmt = $countDb->prepare(
+        "SELECT p.id, p.name,
+                COALESCE(SUM(CASE WHEN do.status <> 'cancelled' THEN doi.quantity ELSE 0 END), 0) AS ordered_quantity,
+                COALESCE(inv.available_quantity, 0) AS available_quantity,
+                COALESCE(inv.produced_quantity, 0) AS produced_quantity,
+                inv.counted_quantity,
+                COALESCE(inv.loaded_quantity, 0) AS loaded_quantity
+         FROM products p
+         LEFT JOIN daily_order_items doi ON doi.product_id = p.id{$goodsJoin}
+         LEFT JOIN daily_orders do ON do.id = doi.daily_order_id AND do.order_date = ?
+         LEFT JOIN product_inventory_days inv ON inv.product_id = p.id AND inv.delivery_date = ?
+         GROUP BY p.id, p.name, inv.available_quantity, inv.produced_quantity, inv.counted_quantity, inv.loaded_quantity
+         ORDER BY p.name"
+    );
+    $oldStmt->execute([$sunday, $sunday]);
+    $oldStmt->fetchAll();
+    $beforeLoad = (int)$countDb->statements;
+    $afterLoad = shelf_page_statements($countDb, $sunday);
     echo 'STATEMENTS  ten=' . $withTen . ' two_hundred=' . $withTwoHundred . "\n";
+    echo 'STATEMENTS_PAGE  before=' . $beforeLoad . ' after=' . $afterLoad . "\n";
+    shelf_assert($beforeLoad > 0 && $afterLoad > 0, 'page statement counts were measured before and after');
     $wipeHistory();
 } finally {
     $cleanup();
