@@ -302,5 +302,27 @@ foreach (['drivers.focus_stop' => [':n', ':total'], 'drivers.move_confirm' => ['
     }
 }
 
+echo "\n=== C. Spanish fallbacks ===\n";
+$_SESSION['locale'] = 'es';
+bakery_reset_locale_cache();
+assert_eq('17 / 15', bakery_drivers_board_stop_limit_text(17, 15), 'stop-limit fallback stays 17 / 15 in Spanish');
+assert_eq(
+    'Ava todavía tiene 17 tiendas en 3 días de la semana. Archivarlo no las mueve.',
+    bakery_drivers_board_plain(
+        'drivers.archive_holds',
+        ':name still holds :stores stores across :days weekdays. Archiving does not move them.',
+        ['name' => 'Ava', 'stores' => 17, 'days' => 3],
+        ':name todavía tiene :stores tiendas en :days días de la semana. Archivarlo no las mueve.'
+    ),
+    'archive-hold fallback is Spanish'
+);
+assert_eq('Ava no tiene tiendas en la ruta fija.', bakery_drivers_board_plain('drivers.archive_holds_none', ':name has no standing stores.', ['name' => 'Ava'], ':name no tiene tiendas en la ruta fija.'), 'archive empty-hold fallback is Spanish');
+assert_eq('Ver estas tiendas en Rutas recurrentes', bakery_drivers_board_plain('drivers.archive_review', 'See these stores on Standing Routes', [], 'Ver estas tiendas en Rutas recurrentes'), 'archive review fallback is Spanish');
+assert_eq('Archivar de todos modos', bakery_drivers_board_plain('drivers.archive_anyway', 'Archive anyway', [], 'Archivar de todos modos'), 'archive-anyway fallback is Spanish');
+assert_true(strpos($page, 'Archivar de todos modos') !== false, 'drivers.php carries the Spanish archive-anyway fallback');
+assert_true(strpos($page, 'todavía tiene') !== false, 'drivers.php carries the Spanish archive-hold fallback');
+$_SESSION['locale'] = 'en';
+bakery_reset_locale_cache();
+
 echo "\n{$GLOBALS['TEST_PASS']} passed, {$GLOBALS['TEST_FAIL']} failed\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);

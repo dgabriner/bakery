@@ -298,14 +298,17 @@ function bakery_drivers_board_stop_limit_text(int $stops, int $limit): string
     return $stops . ' / ' . $limit;
 }
 
-/** Translate when the key exists; otherwise use the English fallback with :tokens. */
-function bakery_drivers_board_plain(string $key, string $fallback, array $params = []): string
+/** Translate when the key exists; otherwise use the locale fallback with :tokens. */
+function bakery_drivers_board_plain(string $key, string $fallback, array $params = [], string $fallbackEs = ''): string
 {
     if (function_exists('bakery_t')) {
         $text = bakery_t($key, $params);
         if ($text !== $key) {
             return $text;
         }
+    }
+    if ($fallbackEs !== '' && function_exists('bakery_locale') && bakery_locale() === 'es') {
+        $fallback = $fallbackEs;
     }
     foreach ($params as $name => $value) {
         $fallback = str_replace(':' . ltrim((string)$name, ':'), (string)$value, $fallback);

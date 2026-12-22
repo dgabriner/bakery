@@ -81,11 +81,99 @@ function bakery_standing_route_pdo(?PDO $db = null): ?PDO
 function bakery_standing_zone_fallback_reset(): void
 {
     bakery_standing_zone_fallback_map(null, true);
+    bakery_standing_route_fill_driver_ids(null, true);
+}
+
+/**
+ * Cover drivers: active drivers who delivered in the last 8 weeks and hold
+ * no standing routes. Empty when nobody holds a standing route yet, so a
+ * new board can still suggest a driver.
+ *
+ * @return list<int>
+ */
+function bakery_standing_route_fill_driver_ids(?PDO $db = null, bool $reset = false): array
+{
+    static $cache = null;
+    static $cacheKey = '';
+    if ($reset) {
+        $cache = null;
+        $cacheKey = '';
+        return [];
+    }
+    $db = bakery_standing_route_pdo($db);
+    if (!$db instanceof PDO) {
+        return [];
+    }
+    $key = spl_object_hash($db);
+    if (is_array($cache) && $cacheKey === $key) {
+        return $cache;
+    }
+
+    $standingIds = [];
+    if (function_exists('table_exists') && table_exists($db, 'standing_routes')) {
+        foreach ($db->query('SELECT DISTINCT driver_id FROM standing_routes WHERE driver_id IS NOT NULL AND driver_id > 0') as $row) {
+            $standingIds[(int)$row['driver_id']] = true;
+        }
+    }
+    if (!$standingIds) {
+        $cache = [];
+        $cacheKey = $key;
+        return [];
+    }
+
+    [$from, $to] = bakery_standing_route_history_bounds();
+    $archiveSql = (function_exists('bakery_drivers_support_archive_column') && bakery_drivers_support_archive_column($db))
+        ? ' AND COALESCE(d.archived, 0) = 0'
+        : '';
+    $stmt = $db->prepare(
+        "SELECT DISTINCT doa.driver_id
+         FROM daily_order_assignments doa
+         JOIN drivers d ON d.id = doa.driver_id
+         WHERE doa.delivery_date BETWEEN ? AND ?
+           AND COALESCE(doa.delivery_status, 'pending') <> 'cancelled'
+           $archiveSql"
+    );
+    $stmt->execute([$from, $to]);
+
+    $fill = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $driverId) {
+        $id = (int)$driverId;
+        if ($id > 0 && !isset($standingIds[$id])) {
+            $fill[] = $id;
+        }
+    }
+    $cache = $fill;
+    $cacheKey = $key;
+    return $fill;
+}
+
+/**
+ * Older callers still pass one fill id. Store analysis passes the data-driven list.
+ *
+ * @param int|list<int>|null $fillDriverIds
+ * @return list<int>
+ */
+function bakery_standing_route_normalize_fill_ids($fillDriverIds): array
+{
+    if (is_array($fillDriverIds)) {
+        $ids = [];
+        foreach ($fillDriverIds as $id) {
+            $id = (int)$id;
+            if ($id > 0) {
+                $ids[$id] = $id;
+            }
+        }
+        return array_values($ids);
+    }
+    if ($fillDriverIds !== null && (int)$fillDriverIds > 0) {
+        return [(int)$fillDriverIds];
+    }
+    return [];
 }
 
 /**
  * Active driver who served each zone most on each weekday in the last 8 weeks.
- * One query. Archived drivers and the fill driver named Juan are left out.
+ * One query. Archived drivers and cover drivers with no standing routes are left out.
  *
  * @return array<int, array<string, array{id:int,name:string,visits:int}>>
  */
@@ -131,6 +219,7 @@ function bakery_standing_zone_fallback_map(?PDO $db = null, bool $reset = false)
     );
     $stmt->execute([$from, $to]);
 
+    $fillIds = array_fill_keys(bakery_standing_route_fill_driver_ids($db), true);
     $best = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $dow = (int)$row['dow'];
@@ -141,7 +230,7 @@ function bakery_standing_zone_fallback_map(?PDO $db = null, bool $reset = false)
         if ($dow < 1 || $dow > 7 || $driverId <= 0 || $visits <= 0) {
             continue;
         }
-        if (strtolower(trim($name)) === 'juan') {
+        if (isset($fillIds[$driverId])) {
             continue;
         }
         $last = (string)$row['last_date'];
@@ -353,41 +442,44 @@ function bakery_standing_route_last_change_label(array $old, array $new, array $
 {
     $oldName = $old['driver_id'] ? ($driverNames[$old['driver_id']] ?? ('#' . $old['driver_id'])) : '';
     $newName = $new['driver_id'] ? ($driverNames[$new['driver_id']] ?? ('#' . $new['driver_id'])) : '';
-    $none = bakery_standing_route_plain('standing_routes.no_driver', 'No driver');
+    $none = bakery_standing_route_plain('standing_routes.no_driver', 'No driver', [], 'Sin repartidor');
     if ($old['driver_id'] !== $new['driver_id']) {
         if ($old['driver_id'] === null) {
             return bakery_standing_route_plain('standing_routes.last_added', 'Added to :to · :day', [
                 'to' => $newName !== '' ? $newName : $none,
                 'day' => $dayLabel,
-            ]);
+            ], 'Se agregó a :to · :day');
         }
         if ($new['driver_id'] === null) {
             return bakery_standing_route_plain('standing_routes.last_removed', 'Taken off :from · :day', [
                 'from' => $oldName !== '' ? $oldName : $none,
                 'day' => $dayLabel,
-            ]);
+            ], 'Se quitó de :from · :day');
         }
         return bakery_standing_route_plain('standing_routes.last_moved', 'Moved from :from · :day · :to', [
             'from' => $oldName,
             'day' => $dayLabel,
             'to' => $newName,
-        ]);
+        ], 'Pasó de :from · :day · :to');
     }
     return bakery_standing_route_plain('standing_routes.last_reordered', 'Stop :from_pos → :to_pos · :day', [
         'from_pos' => $old['route_order'] === null ? '–' : (string)$old['route_order'],
         'to_pos' => $new['route_order'] === null ? '–' : (string)$new['route_order'],
         'day' => $dayLabel,
-    ]);
+    ], 'Parada :from_pos → :to_pos · :day');
 }
 
-/** Translate when the key is already in the catalog; otherwise use the English fallback. */
-function bakery_standing_route_plain(string $key, string $fallback, array $params = []): string
+/** Translate when the key is already in the catalog; otherwise use the locale fallback. */
+function bakery_standing_route_plain(string $key, string $fallback, array $params = [], string $fallbackEs = ''): string
 {
     if (function_exists('bakery_t')) {
         $text = bakery_t($key, $params);
         if ($text !== $key) {
             return $text;
         }
+    }
+    if ($fallbackEs !== '' && function_exists('bakery_locale') && bakery_locale() === 'es') {
+        $fallback = $fallbackEs;
     }
     foreach ($params as $name => $value) {
         $fallback = str_replace(':' . ltrim((string)$name, ':'), (string)$value, $fallback);
@@ -402,6 +494,7 @@ function bakery_standing_route_plain(string $key, string $fallback, array $param
  * (a store that is never delivered on Sunday gets no Sunday suggestion), and
  * never against a standing driver who has delivered there in the window.
  *
+ * @param int|list<int>|null $fillDriverIds cover drivers with deliveries and no standing routes
  * @param array<string,int> $driversByName lowercase name => id, active drivers only
  * @param list<array{driver_id:int,name:string,visits:int}> $mix
  * @return array{
@@ -422,9 +515,10 @@ function bakery_standing_route_decide(
     int $dow,
     string $zone,
     bool $hasStandingOrders,
-    ?int $juanId,
+    $fillDriverIds,
     array $driversByName
 ): array {
+    $fillIds = bakery_standing_route_normalize_fill_ids($fillDriverIds);
     $zoneKey = bakery_standing_zone_key($zone);
     $total = 0;
     foreach ($mix as $row) {
@@ -473,7 +567,7 @@ function bakery_standing_route_decide(
         'usual_archived' => $usualId !== null && !$usualActive,
     ];
 
-    if ($juanId !== null && $usualId !== null && $usualId === $juanId) {
+    if ($usualId !== null && in_array($usualId, $fillIds, true)) {
         return array_merge($base, [
             'status' => 'fill',
             'suggest_driver_id' => null,
@@ -487,7 +581,7 @@ function bakery_standing_route_decide(
     $reasonKey = 'standing_routes.reason_empty';
     $reasonParams = [];
 
-    if ($usualId !== null && $usualActive && $usualId !== $juanId) {
+    if ($usualId !== null && $usualActive && !in_array($usualId, $fillIds, true)) {
         $suggestId = $usualId;
         $reasonKey = 'standing_routes.reason_usual';
         $reasonParams = [
@@ -497,7 +591,7 @@ function bakery_standing_route_decide(
         ];
     } elseif ($fuzzy) {
         $reasonKey = 'standing_routes.reason_fuzzy';
-    } elseif ($fallbackId !== null && $fallbackId !== $juanId && $zoneMaySuggest) {
+    } elseif ($fallbackId !== null && !in_array($fallbackId, $fillIds, true) && $zoneMaySuggest) {
         $suggestId = $fallbackId;
         $reasonKey = 'standing_routes.reason_zone';
         $reasonParams = ['driver' => $fallbackName !== null ? $fallbackName : ''];
@@ -512,7 +606,7 @@ function bakery_standing_route_decide(
         if ($standingDriverId !== null) {
             $status = 'keep';
             $reasonKey = 'standing_routes.reason_keep';
-        } elseif ($usualId !== null && !$usualActive && $usualId !== $juanId) {
+        } elseif ($usualId !== null && !$usualActive && !in_array($usualId, $fillIds, true)) {
             // The usual driver has been archived and nothing else stands out.
             $status = 'ask';
             $reasonKey = 'standing_routes.reason_usual_archived';
@@ -972,16 +1066,13 @@ function bakery_standing_route_store_analysis(PDO $db, ?int $onlyCustomerId = nu
         }
     }
     $driversByName = [];
-    $juanId = null;
     foreach ($drivers as $driver) {
         $id = (int)$driver['id'];
         $name = (string)$driver['name'];
         $driverNames[$id] = $name;
         $driversByName[strtolower($name)] = $id;
-        if (strtolower($name) === 'juan') {
-            $juanId = $id;
-        }
     }
+    $fillIds = bakery_standing_route_fill_driver_ids($db);
 
     $customers = $db->query("
         SELECT c.id, c.name, COALESCE(c.zone, '') AS zone
@@ -1078,7 +1169,7 @@ function bakery_standing_route_store_analysis(PDO $db, ?int $onlyCustomerId = nu
                 $dow,
                 (string)$customer['zone'],
                 $hasOrders,
-                $juanId,
+                $fillIds,
                 $driversByName
             );
             $standingArchived = $standingId !== null && isset($archivedIds[$standingId]);
