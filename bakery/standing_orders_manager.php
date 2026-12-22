@@ -672,6 +672,7 @@ window.__STANDING_ORDERS_MANAGER__ = {
     ?>
 };
 </script>
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script src="<?php echo bakery_asset_href('includes/standing_orders_manager.js'); ?>" defer></script>
 
 

@@ -758,6 +758,7 @@ foreach ($products as $product) {
         </div>
     <?php endif; ?>
 
+    <?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
     <script>
         const zeroPriceConfirm = <?php echo json_encode(bakery_t('reprice.zero_save_confirm'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP); ?>;
         const repriceCopy = <?php echo json_encode([
@@ -951,9 +952,7 @@ foreach ($products as $product) {
         }
 
         function escapeHtml(value) {
-            const element = document.createElement('div');
-            element.textContent = value == null ? '' : String(value);
-            return element.innerHTML;
+            return window.BakeryUI.escapeHtml(value);
         }
 
         function makeRowEditable(id) {
@@ -1355,6 +1354,9 @@ foreach ($products as $product) {
             
             const container = document.querySelector('.container');
             container.insertBefore(messageDiv, container.firstChild);
+            if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+                window.BakeryUI.enhanceToast(messageDiv);
+            }
             
             setTimeout(() => {
                 messageDiv.remove();

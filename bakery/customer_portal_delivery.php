@@ -6,6 +6,7 @@ require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/portal_command_center.php';
 require_once __DIR__ . '/includes/customer_delivery.php';
 require_once __DIR__ . '/includes/customer_delivery_issues.php';
+require_once __DIR__ . '/includes/ui.php';
 
 $customer = bakery_portal_require_customer($db);
 $customerId = (int)$customer['id'];
@@ -78,14 +79,7 @@ if ($reorderFrom > 0 && $card) {
 }
 
 function bakery_portal_status_badge_class($tone) {
-    $map = [
-        'ok' => 'badge-ok',
-        'info' => 'badge-info',
-        'warn' => 'badge-warn',
-        'muted' => 'badge-muted',
-        'danger' => 'badge-danger',
-    ];
-    return $map[$tone] ?? 'badge-muted';
+    return bakery_ui_status_badge_class($tone);
 }
 
 $page_title = bakery_t('page.portal_delivery');
@@ -353,6 +347,7 @@ $portalCustomerName = $customer['name'];
         'issue_failed' => bakery_t('issue.submit_failed'),
     ], JSON_UNESCAPED_UNICODE); ?>;
   </script>
+  <?php echo bakery_ui_script_tag(); ?>
   <script>
     (function () {
       var i18n = window.__BAKERY_I18N__ || {};
@@ -364,6 +359,9 @@ $portalCustomerName = $customer['name'];
         if (!toast) return;
         toast.textContent = msg;
         toast.className = 'toast' + (isError ? ' error' : '');
+        if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+          window.BakeryUI.enhanceToast(toast);
+        }
         toast.style.display = 'block';
         clearTimeout(toastTimer);
         toastTimer = setTimeout(function () { toast.style.display = 'none'; }, 2400);

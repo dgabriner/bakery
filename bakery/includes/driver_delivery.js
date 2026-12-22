@@ -313,12 +313,7 @@
   }
 
   function escapeHtml(str) {
-    return String(str == null ? '' : str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+    return window.BakeryUI.escapeHtml(str);
   }
 
   function setStatus(message, kind) {

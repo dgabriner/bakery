@@ -27,6 +27,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/customer_hub_create.php';
 require_once __DIR__ . '/customer_order_mutations.php';
 require_once __DIR__ . '/daily_orders_actions.php';
+require_once __DIR__ . '/ui.php';
 
 function bakery_sales_leads_stages(): array
 {
@@ -213,7 +214,7 @@ function bakery_sales_leads_api_dispatch(PDO $db, string $method, array $query, 
 
 function bakery_sales_leads_h(?string $value): string
 {
-    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+    return bakery_ui_h($value);
 }
 
 function bakery_sales_leads_error_text(string $code): string

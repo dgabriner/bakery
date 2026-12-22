@@ -1484,6 +1484,7 @@ sandbox.window.addEventListener = function (name, fn) { listeners[name] = fn; };
 sandbox.window.setTimeout = sandbox.setTimeout;
 sandbox.window.setInterval = sandbox.setInterval;
 vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[3], 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
 if (!sandbox.window.DriverDelivery || typeof sandbox.window.DriverDelivery.openModal !== 'function') bad('delivery modal missing');
 sandbox.window.DriverDelivery.openModal({ driverId: 1, customerId: 10, dailyOrderId: 1, customerName: 'A', address: '', date: '2026-12-21', assignmentId: 1 });
@@ -1502,7 +1503,7 @@ $photoFile = tempnam(sys_get_temp_dir(), 'bakery-photo-seed-');
 $photoOk = false;
 if ($photoFile !== false) {
     file_put_contents($photoFile, $photoScript);
-    $photoOut = (string)shell_exec('node ' . escapeshellarg($photoFile) . ' ' . escapeshellarg($root . '/includes/driver_delivery.js') . ' 2>&1');
+    $photoOut = (string)shell_exec('node ' . escapeshellarg($photoFile) . ' ' . escapeshellarg($root . '/includes/driver_delivery.js') . ' ' . escapeshellarg($root . '/includes/ui.js') . ' 2>&1');
     $photoOk = $photoOut === '';
     if (!$photoOk && $photoOut !== '') {
         echo $photoOut;

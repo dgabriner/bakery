@@ -617,6 +617,7 @@ require_once 'includes/nav.php';
     <span id="messageText"></span>
 </div>
 
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script>
 let isEditMode = false;
 
@@ -711,6 +712,9 @@ function showMessage(message, type) {
     messageText.textContent = message;
     messageBar.className = 'message-bar ' + type;
     messageBar.style.display = 'block';
+    if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+        window.BakeryUI.enhanceToast(messageBar);
+    }
     
     setTimeout(() => {
         messageBar.style.display = 'none';

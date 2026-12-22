@@ -7,6 +7,7 @@ require_once 'includes/config.php';
 require_once 'includes/database.php';
 require_once 'includes/standing_route_analysis.php';
 require_once 'includes/route_load.php';
+require_once 'includes/ui.php';
 
 /*
  * Standing Routes: the weekly customer-to-driver plan.
@@ -17,7 +18,7 @@ require_once 'includes/route_load.php';
 
 function bakery_sr_h($value): string
 {
-    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+    return bakery_ui_h($value);
 }
 
 /** Color slot per driver id, so a driver keeps its color when someone else is archived. */
@@ -624,6 +625,7 @@ else:
     <div class="sr-toast" id="sr-toast" role="status" aria-live="polite" hidden></div>
 </div>
 
+<?php echo bakery_ui_script_tag(); ?>
 <script src="<?php echo bakery_asset_href('includes/standing_routes.js'); ?>" defer></script>
 
 <?php require_once 'includes/footer.php'; ?>

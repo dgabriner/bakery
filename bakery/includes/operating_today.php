@@ -18,6 +18,7 @@ if (!defined('ACCESS_ALLOWED')) {
 require_once __DIR__ . '/common_functions.php';
 require_once __DIR__ . '/sfb_origin.php';
 require_once __DIR__ . '/order_goods.php';
+require_once __DIR__ . '/ui.php';
 
 function bakery_operating_timezone(): DateTimeZone
 {
@@ -487,7 +488,7 @@ function bakery_operating_yesterday_text(array $summary): string
 
 function bakery_operating_h(string $value): string
 {
-    return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+    return bakery_ui_h($value);
 }
 
 /**

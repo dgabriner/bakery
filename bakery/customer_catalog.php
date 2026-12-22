@@ -162,6 +162,7 @@ $catalogI18n = [
     ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
     window.__BAKERY_I18N__ = <?php echo json_encode($catalogI18n, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP); ?>;
   </script>
+  <?php require_once __DIR__ . '/includes/ui.php'; echo bakery_ui_script_tag(); ?>
   <script>
   (function () {
     var data = window.__CATALOG__ || {};
@@ -181,7 +182,7 @@ $catalogI18n = [
     var toastTimer;
 
     function esc(s) {
-      return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      return window.BakeryUI.escapeHtml(s);
     }
     function fill(text, params) {
       Object.keys(params).forEach(function (k) { text = text.split(':' + k).join(params[k]); });
@@ -199,6 +200,9 @@ $catalogI18n = [
     function showToast(msg, isError) {
       toast.textContent = msg;
       toast.className = 'toast' + (isError ? ' error' : '');
+      if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+        window.BakeryUI.enhanceToast(toast);
+      }
       toast.style.display = 'block';
       clearTimeout(toastTimer);
       toastTimer = setTimeout(function () { toast.style.display = 'none'; }, 3400);

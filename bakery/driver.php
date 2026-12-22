@@ -1429,6 +1429,7 @@ $progressPct = $totalStops > 0 ? round(($driverCompletedStops / $totalStops) * 1
 <link rel="stylesheet" href="<?php echo bakery_asset_href('assets/photo_styles.css'); ?>">
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/driver.css'); ?>">
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/exception_desk.css'); ?>">
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script src="<?php echo bakery_asset_href('includes/driver_route.js'); ?>" defer></script>
 <script src="<?php echo bakery_asset_href('includes/driver_offline_outbox.js'); ?>" defer></script>
 <script src="<?php echo bakery_asset_href('includes/driver_delivery.js'); ?>" defer></script>

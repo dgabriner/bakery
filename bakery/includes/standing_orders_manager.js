@@ -1170,6 +1170,9 @@ document.addEventListener('DOMContentLoaded', function() {
         `;
         
         document.body.appendChild(notification);
+        if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+            window.BakeryUI.enhanceToast(notification);
+        }
         
         // Animate in
         setTimeout(() => {

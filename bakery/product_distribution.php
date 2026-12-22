@@ -505,6 +505,7 @@ $dayNames = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturd
     </div>
 </div>
 
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     let selectedProductId = null;
@@ -595,9 +596,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     
     function esc(value) {
-        return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
-            return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch];
-        });
+        return window.BakeryUI.escapeHtml(value);
     }
 
     function linkedName(customer) {

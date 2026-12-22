@@ -1591,6 +1591,7 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
 }
 </style>
 <?php if ($planTableReady): ?>
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script>
 (function () {
     var form = document.getElementById('pc-plan-form');
@@ -1862,6 +1863,7 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
 })();
 </script>
 <?php endif; ?>
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script>
 (function () {
     var form = document.getElementById('pc-plan-form');
@@ -1944,11 +1946,7 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
     }
 
     function escapeHtml(value) {
-        return String(value)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
+        return window.BakeryUI.escapeHtml(value);
     }
 
     function updateMeter(panel) {

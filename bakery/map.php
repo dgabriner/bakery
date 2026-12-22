@@ -228,6 +228,7 @@ foreach ($customers as $customer) {
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.Default.css" />
 <!-- Google Maps API for Geocoding -->
 <script src="https://maps.googleapis.com/maps/api/js?key=<?php echo GOOGLE_MAPS_API_KEY; ?>" async defer></script>
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script>
 const customers = <?php echo json_encode($customers); ?>;
 const zoneColors = <?php echo json_encode($zoneColors); ?>;
@@ -284,12 +285,7 @@ function createColoredMarker(color) {
 
 // Function to safely escape strings for HTML
 function escapeHtml(unsafe) {
-    return unsafe
-         .replace(/&/g, "&amp;")
-         .replace(/</g, "&lt;")
-         .replace(/>/g, "&gt;")
-         .replace(/"/g, "&quot;")
-         .replace(/'/g, "&#039;");
+    return window.BakeryUI.escapeHtml(unsafe);
 }
 
 // Function to create popup content
@@ -688,6 +684,9 @@ function showMessage(message, type) {
     messageText.textContent = message;
     messageBar.className = `message-bar ${type}`;
     messageBar.style.display = 'block';
+    if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+        window.BakeryUI.enhanceToast(messageBar);
+    }
     
     // Auto-hide success and info messages
     if (type === 'success' || type === 'info') {

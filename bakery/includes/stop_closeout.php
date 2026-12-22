@@ -18,6 +18,7 @@ if (!defined('ACCESS_ALLOWED')) {
 
 require_once __DIR__ . '/order_goods.php';
 require_once __DIR__ . '/pan_carry.php';
+require_once __DIR__ . '/ui.php';
 require_once __DIR__ . '/delivery_recovery.php';
 require_once __DIR__ . '/delivery_proof.php';
 require_once __DIR__ . '/payment_terms.php';
@@ -56,7 +57,7 @@ function bakery_stop_closeout_window(?string $today = null): array
 
 function bakery_stop_closeout_h($value): string
 {
-    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+    return bakery_ui_h($value);
 }
 
 function bakery_stop_closeout_text(string $key, array $params = [], string $fallback = ''): string

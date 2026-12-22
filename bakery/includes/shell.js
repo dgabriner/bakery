@@ -693,8 +693,11 @@
     if (!message || !isOpsWorkspace()) return;
     var routeToast = document.getElementById('routeSuccessToast');
     if (routeToast) {
-      routeToast.hidden = false;
       routeToast.textContent = message;
+      if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+        window.BakeryUI.enhanceToast(routeToast);
+      }
+      routeToast.hidden = false;
       routeToast.classList.add('is-visible');
       window.setTimeout(function () {
         routeToast.classList.remove('is-visible');
@@ -711,6 +714,10 @@
       document.body.appendChild(el);
     }
     el.textContent = message;
+    if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+      el.style.pointerEvents = 'auto';
+      window.BakeryUI.enhanceToast(el);
+    }
     el.style.opacity = '1';
     window.setTimeout(function () {
       el.style.opacity = '0';

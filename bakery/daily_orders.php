@@ -2140,6 +2140,7 @@ $summary = $demandSummaryAll['summary'];
 }
 </style>
 
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script>
 const selectedOrderDate = '<?= htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8') ?>';
 const repriceZeroWarn = <?= json_encode(bakery_t('reprice.zero_warn'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
@@ -2416,11 +2417,7 @@ function loadGeneratePreview() {
 }
 
 function escapeHtml(value) {
-    return String(value == null ? '' : value)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+    return window.BakeryUI.escapeHtml(value);
 }
 
 function setPanDulceQuantity(orderId) {

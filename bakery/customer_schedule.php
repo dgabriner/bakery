@@ -472,6 +472,7 @@ window.__CUSTOMER_SCHEDULE__ = {
     zones: <?php echo bakery_json_for_html($zones, '[]'); ?>
 };
 </script>
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script src="<?php echo bakery_asset_href('includes/customer_schedule.js'); ?>" defer></script>
 
 

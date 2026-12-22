@@ -30,6 +30,9 @@
         if (!toastEl) return;
         toastEl.textContent = message;
         toastEl.className = 'sr-toast' + (tone ? ' is-' + tone : '');
+        if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+            window.BakeryUI.enhanceToast(toastEl);
+        }
         toastEl.hidden = false;
         clearTimeout(toastTimer);
         toastTimer = setTimeout(function () { toastEl.hidden = true; }, tone === 'error' ? 7000 : 3500);
