@@ -344,4 +344,186 @@ i18n_assert(
         && strpos($crSource, "bakery_te('common.tomorrow')") !== false
 );
 
+// Prefix parity: driver, survey, portal, planning console, time clock, manager phone.
+// Identical English/Spanish values are allowed only on this explicit list
+// (shared words, placeholders, brand names, and owner-held Balance labels).
+$prefixAllowIdentical = [
+    'driver.invoice_total',
+    'driver.map_duration_distance',
+    'driver.map_minutes_short',
+    'driver.map_hour_minutes_short',
+    'driver.miles_short',
+    'driver.maps_app_google',
+    'driver.maps_app_apple',
+    'driver.total_prefix',
+    'driver.order_details_error',
+    'driver.closeout_balance',
+    'survey.answer_no',
+    'survey.hq_sms_added',
+    'survey.hq_sms_dropped',
+    'survey.hq_sms_single',
+    'survey.hq_sms_head',
+    'survey.hq_sms_driver',
+    'portal.price_per_unit',
+    'portal.regular',
+    'portal.status_editable',
+    'portal.confirm_qty_change',
+    'planning_console.driver_load',
+    'planning_console.strip_volume',
+    'planning_console.lens_plan',
+    'planning_console.today_photos_no',
+    'planning_console.plan_approx',
+    'planning_console.plan_driver_stops',
+    'planning_console.plan_up_named_pcs',
+    'planning_console.plan_up_named_driver',
+    'planning_console.plan_next_copy',
+    'planning_console.kitchen_run_title',
+    'planning_console.kitchen_approx',
+    'planning_console.kitchen_book_plus',
+    'planning_console.kitchen_col_plan',
+    'planning_console.kitchen_col_total',
+    'planning_console.kitchen_unit_gal',
+    'planning_console.kitchen_unit_barras',
+    'planning_console.kitchen_unit_barras_one',
+    'planning_console.results_pct',
+    'planning_console.results_carry_cell',
+    'planning_console.results_recent_item',
+    'manager_phone.closeout_balance',
+];
+$prefixAllowLookup = array_fill_keys($prefixAllowIdentical, true);
+foreach (['driver.', 'survey.', 'portal.', 'planning_console.', 'time_clock.', 'manager_phone.'] as $prefix) {
+    $enPref = [];
+    $esPref = [];
+    foreach ($en as $key => $value) {
+        if (strpos((string)$key, $prefix) === 0) {
+            $enPref[$key] = $value;
+        }
+    }
+    foreach ($es as $key => $value) {
+        if (strpos((string)$key, $prefix) === 0) {
+            $esPref[$key] = $value;
+        }
+    }
+    $enPrefKeys = array_keys($enPref);
+    $esPrefKeys = array_keys($esPref);
+    sort($enPrefKeys);
+    sort($esPrefKeys);
+    i18n_assert($prefix . ' keys match in English and Spanish', $enPrefKeys !== [] && $enPrefKeys === $esPrefKeys);
+    $unexpectedSame = [];
+    foreach ($enPref as $key => $value) {
+        if (!isset($esPref[$key])) {
+            continue;
+        }
+        if ($esPref[$key] === $value && !isset($prefixAllowLookup[$key])) {
+            $unexpectedSame[] = $key;
+        }
+    }
+    i18n_assert(
+        $prefix . ' Spanish is not an English copy' . ($unexpectedSame === [] ? '' : ' (' . implode(', ', $unexpectedSame) . ')'),
+        $unexpectedSame === []
+    );
+}
+foreach ($prefixAllowIdentical as $allowKey) {
+    i18n_assert(
+        'allow-listed identical key still present ' . $allowKey,
+        isset($en[$allowKey], $es[$allowKey]) && $en[$allowKey] === $es[$allowKey]
+    );
+}
+
+i18n_assert('standing visit button is Fijo in Spanish', ($es['daily_orders.visit_use_standing'] ?? '') === 'Fijo');
+i18n_assert('standing visit column is Fijo in Spanish', ($es['daily_orders.visit_col_standing'] ?? '') === 'Fijo (:day)');
+i18n_assert('distribution standing badge is Fijo in Spanish', ($es['distribution.source_badge_standing'] ?? '') === 'Fijo');
+i18n_assert('distribution standing origin is Fijo in Spanish', ($es['distribution.origin_standing'] ?? '') === 'Fijo :count');
+i18n_assert('route manager pickup standing is fijo in Spanish', ($es['route_manager.pickup_standing'] ?? '') === 'fijo :n');
+i18n_assert('SF Baker formula category is Fórmula in Spanish', ($es['sfb.community_category_formula'] ?? '') === 'Fórmula');
+i18n_assert(
+    'closeout Balance labels stay unchanged pending the owner decision',
+    ($en['driver.closeout_balance'] ?? '') === 'Balance'
+        && ($es['driver.closeout_balance'] ?? '') === 'Balance'
+        && ($en['manager_phone.closeout_balance'] ?? '') === 'Balance'
+        && ($es['manager_phone.closeout_balance'] ?? '') === 'Balance'
+);
+
+$newDriverKeys = [
+    'driver.order_not_found',
+    'driver.price_greater_than_zero',
+    'driver.daily_order_id_required',
+    'driver.order_not_empty',
+    'driver.stop_already_delivered',
+    'driver.confirm_other_stop',
+    'driver.whole_numbers_pieces_credits',
+    'driver.credits_cannot_exceed_delivered',
+    'driver.price_per_piece_for_customer',
+    'driver.price_per_piece_invalid',
+    'driver.cod_square_prepaid_blocked',
+    'driver.cash_collected_required_cod',
+    'driver.cash_amount_invalid',
+    'driver.invoice_save_failed',
+    'driver.action_required',
+    'driver.delivery_counts_required',
+    'driver.special_qty_whole_numbers',
+    'driver.skip_reason_api_required',
+    'driver.unknown_action',
+    'driver.invalid_driver_id',
+    'driver.delivery_already_confirmed',
+    'driver.photo_post_required',
+    'driver.photo_driver_required',
+    'driver.photo_no_driver_profile',
+    'driver.photo_driver_customer_required',
+    'driver.photo_invalid_date',
+    'driver.photo_customer_required',
+    'driver.photo_id_required',
+    'driver.photo_not_found',
+    'driver.photo_driver_and_photo_required',
+    'driver.photo_delete_failed',
+    'driver.photo_driver_customer_order_required',
+    'driver.photo_no_assignment',
+    'driver.photo_store_not_found',
+    'driver.photo_file_required',
+    'driver.photo_save_failed',
+];
+foreach ($newDriverKeys as $key) {
+    i18n_assert('new driver error key present ' . $key, isset($en[$key], $es[$key]) && $en[$key] !== '' && $es[$key] !== '');
+    i18n_assert('new driver error key translated ' . $key, ($es[$key] ?? '') !== ($en[$key] ?? $key));
+}
+$enNewDriver = array_values(array_filter($enKeys, static fn(string $key): bool => in_array($key, $newDriverKeys, true)));
+$esNewDriver = array_values(array_filter($esKeys, static fn(string $key): bool => in_array($key, $newDriverKeys, true)));
+i18n_assert('new driver error keys stay in one block before ux', $enNewDriver === $newDriverKeys && $esNewDriver === $newDriverKeys);
+$enUxStart = array_search('ux.stage.demand', $enKeys, true);
+$esUxStart = array_search('ux.stage.demand', $esKeys, true);
+$enLastNew = array_search('driver.photo_save_failed', $enKeys, true);
+$esLastNew = array_search('driver.photo_save_failed', $esKeys, true);
+i18n_assert(
+    'new driver error keys sit just before the ux block',
+    $enUxStart !== false && $esUxStart !== false && $enLastNew !== false && $esLastNew !== false
+        && $enLastNew < $enUxStart && $esLastNew < $esUxStart
+);
+
+$deliverySrc = (string)file_get_contents($root . '/complete_delivery.php');
+i18n_assert('complete delivery reuses the request database connection', substr_count($deliverySrc, '$GLOBALS[\'db\'] ?? check_mysql_connection()') === 2);
+i18n_assert('complete delivery order-not-found error uses bakery_t', strpos($deliverySrc, "bakery_t('driver.order_not_found')") !== false);
+i18n_assert('complete delivery no longer throws the old English order-not-found text', strpos($deliverySrc, "throw new Exception('Order not found')") === false);
+i18n_assert('complete delivery price prompt uses bakery_t', strpos($deliverySrc, "bakery_t('driver.price_per_piece_for_customer')") !== false);
+
+$photoSrc = (string)file_get_contents($root . '/upload_driver_photo.php');
+i18n_assert('driver photo upload errors use bakery_t', strpos($photoSrc, "bakery_t('driver.photo_not_found')") !== false);
+i18n_assert('driver photo upload no longer throws the old English photo-not-found text', strpos($photoSrc, "throw new Exception('Photo not found')") === false);
+i18n_assert('driver photo removed message uses bakery_t', strpos($photoSrc, "bakery_t('driver.photo_removed')") !== false);
+
+$GLOBALS['bakery_i18n_catalog'] = null;
+bakery_set_locale('es', false);
+i18n_assert('Spanish order-not-found error', bakery_t('driver.order_not_found') === 'No se encontró el pedido');
+i18n_assert('Spanish photo-not-found error', bakery_t('driver.photo_not_found') === 'No se encontró la foto');
+i18n_assert(
+    'Spanish price-per-piece prompt still names precio por pieza',
+    strpos(bakery_t('driver.price_per_piece_for_customer'), 'precio por pieza') !== false
+);
+$GLOBALS['bakery_i18n_catalog'] = null;
+bakery_set_locale('en', false);
+i18n_assert('English order-not-found error stays Order not found', bakery_t('driver.order_not_found') === 'Order not found');
+i18n_assert(
+    'English price-per-piece prompt still names price per piece',
+    strpos(bakery_t('driver.price_per_piece_for_customer'), 'price per piece') !== false
+);
+
 exit($failures > 0 ? 1 : 0);

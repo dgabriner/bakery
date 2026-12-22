@@ -82,6 +82,40 @@ $assert(strpos($packSrc, 'seed_driver_loads') !== false && strpos($packSrc, 'pac
 $assert(strpos($packSrc, 'bakery_kitchen_segments_render') !== false, 'Pack List renders kitchen segments for bakers');
 $assert(strpos($packSrc, 'pack-page--baker') !== false, 'Pack List marks baker phone mode');
 $assert(strpos($packSrc, 'bakery_pack_phone_focus_nav_html') !== false, 'Pack List renders phone focus chrome');
+$assert(strpos($packSrc, "bakery_asset_href('css/pack_list.css')") !== false, 'Pack List loads the screen stylesheet');
+$assert(strpos($packSrc, '<style>') === false, 'Pack List no longer keeps screen CSS inline');
+$assert(is_readable($root . '/css/pack_list.css'), 'css/pack_list.css is present');
+$packCss = (string)file_get_contents($root . '/css/pack_list.css');
+$assert(strpos($packCss, 'min-block-size: 44px') !== false, 'Pack List stylesheet keeps 44px tap targets');
+$assert(strpos($packSrc, 'bakery_pack_should_render_route_sheets') !== false, 'Pack List renders route sheets only when they are visible');
+$assert(strpos($packSrc, 'print=1') !== false || strpos($packSrc, 'bakery_pack_print_href') !== false, 'Pack List print uses print=1');
+$assert(strpos($packSrc, 'bakery_pack_store_name_html') !== false, 'Pack List uses the role-aware store name helper');
+$assert(strpos($packSrc, 'bakery_customer_record_link_html') === false, 'Pack List does not call the customer hub link directly');
+$assert(strpos($packSrc, 'bakery_pack_can_open_driver_loads') !== false, 'Pack List gates driver-load links');
+$assert(strpos($packSrc, "bakery_te('pack_list.totals_aria')") !== false, 'Pack totals aria-label uses a language key');
+$assert(strpos($packSrc, "bakery_te('pack_list.exceptions_aria')") !== false, 'Packing exceptions aria-label uses a language key');
+$assert(strpos($packSrc, "bakery_te('pack_list.reconciliation_aria')") !== false, 'Finished goods reconciliation aria-label uses a language key');
+$assert(bakery_pack_line_key(12, 34) === 'c12_p34', 'line key format stays c{customer}_p{product}');
+$assert(bakery_pack_should_render_route_sheets('route', false) === true, 'route view renders route sheets');
+$assert(bakery_pack_should_render_route_sheets('product', false) === false, 'product view skips hidden route sheets');
+$assert(bakery_pack_should_render_route_sheets('customer', false) === false, 'customer view skips hidden route sheets');
+$assert(bakery_pack_should_render_route_sheets('product', true) === true, 'print=1 still renders route sheets');
+$assert(bakery_pack_wants_print('1') === true && bakery_pack_wants_print('') === false, 'print flag is print=1');
+$filtered = bakery_pack_routes_for_driver([
+    ['driver_id' => 1, 'driver_name' => 'A'],
+    ['driver_id' => 0, 'driver_name' => 'Unassigned'],
+    ['driver_id' => 2, 'driver_name' => 'B'],
+], 1);
+$filteredIds = array_map(static function ($route) {
+    return (int)$route['driver_id'];
+}, $filtered);
+$assert($filteredIds === [1, 0], 'driver route filter keeps that driver and the unassigned sheet');
+$assert(!in_array(2, $filteredIds, true), 'driver route filter drops the other driver');
+$assert(bakery_pack_routes_for_driver([['driver_id' => 2]], 0) === [], 'driver route filter drops every sheet when the driver id is missing');
+$assert(strpos($packSrc, 'var printing = false') !== false, 'Pack List tracks a printing flag');
+$assert(strpos($packSrc, 'packPrintLocksStoreLists') !== false, 'Pack List skips phone collapse while printing');
+$assert(strpos($packSrc, 'history.replaceState') !== false, 'Pack List drops print=1 after printing');
+$assert(strpos(bakery_pack_print_href(['date' => '2099-01-02', 'view' => 'product']), 'print=1') !== false, 'print href carries print=1');
 $assert(function_exists('bakery_pack_phone_focus_keys'), 'phone focus keys helper exists');
 $assert(bakery_pack_phone_focus_keys('product', [['product_id' => 9], ['product_id' => 3]], [], []) === [9, 3], 'product focus keys');
 $assert(bakery_pack_phone_focus_keys('route', [], [], [['driver_id' => 0], ['driver_id' => 4]]) === [0, 4], 'route focus keys include unassigned');

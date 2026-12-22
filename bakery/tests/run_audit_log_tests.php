@@ -476,6 +476,47 @@ try {
     bakery_audit_write($db, 'audit_probe', 1, 'add', 'note', '=1+1', 'ok');
     $guarded = bakery_audit_csv($db, $probeFilters);
     assert_true(strpos($guarded, "'=1+1") !== false, 'CSV prefixes a formula-like value');
+
+    echo "=== Log retention and token scrub ===\n";
+    $oldField = $db->prepare(
+        'INSERT INTO field_audit (created_at, actor_user_id, actor_type, entity_type, entity_id, action, field, old_value, new_value, request_path)
+         VALUES (DATE_SUB(NOW(), INTERVAL 500 DAY), NULL, \'system\', \'audit_probe\', 1, \'update\', \'note\', \'a\', \'b\', ?)'
+    );
+    $tokenPath = '/survey.php?t=0123456789abcdef0123456789abcdef&view=store';
+    $oldField->execute([$tokenPath]);
+    $oldFieldId = (int)$db->lastInsertId();
+    $fieldCountBefore = (int)$db->query('SELECT COUNT(*) FROM field_audit WHERE id = ' . $oldFieldId)->fetchColumn();
+    $dry = [];
+    exec('php ' . escapeshellarg($root . '/scripts/log_retention.php') . ' --json', $dry, $dryCode);
+    $dryReport = json_decode(implode("\n", $dry), true);
+    assert_true($dryCode === 0 && ($dryReport['mode'] ?? '') === 'dry-run', 'audit retention dry-run reports dry-run');
+    $fieldTable = null;
+    foreach (($dryReport['tables'] ?? []) as $tableRow) {
+        if (($tableRow['table'] ?? '') === 'field_audit') {
+            $fieldTable = $tableRow;
+        }
+    }
+    assert_true(is_array($fieldTable) && !empty($fieldTable['skipped']) && ($fieldTable['reason'] ?? '') === 'off', 'field_audit retention stays off');
+    $apply = [];
+    exec('php ' . escapeshellarg($root . '/scripts/log_retention.php') . ' --apply --json', $apply, $applyCode);
+    assert_true($applyCode === 0, 'retention --apply exits 0');
+    assert_eq($fieldCountBefore, (int)$db->query('SELECT COUNT(*) FROM field_audit WHERE id = ' . $oldFieldId)->fetchColumn(), 'apply does not delete field_audit while retention is off');
+
+    $scrubDry = [];
+    exec('php ' . escapeshellarg($root . '/scripts/scrub_log_tokens.php') . ' --json', $scrubDry, $scrubDryCode);
+    $scrubDryReport = json_decode(implode("\n", $scrubDry), true);
+    $scrubDryText = implode("\n", $scrubDry);
+    assert_true($scrubDryCode === 0 && ($scrubDryReport['mode'] ?? '') === 'dry-run', 'token scrub dry-run reports dry-run');
+    assert_true(strpos($scrubDryText, '0123456789abcdef0123456789abcdef') === false, 'token scrub dry-run prints counts only, never token values');
+    assert_eq($tokenPath, (string)$db->query('SELECT request_path FROM field_audit WHERE id = ' . $oldFieldId)->fetchColumn(), 'token scrub dry-run does not rewrite field_audit');
+    $scrubApply = [];
+    exec('php ' . escapeshellarg($root . '/scripts/scrub_log_tokens.php') . ' --apply --json', $scrubApply, $scrubApplyCode);
+    $scrubApplyText = implode("\n", $scrubApply);
+    assert_true($scrubApplyCode === 0, 'token scrub --apply exits 0');
+    assert_true(strpos($scrubApplyText, '0123456789abcdef0123456789abcdef') === false, 'token scrub --apply prints counts only, never token values');
+    $redacted = (string)$db->query('SELECT request_path FROM field_audit WHERE id = ' . $oldFieldId)->fetchColumn();
+    assert_eq('/survey.php?t=redacted&view=store', $redacted, 'token scrub --apply redacts the survey token the same way bakery_log_safe_url does');
+    $db->prepare('DELETE FROM field_audit WHERE id = ?')->execute([$oldFieldId]);
 } finally {
     $cleanup();
 }

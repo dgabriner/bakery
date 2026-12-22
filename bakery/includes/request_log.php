@@ -67,7 +67,7 @@ function bakery_request_log_begin(): void
     $state['start'] = isset($_SERVER['REQUEST_TIME_FLOAT']) ? (float)$_SERVER['REQUEST_TIME_FLOAT'] : microtime(true);
     $state['token'] = bin2hex(random_bytes(6));
     if (!headers_sent()) {
-        header('Server-Timing: rl;desc="' . $state['token'] . '"', false);
+        header('Server-Timing: rl;desc="' . $state['token'] . '", oc;desc="' . bakery_request_log_opcache_token() . '"', false);
         // Chrome on Android reports "Android 10" in every user agent. These
         // hints give the real version and network class on later requests.
         header('Accept-CH: Sec-CH-UA-Platform-Version, ECT', false);
@@ -79,6 +79,22 @@ function bakery_request_log_token(): string
 {
     $state = &bakery_request_log_state();
     return (string)$state['token'];
+}
+
+/** 1 when this process has OPcache on, 0 when it is off, ? when status is blocked. */
+function bakery_request_log_opcache_token(): string
+{
+    if (!function_exists('opcache_get_status')) {
+        return '0';
+    }
+    $status = @opcache_get_status(false);
+    if (is_array($status)) {
+        return !empty($status['opcache_enabled']) ? '1' : '0';
+    }
+    $enabled = PHP_SAPI === 'cli'
+        ? filter_var(ini_get('opcache.enable_cli'), FILTER_VALIDATE_BOOLEAN)
+        : filter_var(ini_get('opcache.enable'), FILTER_VALIDATE_BOOLEAN);
+    return $enabled ? '?' : '0';
 }
 
 /** Do not log this request (for example a file download that streams). */

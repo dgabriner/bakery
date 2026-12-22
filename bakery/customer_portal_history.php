@@ -4,6 +4,7 @@ define('ACCESS_ALLOWED', true);
 require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/portal_command_center.php';
+require_once __DIR__ . '/includes/ui.php';
 
 $customer = bakery_portal_require_customer($db);
 $customerId = (int)$customer['id'];
@@ -29,14 +30,7 @@ $historyError = $history['error'] ?? '';
 $productOptions = bakery_portal_cmd_history_product_options($db, $customerId);
 
 function bakery_portal_status_badge_class($tone) {
-    $map = [
-        'ok' => 'badge-ok',
-        'info' => 'badge-info',
-        'warn' => 'badge-warn',
-        'muted' => 'badge-muted',
-        'danger' => 'badge-danger',
-    ];
-    return $map[$tone] ?? 'badge-muted';
+    return bakery_ui_status_badge_class($tone);
 }
 
 $page_title = bakery_t('page.portal_history');

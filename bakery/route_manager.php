@@ -607,6 +607,7 @@ window.__ROUTE_MANAGER__ = {
     ], '{}'); ?>
 };
 </script>
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script src="<?php echo bakery_asset_href('includes/route_manager.js'); ?>" defer></script>
 <script defer
     src="<?php echo GOOGLE_MAPS_JS_API_URL; ?>?key=<?php echo htmlspecialchars(GOOGLE_MAPS_API_KEY); ?>&callback=initMap">

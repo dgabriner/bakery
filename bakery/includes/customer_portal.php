@@ -1040,11 +1040,12 @@ function bakery_portal_standing_product_ids(PDO $db, $customerId) {
  * @return int[]
  */
 function bakery_portal_ordered_product_ids(PDO $db, $customerId) {
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $stmt = $db->prepare(
         'SELECT DISTINCT doi.product_id
          FROM daily_order_items doi
          JOIN daily_orders do ON do.id = doi.daily_order_id
-         WHERE do.customer_id = ? AND do.order_date < CURDATE() AND doi.quantity > 0'
+         WHERE do.customer_id = ? AND do.order_date < CURDATE() AND doi.quantity > 0' . $goodsSql
     );
     $stmt->execute([(int)$customerId]);
     return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
@@ -1105,11 +1106,12 @@ function bakery_portal_catalog_products(PDO $db, array $customer) {
 
     // Keep the catalog useful as a personal reference: customers can see not
     // only whether they tried a product, but when and how often.
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $historyStmt = $db->prepare(
         'SELECT doi.product_id, do.order_date, doi.quantity, do.status
          FROM daily_order_items doi
          JOIN daily_orders do ON do.id = doi.daily_order_id
-         WHERE do.customer_id = ? AND do.order_date < CURDATE() AND doi.quantity > 0
+         WHERE do.customer_id = ? AND do.order_date < CURDATE() AND doi.quantity > 0' . $goodsSql . '
          ORDER BY do.order_date DESC, do.id DESC'
     );
     $historyStmt->execute([$customerId]);

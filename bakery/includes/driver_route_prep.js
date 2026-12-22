@@ -49,8 +49,11 @@
   function toast(message) {
     var el = document.getElementById('routeSuccessToast');
     if (!el || !message) return;
-    el.hidden = false;
     el.textContent = message;
+    if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+      window.BakeryUI.enhanceToast(el);
+    }
+    el.hidden = false;
     el.classList.add('is-visible');
     window.setTimeout(function () {
       el.classList.remove('is-visible');
@@ -245,11 +248,7 @@
   }
 
   function escapeHtml(value) {
-    return String(value || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+    return window.BakeryUI.escapeHtml(value);
   }
 
   function candidateButton(row, approval) {

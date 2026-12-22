@@ -66,9 +66,7 @@
     }
 
     function escapeHtml(value) {
-        return String(value == null ? '' : value)
-            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        return window.BakeryUI.escapeHtml(value);
     }
 
     // ---------------------------------------------------------------- time
@@ -1206,6 +1204,9 @@
         document.getElementById('messageText').textContent = message;
         bar.className = 'message-bar ' + type;
         bar.style.display = 'block';
+        if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+            window.BakeryUI.enhanceToast(bar);
+        }
         clearTimeout(messageTimer);
         messageTimer = setTimeout(() => { bar.style.display = 'none'; }, type === 'error' ? 6000 : 2500);
     }
@@ -1213,6 +1214,30 @@
     window.addEventListener('click', event => {
         if (event.target === document.getElementById('driverModal')) window.closeDriverModal();
     });
+
+    // Stops with no place in their route: place them from the driver's recent routes.
+    const orderFillButton = document.querySelector('[data-order-fill-run]');
+    if (orderFillButton) {
+        const orderFillStatus = document.querySelector('[data-order-fill-status]');
+        orderFillButton.addEventListener('click', async () => {
+            if (!window.confirm(S.orderFillConfirm)) return;
+            orderFillButton.disabled = true;
+            if (orderFillStatus) orderFillStatus.textContent = S.orderFillWorking;
+            try {
+                const result = await post({ action: 'fill_route_order' });
+                if (orderFillStatus) {
+                    orderFillStatus.textContent = String(S.orderFillDone || '')
+                        .replace(':stops', String(result.stops || 0))
+                        .replace(':routes', String(result.routes || 0));
+                }
+                window.setTimeout(() => window.location.reload(), 900);
+            } catch (error) {
+                orderFillButton.disabled = false;
+                if (orderFillStatus) orderFillStatus.textContent = '';
+                showMessage(error.message || S.errorGeneric, 'error');
+            }
+        });
+    }
 
     // ---------------------------------------------------------------- start
 

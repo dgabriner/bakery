@@ -109,12 +109,12 @@ These are human page views, with bots removed.
 | 3 | `location_status` resets to `not_requested` on every page load | 379 `not_requested` rows carry GPS; 3 `denied` rows carry GPS | **Yes.** `not_requested` never overwrites an answer. |
 | 4 | Duplicate page views | 3,171 pairs share session and path within 2 s (bots 2,449, people 667) | **Yes.** The script runs once per page, and the server drops a second beacon for the same page load (same `Server-Timing` token; without one, the same path within 2 s). |
 | 5 | Heartbeat traffic | About 1,300 UPDATEs a day, each a full device report | **Yes.** Every 4 min while visible, with a 2-field body (see §6). |
-| 6 | Tokens in logs | Survey `t=` in 420 `field_audit` and 253 `survey_interactions` rows; QR token in 2 `login_audit` rows | **New rows yes.** Old rows need an owner decision (§8). |
-| 7 | Sessions never close | 3,135 of 3,324 open; `duration_seconds` up to 47 days | No. A session ends only on logout. `request_log` gives real activity instead. |
+| 6 | Tokens in logs | Survey `t=` in 420 `field_audit` and 253 `survey_interactions` rows; QR token in 2 `login_audit` rows | **New rows yes.** Old rows: `scripts/scrub_log_tokens.php` (dry-run by default). Running it on Live is an owner decision (§8). |
+| 7 | Sessions never close | 3,135 of 3,324 open; `duration_seconds` up to 47 days | **Yes, for stale rows.** `scripts/log_retention.php --apply` sets `logout_at = last_seen_at` when `logout_at` is empty and `last_seen_at` is more than a day old. A new sign-in also closes that person's older open rows the same way. |
 | 8 | `error_id` only in the file log | An admin needs server log access to look up the code a user reads out | **Yes.** `request_log.error_id` keeps it with the page, user and time. |
 | 9 | Android version frozen at 10 | 451 of 631 sessions say "Android 10" | **Yes, for new rows.** Client hints give the real version; a frozen 10 is stored as unknown. |
 | 10 | Bots mixed into usage | 37% of page views | **Yes, for new rows.** `request_log.actor` is human, bot, customer or anon. The report counts people only by default. |
-| 11 | No retention | Only `login_audit_actions` has a prune, and it is not on Live | **Partly.** `request_log` prunes itself to 90 days. Other tables need an owner decision. |
+| 11 | No retention | Only `login_audit_actions` has a prune, and it is not on Live | **Partly.** `request_log` prunes itself to 90 days. `scripts/log_retention.php` prunes `client_errors` at 180 days and `login_audit_activity` / `login_audit` at 400 days. `field_audit` and `operational_events` stay off until the owner decides. |
 | 12 | Square bad-signature 403 not logged | `square_webhook.php:41-44` | No. It now appears in `request_log` as a 403 on `square_webhook`. |
 | 13 | 48 SMS stuck `queued`; no email ever sent | `text_messages`, `customer_notifications.email_status` | No (owner decision). |
 
@@ -139,7 +139,7 @@ These are human page views, with bots removed.
 - **Cost:**
   - One INSERT at the end of the request, on the page's own database connection. It runs as the last shutdown function, after the page has been handed to the phone (`fastcgi_finish_request()` on PHP-FPM, `litespeed_finish_request()` on LiteSpeed), so the phone does not wait for the INSERT, the bot lookup or the prune.
   - A connection is opened only to record a failure on a page that had none.
-  - One prune in 500 requests deletes rows past 90 days, at most 2,000 at a time.
+  - One prune in 500 requests deletes rows past 90 days, at most 2,000 at a time. (`database/schema/120_request_log.sql` still says 120 days in its comment; the code keeps 90.)
   - The table comes from migration 120. `database/schema/` is not deployed to Staging or Live, so the fallback that creates the table from `120_request_log.sql` works only on a laptop. Until 120 is applied on a server, the module tries one INSERT, sets a flag file in `tmp/`, and tries again after 10 minutes. The page-view beacon skips its timing UPDATE while the flag is set.
 
 | Column group | Contents |
@@ -244,10 +244,24 @@ This needs schema 120 applied on Staging and on Live by the owner's normal migra
 
 ## 8. Owner decisions
 
+Shipped in the December 2026 startup-and-logs loop (schema `132_driver_photo_date_index`):
+
+- Staff pages load `includes/self_heal_day.php` for the beacon day. `daily_order_generation.php` loads only when the beacon will actually print.
+- `bakery_client_build_id()` is cached in `tmp/client_build_id` for 60 seconds. A failed write falls back to the disk scan. The 5-minute `build_id.php` poll still sees a deploy within a minute.
+- `driver_photos` gains `idx_driver_photos_delivery_date` and `idx_driver_photos_customer_date`. Existing indexes stay.
+- Each response `Server-Timing` header now carries `oc;desc="1"`, `oc;desc="0"`, or `oc;desc="?"` when OPcache status cannot be read.
+- `scripts/log_retention.php` is dry-run by default. `--apply` prunes `client_errors` (180 days), `login_audit_activity` then `login_audit` (400 days), in batches of 2,000, and closes stale open sessions. `field_audit` and `operational_events` stay off. A retention value from 1 to 29 days is refused as `too_low`.
+- A new sign-in closes that person's older open `login_audit` rows (`logout_at = last_seen_at`), except when the sign-in is an impersonation. The close runs after the administrator sign-in alert, and a close failure does not skip that alert.
+- If a later page view, heartbeat, or usage post arrives for a row that was closed automatically, the row opens again (`logout_at` is cleared) so Login History and last-seen keep recording. A real sign-out still writes the real logout time, even if the row was already closed.
+- `scripts/scrub_log_tokens.php` is dry-run by default and prints counts only. The owner runs it per host. New `client_errors.page_href` values are redacted on insert.
+- `120_request_log.sql` comment says 120 days; `includes/request_log.php` prunes at 90. This note is the doc fix. The schema file was not edited.
+
+Left open:
+
 1. **Migrations 117 and 120 on Staging and Live.** Neither has a `schema_migrations` row on Live yet. In-page steps (117) and the request log (120) start recording only after they exist.
-2. **Retention.** `request_log` keeps 90 days (`BAKERY_REQUEST_LOG_DAYS` overrides it). Should `login_audit`, `login_audit_activity`, `field_audit`, `client_errors` and `operational_events` get limits too, such as 12 months? Today nothing is deleted.
-3. **Old tokens.** Scrub the survey `t=` values from 420 `field_audit` and 253 `survey_interactions` rows, and the QR token from 2 `login_audit` rows. This is a one-time UPDATE on Live, not done here.
-4. **`credential_suffix`.** Keep storing the last 2 of 4 sign-in digits (1,348 rows)? It halves the guessing space for anyone who can read Login History.
+2. **Retention for `field_audit` and `operational_events`.** Both stay off (`0` days) in `scripts/log_retention.php` until the owner picks a limit, such as 12 months, or leaves them forever.
+3. **Old tokens.** `scripts/scrub_log_tokens.php` can redact the survey `t=` values and QR tokens. Whether to run `--apply` on Live is an owner decision. Dry-run first.
+4. **A short credential fragment.** Keep storing a short credential fragment on sign-in rows? This loop did not change that.
 5. **Automatic high-accuracy GPS on every session.** It costs battery on older phones and was denied on 293 of 635 sessions in 30 days. Keep it, make it low-accuracy, or ask drivers only?
 6. **Google Analytics and Ads on staff pages.** The tag loads on every staff page and every driver load. Keep it on staff pages, or limit it to public pages?
 7. **Bot and synthetic tagging.** Mark the SF Baker impersonation sessions as bot, and move bots 104 and 105 off the manager role? Role changes are not done in SQL.

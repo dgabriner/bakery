@@ -761,3 +761,75 @@ function bakery_pack_list_production_post_blocked(?array $user, string $action):
     $role = (string)($user['role_slug'] ?? '');
     return function_exists('bakery_is_driver_route_role') && bakery_is_driver_route_role($role);
 }
+
+/**
+ * Route sheets belong on the route view, and on any view when printing.
+ */
+function bakery_pack_should_render_route_sheets(string $viewMode, bool $print): bool
+{
+    return $print || $viewMode === 'route';
+}
+
+function bakery_pack_wants_print($raw): bool
+{
+    return (string)$raw === '1';
+}
+
+/**
+ * Customer Hub is administrator, manager, and sales. Other roles see the store name.
+ */
+function bakery_pack_can_link_customer_hub(): bool
+{
+    return function_exists('bakery_user_has_role')
+        && bakery_user_has_role(['administrator', 'manager', 'sales']);
+}
+
+function bakery_pack_store_name_html($customerId, $name, $date = null, string $class = ''): string
+{
+    if (bakery_pack_can_link_customer_hub() && function_exists('bakery_customer_record_link_html')) {
+        return bakery_customer_record_link_html($customerId, $name, $date, $class);
+    }
+    return htmlspecialchars((string)$name, ENT_QUOTES, 'UTF-8');
+}
+
+/** Driver pickup loads are administrator and manager screens. */
+function bakery_pack_can_open_driver_loads(): bool
+{
+    return function_exists('bakery_user_has_role')
+        && bakery_user_has_role(['administrator', 'manager']);
+}
+
+/**
+ * A driver workspace keeps that driver's route sheet, plus the unassigned
+ * sheet when it still has lines. Demand is already limited to that driver,
+ * so an unassigned sheet here is that driver's own stop with no route row.
+ * Other drivers' sheets stay out.
+ *
+ * @param list<array<string,mixed>> $byRouteList
+ * @return list<array<string,mixed>>
+ */
+function bakery_pack_routes_for_driver(array $byRouteList, int $driverId): array
+{
+    if ($driverId <= 0) {
+        return [];
+    }
+    $kept = [];
+    foreach ($byRouteList as $route) {
+        $routeDriverId = (int)($route['driver_id'] ?? 0);
+        if ($routeDriverId === $driverId || $routeDriverId === 0) {
+            $kept[] = $route;
+        }
+    }
+    return $kept;
+}
+
+/**
+ * Pack List URL that keeps the current date and view, and asks for the print sheets.
+ *
+ * @param array<string,scalar> $query
+ */
+function bakery_pack_print_href(array $query): string
+{
+    $query['print'] = '1';
+    return 'pack_list.php?' . http_build_query($query);
+}

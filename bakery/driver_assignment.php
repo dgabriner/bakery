@@ -1146,6 +1146,7 @@ $renderStop = static function (array $order, int $driverId, int $position) use (
 <script>
 window.__DRIVER_ASSIGNMENT__ = JSON.parse(document.getElementById('da-config').textContent || '{}');
 </script>
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script src="<?php echo bakery_asset_href('includes/driver_assignment.js'); ?>" defer></script>
 
 <?php require_once 'includes/footer.php'; ?>

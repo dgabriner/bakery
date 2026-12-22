@@ -18,6 +18,7 @@ bakery_assert_local_test_target($db);
 require_once $root . '/includes/billing.php';
 require_once $root . '/includes/billing_header.php';
 require_once $root . '/includes/billing_cod_day.php';
+require_once $root . '/includes/money_day.php';
 require_once $root . '/includes/payment_terms.php';
 require_once $root . '/includes/cod_square_guard.php';
 require_once $root . '/includes/route_manager_cash.php';
@@ -440,12 +441,21 @@ $db->prepare(
     'INSERT INTO daily_orders (customer_id, order_date, status, total_amount, delivery_order_total, driver_id, amount_collected)
      VALUES (?, ?, ?, ?, ?, ?, ?)'
 )->execute([$pendingCustomer, $codDate, 'pending', 99.00, 99.00, $driverId, 99.00]);
+$pendingOrder = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
+     VALUES (?, ?, 1, 5.00, 5.00)'
+)->execute([$pendingOrder, $pricedId]);
 $assignedPendingCustomer = $insertCustomer('Assigned Pending', 'cod');
 $db->prepare(
     'INSERT INTO daily_orders (customer_id, order_date, status, total_amount, delivery_order_total, driver_id, amount_collected)
      VALUES (?, ?, ?, ?, ?, ?, ?)'
 )->execute([$assignedPendingCustomer, $codDate, 'delivered', 40.00, 40.00, $driverId, 40.00]);
 $assignedPendingOrder = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
+     VALUES (?, ?, 1, 5.00, 5.00)'
+)->execute([$assignedPendingOrder, $pricedId]);
 $db->prepare(
     'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
      VALUES (?, ?, ?, 1, ?)'
@@ -462,9 +472,9 @@ $db->prepare(
      VALUES (?, ?, 4, 2, 5.00, 20.00)'
 )->execute([$builtOrder, $pricedId]);
 
-$day = bakery_billing_cod_driver_day($db, $codDate);
+$moneyDay = bakery_money_day($db, $codDate);
 $dayRow = null;
-foreach ($day as $row) {
+foreach ($moneyDay['drivers'] as $row) {
     if ((int)$row['driver_id'] === $driverId) {
         $dayRow = $row;
         break;
@@ -472,9 +482,11 @@ foreach ($day as $row) {
 }
 assert_true(is_array($dayRow), 'COD day lists the driver who has cash stops');
 assert_eq($driverName, (string)$dayRow['driver_name'], 'COD day names the driver');
-accuracy_float(16.00, (float)$dayRow['expected'], 'COD day expected cash keeps a confirmed stop and leaves unconfirmed Pending stores out');
-accuracy_float(16.00, (float)$dayRow['collected'], 'COD day collected cash skips a Pending store whose delivery is not confirmed');
-assert_eq(3, (int)$dayRow['stop_count'], 'COD day leaves out a Pending store whose delivery is not confirmed');
+accuracy_float(16.00, (float)$dayRow['cod_expected'], 'money day expected cash keeps confirmed COD stops and leaves unconfirmed stores out');
+accuracy_float(16.00, (float)$dayRow['collected_recorded'], 'money day collected cash skips a store whose delivery is not confirmed');
+assert_eq(2, (int)$dayRow['unconfirmed'], 'money day counts the two unconfirmed stores');
+$codDaySrc = (string)file_get_contents($root . '/includes/billing_cod_day.php');
+assert_true(strpos($codDaySrc, 'function bakery_billing_cod_driver_day') === false, 'the old COD day helper is retired');
 
 $invoiceIds = array_map(static function ($row) {
     return (int)$row['id'];
@@ -571,6 +583,18 @@ assert_true($exportHit, 'billing export includes a line whose product was delete
 $center = (string)file_get_contents($root . '/billing_center.php');
 assert_true(strpos($center, "?? 'cod'") !== false, 'Billing Center opens on the COD day');
 assert_true(strpos($center, 'billing_panel_cod_day.php') !== false, 'Billing Center renders the COD day panel');
+$codPanel = (string)file_get_contents($root . '/includes/billing_panel_cod_day.php');
+assert_true(strpos($codPanel, 'bakery_money_day') !== false, 'COD day panel reads ordered, billed, expected cash, and collected from the money day helper');
+assert_true(strpos($codPanel, 'billing.money_expected') !== false, 'COD day panel shows expected cash beside collected');
+assert_true(strpos($codPanel, 'billing.money_not_recorded') !== false, 'COD day panel says not recorded for a stop nobody closed');
+assert_true(strpos($codPanel, 'bc-variance-alert') !== false, 'COD day panel marks a real cash variance');
+assert_true(strpos($codPanel, 'UPDATE ') === false, 'COD day panel stays read only');
+$moneySrc = (string)file_get_contents($root . '/includes/money_day.php');
+assert_true(strpos($moneySrc, 'function bakery_money_day') !== false, 'money day helper exists');
+assert_true(strpos($moneySrc, 'products.price') === false, 'money day does not price from the catalog');
+$turninSrc = (string)file_get_contents($root . '/includes/cod_turnins.php');
+assert_true(strpos($turninSrc, 'function bakery_cod_turnin_get_with_recorder') !== false, 'turn-in read helper returns the recorder');
+assert_true(strpos($turninSrc, 'ON DUPLICATE KEY UPDATE') !== false, 'turn-in write path is unchanged');
 $customersPage = (string)file_get_contents($root . '/customers.php');
 assert_true(strpos($customersPage, 'payment_terms') !== false, 'customer form stores payment terms');
 $loadItems = (string)file_get_contents($root . '/includes/billing.php');

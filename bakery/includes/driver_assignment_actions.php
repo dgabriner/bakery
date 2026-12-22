@@ -308,31 +308,11 @@ function bakery_driver_assignment_action_save_standing_route(PDO $db, array $inp
         }
     }
 
-    $dayClause = $dayOfWeek === 7 ? 'IN (0, 7)' : '= ?';
-    $dayParams = $dayOfWeek === 7 ? [$customerId] : [$customerId, $dayOfWeek];
-    $own = !$db->inTransaction();
-    if ($own) {
-        $db->beginTransaction();
-    }
-    try {
-        $stmt = $db->prepare("DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week $dayClause");
-        $stmt->execute($dayParams);
-        if ($driverId > 0) {
-            $stmt = $db->prepare('INSERT INTO standing_routes (driver_id, customer_id, day_of_week) VALUES (?, ?, ?)');
-            $stmt->execute([$driverId, $customerId, $dayOfWeek]);
-            // A new route day starts from the store's regular order.
-            require_once __DIR__ . '/customer_order_mutations.php';
-            bakery_customer_seed_route_day_standing($db, $customerId, $dayOfWeek);
-        }
-        if ($own) {
-            $db->commit();
-        }
-    } catch (Throwable $e) {
-        if ($own && $db->inTransaction()) {
-            $db->rollBack();
-        }
-        throw $e;
-    }
+    // The one writer for a store's standing driver per weekday: it keeps the stop's
+    // place for the same driver, puts it at the end of a new driver's route, and
+    // starts a new route day from the store's regular order.
+    require_once __DIR__ . '/standing_route_analysis.php';
+    bakery_standing_route_save($db, $customerId, max(0, $driverId), $dayOfWeek);
 
     return ['success' => true];
 }

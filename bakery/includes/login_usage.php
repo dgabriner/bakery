@@ -269,8 +269,8 @@ function bakery_login_usage_record_client(PDO $db, array $payload): bool
     try {
         $db->prepare(
             'UPDATE login_audit
-             SET last_seen_at = NOW(), duration_seconds = TIMESTAMPDIFF(SECOND, login_at, NOW())
-             WHERE id = ? AND outcome = \'success\' AND logout_at IS NULL'
+             SET last_seen_at = NOW(), logout_at = NULL, duration_seconds = TIMESTAMPDIFF(SECOND, login_at, NOW())
+             WHERE id = ? AND outcome = \'success\''
         )->execute([$auditId]);
     } catch (Throwable $e) {
         error_log('Login usage touch error: ' . $e->getMessage());
@@ -323,8 +323,8 @@ function bakery_login_usage_record_batch(PDO $db, array $payload): int
     try {
         $db->prepare(
             'UPDATE login_audit
-             SET last_seen_at = NOW(), duration_seconds = TIMESTAMPDIFF(SECOND, login_at, NOW())
-             WHERE id = ? AND outcome = \'success\' AND logout_at IS NULL'
+             SET last_seen_at = NOW(), logout_at = NULL, duration_seconds = TIMESTAMPDIFF(SECOND, login_at, NOW())
+             WHERE id = ? AND outcome = \'success\''
         )->execute([$auditId]);
     } catch (Throwable $e) {
         error_log('Login usage touch error: ' . $e->getMessage());

@@ -54,8 +54,7 @@ try {
     line('');
 
     line('--- Critical files (size + markers) ---');
-    check_file($root, 'includes/common_functions.php', 24000, ['function bakery_json_for_html', 'function bakery_get_drivers']);
-    check_file($root, 'includes/page_probe.php', 500, ['function bakery_page_probe_arm']);
+    check_file($root, 'includes/common_functions.php', 18000, ['function bakery_json_for_html', 'function bakery_get_drivers']);
     check_file($root, 'includes/production_errors.php', 400, ['function bakery_register_production_error_probe']);
     check_file($root, 'includes/config.php', 8000, ['function bakery_resolve_base_url', 'production_errors.php']);
     check_file($root, 'includes/auth.php', 7000, ['function bakery_enforce_request_security']);

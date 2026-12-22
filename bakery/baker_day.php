@@ -166,7 +166,7 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
         } elseif ($action === 'toggle_pack_check') {
             $lineKey = trim((string)($_POST['line_key'] ?? ''));
             if (!bakery_pack_line_key_valid($lineKey)) {
-                throw new InvalidArgumentException('Invalid pack line.');
+                throw new InvalidArgumentException(bakery_t('baker_day.error_invalid_pack_line'));
             }
             $checked = ((string)($_POST['checked'] ?? '0')) === '1';
             bakery_pack_set_checked($db, $postDate, $lineKey, $checked, $userId);
@@ -300,7 +300,21 @@ if (!$selectedDt instanceof DateTimeImmutable) {
 $prevDate = $selectedDt->modify('-1 day')->format('Y-m-d');
 $nextDate = $selectedDt->modify('+1 day')->format('Y-m-d');
 $selectedDayName = bakery_baker_day_delivery_day_name($selectedDate);
-$tomorrowBakeLabel = bakery_baker_day_tomorrow_bake_label();
+$sheetFamilies = is_array($cycle['families'] ?? null) ? $cycle['families'] : [];
+$sheetBakeNames = bakery_baker_day_bake_day_names($selectedDate, $sheetFamilies);
+$sheetBakeDate = bakery_production_cadence_bake_date_for_delivery(
+    BAKERY_PRODUCTION_CADENCE_DAILY,
+    $selectedDate
+);
+$tomorrowBakeLabel = bakery_baker_day_tomorrow_bake_label(
+    null,
+    $sheetBakeDate,
+    $sheetBakeNames !== [] ? implode(' / ', $sheetBakeNames) : null
+);
+$makeAheadByProduct = [];
+foreach ($bakeListMeta['items'] ?? [] as $aheadItem) {
+    $makeAheadByProduct[(int)($aheadItem['product_id'] ?? 0)] = $aheadItem;
+}
 $missingFormulas = bakery_ingredient_missing_formula_notices($batches);
 
 $bdHref = static function (string $date, string $targetStage, ?string $targetPack = null) use ($packView): string {
@@ -334,6 +348,13 @@ foreach ($batches as $bCheck) {
     foreach ($bCheck['products'] as $pCheck) {
         $ordQ = (int)($pCheck['ordered_quantity'] ?? 0);
         $plnQ = (int)($pCheck['planned_quantity'] ?? 0);
+        $aheadCheck = $makeAheadByProduct[(int)($pCheck['product_id'] ?? 0)] ?? [];
+        if (bakery_baker_day_make_ahead_later($aheadCheck)) {
+            continue;
+        }
+        if (!empty($aheadCheck['ahead_quantity']) && count($aheadCheck['ahead_cover_dates'] ?? []) > 1 && empty($aheadCheck['made_on'])) {
+            $plnQ = max($plnQ, (int)$aheadCheck['ahead_quantity']);
+        }
         if ($ordQ > $plnQ) {
             $ordersAboveBakeCount++;
             $ordersAboveBakeUnits += ($ordQ - $plnQ);
@@ -372,9 +393,11 @@ require_once 'includes/nav.php';
             </label>
             <a class="bd-date__step" href="<?php echo htmlspecialchars($bdHref($nextDate, $stage), ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php bakery_te('ux.daily_orders.next_day'); ?>">&rarr;</a>
             <strong class="bd-date__human"><?php
-                $sheetWhen = $selectedDate === $homeDate
-                    ? $tomorrowBakeLabel
-                    : $selectedDayName;
+                if ($selectedDate === $homeDate) {
+                    $sheetWhen = $tomorrowBakeLabel . ', ' . $selectedDayName;
+                } else {
+                    $sheetWhen = $selectedDayName;
+                }
                 echo htmlspecialchars($sheetWhen . ', ' . $selectedDt->format('M j'), ENT_QUOTES, 'UTF-8');
             ?></strong>
         </form>
@@ -550,6 +573,17 @@ require_once 'includes/nav.php';
                 <button type="submit"><?php bakery_te('baker_day.use_classic'); ?></button>
             <?php endif; ?>
         </form>
+    <?php endif; ?>
+
+    <?php if (!empty($view['make_ahead_notes'])): ?>
+        <section class="bd-make-ahead" aria-label="<?php bakery_te('baker_day.make_ahead_aria'); ?>">
+            <?php foreach ($view['make_ahead_notes'] as $aheadNote): ?>
+                <p class="bd-make-ahead__line">
+                    <strong><?php echo htmlspecialchars((string)($aheadNote['product_name'] !== '' ? $aheadNote['product_name'] : ('#' . (int)$aheadNote['product_id'])), ENT_QUOTES, 'UTF-8'); ?></strong>
+                    <span><?php echo htmlspecialchars((string)$aheadNote['text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                </p>
+            <?php endforeach; ?>
+        </section>
     <?php endif; ?>
 
     <?php if ($stage === 'mix'): ?>
@@ -811,6 +845,9 @@ require_once 'includes/nav.php';
                                 <div class="bd-prod__top">
                                     <div class="bd-prod__info">
                                         <h3 class="bd-prod__name"><?php echo htmlspecialchars((string)$product['product_name'], ENT_QUOTES, 'UTF-8'); ?></h3>
+                                        <?php if (!empty($product['make_ahead_text'])): ?>
+                                            <p class="bd-make-ahead__line"><?php echo htmlspecialchars((string)$product['make_ahead_text'], ENT_QUOTES, 'UTF-8'); ?></p>
+                                        <?php endif; ?>
                                         <p class="bd-prod__sub">
                                             <?php if (!empty($product['weight_grams'])): ?>
                                                 <span><?php echo number_format((int)$product['weight_grams']); ?>g</span>
@@ -975,8 +1012,10 @@ require_once 'includes/nav.php';
             if ($shaped <= 0 && $ordered <= 0 && $effectiveOutput <= 0) {
                 continue;
             }
+            $aheadRow = $makeAheadByProduct[$productId] ?? [];
+            $alreadyMade = bakery_baker_day_make_ahead_later($aheadRow);
             $totalConfirmedForPack += $made;
-            if ($ordered > $effectiveOutput) {
+            if (!$alreadyMade && $ordered > $effectiveOutput) {
                 $unconfirmedOrderedUnits += ($ordered - $effectiveOutput);
             }
             $name = $packed['product_name'] ?? '';
@@ -997,9 +1036,10 @@ require_once 'includes/nav.php';
                 'ordered' => $ordered,
                 'made' => $made,
                 'covered' => $effectiveOutput,
-                'short_output' => max(0, $ordered - $effectiveOutput),
+                'short_output' => $alreadyMade ? 0 : max(0, $ordered - $effectiveOutput),
                 'extra_output' => max(0, $effectiveOutput - $ordered),
                 'piles' => $packed['piles'] ?? [],
+                'already_made' => $alreadyMade,
             ];
         }
         usort($packRows, static function (array $a, array $b): int {
@@ -1296,10 +1336,18 @@ require_once 'includes/nav.php';
                                 <?php endif; ?>
                             </div>
                             <p class="bd-batch__meta"><?php echo htmlspecialchars($summary, ENT_QUOTES, 'UTF-8'); ?></p>
-                            <?php if ((int)$row['shaped'] !== (int)$row['ordered']): ?>
+                            <?php
+                            $aheadRow = $makeAheadByProduct[(int)$row['product_id']] ?? [];
+                            $gapNeeded = !empty($aheadRow['ahead_quantity']) && count($aheadRow['ahead_cover_dates'] ?? []) > 1 && empty($aheadRow['made_on'])
+                                ? (int)$aheadRow['ahead_quantity']
+                                : (int)$row['ordered'];
+                            ?>
+                            <?php if (!empty($row['already_made'])): ?>
+                                <p class="bd-gap"><?php bakery_te('baker_day.make_ahead_already_made'); ?></p>
+                            <?php elseif (bakery_baker_day_pack_gap((int)$row['shaped'], (int)$row['ordered'], $aheadRow)): ?>
                                 <p class="bd-gap"><?php echo htmlspecialchars(bakery_t('baker_day.gap', [
                                     'bake' => number_format((int)$row['shaped']),
-                                    'orders' => number_format((int)$row['ordered']),
+                                    'orders' => number_format($gapNeeded),
                                 ]), ENT_QUOTES, 'UTF-8'); ?></p>
                             <?php endif; ?>
                         </div>
@@ -1379,6 +1427,7 @@ require_once 'includes/nav.php';
         </form>
     <?php endif; ?>
 </div>
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     var storageKey = 'bakery.formulaUnitMode';
@@ -1419,6 +1468,9 @@ document.addEventListener('DOMContentLoaded', function () {
     function showToast(msg) {
         if (!toast || !msg) return;
         toast.textContent = msg;
+        if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+            window.BakeryUI.enhanceToast(toast);
+        }
         toast.hidden = false;
     }
 

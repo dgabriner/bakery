@@ -236,5 +236,6 @@ window.__SF_QUICK_PHOTO__ = <?php echo json_encode([
     ],
 ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP); ?>;
 </script>
+<?php require_once __DIR__ . '/ui.php'; echo bakery_ui_script_tag(); ?>
 <script defer src="<?php echo htmlspecialchars($sfQuickPhotoJsHref, ENT_QUOTES, 'UTF-8'); ?>"></script>
 <?php endif; ?>

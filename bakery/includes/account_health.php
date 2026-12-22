@@ -41,6 +41,7 @@ if (!defined('ACCESS_ALLOWED')) {
 
 require_once __DIR__ . '/billing_aging.php';
 require_once __DIR__ . '/sfb_origin.php';
+require_once __DIR__ . '/order_goods.php';
 
 const BAKERY_ACCOUNT_HEALTH_RECENT_DAYS = 56;
 const BAKERY_ACCOUNT_HEALTH_PRIOR_DAYS = 56;
@@ -350,13 +351,14 @@ function bakery_account_health_rows(PDO $db, string $asOf): array
     $hasDeliveredPieces = column_exists($db, 'daily_orders', 'delivered_pieces');
     $deliveredSelect = $hasDeliveredPieces ? 'do.delivered_pieces' : 'NULL';
     $deliveredGroup = $hasDeliveredPieces ? ', do.delivered_pieces' : '';
+    $goodsJoin = bakery_order_goods_only_sql($db, 'doi');
     $orders = $db->prepare(
         "SELECT do.customer_id, do.id, do.order_date, do.status, {$confirmedSelect} AS delivery_confirmed_at,
                 COALESCE(SUM(doi.quantity), 0) AS ordered_units,
                 {$deliveredSelect} AS delivered_order_pieces
          FROM daily_orders do
          INNER JOIN customers c ON c.id = do.customer_id
-         LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id
+         LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id{$goodsJoin}
          WHERE {$where}
            AND do.order_date >= ?
            AND do.order_date <= ?
@@ -658,12 +660,13 @@ function bakery_account_health_cleanup_queue(PDO $db, string $asOf): array
     }
     $windows = bakery_account_health_windows($asOf);
     $where = 'c.is_active = 1' . bakery_sfb_ops_origin_clause('c', $db);
+    $goodsJoin = bakery_order_goods_only_sql($db, 'doi');
     $stmt = $db->prepare(
         "SELECT do.id AS daily_order_id, do.customer_id, c.name AS customer_name,
                 do.order_date, COALESCE(SUM(doi.quantity), 0) AS ordered_units
          FROM daily_orders do
          INNER JOIN customers c ON c.id = do.customer_id
-         LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id
+         LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id{$goodsJoin}
          WHERE {$where}
            AND do.status = 'pending'
            AND do.order_date < ?

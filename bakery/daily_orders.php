@@ -165,8 +165,10 @@ try {
     $stmt->execute($orderParams);
     $dailyOrders = $stmt->fetchAll();
     
-    // Get all order items
+    // Get all order items. Store-credit lines stay off the product list and
+    // are shown later as a labelled credit so the money is not dropped.
     $orderItems = [];
+    $orderCredits = [];
     if (!empty($dailyOrders)) {
         $orderIds = array_column($dailyOrders, 'id');
         $placeholders = str_repeat('?,', count($orderIds) - 1) . '?';
@@ -182,6 +184,10 @@ try {
         $items = $stmt->fetchAll();
         
         foreach ($items as $item) {
+            if (!bakery_order_line_is_goods($item)) {
+                $orderCredits[$item['daily_order_id']][] = $item;
+                continue;
+            }
             $orderItems[$item['daily_order_id']][] = $item;
         }
     }
@@ -1044,7 +1050,7 @@ $summary = $demandSummaryAll['summary'];
                         <?php endif; ?>
 
                         <!-- Order Items -->
-                        <?php if (isset($orderItems[$order['id']])): ?>
+                        <?php if (isset($orderItems[$order['id']]) || isset($orderCredits[$order['id']])): ?>
                             <div class="order-items">
                                 <table class="items-table">
                                     <thead>
@@ -1059,7 +1065,7 @@ $summary = $demandSummaryAll['summary'];
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        <?php foreach ($orderItems[$order['id']] as $item): ?>
+                                        <?php foreach ($orderItems[$order['id']] ?? [] as $item): ?>
                                             <?php
                                                 $standingQty = $standingByProduct[(int)$item['product_id']] ?? null;
                                                 $removedForDay = $standingQty !== null && (int)$standingQty > 0 && (int)$item['quantity'] === 0;
@@ -1154,6 +1160,20 @@ $summary = $demandSummaryAll['summary'];
                                                     </button>
                                                     <?php endif; ?>
                                                 </td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                        <?php
+                                            $creditLabel = bakery_t('closeout.door_credits');
+                                        ?>
+                                        <?php foreach ($orderCredits[$order['id']] ?? [] as $creditLine): ?>
+                                            <tr class="row-match">
+                                                <td><?= htmlspecialchars($creditLabel) ?></td>
+                                                <td><span class="muted">-</span></td>
+                                                <td><span class="muted">-</span></td>
+                                                <td><span class="delivery-quantity-pending">&mdash;</span></td>
+                                                <td>$<?= number_format((float)$creditLine['unit_price'], 2) ?></td>
+                                                <td>$<?= number_format((float)$creditLine['line_total'], 2) ?></td>
+                                                <td></td>
                                             </tr>
                                         <?php endforeach; ?>
                                         <?php if ($orderReview): ?>
@@ -2120,6 +2140,7 @@ $summary = $demandSummaryAll['summary'];
 }
 </style>
 
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script>
 const selectedOrderDate = '<?= htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8') ?>';
 const repriceZeroWarn = <?= json_encode(bakery_t('reprice.zero_warn'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
@@ -2396,11 +2417,7 @@ function loadGeneratePreview() {
 }
 
 function escapeHtml(value) {
-    return String(value == null ? '' : value)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+    return window.BakeryUI.escapeHtml(value);
 }
 
 function setPanDulceQuantity(orderId) {

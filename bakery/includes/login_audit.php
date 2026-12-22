@@ -450,6 +450,19 @@ function bakery_login_audit_start(PDO $db, string $authType, array $identity): v
         if ($authType !== 'customer' && !empty($identity['user_id'])) {
             bakery_admin_signin_consider($db, (int)$_SESSION['login_audit_id'], (int)$identity['user_id']);
         }
+        if (empty($identity['impersonated_by_user_id'])) {
+            try {
+                bakery_login_audit_close_older_open(
+                    $db,
+                    $authType === 'customer' ? 'customer' : 'staff',
+                    !empty($identity['user_id']) ? (int)$identity['user_id'] : null,
+                    !empty($identity['customer_id']) ? (int)$identity['customer_id'] : null,
+                    (int)$_SESSION['login_audit_id']
+                );
+            } catch (Throwable $closeError) {
+                error_log('Login audit close older sessions error: ' . $closeError->getMessage());
+            }
+        }
     } catch (Throwable $e) {
         error_log('Login audit start error: ' . $e->getMessage());
     }
@@ -561,7 +574,7 @@ function bakery_login_audit_touch(PDO $db, array $client = [], bool $close = fal
                      location_status = COALESCE(?, location_status), gps_latitude = COALESCE(?, gps_latitude),
                      gps_longitude = COALESCE(?, gps_longitude), gps_accuracy_m = COALESCE(?, gps_accuracy_m),
                      location_captured_at = CASE WHEN ? = \'granted\' THEN NOW() ELSE location_captured_at END
-                 WHERE id = ? AND outcome = \'success\' AND logout_at IS NULL'
+                 WHERE id = ? AND outcome = \'success\''
             );
             $stmt->execute([$metadataJson, $pagePath, $pagePath, $status, $lat, $lng, $accuracy, $status, $id]);
             bakery_login_audit_record_activity($db, $id, 'session_ended', [
@@ -573,7 +586,7 @@ function bakery_login_audit_touch(PDO $db, array $client = [], bool $close = fal
         }
         $stmt = $db->prepare(
             'UPDATE login_audit
-             SET last_seen_at = NOW(), duration_seconds = TIMESTAMPDIFF(SECOND, login_at, NOW()),
+             SET last_seen_at = NOW(), logout_at = NULL, duration_seconds = TIMESTAMPDIFF(SECOND, login_at, NOW()),
                  browser = COALESCE(NULLIF(?, \'Unknown browser\'), browser),
                  operating_system = COALESCE(NULLIF(?, \'Unknown OS\'), operating_system),
                  device_type = COALESCE(NULLIF(?, \'\'), device_type), client_metadata = COALESCE(?, client_metadata),
@@ -582,7 +595,7 @@ function bakery_login_audit_touch(PDO $db, array $client = [], bool $close = fal
                  location_status = COALESCE(?, location_status), gps_latitude = COALESCE(?, gps_latitude),
                  gps_longitude = COALESCE(?, gps_longitude), gps_accuracy_m = COALESCE(?, gps_accuracy_m),
                  location_captured_at = CASE WHEN ? = \'granted\' THEN NOW() ELSE location_captured_at END
-             WHERE id = ? AND outcome = \'success\' AND logout_at IS NULL'
+             WHERE id = ? AND outcome = \'success\''
         );
         $stmt->execute([
             $context['browser'], $context['operating_system'], $context['device_type'], $metadataJson,
@@ -602,4 +615,66 @@ function bakery_login_audit_touch(PDO $db, array $client = [], bool $close = fal
 function bakery_login_audit_close(PDO $db): void
 {
     bakery_login_audit_touch($db, [], true);
+}
+
+/**
+ * Close open sign-in rows by setting logout_at to last_seen_at.
+ * Used when a new session starts (that person's older open rows) and by
+ * scripts/log_retention.php (any open row whose last_seen_at is more than
+ * $staleDays old). Does not print or return row values.
+ */
+function bakery_login_audit_close_stale(PDO $db, int $staleDays = 1): int
+{
+    if (!bakery_login_audit_ready($db)) {
+        return 0;
+    }
+    $staleDays = max(1, $staleDays);
+    $stmt = $db->prepare(
+        'UPDATE login_audit
+         SET logout_at = COALESCE(last_seen_at, login_at),
+             duration_seconds = TIMESTAMPDIFF(SECOND, login_at, COALESCE(last_seen_at, login_at))
+         WHERE outcome = \'success\'
+           AND logout_at IS NULL
+           AND COALESCE(last_seen_at, login_at) < DATE_SUB(NOW(), INTERVAL ? DAY)'
+    );
+    $stmt->execute([$staleDays]);
+    return $stmt->rowCount();
+}
+
+function bakery_login_audit_close_older_open(PDO $db, string $authType, ?int $userId, ?int $customerId, int $keepId): int
+{
+    if ($keepId <= 0 || !bakery_login_audit_ready($db)) {
+        return 0;
+    }
+    $authType = $authType === 'customer' ? 'customer' : 'staff';
+    $closed = 0;
+    if ($userId !== null && $userId > 0) {
+        $stmt = $db->prepare(
+            'UPDATE login_audit
+             SET logout_at = COALESCE(last_seen_at, login_at),
+                 duration_seconds = TIMESTAMPDIFF(SECOND, login_at, COALESCE(last_seen_at, login_at))
+             WHERE auth_type = ?
+               AND outcome = \'success\'
+               AND logout_at IS NULL
+               AND user_id = ?
+               AND id <> ?'
+        );
+        $stmt->execute([$authType, $userId, $keepId]);
+        $closed += $stmt->rowCount();
+    }
+    if ($customerId !== null && $customerId > 0) {
+        $stmt = $db->prepare(
+            'UPDATE login_audit
+             SET logout_at = COALESCE(last_seen_at, login_at),
+                 duration_seconds = TIMESTAMPDIFF(SECOND, login_at, COALESCE(last_seen_at, login_at))
+             WHERE auth_type = ?
+               AND outcome = \'success\'
+               AND logout_at IS NULL
+               AND customer_id = ?
+               AND id <> ?'
+        );
+        $stmt->execute([$authType, $customerId, $keepId]);
+        $closed += $stmt->rowCount();
+    }
+    return $closed;
 }

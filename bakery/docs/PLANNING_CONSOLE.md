@@ -68,6 +68,13 @@ Below 1024 px the rail follows the lens.
 
 Carries are left out of every one of these reads. The B7 test holds every lens to 20 queries. Measured on the 2 Dec mirror: Week 16, Today 17, Plan 18, Kitchen 19, Results 18.
 
+**Plan lens work lists (loop 08).** The Plan lens opens with three lists built from data the page already loaded, so they add no query:
+- **Gaps, next 7 days.** Dates before today are not listed; a past D links to Plan at today. "Order, no driver" follows R3a: kind `route` offers Route it, kind `drop` offers Drop (`save_order` quantity 0 for every standing product that weekday). A dated order already generated, or a dated order set to 0, links to Driver Assignment. "Driver, no order" keeps Standing Routes and Standing Orders links only.
+- **7-day generation check.** Standing customers expected vs dated orders generated. A day with missing stops is called out. A date after the horizon reads "not generated yet", never missing. The drawer still uses `bakery_planning_date_not_generated`, now backed by `bakery_planning_date_generation_counts`.
+- **Data to fix.** R11 counts open lists of standing routes with no stop order, stores with no map point or zone, inactive stores with standing, and duplicate routes. Each row links to Standing Routes, Customers, Zones or Standing Orders.
+
+The Week customer row and the drawer show "Last confirmed delivery" for a lapsed store, with the standing pieces a week still on the books. Results adds an ordered / kept / credited table per customer and weekday, sorted by the lowest keep rate; fewer than 8 closed stops is marked "few deliveries".
+
 ### 0.1 Vocabulary
 
 The console uses these words the same way everywhere.
@@ -227,7 +234,7 @@ The console resolves the driver per customer and date itself instead of calling 
 |---|---|---|---|
 | Page | L1 customers, L2 zones, L3 drivers (plain SELECT, never `bakery_get_drivers`), L4 standing routes, L5 standing lines, L6 orders (D-84 .. D+6, one row per order), L7 lines (matrix dates), L8 absences, L9 photo days, route load settings, plus `bakery_route_load_report` only when D >= today and assignments exist on D | `bakery_planning_build` | Test budget 20; measured 16 on fixtures. Live mirror: L6 147 ms over 3,282 rows, lines 10 ms, photos 3 ms, standing 5 ms, absences 1 ms |
 | Drawer (`part=drawer`) | L1, L3, L4, L5, L6, L7, L8, L10 drawer photos, skip undo ids | `bakery_planning_drawer` | Test budget 12; measured 8 |
-| Carry fragment (`part=carry`, today only, on click) | about 5 per open stop through the `pan_carry.php` readers | `bakery_planning_carry_exposure` | lazy, bounded by today's open stops |
+| Carry fragment (`part=carry`, today only, on click) | the `pan_carry.php` readers for today's stops, following the real-miss rule | `bakery_planning_carry_exposure` | lazy, bounded by today's stops. Open stops no longer count; only a not-delivered stop or a manager request. |
 
 The page never runs Daily Run, `bakery_demand_review_build`, readiness or any generation. It never calls `bakery_customer_delivery_state` or `bakery_get_drivers` (both can run DDL), `bakery_standing_route_store_analysis` (carry-polluted history), `bakery_billing_store_credit_product_id` (can INSERT) or `new PhotoHandler()` (mkdir). The test suite runs the build, drawer, page render and carry fragment inside `START TRANSACTION READ ONLY` and checks that row counts, `MAX(id)`, `CHECKSUM TABLE` and every insert, update, delete, replace and DDL counter are unchanged.
 
@@ -338,7 +345,7 @@ No retired page is linked; `run_retired_pages_tests` scans both console PHP file
 
 - **The dated writers have no server-side past or advanced lock.** `bakery_demand_set_dated_quantity`, `apply_standing_to_dated` and `bakery_daily_order_skip` trust the caller; the console only offers them for editable cells. A server-side lock (and never re-pricing a past date) belongs to the `demand` mission as its own loop.
 - **`special_units` is not loaded.** Special order lines do not feed the cell classifier yet, so $0 special-only riders read as `route_empty`.
-- **The carry rule.** `pan_carry.php` copies any open pan dulce stop, including onto past dates and copies of copies. The console shows carries apart and leaves them out of totals; changing the rule is a separate loop.
+- **The carry rule.** Tonight's estimate follows `bakery_pan_carry_only_real_misses`: a copy is counted only for a not-delivered stop or a manager request. Open stops no longer count. The console still shows existing carry targets apart and leaves them out of totals.
 - **Standing has no history.** Comparisons of past dates use today's standing orders and routes, so a plan edit can look like a driver swap (R12 carries a note).
 - **The holiday list is hard-coded** (Dec 24, 25, 31, Jan 1, Jul 4, Thanksgiving). A closed-day calendar needs a schema id.
 - **Photo time is upload time.** Lateness (R9) and visit timing are approximate for drivers who upload in batches.
