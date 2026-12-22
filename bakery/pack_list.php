@@ -270,6 +270,23 @@ try {
     );
     try {
         $sheetChanges = bakery_pack_sheet_changes($db, $selectedDate);
+        $pageCustomerIds = null;
+        $pageProductIds = null;
+        if ($packForDriver || ($isBaker && is_array($bakerProductIds))) {
+            $pageCustomerIds = [];
+            $pageProductIds = [];
+            foreach ($lineItems as $pageLine) {
+                $pageCustomerIds[(int)$pageLine['customer_id']] = true;
+                $pageProductIds[(int)$pageLine['product_id']] = true;
+            }
+            if ($isBaker && is_array($bakerProductIds)) {
+                $pageProductIds = array_fill_keys(array_map('intval', $bakerProductIds), true);
+            }
+            if (!$packForDriver) {
+                $pageCustomerIds = null;
+            }
+        }
+        $sheetChanges = bakery_pack_sheet_changes_for_page($sheetChanges, $pageCustomerIds, $pageProductIds);
     } catch (Throwable $e) {
         error_log('pack_list sheet changes: ' . $e->getMessage());
     }

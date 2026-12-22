@@ -364,6 +364,70 @@ $assert($conchaName !== '', 'fixture product has a name for the change list');
 
 $cleanup($db, $truthDate);
 
+// Staff skip, staff unskip, then a later portal skip must not reuse the old snapshot.
+$portalDate = date('Y-m-d', strtotime('+44 days'));
+$cleanup($db, $portalDate);
+$insertTruthOrder->execute([(int)$storeA['id'], $portalDate]);
+$portalOrder = (int)$db->lastInsertId();
+$insertTruthItem->execute([$portalOrder, $conchaId, 10, 10]);
+bakery_production_plan_save_targets($db, [$portalDate => [$conchaId => 10]], [$conchaId => true], null);
+bakery_production_plan_commit($db, $portalDate, null);
+sleep(1);
+bakery_daily_order_skip($db, $portalOrder, $portalDate, $staff);
+bakery_daily_order_undo_skip($db, $portalOrder, $portalDate, $staff);
+$portalCustomer = $customerA;
+bakery_customer_skip_delivery($db, $portalCustomer, $portalDate, 'portal skip after staff undo');
+$portalSheet = bakery_pack_sheet_changes($db, $portalDate);
+$portalSkipDelta = null;
+$unskipDelta = null;
+foreach ($portalSheet['changes'] as $change) {
+    if (($change['event_type'] ?? '') === 'portal_delivery_skipped') {
+        $portalSkipDelta = (int)$change['pieces_delta'];
+    }
+    if (($change['event_type'] ?? '') === 'daily_order_day_unskipped') {
+        $unskipDelta = (int)$change['pieces_delta'];
+    }
+}
+$assert($unskipDelta === 10, 'staff unskip lists the +10 pieces restored from the skip snapshot');
+$assert($portalSkipDelta === 0, 'a later portal skip lists 0 pieces, not the old staff snapshot');
+$cleanup($db, $portalDate);
+if (table_exists($db, 'customer_delivery_skips')) {
+    $db->prepare('DELETE FROM customer_delivery_skips WHERE customer_id = ? AND skip_date = ?')
+        ->execute([(int)$storeA['id'], $portalDate]);
+}
+
+// Production cut across two stores: listed deltas add up to -cut_units, summary not counted again.
+$cutDate = date('Y-m-d', strtotime('+45 days'));
+$cleanup($db, $cutDate);
+require_once $root . '/includes/production_assign.php';
+$insertTruthOrder->execute([(int)$storeA['id'], $cutDate]);
+$cutOrderA = (int)$db->lastInsertId();
+$insertTruthItem->execute([$cutOrderA, $conchaId, 10, 10]);
+$insertTruthOrder->execute([(int)$storeB['id'], $cutDate]);
+$cutOrderB = (int)$db->lastInsertId();
+$insertTruthItem->execute([$cutOrderB, $conchaId, 8, 8]);
+bakery_production_plan_save_targets($db, [$cutDate => [$conchaId => 18]], [$conchaId => true], null);
+bakery_production_plan_commit($db, $cutDate, null);
+sleep(1);
+$cutResult = bakery_production_cut_apply($db, $cutDate, $conchaId, [
+    ['customer_id' => (int)$storeA['id'], 'quantity' => 7],
+    ['customer_id' => (int)$storeB['id'], 'quantity' => 5],
+], null);
+$cutSheet = bakery_pack_sheet_changes($db, $cutDate);
+$cutDeltaSum = 0;
+$cutSummaryRows = 0;
+foreach ($cutSheet['changes'] as $change) {
+    $cutDeltaSum += (int)$change['pieces_delta'];
+    if (($change['event_type'] ?? '') === 'production_cut') {
+        $cutSummaryRows++;
+    }
+}
+$assert((int)$cutResult['cut_units'] === 6, 'cut across two stores removes 6 pieces');
+$assert($cutDeltaSum === -6, 'listed cut deltas add up to -6');
+$assert($cutSummaryRows === 0, 'production_cut summary row is not counted again');
+$assert((int)$cutSheet['count'] === count($cutSheet['changes']), 'cut drift count equals the listed changes');
+$cleanup($db, $cutDate);
+
 // Re-commit diff helper: bakers see what changed between the previous commit
 // and the live one. Table-missing degradation is asserted as a source
 // contract because bakerysf_test installs the real commit tables.

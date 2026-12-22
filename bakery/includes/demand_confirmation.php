@@ -178,7 +178,7 @@ function bakery_demand_change_list_since(PDO $db, string $date, string $sinceAt)
     foreach ($rows as $row) {
         $type = (string)$row['event_type'];
         $meta = bakery_demand_event_metadata($row['metadata'] ?? null);
-        if ($type === 'daily_order_day_unskipped' || $type === 'portal_delivery_skipped' || $type === 'portal_delivery_unskipped') {
+        if ($type === 'daily_order_day_unskipped') {
             $orderId = (int)($row['daily_order_id'] ?? 0);
             if ($orderId > 0) {
                 $needSnapshots[$orderId] = true;
@@ -214,7 +214,7 @@ function bakery_demand_change_list_since(PDO $db, string $date, string $sinceAt)
             SELECT daily_order_id, metadata
             FROM operational_events
             WHERE daily_order_id IN ({$in})
-              AND event_type IN ('daily_order_day_skipped', 'portal_delivery_skipped')
+              AND event_type = 'daily_order_day_skipped'
             ORDER BY id DESC
         ");
         $snapStmt->execute($orderIds);
@@ -234,16 +234,8 @@ function bakery_demand_change_list_since(PDO $db, string $date, string $sinceAt)
                 }
             }
         }
-    } elseif ($missingNameIds !== []) {
-        $pids = array_map('intval', array_keys($missingNameIds));
-        $pin = implode(',', array_fill(0, count($pids), '?'));
-        $nameStmt = $db->prepare("SELECT id, name FROM products WHERE id IN ({$pin})");
-        $nameStmt->execute($pids);
-        foreach ($nameStmt->fetchAll(PDO::FETCH_ASSOC) as $nameRow) {
-            $productNames[(int)$nameRow['id']] = (string)$nameRow['name'];
-        }
     }
-    if ($needSnapshots !== [] && $missingNameIds !== [] && $productNames === []) {
+    if ($missingNameIds !== []) {
         $pids = array_map('intval', array_keys($missingNameIds));
         $pin = implode(',', array_fill(0, count($pids), '?'));
         $nameStmt = $db->prepare("SELECT id, name FROM products WHERE id IN ({$pin})");
@@ -381,16 +373,12 @@ function bakery_demand_expand_event_changes(array $row, array $meta, array $snap
             $lines = (!empty($meta['lines']) && is_array($meta['lines'])) ? $meta['lines'] : [];
             return $fromLines($lines, -1);
         case 'daily_order_day_unskipped':
-        case 'portal_delivery_unskipped':
             $orderId = (int)($row['daily_order_id'] ?? 0);
             $lines = $snapshotsByOrder[$orderId] ?? [];
             return $fromLines(is_array($lines) ? $lines : [], 1);
         case 'portal_delivery_skipped':
-            $orderId = (int)($row['daily_order_id'] ?? 0);
-            $lines = (!empty($meta['lines']) && is_array($meta['lines']))
-                ? $meta['lines']
-                : ($snapshotsByOrder[$orderId] ?? []);
-            return $fromLines(is_array($lines) ? $lines : [], -1);
+        case 'portal_delivery_unskipped':
+            return [$base];
         case 'production_cut':
             $base['pieces_delta'] = -1 * (int)($meta['cut_units'] ?? 0);
             return [$base];
@@ -453,17 +441,16 @@ function bakery_pack_sheet_changes(PDO $db, string $date): array
         'net_by_line' => [],
         'committed_at' => null,
     ];
-    if (!function_exists('table_exists') || !table_exists($db, 'production_plan_commits')) {
+    if (!function_exists('bakery_production_plan_commit_get')) {
+        require_once __DIR__ . '/production_plan.php';
+    }
+    $commit = bakery_production_plan_commit_get($db, $date);
+    $committedAt = is_array($commit) ? (string)($commit['committed_at'] ?? '') : '';
+    if ($committedAt === '') {
         return $empty;
     }
-    $stmt = $db->prepare('SELECT committed_at FROM production_plan_commits WHERE delivery_date = ? LIMIT 1');
-    $stmt->execute([$date]);
-    $committedAt = $stmt->fetchColumn();
-    if ($committedAt === false || $committedAt === null || $committedAt === '') {
-        return $empty;
-    }
-    $list = bakery_demand_change_list_since($db, $date, (string)$committedAt);
-    $list['committed_at'] = (string)$committedAt;
+    $list = bakery_demand_change_list_since($db, $date, $committedAt);
+    $list['committed_at'] = $committedAt;
     return $list;
 }
 

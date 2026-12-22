@@ -394,17 +394,59 @@ try {
     $insertAssign->execute([$orderOff, $driverId, $truthDate, 2, 'cancelled']);
 
     $pageOff = $renderPack($truthDate);
-    $assert(strpos($pageOff['html'], 'pack-chip--offroute') !== false, 'store with no open stop on a built route gets the off-route chip');
+    $assert(substr_count($pageOff['html'], 'pack-chip--offroute') === 1, 'exactly one off-route chip on the product view');
     $assert(strpos($pageOff['html'], '__pack_truth_offroute') !== false, 'off-route store still appears on the pack list');
-    $demandLines = bakery_operating_demand_lines($db, $truthDate);
-    $pieceTotal = 0;
-    foreach ($demandLines as $line) {
-        if ((int)$line['customer_id'] === $onRoute || (int)$line['customer_id'] === $offRoute) {
-            $pieceTotal += (int)$line['quantity'];
+    $onRoutePos = strpos($pageOff['html'], '__pack_truth_onroute');
+    $onRouteChunk = $onRoutePos === false ? '' : substr($pageOff['html'], $onRoutePos, 500);
+    $assert($onRouteChunk !== '' && strpos($onRouteChunk, 'pack-chip--offroute') === false, 'on-route store line has no off-route chip');
+    $shownUnits = 0;
+    if (preg_match_all('/<span class="pack-line__qty">([0-9,]+)<\\/span>/', $pageOff['html'], $qtyMatches)) {
+        foreach ($qtyMatches[1] as $qtyText) {
+            $shownUnits += (int)str_replace(',', '', $qtyText);
         }
     }
-    $assert($pieceTotal === 15, 'off-route pieces still count: 6 + 9 = 15');
+    $assert((int)$pageOff['total_units'] === $shownUnits, 'page total equals the quantities shown on the pack lines');
+    $assert((int)$pageOff['total_units'] >= 15, 'page total still includes the off-route 9 with the on-route 6');
     $assert(strpos($pageOff['html'], bakery_t('pack_list.not_on_route')) !== false, 'off-route chip uses the localized label');
+
+    $wipeTruth();
+    $insertCustomer->execute(['__pack_truth_standing_on', 'Truth', 'pack-truth-stand-on@example.test', 'signature']);
+    $standOn = (int)$db->lastInsertId();
+    $truthCustomerIds[] = $standOn;
+    $insertOrder->execute([$standOn, $truthDate]);
+    $standOnOrder = (int)$db->lastInsertId();
+    $truthOrderIds[] = $standOnOrder;
+    $insertItem->execute([$standOnOrder, $productId, 4, 4]);
+    $insertAssign->execute([$standOnOrder, $driverId, $truthDate, 1, 'pending']);
+
+    $insertCustomer->execute(['__pack_truth_standing_off', 'Truth', 'pack-truth-stand-off@example.test', 'signature']);
+    $standOff = (int)$db->lastInsertId();
+    $truthCustomerIds[] = $standOff;
+    $insertOrder->execute([$standOff, $truthDate]);
+    $standOffOrder = (int)$db->lastInsertId();
+    $truthOrderIds[] = $standOffOrder;
+    $insertItem->execute([$standOffOrder, $productId, 7, 7]);
+    $_SESSION = [
+        'user_id' => (int)$db->query("SELECT id FROM users WHERE display_name = 'Danny' ORDER BY id LIMIT 1")->fetchColumn(),
+        'user_role_slug' => 'administrator',
+        'user_display_name' => 'Danny',
+        'user_email' => 'danny@example.test',
+    ];
+    require_once $root . '/includes/standing_route_analysis.php';
+    $standDay = bakery_standing_day_from_date($truthDate);
+    bakery_standing_route_save($db, $standOff, $driverId, $standDay);
+    $pageStand = $renderPack($truthDate);
+    $assert(substr_count($pageStand['html'], 'pack-chip--offroute') === 1, 'standing-route store with no dated stop gets exactly one off-route chip');
+    $assert(strpos($pageStand['html'], '__pack_truth_standing_off') !== false, 'standing-route store still appears on the pack list');
+    $standShown = 0;
+    if (preg_match_all('/<span class="pack-line__qty">([0-9,]+)<\\/span>/', $pageStand['html'], $standQty)) {
+        foreach ($standQty[1] as $qtyText) {
+            $standShown += (int)str_replace(',', '', $qtyText);
+        }
+    }
+    $assert((int)$pageStand['total_units'] === $standShown, 'standing off-route page total equals the quantities shown');
+    $assert((int)$pageStand['total_units'] >= 11, 'standing off-route pieces still count: 4 + 7');
+    bakery_standing_route_save($db, $standOff, 0, $standDay);
 
     $makeLines = static function (int $count) use (
         $db,
