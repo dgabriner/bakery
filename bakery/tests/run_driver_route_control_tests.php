@@ -579,6 +579,11 @@ if ($creditProductId > 0 && $separateProductId > 0 && function_exists('bakery_dr
     control_assert(18.00, round((float)($cash[$creditOrder] ?? 0), 2), 'sweep cash is goods plus the separately counted line, not the header and not the credit');
     control_assert(false, abs(((float)($cash[$creditOrder] ?? 0)) - 8.00) < 0.001, 'sweep cash is not the stale order header');
 
+    $db->prepare('UPDATE daily_order_items SET unit_price = NULL WHERE daily_order_id = ? AND product_id = ? AND is_store_credit = 0')
+        ->execute([$creditOrder, $productId]);
+    bakery_driver_sweep_cash_by_order($db, [$creditOrder]);
+    control_assert(true, !empty($GLOBALS['bakery_driver_sweep_needs_sheet'][$creditOrder]), 'a goods line with no unit price sets the needs-sheet flag');
+
     if ($hadSeparate) {
         $db->prepare('UPDATE products SET counted_separately = ? WHERE id = ?')->execute([$separateWas, $separateProductId]);
     }
