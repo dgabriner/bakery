@@ -995,13 +995,11 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
             }
         }
 
-        // A standing-route visit whose driver is archived still needs a dated
-        // order, with no stop, so the store shows in every "no driver" list.
+        // A standing-route visit whose driver is archived gets no new stop.
+        // Count it only when a dated order with goods already exists. Do not
+        // open an empty shell, and leave protected or removed days alone.
         if ($assignRoutes && $archivedStandingCustomerIds !== []) {
             $archivedWeekStart = bakery_week_start_monday($date);
-            $archivedOrderExists = $db->prepare(
-                'SELECT id FROM daily_orders WHERE customer_id = ? AND order_date = ? LIMIT 1'
-            );
             foreach ($archivedStandingCustomerIds as $archivedCustomerId => $_unused) {
                 $archivedCustomerId = (int)$archivedCustomerId;
                 if (isset($standingRouteByCustomer[$archivedCustomerId])
@@ -1013,17 +1011,25 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
                 if ($onlyCustomerId > 0 && $archivedCustomerId !== $onlyCustomerId) {
                     continue;
                 }
+                if (isset($removedCustomerIds[$archivedCustomerId])) {
+                    continue;
+                }
                 if (bakery_customer_week_is_paused($db, $archivedCustomerId, $archivedWeekStart)
                     || bakery_customer_delivery_is_skipped($db, $archivedCustomerId, $date)
                     || bakery_customer_delivery_in_pause_range($db, $archivedCustomerId, $date)
                 ) {
                     continue;
                 }
-                $archivedOrderExists->execute([$archivedCustomerId, $date]);
-                $archivedExistedBefore = (int)$archivedOrderExists->fetchColumn() > 0;
-                $archivedOrderId = bakery_daily_order_find_or_create($db, $archivedCustomerId, $date);
-                if (!$archivedExistedBefore) {
-                    $ordersCreated++;
+                $existingOrder->execute([$archivedCustomerId, $date]);
+                $existing = $existingOrder->fetch(PDO::FETCH_ASSOC);
+                if (!$existing || !empty($existing['preserve_order'])) {
+                    continue;
+                }
+                $archivedOrderId = (int)$existing['id'];
+                if (!function_exists('bakery_dated_order_has_positive_goods')
+                    || !bakery_dated_order_has_positive_goods($db, $archivedOrderId)
+                ) {
+                    continue;
                 }
                 $existingAssignmentStmt->execute([$archivedOrderId, $date]);
                 $archivedAssignments = $existingAssignmentStmt->fetchAll();

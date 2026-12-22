@@ -886,6 +886,7 @@ function bakery_driver_assign_from_standing_routes(PDO $db, string $deliveryDate
         $blockedCustomerIds = bakery_route_blocked_customer_ids($db, $deliveryDate);
         $carriedCustomerIds = bakery_route_carried_customer_ids($db, $deliveryDate);
         $standingCustomerIds = [];
+        $standingDriverArchived = [];
         $assignableStanding = [];
         foreach ($standingRoutes as $route) {
             $customerId = (int)$route['customer_id'];
@@ -894,9 +895,24 @@ function bakery_driver_assign_from_standing_routes(PDO $db, string $deliveryDate
             }
             $standingCustomerIds[$customerId] = true;
             if ((int)($route['driver_archived'] ?? 0) === 1) {
+                $standingDriverArchived[$customerId] = true;
                 continue;
             }
             $assignableStanding[] = $route;
+        }
+
+        $protectedCustomerIds = [];
+        if (function_exists('bakery_generation_protected_order_sql')) {
+            $protectedStmt = $db->prepare(
+                'SELECT o.customer_id
+                 FROM daily_orders o
+                 WHERE o.order_date = ?
+                   AND ' . bakery_generation_protected_order_sql($db, false)
+            );
+            $protectedStmt->execute([$deliveryDate]);
+            foreach ($protectedStmt->fetchAll(PDO::FETCH_COLUMN) as $protectedCustomerId) {
+                $protectedCustomerIds[(int)$protectedCustomerId] = true;
+            }
         }
 
         $priorStmt = $db->prepare(
@@ -930,10 +946,14 @@ function bakery_driver_assign_from_standing_routes(PDO $db, string $deliveryDate
             $customerId = (int)$priorStop['customer_id'];
             $isOneOff = !isset($standingCustomerIds[$customerId]);
             $isCarried = isset($carriedCustomerIds[$customerId]);
-            if (!$isOneOff && !$isCarried) {
+            $keepActiveStop = isset($standingDriverArchived[$customerId])
+                && (int)($priorStop['driver_id'] ?? 0) > 0
+                && (int)($priorStop['driver_archived'] ?? 0) !== 1;
+            $keepProtected = isset($protectedCustomerIds[$customerId]);
+            if (!$isOneOff && !$isCarried && !$keepActiveStop && !$keepProtected) {
                 continue;
             }
-            if ((int)($priorStop['driver_archived'] ?? 0) === 1) {
+            if (!$keepProtected && (int)($priorStop['driver_archived'] ?? 0) === 1) {
                 // Hidden on an archived driver is worse than unassigned.
                 // Do not move the store to someone else.
                 continue;
@@ -942,6 +962,19 @@ function bakery_driver_assign_from_standing_routes(PDO $db, string $deliveryDate
             $preservedCustomerIds[$customerId] = true;
         }
 
+        $needOrderCustomerIds = [];
+        foreach ($assignableStanding as $route) {
+            $customerId = (int)$route['customer_id'];
+            if (isset($tombstones[$customerId]) || isset($blockedCustomerIds[$customerId])) {
+                continue;
+            }
+            if (isset($preservedCustomerIds[$customerId]) || isset($protectedCustomerIds[$customerId])) {
+                continue;
+            }
+            $needOrderCustomerIds[] = $customerId;
+        }
+        $orderIdByCustomer = bakery_daily_orders_map_for_customers($db, $deliveryDate, $needOrderCustomerIds);
+
         $assignments = [];
         $routeOrderByDriver = [];
         foreach ($assignableStanding as $route) {
@@ -949,10 +982,10 @@ function bakery_driver_assign_from_standing_routes(PDO $db, string $deliveryDate
             if (isset($tombstones[$customerId]) || isset($blockedCustomerIds[$customerId])) {
                 continue;
             }
-            if (isset($preservedCustomerIds[$customerId])) {
+            if (isset($preservedCustomerIds[$customerId]) || isset($protectedCustomerIds[$customerId])) {
                 continue;
             }
-            $dailyOrderId = bakery_daily_order_find_or_create($db, $customerId, $deliveryDate);
+            $dailyOrderId = (int)($orderIdByCustomer[$customerId] ?? 0);
             if ($dailyOrderId <= 0) {
                 throw new RuntimeException('Could not create daily order for customer ' . $customerId);
             }
@@ -1050,18 +1083,13 @@ function bakery_driver_assign_from_standing_routes(PDO $db, string $deliveryDate
             $orderCmp = ((int)$a['route_order']) <=> ((int)$b['route_order']);
             return $orderCmp !== 0 ? $orderCmp : ((int)$a['id'] <=> (int)$b['id']);
         });
-        $maxStmt = $db->prepare(
-            'SELECT COALESCE(MAX(route_order), 0)
-             FROM daily_order_assignments
-             WHERE driver_id = ? AND delivery_date = ? AND route_order > 0'
-        );
         $updatePreserved = $db->prepare(
             'UPDATE daily_order_assignments SET route_order = ? WHERE id = ?'
         );
         foreach ($preserved as $kept) {
             $driverId = (int)$kept['driver_id'];
-            $maxStmt->execute([$driverId, $deliveryDate]);
-            $nextOrder = (int)$maxStmt->fetchColumn() + 1;
+            $routeOrderByDriver[$driverId] = ($routeOrderByDriver[$driverId] ?? 0) + 1;
+            $nextOrder = $routeOrderByDriver[$driverId];
             $updatePreserved->execute([$nextOrder, (int)$kept['id']]);
             $updateDriver->execute([$driverId, (int)$kept['daily_order_id']]);
             $assignments[] = [
@@ -1765,12 +1793,9 @@ function bakery_driver_add_customer_to_route(
     bakery_dated_route_removal_log_ready($db);
     $db->beginTransaction();
     try {
-        if ($saveStandingRoute) {
-            // The one writer keeps the stop's place for the same driver and
-            // puts a new driver at the end of that day's route.
-            bakery_standing_route_save($db, $customerId, $driverId, $dayOfWeek);
-        }
-
+        // Chosen lines and the Pan Dulce standard go in before the standing-route
+        // writer. That writer seeds a blank day from the regular order, and a
+        // seed first would add those lines on top of the ones the manager chose.
         if ($applyPanDulceStandard) {
             require_once __DIR__ . '/pan_dulce_standards.php';
             $routeDays = $saveStandingRoute ? [$dayOfWeek] : bakery_customer_standing_route_days($db, $customerId);
@@ -1796,6 +1821,13 @@ function bakery_driver_add_customer_to_route(
                 bakery_standing_order_upsert($db, $customerId, $productId, $dayOfWeek, $quantity);
                 $standingOrdersUpdated++;
             }
+        }
+
+        if ($saveStandingRoute) {
+            // The one writer keeps the stop's place for the same driver and
+            // puts a new driver at the end of that day's route. It seeds only
+            // when this weekday still has no standing quantities.
+            bakery_standing_route_save($db, $customerId, $driverId, $dayOfWeek);
         }
 
         // A new route day with nothing chosen starts from the store's regular

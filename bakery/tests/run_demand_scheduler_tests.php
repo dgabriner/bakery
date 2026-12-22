@@ -984,5 +984,145 @@ try {
     $db->prepare('DELETE FROM drivers WHERE id = ?')->execute([$regularDriverId]);
 }
 
+echo "\n=== Make regular with a chosen line does not also copy the regular day ===\n";
+$chosenDate = '2099-12-18'; // Friday
+$chosenWeekday = bakery_standing_day_from_date($chosenDate);
+$otherWeekday = $chosenWeekday === 1 ? 2 : 1;
+$chosenProducts = $db->query('SELECT id FROM products ORDER BY id LIMIT 2')->fetchAll(PDO::FETCH_COLUMN);
+$productA = (int)($chosenProducts[0] ?? 0);
+$productB = (int)($chosenProducts[1] ?? 0);
+$assert($productA > 0 && $productB > 0 && $productA !== $productB, 'Make regular chosen-line test has two products');
+$chosenDriverStmt = $db->prepare('INSERT INTO drivers (name) VALUES (?)');
+$chosenDriverStmt->execute(['Hygiene Chosen Driver']);
+$chosenDriverId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO customers (name, address, is_active' . $hygieneOrigin . ') VALUES (?, ?, 1' . $hygieneOriginVal . ')'
+)->execute(['Hygiene Chosen Store', '3 Hygiene Way']);
+$chosenCustomerId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, 6)'
+)->execute([$chosenCustomerId, $productA, $otherWeekday]);
+try {
+    bakery_driver_add_customer_to_route(
+        $db,
+        $chosenCustomerId,
+        $chosenDriverId,
+        $chosenDate,
+        true,
+        [['product_id' => $productB, 'quantity' => 10]],
+        false,
+        []
+    );
+    $chosenLines = $db->prepare(
+        'SELECT product_id, quantity FROM standing_orders WHERE customer_id = ? AND day_of_week = ? AND quantity > 0 ORDER BY product_id'
+    );
+    $chosenLines->execute([$chosenCustomerId, $chosenWeekday]);
+    $chosenMap = [];
+    foreach ($chosenLines->fetchAll(PDO::FETCH_ASSOC) as $line) {
+        $chosenMap[(int)$line['product_id']] = (int)$line['quantity'];
+    }
+    $assert($chosenMap === [$productB => 10], 'Friday standing is exactly the chosen line');
+    $assert(!isset($chosenMap[$productA]), 'Friday standing does not also copy product A from the regular day');
+} catch (Throwable $e) {
+    $assert(false, 'Make regular chosen-line scenario threw: ' . $e->getMessage());
+} finally {
+    $orderIds = $db->prepare('SELECT id FROM daily_orders WHERE customer_id = ?');
+    $orderIds->execute([$chosenCustomerId]);
+    $ids = array_map('intval', $orderIds->fetchAll(PDO::FETCH_COLUMN));
+    if ($ids !== []) {
+        $ph = implode(',', array_fill(0, count($ids), '?'));
+        $db->prepare("DELETE FROM daily_order_items WHERE daily_order_id IN ($ph)")->execute($ids);
+        $db->prepare("DELETE FROM daily_order_assignments WHERE daily_order_id IN ($ph)")->execute($ids);
+        $db->prepare("DELETE FROM daily_orders WHERE id IN ($ph)")->execute($ids);
+    }
+    $db->prepare('DELETE FROM standing_orders WHERE customer_id = ?')->execute([$chosenCustomerId]);
+    $db->prepare('DELETE FROM standing_routes WHERE customer_id = ?')->execute([$chosenCustomerId]);
+    $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$chosenCustomerId]);
+    $db->prepare('DELETE FROM drivers WHERE id = ?')->execute([$chosenDriverId]);
+}
+
+echo "\n=== Zeroed or route-only archived-driver stores are not counted ===\n";
+$gapDate = '2099-12-19'; // Saturday
+$gapWeekday = bakery_standing_day_from_date($gapDate);
+$gapDriverStmt = $db->prepare('INSERT INTO drivers (name, archived) VALUES (?, 1)');
+$gapDriverStmt->execute(['Hygiene Gap Archived']);
+$gapDriverId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO customers (name, address, is_active' . $hygieneOrigin . ') VALUES (?, ?, 1' . $hygieneOriginVal . ')'
+)->execute(['Hygiene Zero Archived Store', '4 Hygiene Way']);
+$zeroGapId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO customers (name, address, is_active' . $hygieneOrigin . ') VALUES (?, ?, 1' . $hygieneOriginVal . ')'
+)->execute(['Hygiene Route Only Archived Store', '5 Hygiene Way']);
+$routeOnlyGapId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, 4)'
+)->execute([$zeroGapId, $hygieneProduct, $gapWeekday]);
+$db->prepare(
+    'INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, 1)'
+)->execute([$gapWeekday, $gapDriverId, $zeroGapId]);
+$db->prepare(
+    'INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, 2)'
+)->execute([$gapWeekday, $gapDriverId, $routeOnlyGapId]);
+$gapCleanupIds = [$zeroGapId, $routeOnlyGapId];
+try {
+    bakery_generate_daily_orders_from_standing($db, $gapDate, [
+        'overwrite_changed' => false,
+        'record_event' => false,
+        'assign_routes' => true,
+        'only_customer_id' => $zeroGapId,
+    ]);
+    $zeroOrderStmt = $db->prepare('SELECT id FROM daily_orders WHERE customer_id = ? AND order_date = ?');
+    $zeroOrderStmt->execute([$zeroGapId, $gapDate]);
+    $zeroOrderId = (int)$zeroOrderStmt->fetchColumn();
+    $assert($zeroOrderId > 0, 'archived-driver store with standing goods gets a dated order');
+    $db->prepare('UPDATE daily_order_items SET quantity = 0 WHERE daily_order_id = ?')->execute([$zeroOrderId]);
+    if (function_exists('column_exists') && column_exists($db, 'daily_orders', 'standing_fill_blocked')) {
+        $db->prepare('UPDATE daily_orders SET standing_fill_blocked = 1, total_amount = 0 WHERE id = ?')->execute([$zeroOrderId]);
+    }
+    $zeroAgain = bakery_generate_daily_orders_from_standing($db, $gapDate, [
+        'overwrite_changed' => false,
+        'record_event' => false,
+        'assign_routes' => true,
+        'only_customer_id' => $zeroGapId,
+    ]);
+    $zeroGapIds = array_map(
+        static fn(array $row): int => (int)($row['customer_id'] ?? 0),
+        is_array($zeroAgain['orders_without_route_stores'] ?? null) ? $zeroAgain['orders_without_route_stores'] : []
+    );
+    $assert(!in_array($zeroGapId, $zeroGapIds, true), 'a zeroed archived-driver store is not counted as without a route');
+    $routeOnly = bakery_generate_daily_orders_from_standing($db, $gapDate, [
+        'overwrite_changed' => false,
+        'record_event' => false,
+        'assign_routes' => true,
+        'only_customer_id' => $routeOnlyGapId,
+    ]);
+    $routeOnlyOrder = $db->prepare('SELECT COUNT(*) FROM daily_orders WHERE customer_id = ? AND order_date = ?');
+    $routeOnlyOrder->execute([$routeOnlyGapId, $gapDate]);
+    $assert((int)$routeOnlyOrder->fetchColumn() === 0, 'a route-only archived-driver store does not get an empty shell order');
+    $routeOnlyGapIds = array_map(
+        static fn(array $row): int => (int)($row['customer_id'] ?? 0),
+        is_array($routeOnly['orders_without_route_stores'] ?? null) ? $routeOnly['orders_without_route_stores'] : []
+    );
+    $assert(!in_array($routeOnlyGapId, $routeOnlyGapIds, true), 'a route-only archived-driver store is not counted as without a route');
+} catch (Throwable $e) {
+    $assert(false, 'archived-driver gap scenario threw: ' . $e->getMessage());
+} finally {
+    $ph = implode(',', array_fill(0, count($gapCleanupIds), '?'));
+    $orderIds = $db->prepare("SELECT id FROM daily_orders WHERE customer_id IN ($ph)");
+    $orderIds->execute($gapCleanupIds);
+    $ids = array_map('intval', $orderIds->fetchAll(PDO::FETCH_COLUMN));
+    if ($ids !== []) {
+        $orderPh = implode(',', array_fill(0, count($ids), '?'));
+        $db->prepare("DELETE FROM daily_order_items WHERE daily_order_id IN ($orderPh)")->execute($ids);
+        $db->prepare("DELETE FROM daily_order_assignments WHERE daily_order_id IN ($orderPh)")->execute($ids);
+        $db->prepare("DELETE FROM daily_orders WHERE id IN ($orderPh)")->execute($ids);
+    }
+    $db->prepare("DELETE FROM standing_orders WHERE customer_id IN ($ph)")->execute($gapCleanupIds);
+    $db->prepare("DELETE FROM standing_routes WHERE customer_id IN ($ph)")->execute($gapCleanupIds);
+    $db->prepare("DELETE FROM customers WHERE id IN ($ph)")->execute($gapCleanupIds);
+    $db->prepare('DELETE FROM drivers WHERE id = ?')->execute([$gapDriverId]);
+}
+
 echo "\nPassed: $pass\nFailed: $fail\n";
 exit($fail > 0 ? 1 : 0);
