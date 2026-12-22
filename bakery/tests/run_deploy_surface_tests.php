@@ -202,6 +202,15 @@ deploy_surface_assert(
     ),
     'root htaccess denies leftover copies of retired playground, radar, photo-text, and unused API pages'
 );
+deploy_surface_assert(
+    strpos($htaccess, 'RewriteRule ^includes/(email_utils|page_probe|nav_historical|closeout_radar)\\.php$ - [F,L]') !== false,
+    'root htaccess rewrite-denies leftover retired includes'
+);
+deploy_surface_assert(
+    strpos($htaccess, 'RewriteRule ^scripts/(apply_production_customer_signup_migration|') !== false
+        && strpos($htaccess, 'seed_intensive_sample_login)\\.php$ - [F,L]') !== false,
+    'root htaccess rewrite-denies leftover retired one-off scripts'
+);
 foreach ([
     'playground.php', 'closeout_radar.php', 'ai_photo_text.php',
     'driver_assignment_api.php', 'production_center_api.php',

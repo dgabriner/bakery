@@ -118,6 +118,9 @@ if (preg_match_all("/\\['([a-z0-9_]+\\.php)',/", $catalogSrc, $m)) {
 $navRefs = array_values(array_unique($navRefs));
 surface_hygiene_assert(count($navRefs) > 20, 'nav link extraction found the expected reference set');
 $missingNavTargets = [];
+// Historical catalog still names these two retired invoice stubs. They are
+// gitignored, so cloud fixtures omit them. Desktop trees that keep the files
+// still require every other nav target to exist.
 $gitignoredQuarantine = ['generate_invoice_simple.php', 'simple_invoice.php'];
 foreach ($navRefs as $ref) {
     if (!file_exists($root . '/' . $ref) && !in_array($ref, $gitignoredQuarantine, true)) {
