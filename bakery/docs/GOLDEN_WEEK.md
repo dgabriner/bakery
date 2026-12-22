@@ -22,7 +22,7 @@ Then run the suite. It checks the local connection, resets from schema and demo 
 php tests/run_golden_week_tests.php
 ```
 
-The focused gate uses the work map. Until the integrator adds the entry, use the second command to select the suite directly. In a Windows checkout with CRLF shell scripts, use Git Bash with `bash -o igncr`.
+The first command runs Golden Week and the related suites registered in the work map. The second runs Golden Week alone. In a Windows checkout with CRLF shell scripts, use Git Bash with `bash -o igncr`.
 
 ```sh
 bash scripts/run_test_gate.sh --files=tests/run_golden_week_tests.php
@@ -59,6 +59,6 @@ A `FAIL` exits nonzero. A `SKIP  known failure: GW-…` means the check ran and 
 2. Delete just that ID's array entry in `tests/golden_week/known_failures.php`. Keep the assertion and its ID in the test. Leave the hand tally alone.
 3. Run again. The check now fails on any mismatch, including the former result. The gate should report one fewer known failure.
 
-GW-1 covers a restored zero. GW-2 and GW-3 cover hidden stores before and after archive. GW-4 and GW-5 cover credits counted as goods in Billing. GW-6 covers marking the same invoice twice. GW-7 covers regeneration changing historic line prices under an unchanged total.
+GW-2 and GW-3 track stops hidden from dispatch when the driver is archived after or before generation, respectively. The other five checks fail the suite on any regression. GW-1 protects a dated zero. GW-4 and GW-5 keep credits out of piece counts. GW-6 covers marking the same invoice twice. GW-7 protects historic line prices when orders are regenerated.
 
 The suite calls server-side PHP helpers. It does not exercise the phone interface, proof uploads, authentication, external payments, messages, hosted data or automatic transfers of shelf stock.
