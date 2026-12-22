@@ -3284,3 +3284,60 @@ thead .pc-col.is-today {
     min-height: var(--sf-touch-min, 44px);
   }
 }
+
+.pc-gaps__list,
+.pc-quality__list {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+}
+
+.pc-gaps__row,
+.pc-quality__list li {
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--pc-border);
+}
+
+.pc-gaps__row .pc-btn,
+.pc-quality summary {
+  min-height: var(--sf-touch-min, 44px);
+}
+
+.pc-lapse {
+  margin: 0.25rem 0 0;
+  font-size: 0.82rem;
+  color: var(--pc-text-2);
+}
+
+.pc-genweek .pc-table th,
+.pc-genweek .pc-table td {
+  white-space: normal;
+}
+
+.pc-genweek--missing td,
+.pc-genweek--missing th {
+  background: var(--pc-state-missing-bg);
+}
+
+.pc-keep--thin td,
+.pc-keep--thin th {
+  color: var(--pc-muted);
+}
+
+.pc-carry__rule {
+  margin: 0.35rem 0 0;
+}
+
+.pc-quality__block {
+  margin: 0 0 0.75rem;
+}
+
+.pc-quality summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.pc-quality summary::after {
+  content: " ▾";
+  font-weight: 400;
+}
