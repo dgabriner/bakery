@@ -164,6 +164,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     $stmt = $db->prepare('UPDATE products SET make_ahead_days = ? WHERE id = ?');
                     $stmt->execute([$days, $productId]);
+                    if (!function_exists('bakery_production_make_ahead_forget')) {
+                        require_once __DIR__ . '/includes/production_cadence.php';
+                    }
+                    bakery_production_make_ahead_forget();
                     header('Location: products.php?success=make_ahead');
                     exit;
                 } catch (Exception $e) {

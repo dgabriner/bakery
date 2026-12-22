@@ -433,19 +433,11 @@ $commitSource = (string)file_get_contents($root . '/includes/production_plan.php
 $assert(strpos($commitSource, 'ahead_quantity') !== false, 'bake list can carry ahead_quantity');
 $assert(strpos($commitSource, 'INSERT INTO production_plan_commit_items (delivery_date, product_id, committed_quantity)') !== false, 'commit still stores only the committed quantity');
 
-$aheadBake = null;
-$scan = new DateTimeImmutable('2027-03-01');
-for ($i = 0; $i < 12; $i++) {
-    $first = $scan->modify('+1 day')->format('Y-m-d');
-    $window = bakery_production_make_ahead_window(2, $first);
-    if (is_array($window) && ($window['bake_date'] ?? '') === $scan->format('Y-m-d')) {
-        $aheadBake = $scan->format('Y-m-d');
-        $aheadCover = $window['cover_dates'];
-        break;
-    }
-    $scan = $scan->modify('+1 day');
-}
-$assert(is_string($aheadBake), 'commit suite found a make-ahead bake day');
+$aheadBake = '2027-03-01';
+$aheadWindow = bakery_production_make_ahead_window(2, '2027-03-02');
+$aheadCover = $aheadWindow['cover_dates'] ?? [];
+$assert($aheadBake === '2027-03-01' && $aheadCover === ['2027-03-02', '2027-03-03', '2027-03-04'], 'Monday 2027-03-01 bakes Tuesday through Thursday');
+$assert(($aheadWindow['bake_date'] ?? '') === $aheadBake, 'commit suite found a make-ahead bake day');
 
 $aheadCleanup = static function (PDO $db, array $dates, int $productId) use ($customerId): void {
     foreach ($dates as $coverDate) {
@@ -463,6 +455,7 @@ $aheadCleanup = static function (PDO $db, array $dates, int $productId) use ($cu
     }
     if (column_exists($db, 'products', 'make_ahead_days')) {
         $db->prepare('UPDATE products SET make_ahead_days = 0 WHERE id = ?')->execute([$productId]);
+        bakery_production_make_ahead_forget();
     }
 };
 
@@ -488,6 +481,7 @@ try {
     }
 
     $db->prepare('UPDATE products SET make_ahead_days = 2 WHERE id = ?')->execute([$productId]);
+    bakery_production_make_ahead_forget();
     $pooledList = bakery_production_bake_list($db, $aheadCover[0]);
     $pooledItem = $findBake($pooledList, $productId);
     $assert($pooledItem !== null, 'make-ahead product appears on the first covered day');
@@ -499,6 +493,24 @@ try {
     $assert($laterItem !== null && (int)$laterItem['bake_quantity'] === 0, 'the next covered day does not bake the product again');
     $assert((string)($laterItem['made_on'] ?? '') === $aheadBake, 'the next covered day records the bake day');
 
+    bakery_production_plan_commit_working($db, $aheadCover[0], null);
+    $workingFirst = bakery_production_plan_committed_quantities($db, $aheadCover[0]);
+    $assert((int)($workingFirst[$productId] ?? -1) === 33, 'commit_working on the first covered day saves the pooled 33');
+    bakery_production_plan_commit_working($db, $aheadCover[1], null);
+    $workingLater = bakery_production_plan_committed_quantities($db, $aheadCover[1]);
+    $assert((int)($workingLater[$productId] ?? -1) === 0, 'commit_working on the next covered day saves 0');
+    bakery_production_plan_sync_to_demand($db, $aheadCover[2], null, true);
+    $workingLast = bakery_production_plan_committed_quantities($db, $aheadCover[2]);
+    $assert((int)($workingLast[$productId] ?? -1) === 0, 'sync_to_demand on the last covered day saves 0');
+
+    $db->prepare('DELETE FROM production_plan_commit_items WHERE delivery_date=?')->execute([$aheadCover[0]]);
+    $db->prepare('DELETE FROM production_plan_commits WHERE delivery_date=?')->execute([$aheadCover[0]]);
+    $db->prepare('DELETE FROM production_plan_items WHERE delivery_date=?')->execute([$aheadCover[0]]);
+    bakery_production_plan_save_targets($db, [$aheadCover[0] => [$productId => 10]], [$productId => true], null);
+    bakery_production_plan_commit($db, $aheadCover[0], null);
+    $mismatchItem = $findBake(bakery_production_bake_list($db, $aheadCover[0]), $productId);
+    $assert(!empty($mismatchItem['make_ahead_mismatch']), 'a date published at 10 before make-ahead is flagged');
+
     bakery_production_plan_save_targets($db, [$aheadCover[0] => [$productId => 33]], [$productId => true], null);
     bakery_production_plan_commit($db, $aheadCover[0], null);
     $committedAhead = $findBake(bakery_production_bake_list($db, $aheadCover[0]), $productId);
@@ -508,6 +520,7 @@ try {
     $assert((int)($stored[$productId] ?? 0) === 33, 'commit snapshot stores the quantity, not a separate ahead column');
 
     $db->prepare('UPDATE products SET make_ahead_days = 0 WHERE id = ?')->execute([$productId]);
+    bakery_production_make_ahead_forget();
     $db->prepare('DELETE FROM production_plan_commit_items WHERE delivery_date=?')->execute([$aheadCover[0]]);
     $db->prepare('DELETE FROM production_plan_commits WHERE delivery_date=?')->execute([$aheadCover[0]]);
     $db->prepare('DELETE FROM production_plan_items WHERE delivery_date=?')->execute([$aheadCover[0]]);

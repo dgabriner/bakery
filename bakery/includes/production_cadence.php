@@ -20,6 +20,8 @@ if (!defined('ACCESS_ALLOWED')) {
 
 const BAKERY_PRODUCTION_CADENCE_DAILY = 'daily';
 const BAKERY_PRODUCTION_CADENCE_SOUR_FLOUR = 'sour_flour';
+/** ISO weekday of the first covered delivery. Tuesday follows a Monday bake. */
+const BAKERY_PRODUCTION_MAKE_AHEAD_WEEK_START = 2;
 
 /**
  * Bake weekday (1=Mon … 7=Sun) → delivery weekdays that run covers.
@@ -288,7 +290,9 @@ function bakery_production_make_ahead_cover_length(int $days): int
 
 /**
  * Non-overlapping window that contains this delivery date.
- * Bake day is the day before the first covered delivery.
+ * Windows start on Tuesday and stay inside one Tuesday–Monday week.
+ * The last window of the week ends on Monday. Bake day is the day before
+ * the first covered delivery.
  *
  * @return array{bake_date:string,cover_dates:list<string>,first_delivery:string,later_covered:bool}|null
  */
@@ -302,24 +306,29 @@ function bakery_production_make_ahead_window(int $days, string $deliveryDate): ?
         return null;
     }
     $length = bakery_production_make_ahead_cover_length($days);
-    $epoch = bakery_production_cadence_parse_date('2020-01-01');
-    if (!$epoch) {
-        return null;
+    $weekday = (int)$delivery->format('N');
+    $daysSince = $weekday - BAKERY_PRODUCTION_MAKE_AHEAD_WEEK_START;
+    if ($daysSince < 0) {
+        $daysSince += 7;
     }
-    $dayNumber = (int)$epoch->diff($delivery)->format('%r%a');
-    $offset = $dayNumber % $length;
-    if ($offset < 0) {
-        $offset += $length;
+    $weekStart = clone $delivery;
+    if ($daysSince > 0) {
+        $weekStart->modify('-' . $daysSince . ' days');
     }
-    $first = clone $delivery;
-    if ($offset > 0) {
-        $first->modify('-' . $offset . ' days');
-    }
+    $index = intdiv($daysSince, $length);
+    $startOffset = $index * $length;
+    $endOffset = min($startOffset + $length - 1, 6);
     $cover = [];
-    $cursor = clone $first;
-    for ($i = 0; $i < $length; $i++) {
-        $cover[] = $cursor->format('Y-m-d');
-        $cursor->modify('+1 day');
+    for ($offset = $startOffset; $offset <= $endOffset; $offset++) {
+        $day = clone $weekStart;
+        if ($offset > 0) {
+            $day->modify('+' . $offset . ' days');
+        }
+        $cover[] = $day->format('Y-m-d');
+    }
+    $first = clone $weekStart;
+    if ($startOffset > 0) {
+        $first->modify('+' . $startOffset . ' days');
     }
     $bake = clone $first;
     $bake->modify('-1 day');
@@ -334,13 +343,34 @@ function bakery_production_make_ahead_window(int $days, string $deliveryDate): ?
 }
 
 /**
+ * @return array{days:?array<int,int>,ahead:array<string,array<int,array<string,mixed>>>}
+ */
+function &bakery_production_make_ahead_cache(): array
+{
+    static $cache = ['days' => null, 'ahead' => []];
+    return $cache;
+}
+
+function bakery_production_make_ahead_forget(): void
+{
+    $cache = &bakery_production_make_ahead_cache();
+    $cache['days'] = null;
+    $cache['ahead'] = [];
+}
+
+/**
  * product_id => make_ahead_days. Missing column or N = 0 products are omitted.
  *
  * @return array<int,int>
  */
 function bakery_production_make_ahead_days_map(PDO $db): array
 {
+    $cache = &bakery_production_make_ahead_cache();
+    if (is_array($cache['days'])) {
+        return $cache['days'];
+    }
     if (!bakery_production_make_ahead_ready($db) || !table_exists($db, 'products')) {
+        $cache['days'] = [];
         return [];
     }
     $stmt = $db->query('SELECT id, make_ahead_days FROM products WHERE make_ahead_days > 0');
@@ -354,6 +384,7 @@ function bakery_production_make_ahead_days_map(PDO $db): array
             $map[(int)$row['id']] = $days;
         }
     }
+    $cache['days'] = $map;
     return $map;
 }
 
@@ -368,6 +399,11 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
     $bake = bakery_production_cadence_parse_date($bakeDate);
     if (!$bake) {
         return [];
+    }
+    $memoOn = function_exists('bakery_demand_review_memo_enabled') && bakery_demand_review_memo_enabled();
+    $cache = &bakery_production_make_ahead_cache();
+    if ($memoOn && isset($cache['ahead'][$bakeDate])) {
+        return $cache['ahead'][$bakeDate];
     }
     $daysMap = bakery_production_make_ahead_days_map($db);
     if ($daysMap === []) {
@@ -419,6 +455,40 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
             'ahead_quantity' => $sum,
             'by_date' => $byDate,
         ];
+    }
+    if ($memoOn) {
+        $cache['ahead'][$bakeDate] = $out;
+    }
+    return $out;
+}
+
+/**
+ * Bake quantities for one delivery date. N = 0 products keep the quantity
+ * passed in. N > 0 products get the pooled total on the first covered day,
+ * even when that day's own demand is 0, and 0 on later covered days.
+ * A one-day leftover window keeps that day's own quantity.
+ *
+ * @param array<int,int> $byProduct product_id => quantity
+ * @return array<int,int>
+ */
+function bakery_production_make_ahead_bake_map(PDO $db, string $date, array $byProduct): array
+{
+    $out = [];
+    foreach ($byProduct as $productId => $quantity) {
+        $out[(int)$productId] = (int)$quantity;
+    }
+    $daysMap = bakery_production_make_ahead_days_map($db);
+    if ($daysMap === []) {
+        return $out;
+    }
+    foreach ($daysMap as $productId => $days) {
+        $window = bakery_production_make_ahead_window((int)$days, $date);
+        if ($window === null || count($window['cover_dates']) <= 1) {
+            continue;
+        }
+        $ahead = bakery_production_make_ahead($db, $window['bake_date']);
+        $pooled = (int)($ahead[$productId]['ahead_quantity'] ?? 0);
+        $out[$productId] = !empty($window['later_covered']) ? 0 : $pooled;
     }
     return $out;
 }

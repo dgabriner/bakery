@@ -89,10 +89,37 @@ function bakery_baker_day_bake_date_for_open(?string $clock = null, ?string $bak
     return $familyBake ?: $open['today'];
 }
 
-function bakery_baker_day_tomorrow_bake_label(?string $clock = null, ?string $bakeDate = null): string
+/**
+ * Bake-day names for the families on this sheet.
+ *
+ * @param list<string> $families
+ * @return list<string>
+ */
+function bakery_baker_day_bake_day_names(string $deliveryDate, array $families): array
 {
-    $bake = bakery_baker_day_bake_date_for_open($clock, $bakeDate);
-    $dayName = bakery_baker_day_delivery_day_name($bake);
+    $names = [];
+    foreach (bakery_production_cadence_delivery_legs($deliveryDate) as $leg) {
+        $family = (string)($leg['family'] ?? '');
+        if ($families !== [] && !in_array($family, $families, true)) {
+            continue;
+        }
+        $bakeDate = (string)($leg['bake_date'] ?? '');
+        $name = bakery_baker_day_delivery_day_name($bakeDate);
+        if ($name !== '' && !in_array($name, $names, true)) {
+            $names[] = $name;
+        }
+    }
+    return $names;
+}
+
+function bakery_baker_day_tomorrow_bake_label(?string $clock = null, ?string $bakeDate = null, ?string $dayNames = null): string
+{
+    if (is_string($dayNames) && $dayNames !== '') {
+        $dayName = $dayNames;
+    } else {
+        $bake = bakery_baker_day_bake_date_for_open($clock, $bakeDate);
+        $dayName = bakery_baker_day_delivery_day_name($bake);
+    }
     $namedKey = 'baker_day.bake_day_named';
     $named = function_exists('bakery_t')
         ? bakery_t($namedKey, ['day' => $dayName])
@@ -121,6 +148,18 @@ function bakery_baker_day_make_ahead_text(array $item): string
     if ($days <= 0) {
         return '';
     }
+    if (!empty($item['make_ahead_mismatch'])) {
+        return function_exists('bakery_t')
+            ? bakery_t('baker_day.make_ahead_mismatch', [
+                'published' => (string)(int)($item['make_ahead_published'] ?? 0),
+                'needed' => (string)(int)($item['make_ahead_needed'] ?? 0),
+            ])
+            : 'baker_day.make_ahead_mismatch';
+    }
+    $cover = is_array($item['ahead_cover_dates'] ?? null) ? $item['ahead_cover_dates'] : [];
+    if (count($cover) <= 1) {
+        return '';
+    }
     $madeOn = (string)($item['made_on'] ?? '');
     if ($madeOn !== '') {
         $dayName = bakery_baker_day_delivery_day_name($madeOn);
@@ -128,7 +167,6 @@ function bakery_baker_day_make_ahead_text(array $item): string
             ? bakery_t('baker_day.make_ahead_made_on', ['day' => $dayName])
             : 'baker_day.make_ahead_made_on';
     }
-    $cover = is_array($item['ahead_cover_dates'] ?? null) ? $item['ahead_cover_dates'] : [];
     $byDate = is_array($item['ahead_by_date'] ?? null) ? $item['ahead_by_date'] : [];
     if ($cover === []) {
         return '';
@@ -149,14 +187,27 @@ function bakery_baker_day_make_ahead_text(array $item): string
     }
     $range = $firstName === $lastName ? $firstName : ($firstName . '–' . $lastName);
     $total = (int)($item['ahead_quantity'] ?? 0);
+    $bakeName = bakery_baker_day_delivery_day_name((string)($item['ahead_bake_date'] ?? ''));
 
     return function_exists('bakery_t')
         ? bakery_t('baker_day.make_ahead_bake', [
+            'bake' => $bakeName,
             'days' => $range,
             'total' => (string)$total,
             'parts' => implode(' + ', $parts),
         ])
         : 'baker_day.make_ahead_bake';
+}
+
+/**
+ * @param array<string,mixed> $item
+ */
+function bakery_baker_day_make_ahead_later(array $item): bool
+{
+    $cover = is_array($item['ahead_cover_dates'] ?? null) ? $item['ahead_cover_dates'] : [];
+    return (int)($item['make_ahead_days'] ?? 0) > 0
+        && count($cover) > 1
+        && !empty($item['made_on']);
 }
 
 /**

@@ -370,7 +370,9 @@ function bakery_production_produce_targets_by_product(PDO $db, string $date): ar
  * Bake-sheet quantities for Daily Production.
  *
  * Uncommitted: bake_quantity is dated demand (saved targets are not truth).
- * Committed: bake_quantity is the committed snapshot; demand stays readable.
+ * A make-ahead product uses the pooled quantity on the first covered day
+ * and 0 on later covered days. Committed: bake_quantity is the committed
+ * snapshot; demand stays readable. demand_quantity stays that one delivery day.
  *
  * @return array{
  *   available:bool,
@@ -387,8 +389,19 @@ function bakery_production_bake_list(PDO $db, string $date): array
     $state = bakery_production_plan_state($db, $date);
     $committedMap = bakery_production_plan_committed_quantities($db, $date);
     $isCommitted = is_array($committedMap);
+    if (!function_exists('bakery_production_make_ahead_bake_map')) {
+        require_once __DIR__ . '/production_cadence.php';
+    }
+    $demandByProduct = [];
+    foreach ($demand['by_product'] as $productId => $demandQty) {
+        $demandByProduct[(int)$productId] = (int)$demandQty;
+    }
+    $bakeMap = $isCommitted ? [] : bakery_production_make_ahead_bake_map($db, $date, $demandByProduct);
 
-    $productIds = array_keys($demand['by_product']);
+    $productIds = array_keys($demandByProduct);
+    if (!$isCommitted) {
+        $productIds = array_values(array_unique(array_merge($productIds, array_keys($bakeMap))));
+    }
     if ($isCommitted) {
         $productIds = array_values(array_unique(array_merge($productIds, array_keys($committedMap))));
     }
@@ -396,12 +409,12 @@ function bakery_production_bake_list(PDO $db, string $date): array
     $items = [];
     foreach ($productIds as $productId) {
         $productId = (int)$productId;
-        $demandQty = (int)($demand['by_product'][$productId] ?? 0);
+        $demandQty = (int)($demandByProduct[$productId] ?? 0);
         if ($isCommitted) {
             $bakeQty = (int)($committedMap[$productId] ?? 0);
             $source = 'committed_plan';
         } else {
-            $bakeQty = $demandQty;
+            $bakeQty = (int)($bakeMap[$productId] ?? $demandQty);
             $source = 'demand';
         }
         if ($bakeQty <= 0 && $demandQty <= 0) {
@@ -475,12 +488,25 @@ function bakery_production_bake_list_apply_make_ahead(PDO $db, string $date, arr
         $row['ahead_by_date'] = $ahead['by_date'];
         $row['ahead_cover_dates'] = $ahead['cover_dates'];
         $row['ahead_bake_date'] = $bakeDate;
-        $row['made_on'] = $window['later_covered'] ? $bakeDate : null;
-        if (!$isCommitted) {
+        $coverCount = count($ahead['cover_dates']);
+        $row['made_on'] = ($coverCount > 1 && $window['later_covered']) ? $bakeDate : null;
+        $row['make_ahead_mismatch'] = false;
+        $row['make_ahead_published'] = null;
+        $row['make_ahead_needed'] = null;
+        if (!$isCommitted && $coverCount > 1) {
             $row['bake_quantity'] = $window['later_covered'] ? 0 : (int)$ahead['ahead_quantity'];
             $row['source'] = $window['later_covered'] ? 'made_ahead' : 'make_ahead';
         }
-        if ((int)$row['bake_quantity'] <= 0 && (int)$row['demand_quantity'] <= 0 && (int)$row['ahead_quantity'] <= 0 && empty($row['made_on'])) {
+        if ($isCommitted && $coverCount > 1) {
+            $published = (int)$row['bake_quantity'];
+            $needed = $window['later_covered'] ? 0 : (int)$ahead['ahead_quantity'];
+            if ($published !== $needed) {
+                $row['make_ahead_mismatch'] = true;
+                $row['make_ahead_published'] = $published;
+                $row['make_ahead_needed'] = $needed;
+            }
+        }
+        if ((int)$row['bake_quantity'] <= 0 && (int)$row['demand_quantity'] <= 0 && (int)$row['ahead_quantity'] <= 0) {
             unset($byProduct[$productId]);
             continue;
         }
@@ -733,19 +759,36 @@ function bakery_production_plan_materialize_working(PDO $db, string $date, ?int 
     $demand = bakery_operating_demand_by_product($db, $date);
     $draft = bakery_production_plan_draft_quantities($db, $date);
     $committed = bakery_production_plan_committed_quantities($db, $date);
+    if (!function_exists('bakery_production_make_ahead_bake_map')) {
+        require_once __DIR__ . '/production_cadence.php';
+    }
+    $demandByProduct = [];
+    foreach ($demand['by_product'] ?? [] as $productId => $demandQty) {
+        $demandByProduct[(int)$productId] = max(0, (int)$demandQty);
+    }
+    $bakeMap = bakery_production_make_ahead_bake_map($db, $date, $demandByProduct);
+    $daysMap = bakery_production_make_ahead_days_map($db);
 
     $toSave = [];
     $allowed = [];
-    foreach ($demand['by_product'] ?? [] as $productId => $demandQty) {
+    foreach ($bakeMap as $productId => $bakeQty) {
         $productId = (int)$productId;
-        $demandQty = max(0, (int)$demandQty);
-        if ($productId <= 0 || $demandQty <= 0) {
+        $bakeQty = max(0, (int)$bakeQty);
+        $demandQty = (int)($demandByProduct[$productId] ?? 0);
+        $makeAhead = isset($daysMap[$productId]);
+        if ($productId <= 0) {
+            continue;
+        }
+        if (!$makeAhead && $demandQty <= 0) {
+            continue;
+        }
+        if ($makeAhead && $bakeQty <= 0 && $demandQty <= 0 && !array_key_exists($productId, $draft)) {
             continue;
         }
         if (!array_key_exists($productId, $draft)) {
             $fallbackQty = (is_array($committed) && array_key_exists($productId, $committed))
                 ? max(0, (int)$committed[$productId])
-                : $demandQty;
+                : ($makeAhead ? $bakeQty : $demandQty);
             $draft[$productId] = $fallbackQty;
             $toSave[$productId] = $fallbackQty;
             $allowed[$productId] = true;
@@ -792,10 +835,18 @@ function bakery_production_plan_sync_to_demand(
     $demand = bakery_operating_demand_by_product($db, $date);
     $byProduct = $demand['by_product'] ?? [];
     $existing = bakery_production_plan_draft_quantities($db, $date);
+    if (!function_exists('bakery_production_make_ahead_bake_map')) {
+        require_once __DIR__ . '/production_cadence.php';
+    }
+    $demandByProduct = [];
+    foreach ($byProduct as $productId => $qty) {
+        $demandByProduct[(int)$productId] = max(0, (int)$qty);
+    }
+    $bakeMap = bakery_production_make_ahead_bake_map($db, $date, $demandByProduct);
 
     $planned = [];
     $allowed = [];
-    foreach ($byProduct as $productId => $qty) {
+    foreach ($bakeMap as $productId => $qty) {
         $productId = (int)$productId;
         if ($productId <= 0) {
             continue;

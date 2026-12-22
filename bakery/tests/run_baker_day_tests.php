@@ -287,51 +287,58 @@ foreach ([
 assert_true(strpos($pageSource, 'Invalid pack line.') === false, 'baker day page no longer shows the raw pack-line English');
 assert_true(strpos($bakerDaySource, "bakery_t('baker_day.error_choose_dough')") !== false, 'choose-dough errors use a language key');
 
-$aheadBake = null;
-$scan = new DateTimeImmutable('2026-12-14');
-for ($i = 0; $i < 12; $i++) {
-    $candidateBake = $scan->format('Y-m-d');
-    $first = $scan->modify('+1 day')->format('Y-m-d');
-    $window = bakery_production_make_ahead_window(2, $first);
-    if (is_array($window) && ($window['bake_date'] ?? '') === $candidateBake) {
-        $aheadBake = $candidateBake;
-        break;
-    }
-    $scan = $scan->modify('+1 day');
-}
-assert_true(is_string($aheadBake), 'a bake day exists whose next delivery starts a 3-day make-ahead window');
-
-$aheadWindow = bakery_production_make_ahead_window(2, (new DateTimeImmutable($aheadBake))->modify('+1 day')->format('Y-m-d'));
+$aheadBake = '2026-12-21';
+$aheadWindow = bakery_production_make_ahead_window(2, '2026-12-22');
 $coverDates = $aheadWindow['cover_dates'];
-assert_eq(3, count($coverDates), 'N = 2 covers 3 delivery days');
+assert_eq(['2026-12-22', '2026-12-23', '2026-12-24'], $coverDates, 'N = 2 covers Tuesday through Thursday');
+assert_eq('2026-12-21', $aheadWindow['bake_date'], 'that window is baked on Monday');
+
+$sfOnly = bakery_baker_day_bake_day_names('2026-12-14', [BAKERY_PRODUCTION_CADENCE_SOUR_FLOUR]);
+assert_eq(['Sunday'], $sfOnly, 'a Sour Flour baker on Monday sees the Sunday bake');
+$mixed = bakery_baker_day_bake_day_names('2026-12-14', [BAKERY_PRODUCTION_CADENCE_DAILY, BAKERY_PRODUCTION_CADENCE_SOUR_FLOUR]);
+assert_true(in_array('Friday', $mixed, true) && in_array('Sunday', $mixed, true), 'a mixed baker on Monday sees both bake days');
+assert_true(strpos($pageSource, 'baker_day.make_ahead_already_made') !== false, 'pack stage can say a make-ahead product was already made');
 
 $aheadProduct = (int)$db->query('SELECT id FROM products WHERE id <> 5 ORDER BY id LIMIT 1')->fetchColumn();
 $otherProduct = (int)$db->query('SELECT id FROM products WHERE id <> 5 AND id <> ' . $aheadProduct . ' ORDER BY id LIMIT 1')->fetchColumn();
 $aheadCustomer = (int)$db->query('SELECT id FROM customers WHERE COALESCE(is_active, 1) = 1 ORDER BY id LIMIT 1')->fetchColumn();
 assert_true($aheadProduct > 0 && $otherProduct > 0 && $aheadCustomer > 0, 'make-ahead fixture has a product, a second product, and a customer');
 
-$standingSnapshot = $db->query('SELECT customer_id, product_id, day_of_week, quantity FROM standing_orders')->fetchAll(PDO::FETCH_ASSOC);
-$aheadCleanup = static function (PDO $db, array $dates, int $productId) use ($aheadCustomer, $otherProduct, $standingSnapshot): void {
+$standingSnapshot = [];
+$standingRead = $db->prepare('SELECT quantity FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?');
+$aheadCleanup = static function (PDO $db, array $dates, int $productId) use ($aheadCustomer, $otherProduct, &$standingSnapshot, $standingRead): void {
     foreach ($dates as $coverDate) {
         $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id IN (SELECT id FROM daily_orders WHERE order_date = ? AND customer_id = ?)')->execute([$coverDate, $aheadCustomer]);
         $db->prepare('DELETE FROM daily_orders WHERE order_date = ? AND customer_id = ?')->execute([$coverDate, $aheadCustomer]);
-        $day = (int)date('N', strtotime($coverDate));
-        $db->prepare('DELETE FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?')->execute([$aheadCustomer, $productId, $day]);
-        $db->prepare('DELETE FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?')->execute([$aheadCustomer, $otherProduct, $day]);
     }
-    $db->exec('DELETE FROM standing_orders');
-    $restore = $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)');
     foreach ($standingSnapshot as $standingRow) {
-        $restore->execute([
-            (int)$standingRow['customer_id'],
-            (int)$standingRow['product_id'],
-            (int)$standingRow['day_of_week'],
-            (int)$standingRow['quantity'],
-        ]);
+        $db->prepare('DELETE FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?')
+            ->execute([(int)$standingRow['customer_id'], (int)$standingRow['product_id'], (int)$standingRow['day_of_week']]);
+        if ($standingRow['quantity'] !== null) {
+            $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)')
+                ->execute([(int)$standingRow['customer_id'], (int)$standingRow['product_id'], (int)$standingRow['day_of_week'], (int)$standingRow['quantity']]);
+        }
     }
+    $standingSnapshot = [];
     if (column_exists($db, 'products', 'make_ahead_days')) {
         $db->prepare('UPDATE products SET make_ahead_days = 0 WHERE id = ?')->execute([$productId]);
+        bakery_production_make_ahead_forget();
     }
+};
+$rememberStanding = static function (PDO $db, int $customerId, int $productId, int $day) use (&$standingSnapshot, $standingRead): void {
+    foreach ($standingSnapshot as $standingRow) {
+        if ((int)$standingRow['customer_id'] === $customerId && (int)$standingRow['product_id'] === $productId && (int)$standingRow['day_of_week'] === $day) {
+            return;
+        }
+    }
+    $standingRead->execute([$customerId, $productId, $day]);
+    $qty = $standingRead->fetchColumn();
+    $standingSnapshot[] = [
+        'customer_id' => $customerId,
+        'product_id' => $productId,
+        'day_of_week' => $day,
+        'quantity' => $qty === false ? null : (int)$qty,
+    ];
 };
 
 $columnWasMissing = !column_exists($db, 'products', 'make_ahead_days');
@@ -350,6 +357,7 @@ try {
     $standingQty = [40, 40, 40];
     foreach ($coverDates as $index => $coverDate) {
         $day = (int)date('N', strtotime($coverDate));
+        $rememberStanding($db, $aheadCustomer, $aheadProduct, $day);
         $db->prepare('DELETE FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?')
             ->execute([$aheadCustomer, $aheadProduct, $day]);
         $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)')
@@ -362,8 +370,13 @@ try {
     $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 7, 1.00, 7.00)')
         ->execute([$datedOrderId, $aheadProduct]);
 
+    $db->prepare('UPDATE products SET make_ahead_days = 2 WHERE id = ?')->execute([$aheadProduct]);
+    bakery_production_make_ahead_forget();
+    $demandBeforeHide = bakery_operating_demand_by_product($db, $coverDates[0]);
+    $oneDayDemand = (int)($demandBeforeHide['by_product'][$aheadProduct] ?? 0);
     $db->exec('ALTER TABLE products DROP COLUMN make_ahead_days');
     bakery_forget_column_exists('products', 'make_ahead_days');
+    bakery_production_make_ahead_forget();
     $listWithoutColumn = bakery_production_bake_list($db, $coverDates[0]);
     $rowWithout = null;
     foreach ($listWithoutColumn['items'] as $item) {
@@ -372,11 +385,14 @@ try {
         }
     }
     assert_true($rowWithout !== null, 'bake list still returns the product when the column is missing');
+    assert_eq($oneDayDemand, (int)($rowWithout['bake_quantity'] ?? -1), 'with the column hidden, bake quantity is that one day of demand');
     assert_true(!isset($rowWithout['ahead_quantity']), 'missing column does not add ahead_quantity');
     $db->exec('ALTER TABLE products ADD COLUMN make_ahead_days TINYINT UNSIGNED NOT NULL DEFAULT 0');
     bakery_forget_column_exists('products', 'make_ahead_days');
+    bakery_production_make_ahead_forget();
 
     $otherDay = (int)date('N', strtotime($coverDates[0]));
+    $rememberStanding($db, $aheadCustomer, $otherProduct, $otherDay);
     $db->prepare('DELETE FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?')
         ->execute([$aheadCustomer, $otherProduct, $otherDay]);
     $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, 15)')
@@ -391,6 +407,7 @@ try {
     assert_true($otherBefore !== null, 'the N = 0 comparison product has demand on the bake delivery day');
 
     $db->prepare('UPDATE products SET make_ahead_days = 2 WHERE id = ?')->execute([$aheadProduct]);
+    bakery_production_make_ahead_forget();
     $pooled = bakery_production_make_ahead($db, $aheadBake);
     $expectedParts = [];
     $expectedSum = 0;
@@ -440,6 +457,28 @@ try {
 
     $bakeText = bakery_baker_day_make_ahead_text($bakeDayRow);
     assert_true($bakeText !== '', 'the bake day has a make-ahead line for the baker');
+
+    $emptyDate = '2026-12-23';
+    foreach ($coverDates as $coverDate) {
+        $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id IN (SELECT id FROM daily_orders WHERE order_date = ?)')->execute([$coverDate]);
+        $db->prepare('DELETE FROM daily_orders WHERE order_date = ?')->execute([$coverDate]);
+        $emptyDay = (int)date('N', strtotime($coverDate));
+        $standingForDay = $db->prepare('SELECT customer_id FROM standing_orders WHERE product_id = ? AND day_of_week = ?');
+        $standingForDay->execute([$aheadProduct, $emptyDay]);
+        foreach ($standingForDay->fetchAll(PDO::FETCH_COLUMN) as $standingCustomer) {
+            $rememberStanding($db, (int)$standingCustomer, $aheadProduct, $emptyDay);
+        }
+        $db->prepare('DELETE FROM standing_orders WHERE product_id = ? AND day_of_week = ?')->execute([$aheadProduct, $emptyDay]);
+    }
+    bakery_production_make_ahead_forget();
+    $emptyList = bakery_production_bake_list($db, $emptyDate);
+    $emptyRow = null;
+    foreach ($emptyList['items'] as $item) {
+        if ((int)$item['product_id'] === $aheadProduct) {
+            $emptyRow = $item;
+        }
+    }
+    assert_true($emptyRow === null || bakery_baker_day_make_ahead_text($emptyRow) === '', 'a make-ahead product with no orders shows no made-on line');
 } finally {
     if (!column_exists($db, 'products', 'make_ahead_days')) {
         $db->exec('ALTER TABLE products ADD COLUMN make_ahead_days TINYINT UNSIGNED NOT NULL DEFAULT 0');
