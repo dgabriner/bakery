@@ -1044,8 +1044,13 @@ function bakery_agent_work_map_core(): array
                 'includes/standing_route_analysis.php',
                 'includes/standing_routes.js',
                 'css/standing_routes.css',
+                'drivers.php',
+                'includes/drivers_board.php',
+                'includes/drivers.js',
+                'css/drivers.css',
             ],
             'tests' => [
+                'tests/run_drivers_board_tests.php',
                 'tests/run_standing_route_analysis_tests.php',
                 'tests/run_extract_assets_tests.php',
                 'tests/run_route_add_regular_order_tests.php',
