@@ -202,7 +202,7 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $packView = $postPack;
         } elseif ($action === 'set_batches') {
             if ($craftRole !== 'administrator') {
-                throw new RuntimeException(bakery_baker_day_label('baker_day.plan_admin_only', [], 'Changing the bake stays with the admin.', 'Cambiar el horneado se queda con el admin.'));
+                throw new RuntimeException(bakery_t('baker_day.plan_admin_only'));
             }
             $step = (string)($_POST['step'] ?? '');
             if ($step === '0.5' || $step === '-0.5') {
@@ -214,7 +214,7 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $noticeCode = 'saved';
         } elseif ($action === 'set_shape') {
             if ($craftRole !== 'administrator') {
-                throw new RuntimeException(bakery_baker_day_label('baker_day.plan_admin_only', [], 'Changing the bake stays with the admin.', 'Cambiar el horneado se queda con el admin.'));
+                throw new RuntimeException(bakery_t('baker_day.plan_admin_only'));
             }
             bakery_baker_day_apply_shape(
                 $db,
@@ -227,7 +227,7 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $noticeCode = 'saved';
         } elseif ($action === 'add_dough') {
             if ($craftRole !== 'administrator') {
-                throw new RuntimeException(bakery_baker_day_label('baker_day.plan_admin_only', [], 'Changing the bake stays with the admin.', 'Cambiar el horneado se queda con el admin.'));
+                throw new RuntimeException(bakery_t('baker_day.plan_admin_only'));
             }
             bakery_baker_day_add_dough($db, $postDate, (int)($_POST['dough_type_id'] ?? 0), $userId, $bakerLineIds);
             $noticeCode = 'saved';
@@ -415,22 +415,20 @@ require_once 'includes/nav.php';
         </form>
         <?php if (is_array($byWhen) && (string)($byWhen['median_label'] ?? '') !== ''): ?>
             <p class="bd-by-when">
-                <?php echo bakery_ui_h(bakery_baker_day_label('baker_day.drivers_usually_start', [
+                <?php echo bakery_ui_h(bakery_t('baker_day.drivers_usually_start', [
                     'time' => (string)$byWhen['median_label'],
-                ], 'Drivers usually start about :time', 'Los conductores suelen empezar hacia las :time')); ?>
+                ])); ?>
                 <?php if ((string)($byWhen['route_start_label'] ?? '') !== ''): ?>
-                    <span class="bd-by-when__route"><?php echo bakery_ui_h(bakery_baker_day_label('baker_day.route_start_set', [
+                    <span class="bd-by-when__route"><?php echo bakery_ui_h(bakery_t('baker_day.route_start_set', [
                         'time' => (string)$byWhen['route_start_label'],
-                    ], 'Route start :time', 'Salida de ruta :time')); ?></span>
+                    ])); ?></span>
                 <?php endif; ?>
             </p>
         <?php endif; ?>
         <?php if ($bakeHolidays !== []): ?>
             <p class="bd-holiday-row">
                 <?php foreach ($bakeHolidays as $holidayChip): ?>
-                    <span class="bd-holiday-chip"><?php echo bakery_ui_h(bakery_baker_day_label('baker_day.holiday_chip', [
-                        'name' => (string)$holidayChip['name'],
-                    ], ':name', ':name')); ?></span>
+                    <span class="bd-holiday-chip"><?php echo bakery_ui_h((string)$holidayChip['name']); ?></span>
                 <?php endforeach; ?>
             </p>
         <?php endif; ?>
@@ -514,7 +512,7 @@ require_once 'includes/nav.php';
                 <div class="bd-progress__track" role="progressbar" aria-valuemin="0" aria-valuemax="<?php echo (int)$progress['target_units']; ?>" aria-valuenow="<?php echo (int)$progress['made_units']; ?>">
                     <span class="bd-progress__fill" id="bdProgressFill" style="width: <?php echo (int)$progress['percent']; ?>%;"></span>
                 </div>
-                <?php if (!empty($progress['all_complete']) && $stage !== 'pack'): ?>
+                <?php if (!empty($progress['all_complete']) && ($stage === 'mix' || $stage === 'shape')): ?>
                     <a class="bd-progress__cta" href="<?php echo htmlspecialchars($bdHref($selectedDate, 'pack'), ENT_QUOTES, 'UTF-8'); ?>">
                         <?php bakery_te('baker_day.next_pack_cta'); ?> &rarr;
                     </a>
@@ -768,7 +766,7 @@ require_once 'includes/nav.php';
                                 <span><?php echo bakery_ui_h((string)$splitProd['bake_split_text']); ?></span>
                             <?php endif; ?>
                             <?php if (!empty($splitProd['short_flag'])): ?>
-                                <span class="bd-short-flag"><?php echo bakery_ui_h(bakery_baker_day_label('baker_day.short_flag', [], 'Short?', '¿Falta?')); ?></span>
+                                <span class="bd-short-flag"><?php bakery_te('baker_day.short_flag'); ?></span>
                             <?php endif; ?>
                         </li>
                     <?php endforeach; ?>
@@ -895,7 +893,7 @@ require_once 'includes/nav.php';
                                     <div class="bd-prod__info">
                                         <h3 class="bd-prod__name"><?php echo htmlspecialchars((string)$product['product_name'], ENT_QUOTES, 'UTF-8'); ?></h3>
                                         <?php if (!empty($product['short_flag'])): ?>
-                                            <p class="bd-short-flag"><?php echo bakery_ui_h(bakery_baker_day_label('baker_day.short_flag', [], 'Short?', '¿Falta?')); ?></p>
+                                            <p class="bd-short-flag"><?php bakery_te('baker_day.short_flag'); ?></p>
                                         <?php endif; ?>
                                         <?php if (!empty($product['bake_split_text'])): ?>
                                             <p class="bd-bake-split__text"><?php echo bakery_ui_h((string)$product['bake_split_text']); ?></p>
@@ -1253,7 +1251,7 @@ require_once 'includes/nav.php';
                                             <?php endif; ?>
                                             <span class="bd-pack-stop__name"><?php echo htmlspecialchars((string)$stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?></span>
                                             <?php if (!empty($stop['standing_fallback'])): ?>
-                                                <span class="bd-no-stop"><?php echo bakery_ui_h(bakery_baker_day_label('baker_day.no_stop_yet', [], 'no stop yet', 'sin parada aún')); ?></span>
+                                                <span class="bd-no-stop"><?php bakery_te('baker_day.no_stop_yet'); ?></span>
                                             <?php endif; ?>
                                             <?php if ((string)$group['kind'] !== 'driver' && trim((string)($stop['driver_name'] ?? '')) !== ''): ?>
                                                 <em><?php echo htmlspecialchars(bakery_t('baker_day.carried_by', ['driver' => (string)$stop['driver_name']]), ENT_QUOTES, 'UTF-8'); ?></em>
@@ -1301,7 +1299,7 @@ require_once 'includes/nav.php';
                                     <?php echo $custDone ? '✓' : ($custChecked . '/' . $custTotal); ?>
                                 </span>
                             </div>
-                            <p class="bd-batch__meta"><?php echo htmlspecialchars(number_format((int)$cust['quantity']) . ' · ' . $destTag, ENT_QUOTES, 'UTF-8'); ?><?php if (!empty($cust['standing_fallback'])): ?> <span class="bd-no-stop"><?php echo bakery_ui_h(bakery_baker_day_label('baker_day.no_stop_yet', [], 'no stop yet', 'sin parada aún')); ?></span><?php endif; ?></p>
+                            <p class="bd-batch__meta"><?php echo htmlspecialchars(number_format((int)$cust['quantity']) . ' · ' . $destTag, ENT_QUOTES, 'UTF-8'); ?><?php if (!empty($cust['standing_fallback'])): ?> <span class="bd-no-stop"><?php bakery_te('baker_day.no_stop_yet'); ?></span><?php endif; ?></p>
                         </div>
                         <?php if ($packProgressReady && $custTotal > 0 && !$custDone): ?>
                             <form method="post" action="baker_day.php">
@@ -1441,7 +1439,7 @@ require_once 'includes/nav.php';
                                                 <?php endif; ?>
                                                 <span class="bd-pack-stop__name"><?php echo htmlspecialchars((string)$stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?></span>
                                                 <?php if (!empty($stop['standing_fallback'])): ?>
-                                                    <span class="bd-no-stop"><?php echo bakery_ui_h(bakery_baker_day_label('baker_day.no_stop_yet', [], 'no stop yet', 'sin parada aún')); ?></span>
+                                                    <span class="bd-no-stop"><?php bakery_te('baker_day.no_stop_yet'); ?></span>
                                                 <?php endif; ?>
                                                 <?php if ((string)($pile['kind'] ?? '') !== 'driver' && trim((string)($stop['driver_name'] ?? '')) !== ''): ?>
                                                     <em><?php echo htmlspecialchars(bakery_t('baker_day.carried_by', ['driver' => (string)$stop['driver_name']]), ENT_QUOTES, 'UTF-8'); ?></em>
@@ -1460,7 +1458,7 @@ require_once 'includes/nav.php';
     <?php endif; ?>
     <?php // inventory-tab: panel ?>
 
-    <?php if ($craftRole === 'administrator' && $stage !== 'pack' && $view['addable'] !== []): ?>
+    <?php if ($craftRole === 'administrator' && ($stage === 'mix' || $stage === 'shape') && $view['addable'] !== []): ?>
         <form method="post" action="baker_day.php" class="bd-add">
             <?php echo bakery_csrf_field(); ?>
             <input type="hidden" name="action" value="add_dough">

@@ -22,27 +22,6 @@ function bakery_baker_day_zone(): DateTimeZone
 }
 
 /**
- * Use the language key when it exists. Until the integrator adds the key,
- * show the plain fallback so bakers still see the time, the short word, and the holiday name.
- *
- * @param array<string,string> $replace
- */
-function bakery_baker_day_label(string $key, array $replace, string $fallbackEn, string $fallbackEs): string
-{
-    if (function_exists('bakery_t')) {
-        $text = bakery_t($key, $replace);
-        if ($text !== $key) {
-            return $text;
-        }
-    }
-    $fallback = (function_exists('bakery_locale') && bakery_locale() === 'es') ? $fallbackEs : $fallbackEn;
-    foreach ($replace as $name => $value) {
-        $fallback = str_replace(':' . $name, (string)$value, $fallback);
-    }
-    return $fallback;
-}
-
-/**
  * Delivery date the bake sheet opens on. The sheet is keyed on the delivery
  * day, not the weekday the dough was mixed. Friday evening opens Saturday,
  * the first delivery of Friday's bake. Saturday opens Sunday. Sunday opens
@@ -1286,9 +1265,7 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
         foreach ($batchForSplit['products'] as &$prodForSplit) {
             $splitPid = (int)$prodForSplit['product_id'];
             $prodForSplit['bake_split_text'] = (string)($bakeSplits[$splitPid]['text'] ?? '');
-            $madeNow = max(0, (int)($prodForSplit['made_quantity'] ?? 0));
-            $neededNow = max(0, (int)($prodForSplit['planned_quantity'] ?? 0));
-            $prodForSplit['short_flag'] = isset($shortageIds[$splitPid]) || ($neededNow > 0 && $madeNow < $neededNow);
+            $prodForSplit['short_flag'] = isset($shortageIds[$splitPid]);
         }
         unset($prodForSplit);
     }
@@ -1704,10 +1681,6 @@ function bakery_baker_day_bake_cover_dates(string $deliveryDate): array
             $dates[(string)$coverDate] = true;
         }
     }
-    if (function_exists('bakery_production_make_ahead_window')) {
-        // Make-ahead windows are product-specific; the cadence legs already
-        // name the usual bake. Extra make-ahead dates are added by the split.
-    }
     if ($dates === []) {
         $dates[$deliveryDate] = true;
     }
@@ -1897,14 +1870,11 @@ function bakery_baker_day_by_when(PDO $db, string $deliveryDate): ?array
         : sprintf('%d:%02d', intdiv($median, 60), $median % 60);
 
     $routeLabel = '';
-    if (function_exists('bakery_route_load_ready') && bakery_route_load_ready($db)) {
-        $settings = bakery_route_load_settings($db);
-        $routeStart = trim((string)($settings['route_start'] ?? ''));
-        if ($routeStart !== '') {
-            $routeLabel = function_exists('bakery_locale_time')
-                ? bakery_locale_time('2000-01-01 ' . $routeStart)
-                : $routeStart;
-        }
+    $routeStart = bakery_baker_day_saved_route_start($db);
+    if ($routeStart !== '') {
+        $routeLabel = function_exists('bakery_locale_time')
+            ? bakery_locale_time('2000-01-01 ' . $routeStart)
+            : $routeStart;
     }
 
     return [
@@ -1913,6 +1883,22 @@ function bakery_baker_day_by_when(PDO $db, string $deliveryDate): ?array
         'sample_days' => $count,
         'median_minutes' => $median,
     ];
+}
+
+/**
+ * Saved route start, or empty when no settings row stores one.
+ * The route-load helper fills 08:00 when the row is missing, so this reads the row itself.
+ */
+function bakery_baker_day_saved_route_start(PDO $db): string
+{
+    if (!table_exists($db, 'route_load_settings') || !column_exists($db, 'route_load_settings', 'route_start')) {
+        return '';
+    }
+    $row = $db->query('SELECT route_start FROM route_load_settings WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) {
+        return '';
+    }
+    return trim((string)($row['route_start'] ?? ''));
 }
 
 /**
