@@ -407,7 +407,10 @@ try {
     }
     $assert((int)$pageOff['total_units'] === $shownUnits, 'page total equals the quantities shown on the pack lines');
     $assert((int)$pageOff['total_units'] >= 15, 'page total still includes the off-route 9 with the on-route 6');
-    $assert(strpos($pageOff['html'], bakery_t('pack_list.not_on_route')) !== false, 'off-route chip uses the localized label');
+    $offRouteLabel = htmlspecialchars(bakery_pack_t('pack_list.not_on_route'), ENT_QUOTES, 'UTF-8');
+    $assert(strpos($pageOff['html'], $offRouteLabel) !== false, 'off-route chip uses the localized label');
+    $assert(strpos($pageOff['html'], 'pack_list.not_on_route') === false, 'off-route chip does not show the raw language key');
+    $assert(strpos($pageOff['html'], htmlspecialchars('Not on today\'s route', ENT_QUOTES, 'UTF-8')) !== false, 'off-route chip falls back to English when the lang key is missing');
     $assert($pageOff['total_units'] !== null, 'pack list render returns the page total_units');
 
     $sheetForFilter = [
@@ -428,6 +431,44 @@ try {
     $otherProduct = bakery_pack_sheet_changes_for_page($sheetForFilter, null, [($productId + 999) => true]);
     $assert((int)$otherProduct['count'] === 1, 'baker product filter drops other products and keeps the count-only skip');
     $assert((int)$otherProduct['count'] === count($otherProduct['changes']), 'baker filter count equals the listed changes');
+
+    $previousLocale = function_exists('bakery_locale') ? bakery_locale() : 'en';
+    if (function_exists('bakery_set_locale')) {
+        bakery_set_locale('en', false);
+    }
+    $assert(
+        bakery_pack_t('pack_list.sheet_changes', ['count' => '1', 'late' => '1']) === 'Changes since the sheet: 1 · Late: 1',
+        'missing sheet-change key falls back to English'
+    );
+    $assert(bakery_pack_t('pack_list.sheet_late') === 'Late', 'missing late key falls back to English');
+    $assert(bakery_pack_t('pack_list.since_sheet', ['delta' => '+12']) === '+12 since sheet', 'missing since-sheet key falls back to English');
+    $assert(bakery_pack_t('pack_list.sheet_change_order') === 'Order change', 'missing order-change key falls back to English');
+    $assert(bakery_pack_t('pack_list.sheet_change_day') === 'This delivery day', 'missing delivery-day key falls back to English');
+    $bannerEn = bakery_pack_sheet_changes_banner_html([
+        'count' => 1,
+        'late_count' => 1,
+        'changes' => [[
+            'pieces_delta' => 0,
+            'product_name' => '',
+            'customer_name' => '',
+            'summary' => 'Portal skip',
+            'occurred_at' => '2097-09-17 09:00:00',
+            'late' => true,
+        ]],
+    ]);
+    $assert(strpos($bannerEn, 'Changes since the sheet: 1 · Late: 1') !== false, 'banner summary falls back to English');
+    $assert(strpos($bannerEn, 'pack_list.sheet_changes') === false, 'banner summary does not show the raw language key');
+    $assert(strpos($bannerEn, '>Late<') !== false, 'late chip falls back to English');
+    if (function_exists('bakery_set_locale')) {
+        bakery_set_locale('es', false);
+        $assert(
+            bakery_pack_t('pack_list.sheet_changes', ['count' => '2', 'late' => '1']) === 'Cambios desde la hoja: 2 · De último momento: 1',
+            'missing sheet-change key falls back to Spanish'
+        );
+        $assert(bakery_pack_t('pack_list.not_on_route') === 'No está en la ruta de hoy', 'missing off-route key falls back to Spanish');
+        $assert(bakery_pack_t('pack_list.sheet_late') === 'De último momento', 'missing late key falls back to Spanish');
+        bakery_set_locale($previousLocale, false);
+    }
 
     $wipeTruth();
     $insertCustomer->execute(['__pack_truth_standing_on', 'Truth', 'pack-truth-stand-on@example.test', 'signature']);
