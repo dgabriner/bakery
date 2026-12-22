@@ -29,6 +29,12 @@ if (!IS_LOCAL) {
 
 $db = check_mysql_connection();
 bakery_assert_local_test_target($db);
+unset($db);
+// Golden Week runs earlier in the full gate and leaves a larger database.
+// Statement ceilings are measured on the schema + fixture reset.
+bakery_reset_isolated_test_db($root);
+$db = check_mysql_connection();
+bakery_assert_local_test_target($db);
 
 $pass = 0;
 $fail = 0;
@@ -242,6 +248,15 @@ try {
     $assert($demandAfter === $demandBefore + 4, 'after memo clear, bake list demand shows the new quantity (got ' . $demandAfter . ')');
     $assert($aheadQtyAfter === $aheadQtyBefore + 4, 'after memo clear, make-ahead shows the new quantity (got ' . $aheadQtyAfter . ')');
     $assert($summaryDemandAfter === $summaryDemandBefore + 4, 'after memo clear, order-changes summary shows the new quantity (got ' . $summaryDemandAfter . ')');
+    bakery_demand_review_memo_disable();
+    $aheadMemoOff = bakery_production_make_ahead($db, $orderBakeDate);
+    $db->prepare('UPDATE daily_order_items SET quantity = ?, line_total = quantity * unit_price WHERE daily_order_id = ? AND product_id = ?')
+        ->execute([$newQty + 3, $orderId, $orderProduct]);
+    $aheadMemoOffAgain = bakery_production_make_ahead($db, $orderBakeDate);
+    $assert(
+        (int)($aheadMemoOffAgain[$orderProduct]['ahead_quantity'] ?? -1) === (int)($aheadMemoOff[$orderProduct]['ahead_quantity'] ?? -2) + 3,
+        'with the memo off, make-ahead rereads demand after a dated order change'
+    );
 } finally {
     if ($orderId > 0) {
         if ($orderItemExisted) {
