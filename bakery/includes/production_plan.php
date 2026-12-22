@@ -843,6 +843,7 @@ function bakery_production_plan_sync_to_demand(
         $demandByProduct[(int)$productId] = max(0, (int)$qty);
     }
     $bakeMap = bakery_production_make_ahead_bake_map($db, $date, $demandByProduct);
+    $daysMap = bakery_production_make_ahead_days_map($db);
 
     $planned = [];
     $allowed = [];
@@ -851,7 +852,12 @@ function bakery_production_plan_sync_to_demand(
         if ($productId <= 0) {
             continue;
         }
-        $planned[$productId] = max(0, (int)$qty);
+        $qty = max(0, (int)$qty);
+        $demandQty = (int)($demandByProduct[$productId] ?? 0);
+        if (isset($daysMap[$productId]) && $qty <= 0 && $demandQty <= 0 && !array_key_exists($productId, $existing)) {
+            continue;
+        }
+        $planned[$productId] = $qty;
         $allowed[$productId] = true;
     }
     foreach ($existing as $productId => $oldQty) {

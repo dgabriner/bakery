@@ -211,6 +211,24 @@ function bakery_baker_day_make_ahead_later(array $item): bool
 }
 
 /**
+ * Pack gap uses the real shaped count. On the first make-ahead day that
+ * count is compared with the pooled total. A later covered day has no gap.
+ *
+ * @param array<string,mixed> $aheadRow
+ */
+function bakery_baker_day_pack_gap(int $shaped, int $ordered, array $aheadRow): bool
+{
+    if (bakery_baker_day_make_ahead_later($aheadRow)) {
+        return false;
+    }
+    $cover = is_array($aheadRow['ahead_cover_dates'] ?? null) ? $aheadRow['ahead_cover_dates'] : [];
+    if ((int)($aheadRow['make_ahead_days'] ?? 0) > 0 && count($cover) > 1 && empty($aheadRow['made_on'])) {
+        return $shaped !== (int)($aheadRow['ahead_quantity'] ?? 0);
+    }
+    return $shaped !== $ordered;
+}
+
+/**
  * @param array<int,int> $quantities product_id => pieces
  * @return array<int,int>
  */

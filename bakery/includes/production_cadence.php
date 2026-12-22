@@ -400,9 +400,8 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
     if (!$bake) {
         return [];
     }
-    $memoOn = function_exists('bakery_demand_review_memo_enabled') && bakery_demand_review_memo_enabled();
     $cache = &bakery_production_make_ahead_cache();
-    if ($memoOn && isset($cache['ahead'][$bakeDate])) {
+    if (isset($cache['ahead'][$bakeDate])) {
         return $cache['ahead'][$bakeDate];
     }
     $daysMap = bakery_production_make_ahead_days_map($db);
@@ -456,9 +455,7 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
             'by_date' => $byDate,
         ];
     }
-    if ($memoOn) {
-        $cache['ahead'][$bakeDate] = $out;
-    }
+    $cache['ahead'][$bakeDate] = $out;
     return $out;
 }
 
@@ -481,13 +478,17 @@ function bakery_production_make_ahead_bake_map(PDO $db, string $date, array $byP
     if ($daysMap === []) {
         return $out;
     }
+    $aheadByBake = [];
     foreach ($daysMap as $productId => $days) {
         $window = bakery_production_make_ahead_window((int)$days, $date);
         if ($window === null || count($window['cover_dates']) <= 1) {
             continue;
         }
-        $ahead = bakery_production_make_ahead($db, $window['bake_date']);
-        $pooled = (int)($ahead[$productId]['ahead_quantity'] ?? 0);
+        $bakeDate = $window['bake_date'];
+        if (!isset($aheadByBake[$bakeDate])) {
+            $aheadByBake[$bakeDate] = bakery_production_make_ahead($db, $bakeDate);
+        }
+        $pooled = (int)($aheadByBake[$bakeDate][$productId]['ahead_quantity'] ?? 0);
         $out[$productId] = !empty($window['later_covered']) ? 0 : $pooled;
     }
     return $out;
