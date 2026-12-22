@@ -65,11 +65,7 @@ function ingredients_apply_posted_count(PDO $db, int $id): void
         bakery_ingredient_stock_clear($db, $id, $userId);
         return;
     }
-    $result = bakery_ingredient_stock_count($db, $id, (float)$raw, $userId);
-    if (empty($result['changed']) && bakery_ingredient_stock_fields_ready($db)) {
-        $stamp = $db->prepare('UPDATE ingredients SET counted_at = NOW(), counted_by_user_id = ? WHERE id = ?');
-        $stamp->execute([$userId > 0 ? $userId : null, $id]);
-    }
+    bakery_ingredient_stock_count($db, $id, (float)$raw, $userId);
 }
 
 function ingredients_redirect($params = []) {
@@ -207,13 +203,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $purchasing = ingredients_purchasing_fields_from_post();
                     if (bakery_ingredients_inventory_ready($db) && bakery_ingredients_purchasing_ready($db) && $reorder_qty_ready) {
                         $stmt = $db->prepare(
-                            'INSERT INTO ingredients (name, unit, quantity_on_hand, reorder_level, supplier_name, package_size, unit_cost, reorder_qty)
-                             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+                            'INSERT INTO ingredients (name, unit, reorder_level, supplier_name, package_size, unit_cost, reorder_qty)
+                             VALUES (?, ?, ?, ?, ?, ?, ?)'
                         );
                         $stmt->execute([
                             $_POST['name'],
                             $_POST['unit'],
-                            $stock['quantity_on_hand'],
                             $stock['reorder_level'],
                             $stock['supplier_name'],
                             $purchasing['package_size'],
@@ -222,13 +217,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ]);
                     } elseif (bakery_ingredients_inventory_ready($db) && bakery_ingredients_purchasing_ready($db)) {
                         $stmt = $db->prepare(
-                            'INSERT INTO ingredients (name, unit, quantity_on_hand, reorder_level, supplier_name, package_size, unit_cost)
-                             VALUES (?, ?, ?, ?, ?, ?, ?)'
+                            'INSERT INTO ingredients (name, unit, reorder_level, supplier_name, package_size, unit_cost)
+                             VALUES (?, ?, ?, ?, ?, ?)'
                         );
                         $stmt->execute([
                             $_POST['name'],
                             $_POST['unit'],
-                            $stock['quantity_on_hand'],
                             $stock['reorder_level'],
                             $stock['supplier_name'],
                             $purchasing['package_size'],
@@ -236,13 +230,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ]);
                     } elseif (bakery_ingredients_inventory_ready($db)) {
                         $stmt = $db->prepare(
-                            'INSERT INTO ingredients (name, unit, quantity_on_hand, reorder_level, supplier_name)
-                             VALUES (?, ?, ?, ?, ?)'
+                            'INSERT INTO ingredients (name, unit, reorder_level, supplier_name)
+                             VALUES (?, ?, ?, ?)'
                         );
                         $stmt->execute([
                             $_POST['name'],
                             $_POST['unit'],
-                            $stock['quantity_on_hand'],
                             $stock['reorder_level'],
                             $stock['supplier_name'],
                         ]);
@@ -271,14 +264,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if (bakery_ingredients_inventory_ready($db) && bakery_ingredients_purchasing_ready($db) && $reorder_qty_ready) {
                         $stmt = $db->prepare(
                             'UPDATE ingredients
-                             SET name = ?, unit = ?, quantity_on_hand = ?, reorder_level = ?, supplier_name = ?,
+                             SET name = ?, unit = ?, reorder_level = ?, supplier_name = ?,
                                  package_size = ?, unit_cost = ?, reorder_qty = ?
                              WHERE id = ?'
                         );
                         $stmt->execute([
                             $_POST['name'],
                             $_POST['unit'],
-                            $stock['quantity_on_hand'],
                             $stock['reorder_level'],
                             $stock['supplier_name'],
                             $purchasing['package_size'],
@@ -289,14 +281,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     } elseif (bakery_ingredients_inventory_ready($db) && bakery_ingredients_purchasing_ready($db)) {
                         $stmt = $db->prepare(
                             'UPDATE ingredients
-                             SET name = ?, unit = ?, quantity_on_hand = ?, reorder_level = ?, supplier_name = ?,
+                             SET name = ?, unit = ?, reorder_level = ?, supplier_name = ?,
                                  package_size = ?, unit_cost = ?
                              WHERE id = ?'
                         );
                         $stmt->execute([
                             $_POST['name'],
                             $_POST['unit'],
-                            $stock['quantity_on_hand'],
                             $stock['reorder_level'],
                             $stock['supplier_name'],
                             $purchasing['package_size'],
@@ -306,13 +297,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     } elseif (bakery_ingredients_inventory_ready($db)) {
                         $stmt = $db->prepare(
                             'UPDATE ingredients
-                             SET name = ?, unit = ?, quantity_on_hand = ?, reorder_level = ?, supplier_name = ?
+                             SET name = ?, unit = ?, reorder_level = ?, supplier_name = ?
                              WHERE id = ?'
                         );
                         $stmt->execute([
                             $_POST['name'],
                             $_POST['unit'],
-                            $stock['quantity_on_hand'],
                             $stock['reorder_level'],
                             $stock['supplier_name'],
                             $_POST['id'],

@@ -423,31 +423,61 @@ function bakery_ingredient_stock_mark_out(PDO $db, int $ingredientId, int $userI
 }
 
 /**
- * Daily planned use keyed by ingredient id, in the ingredient's own unit when
- * the planner can convert, otherwise grams. Empty when loop 15 is not on main.
+ * Daily planned use keyed by ingredient id, in grams.
+ * Empty when loop 15 is missing, returns nothing, or the call fails.
+ *
+ * Loop 15 documents bakery_ingredient_plan_usage(PDO $db, array $dates).
  *
  * @return array<int, float>
  */
 function bakery_ingredient_stock_plan_usage_map(PDO $db, string $date): array
 {
-    if (!function_exists('bakery_ingredient_plan_usage')) {
-        $planner = __DIR__ . '/ingredient_requirements.php';
-        if (is_readable($planner)) {
-            require_once $planner;
+    try {
+        if (!function_exists('bakery_ingredient_plan_usage')) {
+            $planner = __DIR__ . '/ingredient_requirements.php';
+            if (is_readable($planner)) {
+                require_once $planner;
+            }
         }
-    }
-    if (!function_exists('bakery_ingredient_plan_usage')) {
+        if (!function_exists('bakery_ingredient_plan_usage')) {
+            return [];
+        }
+        $raw = bakery_ingredient_plan_usage($db, [$date]);
+        if (!is_array($raw) || $raw === []) {
+            return [];
+        }
+        return bakery_ingredient_stock_plan_usage_from_planner($raw, $date);
+    } catch (Throwable $e) {
         return [];
     }
-    $raw = bakery_ingredient_plan_usage($db, $date);
-    if (!is_array($raw)) {
+}
+
+/**
+ * Read grams for one date from the planner return shape.
+ *
+ * @param array<mixed> $raw
+ * @return array<int, float>
+ */
+function bakery_ingredient_stock_plan_usage_from_planner(array $raw, string $date): array
+{
+    $rows = $raw;
+    if (isset($raw['ingredients']) && is_array($raw['ingredients'])) {
+        $rows = $raw['ingredients'];
+    } elseif (isset($raw['by_date'][$date]['ingredient_grams']) && is_array($raw['by_date'][$date]['ingredient_grams'])) {
+        $rows = $raw['by_date'][$date]['ingredient_grams'];
+    }
+    if ($rows === []) {
         return [];
     }
     $map = [];
-    foreach ($raw as $key => $value) {
+    foreach ($rows as $key => $value) {
         if (is_array($value)) {
             $id = (int)($value['ingredient_id'] ?? $key);
-            $qty = $value['quantity'] ?? $value['qty'] ?? $value['grams'] ?? $value['daily_use'] ?? $value['use'] ?? null;
+            if (isset($value['by_date']) && is_array($value['by_date']) && array_key_exists($date, $value['by_date'])) {
+                $qty = $value['by_date'][$date];
+            } else {
+                $qty = $value['quantity'] ?? $value['qty'] ?? $value['grams'] ?? $value['daily_use'] ?? $value['use'] ?? $value['total_grams'] ?? null;
+            }
         } else {
             $id = (int)$key;
             $qty = $value;

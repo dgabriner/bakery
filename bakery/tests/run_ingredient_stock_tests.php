@@ -50,13 +50,68 @@ $assert(strpos($migrationSql, 'counted_by_user_id') !== false, '136 adds counted
 $assert(strpos($migrationSql, 'name_es') !== false, '136 adds name_es');
 $assert(strpos($migrationSql, 'item_kind') !== false, '136 adds item_kind');
 
-if (!column_exists($db, 'ingredients', 'counted_at')) {
-    bakery_run_sql_file($db, $migration);
-    bakery_forget_column_exists('ingredients', 'counted_at');
-    bakery_forget_column_exists('ingredients', 'counted_by_user_id');
-    bakery_forget_column_exists('ingredients', 'name_es');
-    bakery_forget_column_exists('ingredients', 'item_kind');
+$stockColumns = ['counted_at', 'counted_by_user_id', 'name_es', 'item_kind'];
+$forgetStockColumns = static function () use ($stockColumns): void {
+    foreach ($stockColumns as $column) {
+        bakery_forget_column_exists('ingredients', $column);
+    }
+};
+$dropStockColumns = static function () use ($db, $stockColumns, $forgetStockColumns): void {
+    foreach ($stockColumns as $column) {
+        if (column_exists($db, 'ingredients', $column)) {
+            $db->exec('ALTER TABLE ingredients DROP COLUMN `' . str_replace('`', '``', $column) . '`');
+        }
+    }
+    $forgetStockColumns();
+};
+$applyStockMigration = static function () use ($db, $migration, $forgetStockColumns): void {
+    if (!column_exists($db, 'ingredients', 'counted_at')) {
+        bakery_run_sql_file($db, $migration);
+    }
+    $forgetStockColumns();
+};
+
+$userId = (int)$db->query('SELECT id FROM users ORDER BY id LIMIT 1')->fetchColumn();
+$assert($userId > 0, 'a user exists to stamp counts');
+
+echo "\n=== Count, receive, mark out, and list work before migration 136 ===\n";
+$dropStockColumns();
+$assert(!bakery_ingredient_stock_fields_ready($db), 'stock fields are absent before migration 136');
+$prePrefix = 'zzs-pre-' . bin2hex(random_bytes(3)) . '-';
+$db->prepare('DELETE FROM ingredients WHERE name LIKE ?')->execute([$prePrefix . '%']);
+$preInsert = $db->prepare(
+    'INSERT INTO ingredients (name, unit, quantity_on_hand, reorder_level, package_size, supplier_name)
+     VALUES (?, ?, ?, ?, ?, ?)'
+);
+$preInsert->execute([$prePrefix . 'flour', 'kg', 10, 20, 25, 'Molino']);
+$preFlourId = (int)$db->lastInsertId();
+$preInsert->execute([$prePrefix . 'salt', 'kg', 4, 2, 1, '']);
+$preSaltId = (int)$db->lastInsertId();
+$preZero = bakery_ingredient_stock_count($db, $preSaltId, 0.0, $userId);
+$assert(!empty($preZero['ok']) && !empty($preZero['changed']), 'count works before migration 136');
+$preSaltQty = $db->prepare('SELECT quantity_on_hand FROM ingredients WHERE id = ?');
+$preSaltQty->execute([$preSaltId]);
+$near(0, $preSaltQty->fetchColumn(), 'count 0 stores 0 before migration 136');
+$preRecv = bakery_ingredient_stock_receive($db, $preFlourId, 3.0, $userId, null);
+$near(85, $preRecv['quantity_on_hand'], 'receive works before migration 136');
+$preOut = bakery_ingredient_stock_mark_out($db, $preFlourId, $userId);
+$near(0, $preOut['quantity_on_hand'], 'mark out works before migration 136');
+$preList = bakery_ingredient_stock_list($db, ['include_inactive' => true]);
+$preById = [];
+foreach ($preList as $row) {
+    $preById[(int)$row['id']] = $row;
 }
+$assert(isset($preById[$preFlourId]), 'list works before migration 136');
+$assert(($preById[$preFlourId]['counted_at'] ?? null) === null, 'list leaves counted_at empty before migration 136');
+$_GET['inventory'] = '1';
+ob_start();
+bakery_baker_stock_render_panel($db, ['id' => $userId, 'role_slug' => 'baker'], null, date('Y-m-d'));
+$preHtml = (string)ob_get_clean();
+$assert(strpos($preHtml, 'id="bakerStockPanel"') !== false, 'Inventario tab renders before migration 136');
+unset($_GET['inventory']);
+$db->prepare('DELETE FROM ingredients WHERE name LIKE ?')->execute([$prePrefix . '%']);
+
+$applyStockMigration();
 $assert(bakery_ingredient_stock_fields_ready($db), 'stock fields exist on bakerysf_test');
 
 $gitIds = include $root . '/includes/schema_git_ids.php';
@@ -65,9 +120,6 @@ $assert(in_array('136_ingredient_stock_fields', $gitIds, true), 'schema_git_ids 
 $prefix = 'zzs-' . bin2hex(random_bytes(3)) . '-';
 $cleanup = $db->prepare('DELETE FROM ingredients WHERE name LIKE ?');
 $cleanup->execute([$prefix . '%']);
-
-$userId = (int)$db->query('SELECT id FROM users ORDER BY id LIMIT 1')->fetchColumn();
-$assert($userId > 0, 'a user exists to stamp counts');
 
 $insert = $db->prepare(
     'INSERT INTO ingredients (name, name_es, unit, quantity_on_hand, reorder_level, package_size, supplier_name, item_kind, counted_at, counted_by_user_id)
@@ -174,6 +226,94 @@ $_SESSION['locale'] = 'en';
 if (function_exists('bakery_reset_locale_cache')) {
     bakery_reset_locale_cache();
 }
+
+echo "\n=== Planner usage call matches loop 15 and never fatals ===\n";
+$usageSrc = (string)file_get_contents($root . '/includes/ingredient_stock.php');
+$assert(strpos($usageSrc, 'bakery_ingredient_plan_usage($db, [$date])') !== false, 'plan usage is called with an array of dates');
+$assert(strpos($usageSrc, 'bakery_ingredient_plan_usage($db, $date)') === false, 'plan usage is not called with a string date');
+$missingMap = bakery_ingredient_stock_plan_usage_map($db, date('Y-m-d'));
+if (!function_exists('bakery_ingredient_plan_usage')) {
+    $assert($missingMap === [], 'missing planner returns an empty usage map');
+    $GLOBALS['zz_plan_usage_mode'] = 'data';
+    $GLOBALS['zz_plan_usage_id'] = $flourId;
+    function bakery_ingredient_plan_usage(PDO $db, array $dates): array
+    {
+        $mode = (string)($GLOBALS['zz_plan_usage_mode'] ?? 'data');
+        if ($mode === 'throw') {
+            throw new RuntimeException('planner failed');
+        }
+        if ($mode === 'empty') {
+            return [
+                'dates' => $dates,
+                'ingredients' => [],
+                'by_date' => [],
+                'exceptions' => [],
+            ];
+        }
+        $date = (string)($dates[0] ?? '');
+        $id = (int)($GLOBALS['zz_plan_usage_id'] ?? 0);
+        return [
+            'dates' => $dates,
+            'ingredients' => [
+                $id => [
+                    'ingredient_id' => $id,
+                    'ingredient_name' => 'stub flour',
+                    'catalogue_unit' => 'kg',
+                    'by_date' => [$date => 4000.0],
+                    'total_grams' => 4000.0,
+                    'by_date_base' => [$date => 4.0],
+                    'total_base' => 4.0,
+                ],
+            ],
+            'by_date' => [
+                $date => [
+                    'committed' => false,
+                    'units' => 0,
+                    'products' => 0,
+                    'ingredient_grams' => [$id => 4000.0],
+                ],
+            ],
+            'exceptions' => [],
+        ];
+    }
+}
+bakery_ingredient_stock_count($db, $flourId, 10.0, $userId);
+$today = date('Y-m-d');
+if (isset($GLOBALS['zz_plan_usage_mode'])) {
+    $GLOBALS['zz_plan_usage_mode'] = 'data';
+}
+$usageMap = bakery_ingredient_stock_plan_usage_map($db, $today);
+if (isset($GLOBALS['zz_plan_usage_id'])) {
+    $near(4000, $usageMap[$flourId] ?? 0, 'planner array signature fills daily grams');
+}
+$usageList = bakery_ingredient_stock_list($db, ['include_inactive' => true, 'date' => $today]);
+$assert($usageList !== [], 'list still works when the planner returns usage');
+if (isset($GLOBALS['zz_plan_usage_mode'])) {
+    $GLOBALS['zz_plan_usage_mode'] = 'empty';
+    $assert(bakery_ingredient_stock_plan_usage_map($db, $today) === [], 'empty planner return does not fatal');
+    $emptyList = bakery_ingredient_stock_list($db, ['include_inactive' => true, 'date' => $today]);
+    $assert($emptyList !== [], 'list still works when the planner returns empty');
+    $GLOBALS['zz_plan_usage_mode'] = 'throw';
+    $assert(bakery_ingredient_stock_plan_usage_map($db, $today) === [], 'planner exception does not fatal');
+    $throwList = bakery_ingredient_stock_list($db, ['include_inactive' => true, 'date' => $today]);
+    $assert($throwList !== [], 'list still works when the planner throws');
+}
+
+echo "\n=== edit_ingredient routes quantity through the stock writer ===\n";
+$pageSrc = (string)file_get_contents($root . '/ingredients.php');
+$editBlock = '';
+if (preg_match("/case 'edit_ingredient':(.*?)case 'add_ingredient_price':/s", $pageSrc, $editMatch) === 1) {
+    $editBlock = $editMatch[1];
+}
+$assert($editBlock !== '', 'ingredients.php has an edit_ingredient case');
+$assert(strpos($editBlock, 'quantity_on_hand') === false, 'edit_ingredient UPDATE does not write quantity_on_hand');
+$assert(strpos($editBlock, 'ingredients_apply_posted_count') !== false, 'edit_ingredient applies the posted count through the stock writer');
+$addBlock = '';
+if (preg_match("/case 'add_ingredient':(.*?)case 'edit_ingredient':/s", $pageSrc, $addMatch) === 1) {
+    $addBlock = $addMatch[1];
+}
+$assert($addBlock !== '' && strpos($addBlock, 'quantity_on_hand') === false, 'add_ingredient INSERT does not write quantity_on_hand');
+$assert(strpos($addBlock, 'ingredients_apply_posted_count') !== false, 'add_ingredient applies the posted count through the stock writer');
 
 echo "\n=== Formulas hide packaging ===\n";
 $formulasSrc = (string)file_get_contents($root . '/formulas.php');
@@ -413,6 +553,52 @@ if (is_resource($proc)) {
     $assert($driverPost['status'] === 403, 'driver cannot count through Baker Day (403)');
     $saltAfter->execute([$saltId]);
     $near(2.5, $saltAfter->fetchColumn(), 'driver POST does not change salt');
+
+    $adminCode = (string)$db->query("SELECT u.login_code FROM users u INNER JOIN roles r ON r.id = u.role_id WHERE r.slug = 'administrator' AND u.is_active = 1 AND u.login_code IS NOT NULL AND u.login_code <> '' LIMIT 1")->fetchColumn();
+    $assert($adminCode !== '', 'an administrator login code exists');
+    $cookieAdmin = '/tmp/ingredient-stock-admin.txt';
+    @unlink($cookieAdmin);
+    $httpAdmin = $httpFactory($cookieAdmin);
+    $adminLoginPage = $httpAdmin($base . '/login.php');
+    $adminToken = '';
+    if (preg_match('/name="csrf_token" value="([^"]+)"/', $adminLoginPage['body'], $match) === 1) {
+        $adminToken = $match[1];
+    }
+    $adminSigned = $httpAdmin($base . '/login.php', ['csrf_token' => $adminToken, 'code' => $adminCode, 'next' => '/ingredients.php']);
+    $assert($adminSigned['status'] === 302, 'administrator login redirects');
+    $manage = $httpAdmin($base . '/ingredients.php?view=manage');
+    $assert($manage['status'] === 200, 'administrator can open Ingredients manage');
+    $adminCsrf = '';
+    if (preg_match('/name="csrf_token" value="([^"]+)"/', $manage['body'], $match) === 1) {
+        $adminCsrf = $match[1];
+    }
+    $assert($adminCsrf !== '', 'ingredients page exposes a CSRF token');
+    $editName = $prefix . 'salt-edited';
+    $editPost = $httpAdmin(
+        $base . '/ingredients.php',
+        [
+            'csrf_token' => $adminCsrf,
+            'action' => 'edit_ingredient',
+            'id' => (string)$saltId,
+            'name' => $editName,
+            'unit' => 'kg',
+            'quantity_on_hand' => '6.25',
+            'reorder_level' => '2',
+            'supplier_name' => '',
+            'package_size' => '1',
+            'unit_cost' => '',
+            'item_kind' => 'ingredient',
+            'name_es' => 'Sal',
+        ]
+    );
+    $assert($editPost['status'] === 302, 'edit_ingredient redirects after save');
+    $saltEdited = $db->prepare('SELECT name, quantity_on_hand, counted_at, counted_by_user_id FROM ingredients WHERE id = ?');
+    $saltEdited->execute([$saltId]);
+    $saltEditedRow = $saltEdited->fetch(PDO::FETCH_ASSOC);
+    $assert(($saltEditedRow['name'] ?? '') === $editName, 'edit_ingredient saves the new name');
+    $near(6.25, $saltEditedRow['quantity_on_hand'] ?? -1, 'edit_ingredient stores quantity through the stock writer');
+    $assert(!empty($saltEditedRow['counted_at']), 'edit_ingredient stamps counted_at through the stock writer');
+    $assert((int)($saltEditedRow['counted_by_user_id'] ?? 0) > 0, 'edit_ingredient stamps who counted');
 
     proc_terminate($proc);
     proc_close($proc);
