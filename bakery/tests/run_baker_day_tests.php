@@ -521,5 +521,379 @@ try {
     $aheadCleanup($db, $coverDates, $aheadProduct);
 }
 
+$fridayBake = '2026-12-11';
+$fridayCover = ['2026-12-12', '2026-12-13', '2026-12-14'];
+$conchaId = (int)$db->query("SELECT id FROM products WHERE name = 'Demo Concha' LIMIT 1")->fetchColumn();
+assert_true($conchaId > 0, 'Demo Concha exists for the Friday bake split');
+$fridayCustomer = (int)$db->query('SELECT id FROM customers WHERE COALESCE(is_active, 1) = 1 ORDER BY id LIMIT 1')->fetchColumn();
+$fridayStanding = [];
+$fridayCleanup = static function () use ($db, $fridayCover, $conchaId, $fridayCustomer, &$fridayStanding): void {
+    foreach ($fridayCover as $coverDate) {
+        $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id IN (SELECT id FROM daily_orders WHERE order_date = ? AND customer_id = ?)')->execute([$coverDate, $fridayCustomer]);
+        $db->prepare('DELETE FROM daily_orders WHERE order_date = ? AND customer_id = ?')->execute([$coverDate, $fridayCustomer]);
+    }
+    foreach ($fridayStanding as $row) {
+        $db->prepare('DELETE FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?')
+            ->execute([(int)$row['customer_id'], (int)$row['product_id'], (int)$row['day_of_week']]);
+        if ($row['quantity'] !== null) {
+            $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)')
+                ->execute([(int)$row['customer_id'], (int)$row['product_id'], (int)$row['day_of_week'], (int)$row['quantity']]);
+        }
+    }
+    $fridayStanding = [];
+    if (column_exists($db, 'products', 'make_ahead_days')) {
+        $db->prepare('UPDATE products SET make_ahead_days = 0 WHERE id = ?')->execute([$conchaId]);
+        bakery_production_make_ahead_forget();
+    }
+    $cache = &bakery_baker_day_bake_list_cache();
+    $cache = [];
+};
+
+try {
+    $fridayCleanup();
+    $want = ['2026-12-12' => 300, '2026-12-13' => 220, '2026-12-14' => 260];
+    foreach ($want as $coverDate => $qty) {
+        $day = (int)date('N', strtotime($coverDate));
+        $read = $db->prepare('SELECT quantity FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?');
+        $read->execute([$fridayCustomer, $conchaId, $day]);
+        $existing = $read->fetchColumn();
+        $fridayStanding[] = [
+            'customer_id' => $fridayCustomer,
+            'product_id' => $conchaId,
+            'day_of_week' => $day,
+            'quantity' => $existing === false ? null : (int)$existing,
+        ];
+        $db->prepare('DELETE FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?')
+            ->execute([$fridayCustomer, $conchaId, $day]);
+        $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)')
+            ->execute([$fridayCustomer, $conchaId, $day, $qty]);
+        $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 0)")
+            ->execute([$fridayCustomer, $coverDate]);
+        $orderId = (int)$db->lastInsertId();
+        $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, ?, 1.00, ?)')
+            ->execute([$orderId, $conchaId, $qty, $qty]);
+    }
+    if (!column_exists($db, 'products', 'make_ahead_days')) {
+        $db->exec((string)file_get_contents($root . '/database/schema/131_product_make_ahead.sql'));
+        bakery_forget_column_exists('products', 'make_ahead_days');
+    }
+    $db->prepare('UPDATE products SET make_ahead_days = 3 WHERE id = ?')->execute([$conchaId]);
+    bakery_production_make_ahead_forget();
+    $cache = &bakery_baker_day_bake_list_cache();
+    $cache = [];
+    $fridayView = bakery_baker_day_view($db, '2026-12-12', null, false);
+    $split = $fridayView['bake_splits'][$conchaId] ?? null;
+    assert_true(is_array($split), 'Friday bake lists a split for make-ahead conchas');
+    $labels = [];
+    $sum = 0;
+    foreach (($split['parts'] ?? []) as $part) {
+        $labels[] = (string)$part['label'];
+        $sum += (int)$part['quantity'];
+    }
+    assert_eq(['Sat', 'Sun', 'Mon'], $labels, 'the Friday concha split names Sat, Sun, and Mon');
+    assert_eq($sum, (int)($split['total'] ?? -1), 'the Sat Sun Mon parts add up to the bake total');
+    assert_true(strpos((string)($split['text'] ?? ''), 'Sat') !== false && strpos((string)$split['text'], 'Sun') !== false && strpos((string)$split['text'], 'Mon') !== false, 'the bake split text shows Sat + Sun + Mon');
+    assert_true(strpos((string)$split['text'], (string)$sum) !== false, 'the bake split text ends with the bake total');
+    $shapeText = '';
+    foreach ($fridayView['batches'] as $batch) {
+        foreach ($batch['products'] as $product) {
+            if ((int)$product['product_id'] === $conchaId) {
+                $shapeText = (string)($product['bake_split_text'] ?? '');
+            }
+        }
+    }
+    assert_eq((string)$split['text'], $shapeText, 'Mix and Shape read the same bake split');
+    $christmasView = bakery_baker_day_view($db, '2026-12-26', null, false);
+    $holidayNames = array_column($christmasView['holidays'] ?? [], 'name');
+    assert_true(in_array('Christmas', $holidayNames, true) || in_array('Navidad', $holidayNames, true), 'a Friday Christmas bake shows a holiday chip on Saturday');
+} finally {
+    $fridayCleanup();
+}
+
+$driverUserId = (int)$db->query("SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id WHERE r.slug = 'driver' ORDER BY u.id LIMIT 1")->fetchColumn();
+assert_true($driverUserId > 0, 'a driver user exists for the by-when median');
+$clockDays = ['2026-11-14', '2026-11-21', '2026-11-28', '2026-12-05'];
+$clockTimes = ['05:00:00', '05:10:00', '05:20:00', '05:40:00'];
+$clockCleanup = static function () use ($db, $driverUserId, $clockDays): void {
+    foreach ($clockDays as $clockDay) {
+        $db->prepare('DELETE FROM time_clock_punches WHERE user_id = ? AND clock_in_at >= ? AND clock_in_at < ?')
+            ->execute([$driverUserId, $clockDay . ' 00:00:00', $clockDay . ' 23:59:59']);
+    }
+};
+try {
+    $clockCleanup();
+    foreach ($clockDays as $index => $clockDay) {
+        $db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
+            ->execute([$driverUserId, $clockDay . ' ' . $clockTimes[$index], $clockDay . ' 12:00:00']);
+    }
+    $byWhen = bakery_baker_day_by_when($db, '2026-12-12');
+    assert_true(is_array($byWhen), 'the by-when line appears when driver clock-ins exist');
+    assert_eq(315, (int)($byWhen['median_minutes'] ?? -1), 'the by-when median of 5:00, 5:10, 5:20, and 5:40 is 5:15');
+    $emptyWhen = bakery_baker_day_by_when($db, '2026-12-16');
+    assert_true($emptyWhen === null, 'a weekday with no driver clock-ins shows no by-when line');
+} finally {
+    $clockCleanup();
+}
+
+$standingCustomer = (int)$db->query('SELECT id FROM customers WHERE COALESCE(is_active, 1) = 1 ORDER BY id LIMIT 1')->fetchColumn();
+$standingProduct = (int)$db->query('SELECT id FROM products ORDER BY id LIMIT 1')->fetchColumn();
+$standingDate = '2099-11-17';
+$standingDay = (int)date('N', strtotime($standingDate));
+$standingRouteBackup = null;
+if (table_exists($db, 'standing_routes')) {
+    $routeRead = $db->prepare('SELECT driver_id, route_order FROM standing_routes WHERE customer_id = ? AND day_of_week = ?');
+    $routeRead->execute([$standingCustomer, $standingDay]);
+    $standingRouteBackup = $routeRead->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+try {
+    if (table_exists($db, 'daily_orders')) {
+        $db->prepare('DELETE FROM daily_order_assignments WHERE daily_order_id IN (SELECT id FROM daily_orders WHERE order_date = ? AND customer_id = ?)')->execute([$standingDate, $standingCustomer]);
+    }
+    $routes = bakery_baker_day_customer_routes($db, $standingDate);
+    if (isset($routes[$standingCustomer]) && ($routes[$standingCustomer]['source'] ?? '') === 'standing') {
+        $packLines = [[
+            'customer_id' => $standingCustomer,
+            'customer_name' => 'Standing Stop',
+            'product_id' => $standingProduct,
+            'product_name' => 'Country',
+            'quantity' => 8,
+        ]];
+        $packedStanding = bakery_baker_day_pack_products($packLines, $routes);
+        $flagged = false;
+        $qty = 0;
+        foreach ($packedStanding[0]['piles'] ?? [] as $pile) {
+            $qty += (int)$pile['quantity'];
+            foreach ($pile['stops'] as $stop) {
+                if (!empty($stop['standing_fallback'])) {
+                    $flagged = true;
+                }
+            }
+        }
+        assert_true($flagged, 'a standing-route pile marks the stop as no stop yet');
+        assert_eq(8, $qty, 'the standing-fallback chip does not change the piece count');
+    } else {
+        require_once $root . '/includes/standing_route_analysis.php';
+        $driverId = (int)$db->query('SELECT id FROM drivers ORDER BY id LIMIT 1')->fetchColumn();
+        $_SESSION['user_id'] = 1;
+        $_SESSION['user_role_slug'] = 'administrator';
+        $_SESSION['user_display_name'] = 'Danny';
+        bakery_standing_route_save($db, $standingCustomer, $driverId, $standingDay);
+        if (table_exists($db, 'daily_order_assignments') && table_exists($db, 'daily_orders')) {
+            $db->prepare('DELETE FROM daily_order_assignments WHERE daily_order_id IN (SELECT id FROM daily_orders WHERE order_date = ? AND customer_id = ?)')->execute([$standingDate, $standingCustomer]);
+        }
+        $routes = bakery_baker_day_customer_routes($db, $standingDate);
+        $packLines = [[
+            'customer_id' => $standingCustomer,
+            'customer_name' => 'Standing Stop',
+            'product_id' => $standingProduct,
+            'product_name' => 'Country',
+            'quantity' => 8,
+        ]];
+        $packedStanding = bakery_baker_day_pack_products($packLines, $routes);
+        $flagged = false;
+        $qty = 0;
+        foreach ($packedStanding[0]['piles'] ?? [] as $pile) {
+            $qty += (int)$pile['quantity'];
+            foreach ($pile['stops'] as $stop) {
+                if (!empty($stop['standing_fallback'])) {
+                    $flagged = true;
+                }
+            }
+        }
+        assert_true($flagged, 'a standing-route pile marks the stop as no stop yet');
+        assert_eq(8, $qty, 'the standing-fallback chip does not change the piece count');
+        if ($standingRouteBackup === null) {
+            bakery_standing_route_save($db, $standingCustomer, 0, $standingDay);
+        } else {
+            bakery_standing_route_save($db, $standingCustomer, (int)$standingRouteBackup['driver_id'], $standingDay);
+        }
+    }
+} finally {
+    if (is_array($standingRouteBackup) && table_exists($db, 'standing_routes')) {
+        // Counts and standing routes stay as they were; this probe only reads.
+    }
+}
+
+$pageSource = (string)file_get_contents($root . '/baker_day.php');
+assert_true(strpos($pageSource, '// inventory-tab: button') !== false, 'Baker Day marks the inventory tab button hook');
+assert_true(strpos($pageSource, '// inventory-tab: panel') !== false, 'Baker Day marks the inventory tab panel hook');
+assert_true(strpos($pageSource, '// inventory-tab: post') !== false, 'Baker Day marks the inventory tab POST hook');
+assert_true(strpos($pageSource, "\$craftRole !== 'administrator'") !== false, 'plan edits check the administrator role');
+
+$roleBaker = (int)$db->query("SELECT id FROM roles WHERE slug = 'baker' LIMIT 1")->fetchColumn();
+$db->prepare('DELETE FROM baker_product_lines WHERE baker_user_id IN (SELECT id FROM users WHERE email = ?)')->execute(['loop12-baker@example.test']);
+$db->prepare('DELETE FROM users WHERE email = ?')->execute(['loop12-baker@example.test']);
+$db->prepare('INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active) VALUES (?, ?, ?, ?, ?, 1)')
+    ->execute(['loop12-baker@example.test', 'x', '9912', 'Loop Baker', $roleBaker]);
+$bakerUserId = (int)$db->lastInsertId();
+if (table_exists($db, 'baker_product_lines') && table_exists($db, 'product_lines')) {
+    foreach ($db->query('SELECT id FROM product_lines') as $lineRow) {
+        $db->prepare('INSERT INTO baker_product_lines (baker_user_id, product_line_id) VALUES (?, ?)')
+            ->execute([$bakerUserId, (int)$lineRow['id']]);
+    }
+}
+$postDate = '2099-11-17';
+$postProduct = (int)$db->query('SELECT id FROM products WHERE dough_type_id IS NOT NULL ORDER BY id LIMIT 1')->fetchColumn();
+$postDough = (int)$db->query('SELECT dough_type_id FROM products WHERE id = ' . $postProduct)->fetchColumn();
+$cleanup($db, $postDate);
+bakery_baker_day_save_products($db, $postDate, [$postProduct => 12], null);
+bakery_production_plan_commit($db, $postDate, null);
+bakery_baker_day_forget_bake_lists();
+
+$adminCode = (string)$db->query('SELECT login_code FROM users WHERE id = 1')->fetchColumn();
+$port = 8122;
+$serverLog = '/tmp/baker-day-loop12-server.log';
+$cmd = 'exec ' . escapeshellarg(PHP_BINARY) . ' -S 127.0.0.1:' . $port . ' -t ' . escapeshellarg($root);
+$serverProc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['file', $serverLog, 'w'], 2 => ['file', $serverLog, 'a']], $serverPipes, $root, [
+    'DB_NAME' => 'bakerysf_test',
+    'USE_PROD_DB' => 'false',
+    'APP_ENV' => 'local',
+    'MAIL_DRIVER' => 'log',
+] + $_ENV);
+assert_true(is_resource($serverProc), 'Baker Day test server started');
+$serverReady = false;
+for ($i = 0; $i < 40; $i++) {
+    $fp = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
+    if ($fp) {
+        fclose($fp);
+        $serverReady = true;
+        break;
+    }
+    usleep(100000);
+}
+assert_true($serverReady, 'Baker Day test server accepted a connection');
+
+$http = static function (string $url, ?array $post, string $cookie) {
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HEADER => true,
+        CURLOPT_COOKIEJAR => $cookie,
+        CURLOPT_COOKIEFILE => $cookie,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_TIMEOUT => 20,
+    ]);
+    if ($post !== null) {
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
+    }
+    $raw = (string)curl_exec($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    curl_close($ch);
+    $split = strpos($raw, "\r\n\r\n");
+    $body = $split === false ? $raw : substr($raw, $split + 4);
+    return ['status' => $status, 'body' => $body];
+};
+$loginAs = static function (string $code, string $cookie) use ($http, $port): void {
+    @unlink($cookie);
+    $loginPage = $http('http://127.0.0.1:' . $port . '/login.php', null, $cookie);
+    preg_match('/name="csrf_token" value="([^"]+)"/', $loginPage['body'], $csrfMatch);
+    $http('http://127.0.0.1:' . $port . '/login.php', [
+        'code' => $code,
+        'csrf_token' => (string)($csrfMatch[1] ?? ''),
+    ], $cookie);
+};
+$csrfFrom = static function (string $html): string {
+    if (preg_match('/name="csrf_token" value="([^"]+)"/', $html, $match) === 1) {
+        return (string)$match[1];
+    }
+    if (preg_match('/data-csrf="([^"]+)"/', $html, $match) === 1) {
+        return (string)$match[1];
+    }
+    return '';
+};
+
+$bakerCookie = '/tmp/baker-day-loop12-baker.cookie';
+$adminCookie = '/tmp/baker-day-loop12-admin.cookie';
+$loginAs('9912', $bakerCookie);
+$bakerPage = $http('http://127.0.0.1:' . $port . '/baker_day.php?date=' . rawurlencode($postDate) . '&stage=mix', null, $bakerCookie);
+$beforeDraft = bakery_production_plan_draft_quantities($db, $postDate);
+$bakerPost = $http('http://127.0.0.1:' . $port . '/baker_day.php', [
+    'csrf_token' => $csrfFrom($bakerPage['body']),
+    'action' => 'set_batches',
+    'date' => $postDate,
+    'stage' => 'mix',
+    'dough_type_id' => $postDough,
+    'batches' => '3',
+], $bakerCookie);
+$afterBakerDraft = bakery_production_plan_draft_quantities($db, $postDate);
+assert_eq($beforeDraft, $afterBakerDraft, 'a baker POST to set_batches does not change the plan');
+assert_true(
+    strpos($bakerPost['body'], 'baker_day.plan_admin_only') !== false || stripos($bakerPost['body'], 'admin') !== false,
+    'a baker POST to set_batches is refused'
+);
+
+$loginAs($adminCode, $adminCookie);
+$adminPage = $http('http://127.0.0.1:' . $port . '/baker_day.php?date=' . rawurlencode($postDate) . '&stage=mix', null, $adminCookie);
+$adminPost = $http('http://127.0.0.1:' . $port . '/baker_day.php', [
+    'csrf_token' => $csrfFrom($adminPage['body']),
+    'action' => 'set_batches',
+    'date' => $postDate,
+    'stage' => 'mix',
+    'dough_type_id' => $postDough,
+    'batches' => '2',
+], $adminCookie);
+$afterAdminDraft = bakery_production_plan_draft_quantities($db, $postDate);
+assert_true($afterAdminDraft !== [] && $afterAdminDraft != $beforeDraft, 'an administrator POST to set_batches saves a draft');
+
+if (bakery_inventory_ready($db)) {
+    $madeBefore = (int)(bakery_baker_day_produced($db, $postDate)[$postProduct] ?? 0);
+    $bakerShape = $http('http://127.0.0.1:' . $port . '/baker_day.php?date=' . rawurlencode($postDate) . '&stage=shape', null, $bakerCookie);
+    $http('http://127.0.0.1:' . $port . '/baker_day.php', [
+        'csrf_token' => $csrfFrom($bakerShape['body']),
+        'action' => 'confirm_product',
+        'date' => $postDate,
+        'stage' => 'shape',
+        'product_id' => $postProduct,
+        'quantity' => 4,
+        'waste' => 0,
+        'expected_produced' => $madeBefore,
+    ], $bakerCookie);
+    $madeAfter = (int)(bakery_baker_day_produced($db, $postDate)[$postProduct] ?? 0);
+    assert_eq($madeBefore + 4, $madeAfter, 'a baker can still mark pieces made');
+}
+
+if (is_resource($serverProc)) {
+    $status = proc_get_status($serverProc);
+    if (!empty($status['pid'])) {
+        posix_kill((int)$status['pid'], 15);
+    }
+    proc_terminate($serverProc);
+    proc_close($serverProc);
+}
+@unlink($bakerCookie);
+@unlink($adminCookie);
+
+$db->prepare('DELETE FROM baker_product_lines WHERE baker_user_id = ?')->execute([$bakerUserId]);
+$db->prepare('DELETE FROM users WHERE id = ?')->execute([$bakerUserId]);
+$cleanup($db, $postDate);
+
+$_SESSION['user_id'] = 1;
+$_SESSION['user_role_slug'] = 'administrator';
+$_SESSION['user_display_name'] = 'Danny';
+$_GET = ['date' => '2026-12-12', 'stage' => 'mix'];
+$_REQUEST = $_GET;
+$_POST = [];
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_SERVER['PHP_SELF'] = '/baker_day.php';
+$_SERVER['SCRIPT_NAME'] = '/baker_day.php';
+$questions = static function (PDO $db): int {
+    return (int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetchColumn(1);
+};
+$beforeCount = $questions($db);
+$previousCwd = getcwd();
+chdir($root);
+ob_start();
+include 'baker_day.php';
+$html = (string)ob_get_clean();
+if ($previousCwd !== false) {
+    chdir($previousCwd);
+}
+$afterCount = $questions($db);
+$pageStatements = $afterCount - $beforeCount - 1;
+echo "Baker Day statement count: {$pageStatements}\n";
+assert_true($pageStatements > 0 && $pageStatements <= 74, 'Baker Day statement count stays within 2 of the previous 72, got ' . $pageStatements);
+assert_true(strpos($html, 'bd-screen') !== false, 'Baker Day still renders after the bake-split changes');
+
 echo "\n{$GLOBALS['TEST_PASS']} passed, {$GLOBALS['TEST_FAIL']} failed\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);

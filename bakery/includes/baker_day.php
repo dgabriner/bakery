@@ -13,6 +13,8 @@ require_once __DIR__ . '/formula_structure.php';
 require_once __DIR__ . '/staff_driver_profile.php';
 require_once __DIR__ . '/pack_list.php';
 require_once __DIR__ . '/production_cadence.php';
+require_once __DIR__ . '/route_load.php';
+require_once __DIR__ . '/exception_desk.php';
 
 function bakery_baker_day_zone(): DateTimeZone
 {
@@ -369,7 +371,7 @@ function bakery_baker_day_displayed_batches(array $batch): float
 function bakery_baker_day_working_quantities(PDO $db, string $date): array
 {
     $quantities = [];
-    $bakeList = bakery_production_bake_list($db, $date);
+    $bakeList = bakery_baker_day_bake_list($db, $date);
     foreach ($bakeList['items'] as $item) {
         $quantities[(int)$item['product_id']] = (int)$item['bake_quantity'];
     }
@@ -398,6 +400,7 @@ function bakery_baker_day_save_products(PDO $db, string $date, array $quantities
         return;
     }
     bakery_production_plan_save_targets($db, [$date => $planned], $allowed, $userId);
+    bakery_baker_day_forget_bake_lists();
 }
 
 /**
@@ -576,6 +579,7 @@ function bakery_baker_day_customer_routes(PDO $db, string $date): array
                 'driver_id' => (int)$assign['driver_id'],
                 'driver_name' => (string)$assign['driver_name'],
                 'route_order' => (int)$assign['route_order'],
+                'source' => 'dated',
             ];
         }
     }
@@ -605,6 +609,7 @@ function bakery_baker_day_customer_routes(PDO $db, string $date): array
                 'driver_id' => (int)$route['driver_id'],
                 'driver_name' => (string)$route['driver_name'],
                 'route_order' => (int)$route['route_order'],
+                'source' => 'standing',
             ];
         }
     }
@@ -634,6 +639,7 @@ function bakery_baker_day_pack_products(array $lines, array $routesByCustomer): 
         $route = $routesByCustomer[$customerId] ?? null;
         $driverName = is_array($route) ? (string)($route['driver_name'] ?? '') : '';
         $driverId = is_array($route) ? (int)($route['driver_id'] ?? 0) : 0;
+        $standingFallback = is_array($route) && (($route['source'] ?? '') === 'standing');
         $pileKind = bakery_baker_day_customer_pile($customerName);
         if ($pileKind === 'route') {
             $pileKey = $driverId > 0 ? 'driver:' . $driverId : 'unassigned';
@@ -672,6 +678,7 @@ function bakery_baker_day_pack_products(array $lines, array $routesByCustomer): 
             'customer_name' => $customerName,
             'quantity' => $quantity,
             'driver_name' => $driverName,
+            'standing_fallback' => $standingFallback,
         ];
     }
 
@@ -794,6 +801,7 @@ function bakery_baker_day_pack_customers(array $lines, array $routesByCustomer):
         $route = $routesByCustomer[$customerId] ?? null;
         $driverName = is_array($route) ? (string)($route['driver_name'] ?? '') : '';
         $driverId = is_array($route) ? (int)($route['driver_id'] ?? 0) : 0;
+        $standingFallback = is_array($route) && (($route['source'] ?? '') === 'standing');
         $pileKind = bakery_baker_day_customer_pile($customerName);
         if (!isset($customers[$customerId])) {
             $customers[$customerId] = [
@@ -803,6 +811,7 @@ function bakery_baker_day_pack_customers(array $lines, array $routesByCustomer):
                 'driver_id' => $driverId,
                 'driver_name' => $driverName,
                 'pile_kind' => $pileKind,
+                'standing_fallback' => $standingFallback,
                 'quantity' => 0,
                 'products' => [],
             ];
@@ -1042,7 +1051,8 @@ function bakery_baker_day_status(array $bakeList, array $working): array
  */
 function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = null, bool $useDraftOverlay = true): array
 {
-    $juan = bakery_production_bake_list($db, $date);
+    bakery_baker_day_preload_bake_lists($db, $date);
+    $juan = bakery_baker_day_bake_list($db, $date);
     $workingAll = bakery_baker_day_working_quantities($db, $date);
     $juanQuantities = [];
     $demandByProduct = [];
@@ -1132,6 +1142,8 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
             $prod['tray_hint'] = $trayHint;
             $prod['completion_state'] = $state;
             $prod['make_ahead_text'] = '';
+            $prod['bake_split_text'] = '';
+            $prod['short_flag'] = false;
 
             if ($plannedQty > 0) {
                 $totalProducts++;
@@ -1247,6 +1259,24 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
     }
     unset($batchForAhead);
 
+    $bakeSplits = bakery_baker_day_bake_splits($db, $date, $juanScoped, $bakerProductIds, $batches);
+    $shortageIds = bakery_baker_day_shortage_ids($db, $date, $bakerProductIds);
+    foreach ($batches as &$batchForSplit) {
+        foreach ($batchForSplit['products'] as &$prodForSplit) {
+            $splitPid = (int)$prodForSplit['product_id'];
+            $prodForSplit['bake_split_text'] = (string)($bakeSplits[$splitPid]['text'] ?? '');
+            $madeNow = max(0, (int)($prodForSplit['made_quantity'] ?? 0));
+            $neededNow = max(0, (int)($prodForSplit['planned_quantity'] ?? 0));
+            $prodForSplit['short_flag'] = isset($shortageIds[$splitPid]) || ($neededNow > 0 && $madeNow < $neededNow);
+        }
+        unset($prodForSplit);
+    }
+    unset($batchForSplit);
+
+    $cycle = function_exists('bakery_production_cycle_window')
+        ? bakery_production_cycle_window($db, $date, $bakerProductIds)
+        : ['selected_date' => $date, 'home_delivery_date' => $date, 'bake_dates' => [], 'families' => [], 'days' => []];
+
     return [
         'date' => $date,
         'batches' => $batches,
@@ -1274,9 +1304,7 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
             'percent' => $targetUnits > 0 ? (int)round(($madeUnits / $targetUnits) * 100) : 0,
             'all_complete' => $targetUnits > 0 && $leftUnits === 0,
         ],
-        'cycle' => function_exists('bakery_production_cycle_window')
-            ? bakery_production_cycle_window($db, $date, $bakerProductIds)
-            : ['selected_date' => $date, 'home_delivery_date' => $date, 'bake_dates' => [], 'families' => [], 'days' => []],
+        'cycle' => $cycle,
         'bake_list' => $juanScoped,
         'make_ahead_notes' => $makeAheadNotes,
         'commit_diff' => $commitDiff,
@@ -1284,6 +1312,10 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
         'status' => bakery_baker_day_status($juanScoped, $working),
         'working' => $activeQuantities,
         'draft_working' => $working,
+        'bake_splits' => $bakeSplits,
+        'shortage_ids' => $shortageIds,
+        'by_when' => bakery_baker_day_by_when($db, $date),
+        'holidays' => bakery_baker_day_bake_holidays($date, $bakeSplits),
     ];
 }
 
@@ -1388,7 +1420,9 @@ function bakery_baker_day_publish(PDO $db, string $date, ?int $userId): array
         }
     }
     bakery_baker_day_save_products($db, $date, $planned, $userId);
-    return bakery_production_plan_commit($db, $date, $userId);
+    $committed = bakery_production_plan_commit($db, $date, $userId);
+    bakery_baker_day_forget_bake_lists();
+    return $committed;
 }
 
 /**
@@ -1599,4 +1633,302 @@ function bakery_baker_day_set_produced(
         'Baker Day corrected total made',
         $expectedProduced
     );
+}
+
+/**
+ * @return array<string,array<string,mixed>>
+ */
+function &bakery_baker_day_bake_list_cache(): array
+{
+    static $cache = [];
+    return $cache;
+}
+
+function bakery_baker_day_bake_list(PDO $db, string $date): array
+{
+    $cache = &bakery_baker_day_bake_list_cache();
+    if (!isset($cache[$date])) {
+        $cache[$date] = bakery_production_bake_list($db, $date);
+    }
+    return $cache[$date];
+}
+
+function bakery_baker_day_forget_bake_lists(): void
+{
+    $cache = &bakery_baker_day_bake_list_cache();
+    $cache = [];
+}
+
+/**
+ * Load bake lists for every delivery day this bake covers, before the cycle
+ * window asks for the same lists again.
+ */
+function bakery_baker_day_preload_bake_lists(PDO $db, string $deliveryDate): void
+{
+    foreach (bakery_baker_day_bake_cover_dates($deliveryDate) as $coverDate) {
+        bakery_baker_day_bake_list($db, $coverDate);
+    }
+}
+
+/**
+ * Delivery dates in the bake that feeds this sheet.
+ *
+ * @return list<string>
+ */
+function bakery_baker_day_bake_cover_dates(string $deliveryDate): array
+{
+    $dates = [];
+    foreach (bakery_production_cadence_delivery_legs($deliveryDate) as $leg) {
+        foreach ($leg['cover_dates'] as $coverDate) {
+            $dates[(string)$coverDate] = true;
+        }
+    }
+    if (function_exists('bakery_production_make_ahead_window')) {
+        // Make-ahead windows are product-specific; the cadence legs already
+        // name the usual bake. Extra make-ahead dates are added by the split.
+    }
+    if ($dates === []) {
+        $dates[$deliveryDate] = true;
+    }
+    $out = array_keys($dates);
+    sort($out);
+    return $out;
+}
+
+/**
+ * Per-product bake total and the delivery-day split, from bake lists and
+ * make-ahead helpers. Does not recompute demand.
+ *
+ * @param array<string,mixed> $bakeList
+ * @return array<int,array{text:string,total:int,parts:list<array{date:string,label:string,quantity:int}>,cover_dates:list<string>}>
+ */
+function bakery_baker_day_bake_splits(PDO $db, string $deliveryDate, array $bakeList, ?array $bakerProductIds = null, array $batches = []): array
+{
+    $allowed = is_array($bakerProductIds) ? array_flip($bakerProductIds) : null;
+    $lineByProduct = [];
+    foreach ($batches as $batch) {
+        $lineName = (string)($batch['product_line_name'] ?? '');
+        foreach ($batch['products'] ?? [] as $product) {
+            $lineByProduct[(int)($product['product_id'] ?? 0)] = $lineName;
+        }
+    }
+
+    $short = function_exists('bakery_day_names') ? bakery_day_names(true) : [];
+    $out = [];
+    foreach ($bakeList['items'] ?? [] as $item) {
+        $pid = (int)($item['product_id'] ?? 0);
+        if ($pid <= 0 || ($allowed !== null && !isset($allowed[$pid]))) {
+            continue;
+        }
+        $parts = [];
+        $coverDates = [];
+        $aheadCover = is_array($item['ahead_cover_dates'] ?? null) ? $item['ahead_cover_dates'] : [];
+        $aheadByDate = is_array($item['ahead_by_date'] ?? null) ? $item['ahead_by_date'] : [];
+        if ((int)($item['make_ahead_days'] ?? 0) > 0 && count($aheadCover) > 1) {
+            $coverDates = array_values($aheadCover);
+            foreach ($coverDates as $coverDate) {
+                $parts[] = [
+                    'date' => (string)$coverDate,
+                    'label' => bakery_baker_day_short_day((string)$coverDate, $short),
+                    'quantity' => (int)($aheadByDate[$coverDate] ?? 0),
+                ];
+            }
+        } else {
+            $family = bakery_production_cadence_family($lineByProduct[$pid] ?? '');
+            $bakeDate = bakery_production_cadence_bake_date_for_delivery($family, $deliveryDate);
+            $coverDates = $bakeDate ? bakery_production_cadence_cover_dates($family, $bakeDate) : [$deliveryDate];
+            if ($coverDates === []) {
+                $coverDates = [$deliveryDate];
+            }
+            foreach ($coverDates as $coverDate) {
+                $dayList = bakery_baker_day_bake_list($db, (string)$coverDate);
+                $qty = 0;
+                foreach ($dayList['items'] ?? [] as $dayItem) {
+                    if ((int)($dayItem['product_id'] ?? 0) === $pid) {
+                        $qty = (int)($dayItem['bake_quantity'] ?? 0);
+                        break;
+                    }
+                }
+                $parts[] = [
+                    'date' => (string)$coverDate,
+                    'label' => bakery_baker_day_short_day((string)$coverDate, $short),
+                    'quantity' => $qty,
+                ];
+            }
+        }
+        if (count($parts) <= 1) {
+            continue;
+        }
+        $total = 0;
+        $bits = [];
+        foreach ($parts as $part) {
+            $total += (int)$part['quantity'];
+            $bits[] = $part['label'] . ' ' . (int)$part['quantity'];
+        }
+        $out[$pid] = [
+            'text' => implode(' + ', $bits) . ' = ' . $total,
+            'total' => $total,
+            'parts' => $parts,
+            'cover_dates' => $coverDates,
+        ];
+    }
+    return $out;
+}
+
+/**
+ * @param array<int,string> $short
+ */
+function bakery_baker_day_short_day(string $date, array $short): string
+{
+    $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+    $weekday = $parsed instanceof DateTimeImmutable ? (int)$parsed->format('N') : 0;
+    return (string)($short[$weekday] ?? $date);
+}
+
+/**
+ * Product ids the existing shortage handler marks short for this date.
+ *
+ * @return array<int,true>
+ */
+function bakery_baker_day_shortage_ids(PDO $db, string $date, ?array $bakerProductIds = null): array
+{
+    if (!function_exists('bakery_exception_desk_product_shortages')) {
+        return [];
+    }
+    $ids = [];
+    foreach (bakery_exception_desk_product_shortages($db, $date, $bakerProductIds) as $row) {
+        $pid = (int)($row['product_id'] ?? 0);
+        if ($pid > 0) {
+            $ids[$pid] = true;
+        }
+    }
+    return $ids;
+}
+
+/**
+ * Median first driver clock-in over the last 4 same weekdays, plus route_start
+ * when that setting is stored. Null when there is no clock-in data.
+ *
+ * @return array{median_label:string,route_start_label:string,sample_days:int}|null
+ */
+function bakery_baker_day_by_when(PDO $db, string $deliveryDate): ?array
+{
+    if (!table_exists($db, 'time_clock_punches') || !table_exists($db, 'users')) {
+        return null;
+    }
+    $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $deliveryDate, bakery_baker_day_zone());
+    if (!$parsed instanceof DateTimeImmutable || $parsed->format('Y-m-d') !== $deliveryDate) {
+        return null;
+    }
+    $weekday = (int)$parsed->format('N');
+    $days = [];
+    $cursor = $parsed->modify('-1 day');
+    while (count($days) < 4) {
+        if ((int)$cursor->format('N') === $weekday) {
+            $days[] = $cursor->format('Y-m-d');
+        }
+        $cursor = $cursor->modify('-1 day');
+        if (count($days) === 0 && $cursor < $parsed->modify('-60 days')) {
+            break;
+        }
+    }
+    if ($days === []) {
+        return null;
+    }
+    $placeholders = implode(',', array_fill(0, count($days), '?'));
+    $driverClause = '0';
+    if (column_exists($db, 'users', 'driver_id')) {
+        $driverClause = '(u.driver_id IS NOT NULL AND u.driver_id > 0)';
+    }
+    if (table_exists($db, 'roles') && column_exists($db, 'users', 'role_id')) {
+        $driverClause .= " OR EXISTS (SELECT 1 FROM roles r WHERE r.id = u.role_id AND r.slug IN ('driver', 'driver_assistant'))";
+    }
+    $stmt = $db->prepare(
+        "SELECT DATE(p.clock_in_at) AS work_date, MIN(p.clock_in_at) AS first_in
+         FROM time_clock_punches p
+         INNER JOIN users u ON u.id = p.user_id
+         WHERE ($driverClause)
+           AND DATE(p.clock_in_at) IN ($placeholders)
+         GROUP BY DATE(p.clock_in_at)"
+    );
+    $stmt->execute($days);
+    $minutes = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $stamp = (string)($row['first_in'] ?? '');
+        $ts = strtotime($stamp);
+        if ($ts === false) {
+            continue;
+        }
+        $minutes[] = ((int)date('G', $ts) * 60) + (int)date('i', $ts);
+    }
+    if ($minutes === []) {
+        return null;
+    }
+    sort($minutes);
+    $count = count($minutes);
+    $mid = intdiv($count, 2);
+    $median = $count % 2 === 1
+        ? $minutes[$mid]
+        : (int)round(($minutes[$mid - 1] + $minutes[$mid]) / 2);
+    $medianStamp = sprintf('2000-01-01 %02d:%02d:00', intdiv($median, 60), $median % 60);
+    $medianLabel = function_exists('bakery_locale_time')
+        ? bakery_locale_time($medianStamp)
+        : sprintf('%d:%02d', intdiv($median, 60), $median % 60);
+
+    $routeLabel = '';
+    if (function_exists('bakery_route_load_ready') && bakery_route_load_ready($db)) {
+        $settings = bakery_route_load_settings($db);
+        $routeStart = trim((string)($settings['route_start'] ?? ''));
+        if ($routeStart !== '') {
+            $routeLabel = function_exists('bakery_locale_time')
+                ? bakery_locale_time('2000-01-01 ' . $routeStart)
+                : $routeStart;
+        }
+    }
+
+    return [
+        'median_label' => $medianLabel,
+        'route_start_label' => $routeLabel,
+        'sample_days' => $count,
+        'median_minutes' => $median,
+    ];
+}
+
+/**
+ * Holidays that fall on the bake day or a covered delivery day.
+ *
+ * @param array<int,array<string,mixed>> $bakeSplits
+ * @return list<array{date:string,name:string}>
+ */
+function bakery_baker_day_bake_holidays(string $deliveryDate, array $bakeSplits): array
+{
+    $dates = [];
+    foreach (bakery_production_cadence_delivery_legs($deliveryDate) as $leg) {
+        $dates[(string)$leg['bake_date']] = true;
+        foreach ($leg['cover_dates'] as $coverDate) {
+            $dates[(string)$coverDate] = true;
+        }
+    }
+    foreach ($bakeSplits as $split) {
+        foreach ($split['cover_dates'] ?? [] as $coverDate) {
+            $dates[(string)$coverDate] = true;
+        }
+    }
+    $dates[$deliveryDate] = true;
+    $locale = function_exists('bakery_locale') ? bakery_locale() : 'en';
+    $out = [];
+    foreach (array_keys($dates) as $date) {
+        $holiday = bakery_production_holiday_for_date((string)$date);
+        if ($holiday === null) {
+            continue;
+        }
+        $out[] = [
+            'date' => (string)$date,
+            'name' => $locale === 'es' ? (string)$holiday['name_es'] : (string)$holiday['name_en'],
+        ];
+    }
+    usort($out, static function (array $a, array $b): int {
+        return strcmp($a['date'], $b['date']);
+    });
+    return $out;
 }
