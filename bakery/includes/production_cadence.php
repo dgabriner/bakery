@@ -439,11 +439,16 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
     }
 
     $demandByDate = [];
+    $demandMemo = function_exists('bakery_demand_review_memo_enabled') && bakery_demand_review_memo_enabled();
     foreach (array_keys($neededDates) as $coverDate) {
-        if (!isset($cache['demand'][$coverDate])) {
-            $cache['demand'][$coverDate] = bakery_operating_demand_by_product($db, $coverDate);
+        if ($demandMemo && isset($cache['demand'][$coverDate])) {
+            $demandByDate[$coverDate] = $cache['demand'][$coverDate];
+            continue;
         }
-        $demandByDate[$coverDate] = $cache['demand'][$coverDate];
+        $demandByDate[$coverDate] = bakery_operating_demand_by_product($db, $coverDate);
+        if ($demandMemo) {
+            $cache['demand'][$coverDate] = $demandByDate[$coverDate];
+        }
     }
 
     $out = [];
