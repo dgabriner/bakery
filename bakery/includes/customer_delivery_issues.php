@@ -692,9 +692,7 @@ function bakery_change_request_format_row(array $row): array
         'is_open' => $status === 'pending',
         'staff_note' => isset($meta['staff_note']) ? (string)$meta['staff_note'] : '',
         'created_at' => (string)$row['created_at'],
-        'created_at_label' => function_exists('format_date')
-            ? format_date($row['created_at'], 'M j, Y g:i A')
-            : (string)$row['created_at'],
+        'created_at_label' => bakery_service_issues_datetime_label((string)$row['created_at']),
         'resolved_at' => $row['resolved_at'] ?? null,
         'customer_url' => 'customer_record.php?customer_id=' . (int)$row['customer_id'],
         'metadata' => $meta,
@@ -767,31 +765,28 @@ function bakery_change_request_close(PDO $db, int $requestId, string $outcome, s
     return bakery_change_request_get_manager($db, $requestId);
 }
 
-/**
- * Prefer the catalog string. Until the integrator adds the key, store a
- * readable sentence instead of the raw key.
- *
- * @param array<string,scalar|null> $params
- */
-function bakery_change_request_notice_text(string $key, array $params, string $english, string $spanish): string
+/** Localized calendar label for a Y-m-d or datetime value. */
+function bakery_service_issues_date_label(string $value, bool $withWeekday = false, bool $withYear = false): string
 {
-    $text = bakery_t($key, $params);
-    if ($text !== $key) {
-        return $text;
+    $raw = substr(trim($value), 0, 10);
+    $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $raw);
+    if (!$dt || !function_exists('bakery_localized_date_label')) {
+        return $value;
     }
-    $fallback = (function_exists('bakery_locale') && bakery_locale() === 'es') ? $spanish : $english;
-    foreach ($params as $name => $value) {
-        $token = ltrim((string)$name, ':');
-        if ($token === '') {
-            continue;
-        }
-        $fallback = str_replace(':' . $token, (string)$value, $fallback);
-    }
-    return $fallback;
+    return bakery_localized_date_label($dt, $withYear, $withWeekday);
+}
+
+/** Localized date plus the clock time already stored on the row. */
+function bakery_service_issues_datetime_label(string $value): string
+{
+    $date = bakery_service_issues_date_label($value, false, true);
+    $time = function_exists('format_date') ? format_date($value, 'g:i A') : '';
+    return $time !== '' ? $date . ' ' . $time : $date;
 }
 
 /**
  * One in-app notice through the public notify helper on main.
+ * Title and message are built in the store's language when loop 04's helper exists.
  *
  * @param array<string,mixed> $request
  */
@@ -804,44 +799,33 @@ function bakery_change_request_notify_customer(PDO $db, array $request, string $
         return null;
     }
 
-    $dateLabel = function_exists('format_date')
-        ? format_date($request['order_date'], 'l, M j')
-        : (string)$request['order_date'];
-    if ($outcome === 'declined') {
-        $title = bakery_change_request_notice_text(
-            'portal.notify_change_declined_title',
-            ['date' => $dateLabel],
-            'We could not make the change for :date',
-            'No pudimos hacer el cambio del :date'
-        );
-        $message = bakery_change_request_notice_text(
-            'portal.notify_change_declined_message',
-            ['reason' => $note],
-            'The bakery could not do this: :reason',
-            'La panadería no pudo hacerlo: :reason'
-        );
-        $dedupe = 'change_request_declined:' . (int)$request['id'];
-    } else {
-        $title = bakery_change_request_notice_text(
-            'portal.notify_change_done_title',
-            ['date' => $dateLabel],
-            'Your request for :date is done',
-            'Ya atendimos su pedido del :date'
-        );
+    $build = static function () use ($request, $outcome, $note): array {
+        $dateLabel = bakery_service_issues_date_label((string)$request['order_date'], true, false);
+        if ($outcome === 'declined') {
+            return [
+                bakery_t('portal.notify_change_declined_title', ['date' => $dateLabel]),
+                bakery_t('portal.notify_change_declined_message', ['reason' => $note]),
+                'change_request_declined:' . (int)$request['id'],
+            ];
+        }
         $message = $note !== ''
-            ? bakery_change_request_notice_text(
-                'portal.notify_change_done_message_note',
-                ['note' => $note],
-                'The bakery took care of your request. :note',
-                'La panadería atendió su solicitud. :note'
-            )
-            : bakery_change_request_notice_text(
-                'portal.notify_change_done_message',
-                [],
-                'The bakery took care of your request.',
-                'La panadería atendió su solicitud.'
-            );
-        $dedupe = 'change_request_done:' . (int)$request['id'];
+            ? bakery_t('portal.notify_change_done_message_note', ['note' => $note])
+            : bakery_t('portal.notify_change_done_message');
+        return [
+            bakery_t('portal.notify_change_done_title', ['date' => $dateLabel]),
+            $message,
+            'change_request_done:' . (int)$request['id'],
+        ];
+    };
+
+    if (function_exists('bakery_customer_notification_with_locale')) {
+        [$title, $message, $dedupe] = bakery_customer_notification_with_locale(
+            $db,
+            (int)$request['customer_id'],
+            $build
+        );
+    } else {
+        [$title, $message, $dedupe] = $build();
     }
 
     $event = defined('BAKERY_CN_SERVICE_CHANGE_REQUESTED')
@@ -865,21 +849,33 @@ function bakery_change_request_notify_customer(PDO $db, array $request, string $
 }
 
 /**
- * Until loop 01 lands a cut-off helper, every open request needs a person.
+ * A pending request alerts when its delivery date is yesterday or later.
+ * When loop 01's cut-off helper exists, the request must also have been
+ * created after that cut-off. Otherwise every recent open request alerts.
  *
  * @param array<string,mixed> $row
  */
-function bakery_change_request_needs_staff_alert(array $row): bool
+function bakery_change_request_needs_staff_alert(array $row, ?string $today = null): bool
 {
-    foreach ([
-        'bakery_customer_change_request_after_cutoff',
-        'bakery_portal_change_request_after_cutoff',
-    ] as $fn) {
-        if (function_exists($fn)) {
-            return (bool)$fn($row);
-        }
+    if (((string)($row['status'] ?? 'pending')) !== 'pending') {
+        return false;
     }
-    return ((string)($row['status'] ?? 'pending')) === 'pending';
+    $today = $today ?: date('Y-m-d');
+    $orderDate = substr((string)($row['order_date'] ?? ''), 0, 10);
+    $from = date('Y-m-d', strtotime($today . ' -1 day'));
+    if ($orderDate === '' || $orderDate < $from) {
+        return false;
+    }
+    if (!function_exists('bakery_portal_order_cutoff')) {
+        return true;
+    }
+    try {
+        $cutoff = bakery_portal_order_cutoff($orderDate);
+        $created = new DateTimeImmutable((string)($row['created_at'] ?? 'now'));
+        return $created > $cutoff;
+    } catch (Throwable $e) {
+        return true;
+    }
 }
 
 /**

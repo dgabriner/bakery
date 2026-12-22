@@ -156,7 +156,7 @@ require_once __DIR__ . '/includes/nav.php';
             <strong><?php echo bakery_ui_h($item['customer_name']); ?></strong>
             <span class="badge"><?php echo bakery_ui_h($item['status_label']); ?></span>
             <div class="issue-meta">
-              <?php echo bakery_ui_h(format_date($item['order_date'], 'M j, Y')); ?>
+              <?php echo bakery_ui_h(bakery_service_issues_date_label((string)$item['order_date'], false, true)); ?>
               · <?php echo bakery_ui_h($item['request_type_label']); ?>
               · <?php echo bakery_ui_h($item['created_at_label']); ?>
             </div>
@@ -173,7 +173,7 @@ require_once __DIR__ . '/includes/nav.php';
             <dt><?php bakery_te('issue.customer'); ?></dt>
             <dd><a href="<?php echo bakery_ui_h($requestDetail['customer_url']); ?>"><?php echo bakery_ui_h($requestDetail['customer_name']); ?></a></dd>
             <dt><?php bakery_te('issue.delivery_date'); ?></dt>
-            <dd><?php echo bakery_ui_h(format_date($requestDetail['order_date'], 'l, M j, Y')); ?></dd>
+            <dd><?php echo bakery_ui_h(bakery_service_issues_date_label((string)$requestDetail['order_date'], true, true)); ?></dd>
             <dt><?php bakery_te('issue.request_asked_label'); ?></dt>
             <dd><?php echo nl2br(bakery_ui_h($requestDetail['message'])); ?></dd>
             <dt><?php bakery_te('issue.request_when_label'); ?></dt>
@@ -226,7 +226,7 @@ require_once __DIR__ . '/includes/nav.php';
               $stopRow['kind'] === 'pause' ? 'issue.stop_pause_detail' : 'issue.stop_skip_detail',
               [
                   'store' => $stopRow['customer_name'],
-                  'day' => format_date($stopRow['delivery_date'], 'D, M j'),
+                  'day' => bakery_service_issues_date_label((string)$stopRow['delivery_date'], true, false),
                   'driver' => $stopRow['driver_name'],
               ]
           )); ?>

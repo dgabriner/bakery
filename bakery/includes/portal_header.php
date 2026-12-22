@@ -6,58 +6,119 @@ if (!defined('ACCESS_ALLOWED')) {
 
 }
 
-/**
- * Bakery phone stores can call or text. Empty when nothing is configured.
- */
-function bakery_portal_public_phone(): string
-{
-    if (!defined('TWILIO_FROM_NUMBER')) {
-        $twilio = __DIR__ . '/twilio_config.php';
-        if (is_readable($twilio)) {
-            require_once $twilio;
-        }
+if (!function_exists('bakery_portal_phone_digits')) {
+    function bakery_portal_phone_digits(string $phone): string
+    {
+        return preg_replace('/\D+/', '', $phone) ?: '';
     }
-    $raw = defined('TWILIO_FROM_NUMBER') ? trim((string)TWILIO_FROM_NUMBER) : '';
-    $digits = preg_replace('/\D+/', '', $raw) ?: '';
-    if (strlen($digits) < 10) {
-        return '';
-    }
-    return $raw !== '' ? $raw : $digits;
 }
 
-function bakery_portal_phone_href(string $phone): string
-{
-    $digits = preg_replace('/\D+/', '', $phone) ?: '';
-    if ($digits === '') {
-        return '';
+if (!function_exists('bakery_portal_phone_href')) {
+    function bakery_portal_phone_href(string $phone): string
+    {
+        $digits = bakery_portal_phone_digits($phone);
+        if (strlen($digits) < 10) {
+            return '';
+        }
+        if (strlen($digits) === 10) {
+            $digits = '1' . $digits;
+        }
+        return '+' . $digits;
     }
-    if (strlen($digits) === 10) {
-        $digits = '1' . $digits;
+}
+
+if (!function_exists('bakery_portal_read_phone_setting')) {
+    function bakery_portal_read_phone_setting(string $overrideKey, string $constant, string $envName): string
+    {
+        if (array_key_exists($overrideKey, $GLOBALS)) {
+            return trim((string)$GLOBALS[$overrideKey]);
+        }
+        if (defined($constant)) {
+            return trim((string)constant($constant));
+        }
+        $raw = $_ENV[$envName] ?? getenv($envName);
+        return is_string($raw) ? trim($raw) : '';
     }
-    return '+' . $digits;
+}
+
+/**
+ * Staffed bakery line for Call. Empty when BAKERY_STAFF_PHONE is not set.
+ * Tests may set $GLOBALS['bakery_portal_staff_phone_override'].
+ */
+if (!function_exists('bakery_portal_staff_phone')) {
+    function bakery_portal_staff_phone(): string
+    {
+        $raw = bakery_portal_read_phone_setting(
+            'bakery_portal_staff_phone_override',
+            'BAKERY_STAFF_PHONE',
+            'BAKERY_STAFF_PHONE'
+        );
+        return bakery_portal_phone_href($raw) !== '' ? $raw : '';
+    }
+}
+
+/**
+ * Texting number. Empty when Twilio has no from-number.
+ * Tests may set $GLOBALS['bakery_portal_text_phone_override'].
+ */
+if (!function_exists('bakery_portal_text_phone')) {
+    function bakery_portal_text_phone(): string
+    {
+        if (!defined('TWILIO_FROM_NUMBER') && !array_key_exists('bakery_portal_text_phone_override', $GLOBALS)) {
+            $twilio = __DIR__ . '/twilio_config.php';
+            if (is_readable($twilio)) {
+                require_once $twilio;
+            }
+        }
+        $raw = bakery_portal_read_phone_setting(
+            'bakery_portal_text_phone_override',
+            'TWILIO_FROM_NUMBER',
+            'TWILIO_FROM_NUMBER'
+        );
+        return bakery_portal_phone_href($raw) !== '' ? $raw : '';
+    }
+}
+
+/**
+ * Kept for callers that still ask for one public number.
+ * Prefers the staffed line, then the texting number.
+ */
+if (!function_exists('bakery_portal_public_phone')) {
+    function bakery_portal_public_phone(): string
+    {
+        $staff = bakery_portal_staff_phone();
+        return $staff !== '' ? $staff : bakery_portal_text_phone();
+    }
 }
 
 /**
  * Call and text links for a failed delivery or any portal surface.
- * Hidden when no public phone is configured. The server never sends a text.
+ * Call uses the staffed line. Text uses the Twilio number.
+ * The server never sends a text.
  */
-function bakery_portal_contact_links_html(bool $prominent = false): string
-{
-    $phone = bakery_portal_public_phone();
-    $href = bakery_portal_phone_href($phone);
-    if ($phone === '' || $href === '') {
-        return '';
+if (!function_exists('bakery_portal_contact_links_html')) {
+    function bakery_portal_contact_links_html(bool $prominent = false): string
+    {
+        $callHref = bakery_portal_phone_href(bakery_portal_staff_phone());
+        $textHref = bakery_portal_phone_href(bakery_portal_text_phone());
+        if ($callHref === '' && $textHref === '') {
+            return '';
+        }
+        $call = function_exists('bakery_t') ? bakery_t('portal.contact_call') : 'Call us';
+        $text = function_exists('bakery_t') ? bakery_t('portal.contact_text') : 'Text us';
+        $class = 'portal-contact-links' . ($prominent ? ' portal-contact-links--prominent' : '');
+        $esc = static function (string $value): string {
+            return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+        };
+        $html = '<div class="' . $class . '">';
+        if ($callHref !== '') {
+            $html .= '<a href="tel:' . $esc($callHref) . '">' . $esc($call) . '</a>';
+        }
+        if ($textHref !== '') {
+            $html .= '<a href="sms:' . $esc($textHref) . '">' . $esc($text) . '</a>';
+        }
+        return $html . '</div>';
     }
-    $call = function_exists('bakery_t') ? bakery_t('portal.contact_call') : 'Call us';
-    $text = function_exists('bakery_t') ? bakery_t('portal.contact_text') : 'Text us';
-    $class = 'portal-contact-links' . ($prominent ? ' portal-contact-links--prominent' : '');
-    $esc = static function (string $value): string {
-        return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
-    };
-    return '<div class="' . $class . '">'
-        . '<a href="tel:' . $esc($href) . '">' . $esc($call) . '</a>'
-        . '<a href="sms:' . $esc($href) . '">' . $esc($text) . '</a>'
-        . '</div>';
 }
 
 
@@ -155,13 +216,17 @@ if (isset($db) && function_exists('bakery_portal_customer_id')) {
   <h1 class="portal-top__name"><?php echo htmlspecialchars($portalCustomerName); ?></h1>
 
   <?php
-    $portalContactPhone = bakery_portal_public_phone();
-    $portalContactHref = bakery_portal_phone_href($portalContactPhone);
-    if ($portalContactPhone !== '' && $portalContactHref !== ''):
+    $portalCallHref = bakery_portal_phone_href(bakery_portal_staff_phone());
+    $portalTextHref = bakery_portal_phone_href(bakery_portal_text_phone());
+    if ($portalCallHref !== '' || $portalTextHref !== ''):
   ?>
   <span class="portal-top__contacts">
-    <a class="portal-top__contact" href="tel:<?php echo htmlspecialchars($portalContactHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('portal.contact_call'); ?></a>
-    <a class="portal-top__contact" href="sms:<?php echo htmlspecialchars($portalContactHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('portal.contact_text'); ?></a>
+    <?php if ($portalCallHref !== ''): ?>
+    <a class="portal-top__contact" href="tel:<?php echo htmlspecialchars($portalCallHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('portal.contact_call'); ?></a>
+    <?php endif; ?>
+    <?php if ($portalTextHref !== ''): ?>
+    <a class="portal-top__contact" href="sms:<?php echo htmlspecialchars($portalTextHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('portal.contact_text'); ?></a>
+    <?php endif; ?>
   </span>
   <?php endif; ?>
 

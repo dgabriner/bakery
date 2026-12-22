@@ -57,16 +57,17 @@ $adminId = (int)($adminStmt ? $adminStmt->fetchColumn() : 0);
 $assert($adminId > 0, 'A manager or administrator exists');
 $adminUser = ['id' => $adminId, 'role_slug' => 'manager', 'display_name' => 'Manager'];
 
-$skipDate = date('Y-m-d', strtotime('+3 days'));
-$emptyDate = date('Y-m-d', strtotime('+4 days'));
+$skipDate = date('Y-m-d', strtotime('+7 days'));
+$emptyDate = date('Y-m-d', strtotime('+8 days'));
 $requestDate = date('Y-m-d', strtotime('+5 days'));
 
 $createdOrderIds = [];
 $createdSkipIds = [];
+$createdPauseIds = [];
 $createdRequestIds = [];
 $createdNoticeKeys = [];
 
-$cleanup = static function () use ($db, &$createdOrderIds, &$createdSkipIds, &$createdRequestIds, &$createdNoticeKeys, $customerId): void {
+$cleanup = static function () use ($db, &$createdOrderIds, &$createdSkipIds, &$createdPauseIds, &$createdRequestIds, &$createdNoticeKeys, $customerId): void {
     foreach ($createdNoticeKeys as $key) {
         $db->prepare('DELETE FROM customer_notifications WHERE customer_id = ? AND dedupe_key = ?')
             ->execute([$customerId, $key]);
@@ -77,10 +78,34 @@ $cleanup = static function () use ($db, &$createdOrderIds, &$createdSkipIds, &$c
     foreach ($createdSkipIds as $id) {
         $db->prepare('DELETE FROM customer_delivery_skips WHERE id = ?')->execute([(int)$id]);
     }
+    foreach ($createdPauseIds as $id) {
+        $db->prepare('DELETE FROM customer_delivery_pauses WHERE id = ?')->execute([(int)$id]);
+    }
     foreach ($createdOrderIds as $id) {
         $db->prepare('DELETE FROM daily_order_assignments WHERE daily_order_id = ?')->execute([(int)$id]);
         $db->prepare('DELETE FROM daily_orders WHERE id = ?')->execute([(int)$id]);
     }
+};
+
+$insertOwnedStop = static function (string $date) use ($db, $customerId, $driverId, &$createdOrderIds): int {
+    $taken = $db->prepare('SELECT id FROM daily_orders WHERE customer_id = ? AND order_date = ? LIMIT 1');
+    $taken->execute([$customerId, $date]);
+    if ((int)$taken->fetchColumn() > 0) {
+        throw new RuntimeException('Test date already has a daily order: ' . $date);
+    }
+    $db->prepare(
+        "INSERT INTO daily_orders (customer_id, order_date, status, total_amount)
+         VALUES (?, ?, 'pending', 0)"
+    )->execute([$customerId, $date]);
+    $orderId = (int)$db->lastInsertId();
+    $createdOrderIds[] = $orderId;
+    $routeOrder = 9000 + ($orderId % 500);
+    $db->prepare(
+        "INSERT INTO daily_order_assignments
+            (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, ?, 'pending')"
+    )->execute([$orderId, $driverId, $date, $routeOrder]);
+    return $orderId;
 };
 
 try {
@@ -145,42 +170,73 @@ try {
     $assert($secondCloseFailed, 'Closing the same request twice is refused');
     $assert((int)$noticeStmt->fetchColumn() === 1, 'A second Done does not write another notice');
 
-    $requestAlerts = bakery_staff_alerts_change_requests($db, date('Y-m-d'));
-    $requestStillAlerting = false;
-    foreach ($requestAlerts as $alert) {
-        if (($alert['key'] ?? '') === 'change_request:' . $requestId) {
-            $requestStillAlerting = true;
-        }
+    $beforeSummary = bakery_staff_alerts_change_requests($db, date('Y-m-d'));
+    $beforeWaiting = isset($beforeSummary[0]['count']) ? (int)$beforeSummary[0]['count'] : 0;
+
+    $summaryIds = [];
+    for ($i = 0; $i < 3; $i++) {
+        $insertRequest->execute([
+            $customerId,
+            $requestDate,
+            'Summary request ' . $i,
+            json_encode(['requested_at' => date('c')], JSON_UNESCAPED_UNICODE),
+        ]);
+        $newId = (int)$db->lastInsertId();
+        $summaryIds[] = $newId;
+        $createdRequestIds[] = $newId;
     }
-    $assert(!$requestStillAlerting, 'A closed request no longer raises a bell alert');
+    $summaryAlerts = bakery_staff_alerts_change_requests($db, date('Y-m-d'));
+    $assert(count($summaryAlerts) === 1, 'Three open requests produce exactly one bell alert');
+    $assert((int)($summaryAlerts[0]['count'] ?? 0) === $beforeWaiting + 3, 'The summary alert counts the three new requests');
+    $assert(($summaryAlerts[0]['href'] ?? '') !== '' && strpos((string)$summaryAlerts[0]['href'], 'view=requests') !== false, 'The summary alert opens the Requests tab');
+
+    $oldDate = date('Y-m-d', strtotime('-40 days'));
+    $insertRequest->execute([
+        $customerId,
+        $oldDate,
+        'Old request from last month',
+        json_encode(['requested_at' => date('c')], JSON_UNESCAPED_UNICODE),
+    ]);
+    $createdRequestIds[] = (int)$db->lastInsertId();
+    $afterOld = bakery_staff_alerts_change_requests($db, date('Y-m-d'));
+    $assert(count($afterOld) === 1 && (int)($afterOld[0]['count'] ?? 0) === $beforeWaiting + 3, 'A request for last month adds nothing to the bell');
+
+    foreach ($summaryIds as $summaryId) {
+        bakery_change_request_close($db, $summaryId, 'done', '', $adminId);
+        $createdNoticeKeys[] = 'change_request_done:' . $summaryId;
+    }
+
+    // Can't do it: empty reason refused, then one notice and declined.
+    $insertRequest->execute([
+        $customerId,
+        $requestDate,
+        'Please skip the bolillos',
+        json_encode(['requested_at' => date('c')], JSON_UNESCAPED_UNICODE),
+    ]);
+    $declineId = (int)$db->lastInsertId();
+    $createdRequestIds[] = $declineId;
+    $createdNoticeKeys[] = 'change_request_declined:' . $declineId;
+    $emptyReasonRefused = false;
+    try {
+        bakery_change_request_close($db, $declineId, 'declined', '', $adminId);
+    } catch (Throwable $e) {
+        $emptyReasonRefused = true;
+    }
+    $assert($emptyReasonRefused, 'Can\'t do it refuses an empty reason');
+    $declined = bakery_change_request_close($db, $declineId, 'declined', 'Too late for that change', $adminId);
+    $assert(($declined['status'] ?? '') === 'declined', 'Can\'t do it marks the request declined');
+    $noticeStmt->execute([$customerId, 'change_request_declined:' . $declineId]);
+    $assert((int)$noticeStmt->fetchColumn() === 1, 'Can\'t do it writes exactly one customer notice');
 
     // ── Skip with a route stop raises one alert; Remove stop clears it ──
-    $existingOrder = $db->prepare('SELECT id FROM daily_orders WHERE customer_id = ? AND order_date = ? LIMIT 1');
-    $existingOrder->execute([$customerId, $skipDate]);
-    $skipOrderId = (int)$existingOrder->fetchColumn();
-    if ($skipOrderId <= 0) {
-        $db->prepare(
-            "INSERT INTO daily_orders (customer_id, order_date, status, total_amount)
-             VALUES (?, ?, 'pending', 0)"
-        )->execute([$customerId, $skipDate]);
-        $skipOrderId = (int)$db->lastInsertId();
-        $createdOrderIds[] = $skipOrderId;
-    }
+    $otherBeforeStmt = $db->prepare(
+        "SELECT COUNT(*) FROM daily_order_assignments
+         WHERE driver_id = ? AND delivery_date = ? AND delivery_status = 'pending'"
+    );
+    $otherBeforeStmt->execute([$driverId, $skipDate]);
+    $otherPendingBefore = (int)$otherBeforeStmt->fetchColumn();
 
-    $existingAsg = $db->prepare('SELECT id FROM daily_order_assignments WHERE daily_order_id = ? LIMIT 1');
-    $existingAsg->execute([$skipOrderId]);
-    if (!(int)$existingAsg->fetchColumn()) {
-        $routeOrder = 9000 + ($skipOrderId % 500);
-        $db->prepare(
-            "INSERT INTO daily_order_assignments
-                (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
-             VALUES (?, ?, ?, ?, 'pending')"
-        )->execute([$skipOrderId, $driverId, $skipDate, $routeOrder]);
-    } else {
-        $db->prepare(
-            "UPDATE daily_order_assignments SET delivery_status = 'pending' WHERE daily_order_id = ?"
-        )->execute([$skipOrderId]);
-    }
+    $skipOrderId = $insertOwnedStop($skipDate);
 
     $db->prepare('DELETE FROM customer_delivery_skips WHERE customer_id = ? AND skip_date = ?')
         ->execute([$customerId, $skipDate]);
@@ -215,12 +271,12 @@ try {
     }
     $assert(!$stillAlerting, 'After Remove stop the skip alert clears');
 
-    $otherOpen = $db->prepare(
+    $otherAfterStmt = $db->prepare(
         "SELECT COUNT(*) FROM daily_order_assignments
          WHERE daily_order_id <> ? AND driver_id = ? AND delivery_date = ? AND delivery_status = 'pending'"
     );
-    $otherOpen->execute([$skipOrderId, $driverId, $skipDate]);
-    $assert((int)$otherOpen->fetchColumn() >= 0, 'Remove stop does not invent extra assignment writes');
+    $otherAfterStmt->execute([$skipOrderId, $driverId, $skipDate]);
+    $assert((int)$otherAfterStmt->fetchColumn() === $otherPendingBefore, 'Remove stop leaves other pending stops for that driver and date unchanged');
 
     // Skip on a date with no stop raises none.
     $db->prepare('DELETE FROM customer_delivery_skips WHERE customer_id = ? AND skip_date = ?')
@@ -238,17 +294,37 @@ try {
     }
     $assert(!$emptyDateAlert, 'A skip on a date with no route stop raises no alert');
 
-    // ── Portal contact snippet hides when no phone is configured ──
-    $phone = bakery_portal_public_phone();
-    $snippet = bakery_portal_contact_links_html(true);
-    if ($phone === '') {
-        $assert($snippet === '', 'Contact links hide when no public phone is configured');
-    } else {
-        $assert(strpos($snippet, 'tel:') !== false && strpos($snippet, 'sms:') !== false, 'Contact snippet has call and text links');
+    // Pause on a date with a route stop raises exactly one alert.
+    $pauseDate = date('Y-m-d', strtotime('+9 days'));
+    $pauseOrderId = $insertOwnedStop($pauseDate);
+    $db->prepare(
+        'INSERT INTO customer_delivery_pauses (customer_id, pause_start, pause_end, note) VALUES (?, ?, ?, ?)'
+    )->execute([$customerId, $pauseDate, $pauseDate, 'service request test pause']);
+    $createdPauseIds[] = (int)$db->lastInsertId();
+    $pauseAlerts = bakery_staff_alerts_portal_skip_stops($db, date('Y-m-d'));
+    $pauseMatching = [];
+    foreach ($pauseAlerts as $alert) {
+        if ((int)($alert['daily_order_id'] ?? 0) === $pauseOrderId) {
+            $pauseMatching[] = $alert;
+        }
     }
+    $assert(count($pauseMatching) === 1, 'A pause on a date with a route stop raises exactly one alert');
+
+    // ── Portal contact snippet: hidden, call-only staff line, and text number ──
+    $GLOBALS['bakery_portal_staff_phone_override'] = '';
+    $GLOBALS['bakery_portal_text_phone_override'] = '';
+    $assert(bakery_portal_contact_links_html(true) === '', 'Contact links hide when no staffed line or text number is configured');
+    $GLOBALS['bakery_portal_staff_phone_override'] = '+15555550100';
+    $GLOBALS['bakery_portal_text_phone_override'] = '+15555550199';
+    $snippet = bakery_portal_contact_links_html(true);
+    $assert(strpos($snippet, 'tel:+15555550100') !== false, 'Call uses the staffed line');
+    $assert(strpos($snippet, 'sms:+15555550199') !== false, 'Text uses the Twilio number');
+    $assert(strpos($snippet, 'tel:+15555550199') === false, 'Call does not dial the texting number');
+    unset($GLOBALS['bakery_portal_staff_phone_override'], $GLOBALS['bakery_portal_text_phone_override']);
     $headerSrc = (string)file_get_contents($root . '/includes/portal_header.php');
     $assert(strpos($headerSrc, 'bakery_portal_contact_links_html') !== false, 'Header file defines the reusable contact snippet');
     $assert(strpos($headerSrc, 'portal.contact_call') !== false && strpos($headerSrc, 'portal.contact_text') !== false, 'Header offers Call and Text links');
+    $assert(strpos($headerSrc, 'BAKERY_STAFF_PHONE') !== false, 'Call reads the staffed phone config value');
 
     // ── Beacon script, portal load, endpoint accepts area=portal ──
     $beaconPath = $root . '/includes/portal_error_beacon.js';

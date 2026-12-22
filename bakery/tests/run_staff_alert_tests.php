@@ -310,7 +310,7 @@ $beforeCollect = $alertQuestions($db);
 bakery_staff_alerts_collect($db, $adminUser, $today);
 $afterCollect = $alertQuestions($db);
 $collectDelta = $afterCollect - $beforeCollect;
-$assert($collectDelta > 0 && $collectDelta <= 120, 'Bell collection stays within the statement budget (delta ' . $collectDelta . ')');
+$assert($collectDelta > 0 && $collectDelta <= 86, 'Bell collection stays within the statement budget (delta ' . $collectDelta . ')');
 
 $beforeSkip = $alertQuestions($db);
 bakery_staff_alerts_portal_skip_stops($db, $today);
