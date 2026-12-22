@@ -714,7 +714,7 @@ function bakery_production_center_action_sync_plan_to_demand(PDO $db, array $inp
     }
     // Match orders fills gaps only. Sending to bakers is a separate tap.
     $userId = isset($user['id']) ? (int)$user['id'] : null;
-    $result = bakery_production_plan_sync_to_demand($db, $syncDate, $userId, false);
+    $result = bakery_production_plan_sync_to_demand($db, $syncDate, $userId, false, true);
 
     $notice = bakery_production_center_copy(
         'production_center.match_saved_notice',

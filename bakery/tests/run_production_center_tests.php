@@ -306,7 +306,7 @@ $preview = bakery_production_plan_match_preview($db, $dataDate);
 $assert(!in_array($conchaId, $preview['take_order_ids'], true), 'Match preview leaves Demo Concha on Laura\'s list');
 $assert(in_array($loafId, $preview['take_order_ids'], true), 'Match preview fills the product missing from the list');
 
-bakery_production_plan_sync_to_demand($db, $dataDate, $actorId, false);
+bakery_production_plan_sync_to_demand($db, $dataDate, $actorId, false, true);
 $afterMatch = bakery_production_plan_draft_quantities($db, $dataDate);
 $assert((int)($afterMatch[$conchaId] ?? 0) === 300, 'after Match orders, Demo Concha stays 300');
 $assert((int)($afterMatch[$loafId] ?? -1) === 40, 'a product missing from her list takes the order number 40');

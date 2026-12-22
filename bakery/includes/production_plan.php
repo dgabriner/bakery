@@ -883,10 +883,13 @@ function bakery_production_plan_match_preview(PDO $db, string $date): array
 }
 
 /**
- * Fill products that are not on the saved kitchen list from current orders.
- * Saved numbers, including an intentional 0, stay exactly as saved.
- * Does not zero extra rows that orders no longer name.
- * Commits only when the caller asks; Production Center Match orders does not.
+ * Sync saved production_plan_items to current operating demand.
+ *
+ * Default keeps the older full rewrite: every demanded product takes the order
+ * number, and a saved row that orders no longer name is set to 0. Production
+ * Center Match orders passes $preserveSaved so a saved kitchen-list number,
+ * including 0, stays exactly as saved and only products with no saved number
+ * take the order quantity.
  *
  * @return array{saved:int,committed:bool,products_count:int,units_count:int,delivery_date:string,take_order:int,keep_list:int}
  */
@@ -894,7 +897,8 @@ function bakery_production_plan_sync_to_demand(
     PDO $db,
     string $date,
     ?int $userId = null,
-    bool $commitAfter = false
+    bool $commitAfter = false,
+    bool $preserveSaved = false
 ): array {
     $dateObject = DateTime::createFromFormat('!Y-m-d', $date);
     if (!$dateObject || $dateObject->format('Y-m-d') !== $date) {
@@ -908,10 +912,45 @@ function bakery_production_plan_sync_to_demand(
         bakery_production_make_ahead_forget();
     }
     $preview = bakery_production_plan_match_preview($db, $date);
-    $planned = $preview['order_quantities'];
+    $planned = [];
     $allowed = [];
-    foreach ($planned as $productId => $unusedQty) {
-        $allowed[(int)$productId] = true;
+    if ($preserveSaved) {
+        $planned = $preview['order_quantities'];
+        foreach ($planned as $productId => $unusedQty) {
+            $allowed[(int)$productId] = true;
+        }
+    } else {
+        $demand = bakery_operating_demand_by_product($db, $date);
+        $existing = bakery_production_plan_draft_quantities($db, $date);
+        $demandByProduct = [];
+        foreach ($demand['by_product'] ?? [] as $productId => $qty) {
+            $demandByProduct[(int)$productId] = max(0, (int)$qty);
+        }
+        if (!function_exists('bakery_production_make_ahead_bake_map')) {
+            require_once __DIR__ . '/production_cadence.php';
+        }
+        $bakeMap = bakery_production_make_ahead_bake_map($db, $date, $demandByProduct);
+        $daysMap = bakery_production_make_ahead_days_map($db);
+        foreach ($bakeMap as $productId => $qty) {
+            $productId = (int)$productId;
+            if ($productId <= 0) {
+                continue;
+            }
+            $qty = max(0, (int)$qty);
+            $demandQty = (int)($demandByProduct[$productId] ?? 0);
+            if (isset($daysMap[$productId]) && $qty <= 0 && $demandQty <= 0 && !array_key_exists($productId, $existing)) {
+                continue;
+            }
+            $planned[$productId] = $qty;
+            $allowed[$productId] = true;
+        }
+        foreach ($existing as $productId => $unusedOldQty) {
+            $productId = (int)$productId;
+            if ($productId > 0 && !array_key_exists($productId, $planned)) {
+                $planned[$productId] = 0;
+                $allowed[$productId] = true;
+            }
+        }
     }
 
     $saved = 0;
@@ -923,7 +962,9 @@ function bakery_production_plan_sync_to_demand(
         bakery_record_operational_event(
             $db,
             BAKERY_OP_PRODUCTION_PLAN_SAVED,
-            'Filled kitchen-list gaps from customer orders for ' . date('D, M j', strtotime($date)),
+            ($preserveSaved
+                ? 'Filled kitchen-list gaps from customer orders for '
+                : 'Synced production plan to customer orders for ') . date('D, M j', strtotime($date)),
             [
                 'operational_date' => $date,
                 'actor_user_id' => $userId,
