@@ -757,6 +757,7 @@ function bakery_agent_work_map_core(): array
                 'tests/run_demand_visit_compare_tests.php',
                 'tests/run_get_order_materialize_tests.php',
                 'tests/run_daily_order_skip_tests.php',
+                'tests/run_route_add_regular_order_tests.php',
             ],
             'invariants' => [
                 'Dated beats standing per customer, never all-or-nothing per date',
@@ -1047,6 +1048,7 @@ function bakery_agent_work_map_core(): array
             'tests' => [
                 'tests/run_standing_route_analysis_tests.php',
                 'tests/run_extract_assets_tests.php',
+                'tests/run_route_add_regular_order_tests.php',
             ],
             'invariants' => [
                 'Dated beats standing per customer',
