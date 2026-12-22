@@ -485,14 +485,72 @@ try {
     $assert(isset($health['cron']['customer_notice_send']) || array_key_exists('customer_notice_send', $health['cron']), 'health card looks for the notice send cron');
     $pageSrc = (string)file_get_contents(dirname(__DIR__) . '/text_comms.php');
     $assert(strpos($pageSrc, 'bakery_customer_notice_health') !== false, 'text_comms.php renders the health card helper');
-    $recoverySrc = (string)file_get_contents(dirname(__DIR__) . '/includes/delivery_recovery.php');
-    $assert(strpos($recoverySrc, "in_array(\$textStatus, ['sent', 'delivered'], true)") !== false, 'recovery marks contacted only when the text status is sent or delivered');
-    $loggedSend = bakery_text_send($db, '+14155550077', 'Recovery honesty check', [
-        'context_type' => 'recovery',
-        'operating_date' => '2026-08-23',
-    ]);
-    $cleanupMessageIds[] = $loggedSend['id'];
-    $assert(($loggedSend['status'] ?? '') === 'logged' && empty($loggedSend['ok']), 'unconfigured recovery-style text is logged, not sent');
+    $staff = $db->query(
+        "SELECT u.id, r.slug FROM users u JOIN roles r ON r.id = u.role_id
+         WHERE r.slug IN ('administrator', 'manager') AND u.is_active = 1
+         ORDER BY u.id LIMIT 1"
+    )->fetch(PDO::FETCH_ASSOC);
+    $managerId = (int)($staff['id'] ?? 0);
+    $assert($managerId > 0, 'an administrator or manager exists for the recovery text test');
+    $_SESSION['user_id'] = $managerId;
+    $_SESSION['user_role_slug'] = (string)($staff['slug'] ?? 'administrator');
+    $_SESSION['user_email'] = 'recovery-staff@example.invalid';
+    $_SESSION['user_display_name'] = 'Recovery Staff';
+    $_SESSION['auth_login_at'] = time();
+    $GLOBALS['db'] = $db;
+
+    $recoveryCustomer = (int)$db->query('SELECT id FROM customers WHERE is_active = 1 ORDER BY id LIMIT 1')->fetchColumn();
+    $db->prepare('UPDATE customers SET phone = ? WHERE id = ?')->execute(['415-555-0199', $recoveryCustomer]);
+    $recoveryDate = '2099-12-02';
+    $db->prepare('DELETE FROM daily_orders WHERE customer_id = ? AND order_date = ?')->execute([$recoveryCustomer, $recoveryDate]);
+    $db->prepare(
+        'INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, ?, ?)'
+    )->execute([$recoveryCustomer, $recoveryDate, 'confirmed', 8.00]);
+    $recoveryOrderId = (int)$db->lastInsertId();
+    $driverId = (int)$db->query('SELECT id FROM drivers ORDER BY id LIMIT 1')->fetchColumn();
+    $db->prepare(
+        'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, 90, ?)'
+    )->execute([$recoveryOrderId, $driverId, $recoveryDate, 'failed']);
+    $recoveryAssignmentId = (int)$db->lastInsertId();
+    $db->prepare(
+        "INSERT INTO delivery_recovery_cases
+            (failed_assignment_id, active_assignment_id, daily_order_id, delivery_date, original_driver_id,
+             failure_reason, manager_note, workflow_state, customer_communication_status)
+         VALUES (?, ?, ?, ?, ?, 'access_issue', 'Review text', 'open', 'pending')"
+    )->execute([$recoveryAssignmentId, $recoveryAssignmentId, $recoveryOrderId, $recoveryDate, $driverId]);
+    $recoveryCaseId = (int)$db->lastInsertId();
+
+    $GLOBALS['bakery_text_force_record_only'] = true;
+    $GLOBALS['bakery_text_force_live_ready'] = null;
+    $loggedCase = bakery_delivery_recovery_text_customer($db, $recoveryCaseId, ['manager_note' => 'Logged try']);
+    $cleanupMessageIds[] = (int)($loggedCase['_text_send']['id'] ?? 0);
+    $assert(($loggedCase['customer_communication_status'] ?? '') !== 'contacted', 'a logged recovery text does not mark the customer contacted');
+
+    $db->prepare("UPDATE delivery_recovery_cases SET customer_communication_status = 'pending' WHERE id = ?")->execute([$recoveryCaseId]);
+    $GLOBALS['bakery_text_force_record_only'] = null;
+    $GLOBALS['bakery_text_force_live_ready'] = true;
+    $GLOBALS['bakery_twilio_api_handler'] = static function () {
+        throw new RuntimeException('Twilio refused the recovery text');
+    };
+    $failedCase = bakery_delivery_recovery_text_customer($db, $recoveryCaseId, ['manager_note' => 'Failed try']);
+    $cleanupMessageIds[] = (int)($failedCase['_text_send']['id'] ?? 0);
+    $assert(($failedCase['_text_send']['status'] ?? '') === 'failed', 'a Twilio failure records a failed text');
+    $assert(($failedCase['customer_communication_status'] ?? '') !== 'contacted', 'a failed recovery text does not mark the customer contacted');
+
+    $db->prepare("UPDATE delivery_recovery_cases SET customer_communication_status = 'pending' WHERE id = ?")->execute([$recoveryCaseId]);
+    $GLOBALS['bakery_twilio_api_handler'] = static function () {
+        return ['sid' => 'SMfakeRecoveryQueued000000000001', 'status' => 'queued', 'from' => '+14155550999'];
+    };
+    $queuedCase = bakery_delivery_recovery_text_customer($db, $recoveryCaseId, ['manager_note' => 'Accepted try']);
+    $cleanupMessageIds[] = (int)($queuedCase['_text_send']['id'] ?? 0);
+    $assert(!empty($queuedCase['_text_send']['ok']) && ($queuedCase['_text_send']['status'] ?? '') === 'queued', 'Twilio accepted the recovery text as queued');
+    $assert(($queuedCase['customer_communication_status'] ?? '') === 'contacted', 'a Twilio-accepted recovery text marks the customer contacted');
+
+    $db->prepare('DELETE FROM delivery_recovery_cases WHERE id = ?')->execute([$recoveryCaseId]);
+    $db->prepare('DELETE FROM daily_order_assignments WHERE id = ?')->execute([$recoveryAssignmentId]);
+    $db->prepare('DELETE FROM daily_orders WHERE id = ?')->execute([$recoveryOrderId]);
+    unset($_SESSION['user_id'], $_SESSION['user_role_slug']);
 } finally {
     $GLOBALS['bakery_twilio_api_handler'] = null;
     $GLOBALS['bakery_text_force_record_only'] = null;

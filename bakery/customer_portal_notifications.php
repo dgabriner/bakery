@@ -107,8 +107,9 @@ $portalCustomerName = $customer['name'];
             <input type="hidden" name="action" value="save_notice_locale">
             <label for="noticeLocale"><?php echo bakery_ui_h(bakery_customer_notice_t('portal.notifications_locale_label', 'Language for these updates', 'Idioma de estas actualizaciones')); ?></label>
             <select id="noticeLocale" name="locale">
-              <option value="en"<?php echo (($prefs['locale'] ?? '') === 'en' || (($prefs['locale'] ?? '') === '' && $currentLocale === 'en')) ? ' selected' : ''; ?>>English</option>
-              <option value="es"<?php echo (($prefs['locale'] ?? '') === 'es' || (($prefs['locale'] ?? '') === '' && $currentLocale === 'es')) ? ' selected' : ''; ?>>Español</option>
+              <?php $pickerLocale = in_array((string)($prefs['locale'] ?? ''), ['en', 'es'], true) ? (string)$prefs['locale'] : 'en'; ?>
+              <option value="en"<?php echo $pickerLocale === 'en' ? ' selected' : ''; ?>>English</option>
+              <option value="es"<?php echo $pickerLocale === 'es' ? ' selected' : ''; ?>>Español</option>
             </select>
             <div class="section-actions" style="margin-top:10px;">
               <button type="submit" class="btn btn-secondary"><?php echo bakery_ui_h(bakery_customer_notice_t('portal.notifications_locale_save', 'Save language', 'Guardar idioma')); ?></button>

@@ -452,7 +452,8 @@ function bakery_delivery_recovery_text_customer(PDO $db, int $caseId, array $inp
     }
     $note = $data['manager_note'] !== '' ? $data['manager_note'] : (string)($case['manager_note'] ?? '');
     $textStatus = strtolower(trim((string)($send['status'] ?? '')));
-    $reallySent = !empty($send['ok']) && in_array($textStatus, ['sent', 'delivered'], true);
+    // Twilio accepts a message as queued or accepted. logged and failed stay not contacted.
+    $reallySent = !empty($send['ok']) && empty($send['recorded_only']);
     $previousStatus = strtolower(trim((string)($case['customer_communication_status'] ?? 'pending')));
     if ($previousStatus === '') {
         $previousStatus = 'pending';

@@ -685,8 +685,6 @@ $healthReady = !empty($healthEmail['ready']);
         </ul>
     </div>
 </section>
-<?php echo bakery_ui_script_tag(); ?>
-
 <?php echo $banner; ?>
 
 <div class="tc-strip">

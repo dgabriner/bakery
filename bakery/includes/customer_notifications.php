@@ -90,6 +90,9 @@ function bakery_customer_notifications_ensure_schema(PDO $db) {
 
 /** True after 134_customer_notice_delivery has added the queue columns. */
 function bakery_customer_notice_delivery_schema_ready(PDO $db) {
+    if (array_key_exists('bakery_customer_notice_schema_ready_override', $GLOBALS)) {
+        return (bool)$GLOBALS['bakery_customer_notice_schema_ready_override'];
+    }
     static $ready = null;
     if ($ready !== null) {
         return $ready;
@@ -114,6 +117,9 @@ function bakery_customer_notice_delivery_schema_ready(PDO $db) {
 }
 
 function bakery_customer_notice_locale_column_ready(PDO $db) {
+    if (array_key_exists('bakery_customer_notice_locale_ready_override', $GLOBALS)) {
+        return (bool)$GLOBALS['bakery_customer_notice_locale_ready_override'];
+    }
     return table_exists($db, 'customer_notification_preferences')
         && function_exists('column_exists')
         && column_exists($db, 'customer_notification_preferences', 'locale');
@@ -331,6 +337,9 @@ function bakery_customer_notification_locale_for(PDO $db, $customerId) {
     if (bakery_customer_notification_is_own_portal_action($customerId) && function_exists('bakery_locale')) {
         $portalLocale = bakery_locale();
         if (in_array($portalLocale, ['en', 'es'], true)) {
+            if (bakery_customer_notice_locale_column_ready($db)) {
+                bakery_customer_notification_save_preferences($db, $customerId, ['locale' => $portalLocale]);
+            }
             return $portalLocale;
         }
     }
@@ -983,12 +992,83 @@ function bakery_customer_notice_health(PDO $db) {
             require_once $cronFile;
         }
     }
-    foreach ($cronNames as $name) {
-        $last = function_exists('bakery_cron_last_run') ? bakery_cron_last_run($name, $db) : null;
-        $health['cron'][$name] = is_array($last) ? $last : null;
-    }
+    $health['cron'] = bakery_customer_notice_cron_last_runs($db, $cronNames);
 
     return $health;
+}
+
+/**
+ * Last run of each named cron, from one database read plus the stamp files.
+ *
+ * @param list<string> $names
+ * @return array<string, array<string,mixed>|null>
+ */
+function bakery_customer_notice_cron_last_runs(PDO $db, array $names) {
+    if (!function_exists('bakery_cron_read_file')) {
+        $cronFile = __DIR__ . '/cron_run.php';
+        if (is_readable($cronFile)) {
+            require_once $cronFile;
+        }
+    }
+    $wanted = [];
+    foreach ($names as $name) {
+        $wanted[function_exists('bakery_cron_normalize_name') ? bakery_cron_normalize_name((string)$name) : (string)$name] = true;
+    }
+    $fromDb = [];
+    if (function_exists('bakery_operational_events_ready') && bakery_operational_events_ready($db)) {
+        $stmt = $db->query(
+            "SELECT summary, metadata, occurred_at
+             FROM operational_events
+             WHERE event_type = 'cron_run' AND summary LIKE 'Cron %'
+             ORDER BY id DESC"
+        );
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (!preg_match('/^Cron\s+(\S+)\s+(\S+)/', (string)($row['summary'] ?? ''), $match)) {
+                continue;
+            }
+            $name = function_exists('bakery_cron_normalize_name')
+                ? bakery_cron_normalize_name($match[1])
+                : strtolower($match[1]);
+            if (!isset($wanted[$name]) || isset($fromDb[$name])) {
+                continue;
+            }
+            $metaRaw = $row['metadata'] ?? null;
+            if (is_string($metaRaw)) {
+                $meta = json_decode($metaRaw, true);
+            } elseif (is_array($metaRaw)) {
+                $meta = $metaRaw;
+            } else {
+                $meta = [];
+            }
+            if (!is_array($meta)) {
+                $meta = [];
+            }
+            $last = trim((string)($meta['last_run_at'] ?? ''));
+            if ($last === '' && !empty($row['occurred_at'])) {
+                $last = (string)$row['occurred_at'];
+            }
+            $fromDb[$name] = [
+                'name' => $name,
+                'outcome' => strtolower((string)($meta['outcome'] ?? $match[2])),
+                'last_run_at' => $last,
+                'meta' => $meta,
+                'source' => 'database',
+            ];
+        }
+    }
+    $out = [];
+    foreach ($names as $name) {
+        $key = function_exists('bakery_cron_normalize_name') ? bakery_cron_normalize_name((string)$name) : (string)$name;
+        $file = function_exists('bakery_cron_read_file') ? bakery_cron_read_file($key) : null;
+        $dbRow = $fromDb[$key] ?? null;
+        if (function_exists('bakery_cron_pick_newer')) {
+            $picked = bakery_cron_pick_newer(is_array($file) ? $file : null, $dbRow);
+        } else {
+            $picked = $dbRow ?: (is_array($file) ? $file : null);
+        }
+        $out[$key] = is_array($picked) ? $picked : null;
+    }
+    return $out;
 }
 
 /** Show the email-readiness reason in the language of the current screen. */

@@ -229,12 +229,30 @@ $invoiceStatus = (string)$db->query('SELECT email_status FROM customer_notificat
 notify_test_assert($invoiceStatus === 'queued', 'invoice notice is queued');
 notify_test_assert((int)$GLOBALS['bakery_customer_notice_smtp_calls'] === 0, 'driver confirm path makes zero SMTP calls');
 
+if (bakery_customer_notice_locale_column_ready($db)) {
+    $db->prepare('UPDATE customer_notification_preferences SET locale = NULL WHERE customer_id = ?')->execute([$customerId]);
+}
 $_SESSION['portal_customer_id'] = $customerId;
+$_SESSION['locale'] = 'es';
+if (function_exists('bakery_reset_locale_cache')) {
+    bakery_reset_locale_cache();
+}
 $beforeOwn = (int)$db->query('SELECT COUNT(*) FROM customer_notifications WHERE customer_id = ' . (int)$customerId)->fetchColumn();
 $ownEdit = bakery_customer_notify_daily_changed($db, $customerFull, $orderDate, 'Pan Dulce', 4, 6, $dailyOrderId, $productId ?: 1);
 $afterOwn = (int)$db->query('SELECT COUNT(*) FROM customer_notifications WHERE customer_id = ' . (int)$customerId)->fetchColumn();
 notify_test_assert($ownEdit === null && $afterOwn === $beforeOwn, 'customer own portal edit creates no notice');
+$savedLocale = (string)(bakery_customer_notification_preferences($db, $customerId)['locale'] ?? '');
+notify_test_assert($savedLocale === 'es', 'a portal action in Spanish saves locale es when none was saved');
 unset($_SESSION['portal_customer_id']);
+$_SESSION['locale'] = 'en';
+if (function_exists('bakery_reset_locale_cache')) {
+    bakery_reset_locale_cache();
+}
+$db->prepare('DELETE FROM customer_notifications WHERE customer_id = ? AND dedupe_key LIKE ?')
+    ->execute([$customerId, 'daily:' . $dailyOrderId . ':' . ($productId ?: 1) . ':9']);
+$laterStaff = bakery_customer_notify_daily_changed($db, $customerFull, $orderDate, 'Pan Dulce', 6, 9, $dailyOrderId, $productId ?: 1);
+$laterTitle = (string)$db->query('SELECT title FROM customer_notifications WHERE id = ' . (int)$laterStaff)->fetchColumn();
+notify_test_assert($laterStaff !== null && strpos($laterTitle, 'Pedido') !== false, 'a later staff notice is in Spanish after the portal saved es');
 
 $staffEdit = bakery_customer_notify_daily_changed($db, $customerFull, $orderDate, 'Pan Dulce', 4, 7, $dailyOrderId, $productId ?: 1);
 notify_test_assert($staffEdit !== null && $staffEdit > 0, 'staff edit to the order creates a notice');
@@ -351,6 +369,35 @@ notify_test_assert(isset($health['email']['ready'], $health['queued_7d'], $healt
 
 $beforeMig = bakery_customer_notification_queued_status($db);
 notify_test_assert($beforeMig === 'queued', 'after migration, queued is the waiting status');
+
+$GLOBALS['bakery_customer_notice_schema_ready_override'] = false;
+$GLOBALS['bakery_customer_notice_locale_ready_override'] = false;
+notify_test_assert(bakery_customer_notification_queued_status($db) === 'pending', 'before migration, waiting notices use pending');
+$db->prepare('DELETE FROM customer_notifications WHERE customer_id = ? AND dedupe_key LIKE ?')->execute([$customerId, 'test:premig:%']);
+$preId = bakery_customer_notify($db, $customerId, BAKERY_CN_ORDER_DAILY_CHANGED, 'Before migration', 'Still writes', [
+    'dedupe_key' => 'test:premig:1',
+]);
+$preStatus = (string)$db->query('SELECT email_status FROM customer_notifications WHERE id = ' . (int)$preId)->fetchColumn();
+notify_test_assert($preId !== null && $preStatus === 'pending', 'before migration, a notice is written as pending');
+$preMail = 0;
+$GLOBALS['bakery_customer_notice_mail_handler'] = static function () use (&$preMail) {
+    $preMail++;
+    return true;
+};
+bakery_customer_notice_send_run($db, ['send' => true]);
+$preSent = (string)$db->query('SELECT email_status FROM customer_notifications WHERE id = ' . (int)$preId)->fetchColumn();
+notify_test_assert($preMail >= 1 && $preSent === 'sent', 'before migration, the send run mails a pending notice and marks it sent');
+$preStale = bakery_customer_notify($db, $customerId, BAKERY_CN_ORDER_DAILY_CHANGED, 'Old pending', 'Expire me', [
+    'dedupe_key' => 'test:premig:49h',
+]);
+$db->prepare('UPDATE customer_notifications SET created_at = DATE_SUB(NOW(), INTERVAL 49 HOUR), email_status = ? WHERE id = ?')
+    ->execute(['pending', (int)$preStale]);
+bakery_customer_notice_send_run($db, ['send' => true]);
+$preStaleStatus = (string)$db->query('SELECT email_status FROM customer_notifications WHERE id = ' . (int)$preStale)->fetchColumn();
+notify_test_assert($preStaleStatus === 'skipped', 'before migration, a notice waiting 49 h becomes skipped');
+$prePrefs = bakery_customer_notification_save_preferences($db, $customerId, ['delivery_email' => true, 'locale' => 'es']);
+notify_test_assert(!empty($prePrefs['delivery_email']), 'before migration, saving preferences works without a locale column');
+unset($GLOBALS['bakery_customer_notice_schema_ready_override'], $GLOBALS['bakery_customer_notice_locale_ready_override']);
 
 $db->prepare('UPDATE customers SET payment_terms = ?, email = ?, ordering_contact_email = ?, billing_contact_email = ? WHERE id = ?')
     ->execute([$oldTerms !== '' ? $oldTerms : 'cod', $oldEmail, $oldOrderEmail, $oldBillEmail, $customerId]);
