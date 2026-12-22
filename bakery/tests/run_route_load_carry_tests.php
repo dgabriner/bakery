@@ -806,13 +806,18 @@ $placeStop = $insertStop($placeStore, $placeDay, $driver, 21, $panId, 5, 2.25, '
 $placed = bakery_stop_closeout_carry($db, (int)$placeStop['assignment_id'], 1);
 $placeTarget = (string)($placed['target_date'] ?? '');
 $assert(in_array((string)($placed['outcome'] ?? ''), ['carried', 'restored', 'deduped'], true), 'a manager carry places at once');
-$assert($placeTarget !== '' && $assignmentCount($placeStore, $placeTarget) === 1, 'the carried stop is already on the next service day');
+$assert($placeTarget !== '' && $placeTarget > date('Y-m-d') && $assignmentCount($placeStore, $placeTarget) === 1, 'the carried stop is already on the next service day after today');
 $placeRow = bakery_pan_carry_find($db, $placeDay, $placeStore);
 $assert(is_array($placeRow) && (string)($placeRow['outcome'] ?? '') !== 'requested', 'the manager request is placed, not left waiting to expire');
 $assert($panQty($placeStore, $placeTarget) === 5, 'the immediate carry copies the 5 planned pan pieces');
 
 $db->prepare('DELETE FROM daily_order_items WHERE product_id = ?')->execute([$creditPanId]);
 $db->prepare('DELETE FROM products WHERE id = ?')->execute([$creditPanId]);
+
+require __DIR__ . '/stop_closeout_cases.php';
+if (!empty($closeoutFail)) {
+    $fail += (int)$closeoutFail;
+}
 
 echo "\n=== " . ($fail === 0 ? 'OK' : 'FAILED') . " failures=$fail ===\n";
 exit($fail === 0 ? 0 : 1);

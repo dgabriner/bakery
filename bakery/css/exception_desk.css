@@ -382,3 +382,16 @@ body.fail-stop-modal-open {
 .stop-closeout .exception-desk__btn {
   min-height: 48px;
 }
+
+.stop-closeout__day > summary,
+.stop-closeout__fail > summary {
+  cursor: pointer;
+  font-weight: 750;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+
+.stop-closeout__fail {
+  margin-top: 0.25rem;
+}

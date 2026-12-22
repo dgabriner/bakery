@@ -8,9 +8,9 @@
  * at a time: delivered as planned, not delivered, or carry pan dulce forward.
  *
  * The lookback length is BAKERY_STOP_CLOSEOUT_LOOKBACK_DAYS (default 7).
- * A late close still uses bakery_confirm_delivery, so the customer notice
- * that follows a normal confirm still fires. Quieting an older close is an
- * owner decision and would need a flag in complete_delivery.php.
+ * Customer delivered and invoice notices fire from this file after a late
+ * close. BAKERY_STOP_CLOSEOUT_NOTIFY_CUSTOMER keeps today's behaviour (on).
+ * Quieting an older close is an owner decision.
  */
 if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
@@ -24,9 +24,13 @@ require_once __DIR__ . '/payment_terms.php';
 require_once __DIR__ . '/customer_portal.php';
 require_once __DIR__ . '/customer_notifications.php';
 require_once __DIR__ . '/operational_timeline.php';
+require_once __DIR__ . '/cod_square_guard.php';
 
 /** Yesterday plus the days before it. Owner may change this; default is 7. */
 const BAKERY_STOP_CLOSEOUT_LOOKBACK_DAYS = 7;
+
+/** Today's behaviour: a late close still sends the customer notices. */
+const BAKERY_STOP_CLOSEOUT_NOTIFY_CUSTOMER = true;
 
 function bakery_stop_closeout_lookback_days(): int
 {
@@ -69,56 +73,31 @@ function bakery_stop_closeout_text(string $key, array $params = [], string $fall
 
 function bakery_stop_closeout_assert_manager(): void
 {
-    if (PHP_SAPI === 'cli') {
-        $role = strtolower((string)($_SESSION['user_role_slug'] ?? ''));
-        if ($role !== '' && !in_array($role, ['administrator', 'manager'], true)) {
-            throw new RuntimeException('Forbidden', 403);
-        }
+    if (!function_exists('bakery_user_has_role')) {
+        require_once __DIR__ . '/auth.php';
+    }
+    if (function_exists('bakery_user_has_role') && bakery_user_has_role(['administrator', 'manager'])) {
         return;
+    }
+    if (PHP_SAPI === 'cli') {
+        throw new RuntimeException('Forbidden', 403);
     }
     bakery_require_role(['administrator', 'manager']);
 }
 
 /**
- * Load bakery_confirm_delivery. CLI can require the delivery page; a browser
- * request cannot, because that page runs its JSON dispatcher on include.
+ * Load bakery_confirm_delivery. Loop 12 adds BAKERY_DELIVERY_LIBRARY_ONLY so
+ * a browser request can include the delivery page without its JSON dispatcher.
  */
 function bakery_stop_closeout_load_confirm_lib(): void
 {
     if (function_exists('bakery_confirm_delivery')) {
         return;
     }
-    $path = dirname(__DIR__) . '/complete_delivery.php';
-    if (PHP_SAPI === 'cli') {
-        require_once $path;
-        return;
+    if (!defined('BAKERY_DELIVERY_LIBRARY_ONLY')) {
+        define('BAKERY_DELIVERY_LIBRARY_ONLY', true);
     }
-    $src = (string)file_get_contents($path);
-    $marker = "\nif (PHP_SAPI !== 'cli') {\ntry {\n    \$db = check_mysql_connection();";
-    $cut = strpos($src, $marker);
-    if ($cut === false) {
-        throw new RuntimeException('Delivery confirm is unavailable');
-    }
-    // eval() would make complete_delivery.php's __DIR__ point at this folder.
-    // Write the library half to a temp file beside a real path so requires resolve.
-    $lib = substr($src, 0, $cut);
-    $browserBlock = "\nif (PHP_SAPI !== 'cli') {\n    \$browserMethod = strtoupper((string)(\$_SERVER['REQUEST_METHOD'] ?? 'GET'));";
-    $browserAt = strpos($lib, $browserBlock);
-    if ($browserAt !== false) {
-        $browserEnd = strpos($lib, "\n}\n", $browserAt);
-        if ($browserEnd !== false) {
-            $lib = substr($lib, 0, $browserAt) . substr($lib, $browserEnd + 2);
-        }
-    }
-    $dir = var_export(dirname($path), true);
-    $lib = str_replace(['__DIR__', '__FILE__'], [$dir, var_export($path, true)], $lib);
-    $tmp = sys_get_temp_dir() . '/bakery_complete_delivery_lib.php';
-    if (!is_file($tmp) || md5_file($tmp) !== md5($lib)) {
-        if (file_put_contents($tmp, $lib) === false) {
-            throw new RuntimeException('Delivery confirm is unavailable');
-        }
-    }
-    require_once $tmp;
+    require_once dirname(__DIR__) . '/complete_delivery.php';
 }
 
 /**
@@ -143,7 +122,7 @@ function bakery_stop_closeout_pieces_sql(PDO $db, string $alias = 'doi'): string
  *
  * @return array{available:bool,count:?int,days:list<array<string,mixed>>,start:string,end:string}
  */
-function bakery_stop_closeout_list(PDO $db, ?string $today = null): array
+function bakery_stop_closeout_list(PDO $db, ?string $today = null, int $assignmentId = 0): array
 {
     $window = bakery_stop_closeout_window($today);
     $empty = [
@@ -188,6 +167,17 @@ function bakery_stop_closeout_list(PDO $db, ?string $today = null): array
            )"
         : '0';
     $paySql = bakery_payment_terms_pan_dulce_collection_sql($db);
+    $squareSelect = '';
+    $squareGroup = '';
+    if (function_exists('column_exists') && column_exists($db, 'daily_orders', 'square_invoice_id')) {
+        $squareSelect .= 'do.square_invoice_id, do.square_status, do.square_paid_at,';
+        $squareGroup .= ', do.square_invoice_id, do.square_status, do.square_paid_at';
+    }
+    if (function_exists('column_exists') && column_exists($db, 'daily_orders', 'cod_square_override_reason')) {
+        $squareSelect .= 'do.cod_square_override_reason,';
+        $squareGroup .= ', do.cod_square_override_reason';
+    }
+    $assignmentSql = $assignmentId > 0 ? ' AND doa.id = ?' : '';
 
     $sql = "SELECT
                 doa.id AS assignment_id,
@@ -199,6 +189,7 @@ function bakery_stop_closeout_list(PDO $db, ?string $today = null): array
                 do.id AS daily_order_id,
                 do.customer_id,
                 do.status AS order_status,
+                {$squareSelect}
                 c.name AS customer_name,
                 COALESCE(d.name, '') AS driver_name,
                 MAX({$paySql}) AS payment_collection,
@@ -223,14 +214,19 @@ function bakery_stop_closeout_list(PDO $db, ?string $today = null): array
               {$skipSql}
               {$removedSql}
               {$carriedSql}
+              {$assignmentSql}
             GROUP BY doa.id, doa.delivery_date, doa.driver_id, doa.route_order, doa.delivery_status,
                      " . ($hasNotes ? 'doa.notes,' : '') . "
-                     do.id, do.customer_id, do.status, c.id, c.name, d.id, d.name
+                     do.id, do.customer_id, do.status, c.id, c.name, d.id, d.name{$squareGroup}
             ORDER BY doa.delivery_date DESC, d.name, doa.route_order, doa.id";
 
     try {
         $stmt = $db->prepare($sql);
-        $stmt->execute([$window['start'], $window['end']]);
+        $params = [$window['start'], $window['end']];
+        if ($assignmentId > 0) {
+            $params[] = $assignmentId;
+        }
+        $stmt->execute($params);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
     } catch (Throwable $e) {
         error_log('stop closeout list: ' . $e->getMessage());
@@ -260,6 +256,13 @@ function bakery_stop_closeout_list(PDO $db, ?string $today = null): array
         if (!in_array($pay, ['cod', 'signature'], true)) {
             $pay = 'signature';
         }
+        $status = (string)($row['delivery_status'] ?? '');
+        $guard = [
+            'square_invoice_id' => (string)($row['square_invoice_id'] ?? ''),
+            'square_status' => (string)($row['square_status'] ?? ''),
+            'square_paid_at' => (string)($row['square_paid_at'] ?? ''),
+            'cod_square_override_reason' => (string)($row['cod_square_override_reason'] ?? ''),
+        ];
         $days[$date]['drivers'][$driverId]['stops'][] = [
             'assignment_id' => (int)$row['assignment_id'],
             'daily_order_id' => (int)$row['daily_order_id'],
@@ -268,13 +271,16 @@ function bakery_stop_closeout_list(PDO $db, ?string $today = null): array
             'driver_id' => $driverId,
             'driver_name' => (string)($row['driver_name'] ?? ''),
             'delivery_date' => $date,
+            'delivery_status' => $status,
             'route_order' => (int)$row['route_order'],
             'planned_pieces' => (int)$row['planned_pieces'],
             'planned_dollars' => round((float)$row['planned_dollars'], 2),
             'pan_qty' => (int)$row['pan_qty'],
             'payment_collection' => $pay,
+            'cod_cash_blocked' => $pay === 'cod' && bakery_cod_cash_blocked($guard),
             'has_proof' => !empty($row['has_proof']),
             'is_pan' => (int)$row['pan_qty'] > 0,
+            'can_fail' => in_array($status, ['pending', 'in_transit'], true),
         ];
         $count++;
     }
@@ -292,6 +298,38 @@ function bakery_stop_closeout_list(PDO $db, ?string $today = null): array
         'start' => $window['start'],
         'end' => $window['end'],
     ];
+}
+
+/**
+ * The stop must still be on the close-out list: in the window, still open,
+ * not skipped or removed, and not already carried.
+ *
+ * @return array<string, mixed>
+ */
+function bakery_stop_closeout_assert_open(PDO $db, int $assignmentId, ?string $today = null): array
+{
+    $list = bakery_stop_closeout_list($db, $today, $assignmentId);
+    if (empty($list['available'])) {
+        throw new RuntimeException(bakery_stop_closeout_text(
+            'stop_closeout.missing',
+            [],
+            'That stop is no longer on the list.'
+        ));
+    }
+    foreach ($list['days'] as $day) {
+        foreach ($day['drivers'] as $driver) {
+            foreach ($driver['stops'] as $stop) {
+                if ((int)$stop['assignment_id'] === $assignmentId) {
+                    return $stop;
+                }
+            }
+        }
+    }
+    throw new RuntimeException(bakery_stop_closeout_text(
+        'stop_closeout.missing',
+        [],
+        'That stop is no longer on the list.'
+    ));
 }
 
 /**
@@ -381,6 +419,7 @@ function bakery_stop_closeout_deliver(PDO $db, int $assignmentId, array $input):
 {
     bakery_stop_closeout_assert_manager();
     bakery_stop_closeout_load_confirm_lib();
+    $open = bakery_stop_closeout_assert_open($db, $assignmentId);
     $stop = bakery_stop_closeout_load_stop($db, $assignmentId);
     $orderId = (int)$stop['daily_order_id'];
     $pieces = bakery_stop_closeout_planned_pieces($db, $orderId);
@@ -396,7 +435,8 @@ function bakery_stop_closeout_deliver(PDO $db, int $assignmentId, array $input):
         }
     }
     $pay = bakery_stop_closeout_payment_collection($db, $orderId);
-    if ($pay === 'cod') {
+    $cashBlocked = !empty($open['cod_cash_blocked']);
+    if ($pay === 'cod' && !$cashBlocked) {
         if (!array_key_exists('amount_collected', $input) || trim((string)$input['amount_collected']) === '') {
             throw new RuntimeException(bakery_stop_closeout_text(
                 'stop_closeout.cod_required',
@@ -438,8 +478,10 @@ function bakery_stop_closeout_deliver(PDO $db, int $assignmentId, array $input):
                 'manager_closeout' => true,
             ]
         );
-        bakery_customer_notify_delivery_completed($db, $orderId);
-        bakery_customer_notify_invoice_available($db, $orderId);
+        if (BAKERY_STOP_CLOSEOUT_NOTIFY_CUSTOMER) {
+            bakery_customer_notify_delivery_completed($db, $orderId);
+            bakery_customer_notify_invoice_available($db, $orderId);
+        }
     }
     return $confirmed + [
         'assignment_id' => $assignmentId,
@@ -455,6 +497,14 @@ function bakery_stop_closeout_deliver(PDO $db, int $assignmentId, array $input):
 function bakery_stop_closeout_fail(PDO $db, int $assignmentId, array $input): array
 {
     bakery_stop_closeout_assert_manager();
+    $open = bakery_stop_closeout_assert_open($db, $assignmentId);
+    if (empty($open['can_fail'])) {
+        throw new RuntimeException(bakery_stop_closeout_text(
+            'stop_closeout.missing',
+            [],
+            'That stop is no longer on the list.'
+        ));
+    }
     $reason = strtolower(trim((string)($input['reason_code'] ?? '')));
     if ($reason === '' || !isset(bakery_delivery_recovery_reason_codes()[$reason])) {
         throw new RuntimeException(bakery_stop_closeout_text(
@@ -472,7 +522,7 @@ function bakery_stop_closeout_fail(PDO $db, int $assignmentId, array $input): ar
         ));
     }
     if ($note === '') {
-        $note = bakery_stop_closeout_text('stop_closeout.not_delivered', [], 'Not delivered');
+        $note = 'Manager marked this stop not delivered.';
     }
     $case = bakery_delivery_recovery_report_failure($db, $assignmentId, [
         'reason_code' => $reason,
@@ -493,45 +543,62 @@ function bakery_stop_closeout_fail(PDO $db, int $assignmentId, array $input): ar
 function bakery_stop_closeout_carry(PDO $db, int $assignmentId, ?int $userId = null): array
 {
     bakery_stop_closeout_assert_manager();
+    bakery_stop_closeout_assert_open($db, $assignmentId);
     $stop = bakery_stop_closeout_load_stop($db, $assignmentId);
-    $pan = bakery_pan_carry_pan_counts($db, (int)$stop['daily_order_id']);
-    if ((int)$pan['pan_qty'] <= 0) {
+    $sourceDate = (string)$stop['delivery_date'];
+    $carryStop = $stop + ['source_date' => $sourceDate];
+    if (!bakery_pan_carry_real_miss_will_copy($db, $carryStop, true)) {
         throw new RuntimeException(bakery_stop_closeout_text(
             'stop_closeout.carry_pan_only',
             [],
             'Only a pan dulce stop can be carried to the next day.'
         ));
     }
-    if (!bakery_pan_carry_manager_request($db, $assignmentId, $userId)) {
+    $today = date('Y-m-d');
+    $targetDate = bakery_pan_carry_next_service_date($db, $today);
+    $ownTransaction = !$db->inTransaction();
+    if ($ownTransaction) {
+        $db->beginTransaction();
+    }
+    try {
+        if (!bakery_pan_carry_manager_request($db, $assignmentId, $userId)) {
+            throw new RuntimeException(bakery_stop_closeout_text(
+                'stop_closeout.carry_failed',
+                [],
+                'That stop could not be carried.'
+            ));
+        }
+        $customerId = (int)$stop['customer_id'];
+        $request = bakery_pan_carry_find($db, $sourceDate, $customerId);
+        $placeStop = [
+            'source_date' => $sourceDate,
+            'assignment_id' => $assignmentId,
+            'daily_order_id' => (int)$stop['daily_order_id'],
+            'customer_id' => $customerId,
+            'driver_id' => (int)$stop['driver_id'],
+            'route_order' => (int)$stop['route_order'],
+            'carry_request_id' => (int)($request['id'] ?? 0),
+        ];
+        $placed = bakery_pan_carry_place($db, $placeStop, $targetDate);
+        if ($ownTransaction) {
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($ownTransaction && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
+    }
+    $outcome = (string)($placed['outcome'] ?? 'skipped');
+    if (!in_array($outcome, ['carried', 'restored', 'deduped'], true)) {
         throw new RuntimeException(bakery_stop_closeout_text(
             'stop_closeout.carry_failed',
             [],
             'That stop could not be carried.'
         ));
     }
-    $sourceDate = (string)$stop['delivery_date'];
-    $customerId = (int)$stop['customer_id'];
-    $request = bakery_pan_carry_find($db, $sourceDate, $customerId);
-    $targetDate = bakery_pan_carry_next_service_date($db, $sourceDate);
-    $today = date('Y-m-d');
-    if ($targetDate < $today) {
-        $targetDate = bakery_survey_current_sell_date_from_db($db, $today);
-        if ($targetDate < $today) {
-            $targetDate = bakery_pan_carry_next_service_date($db, $today);
-        }
-    }
-    $placeStop = [
-        'source_date' => $sourceDate,
-        'assignment_id' => $assignmentId,
-        'daily_order_id' => (int)$stop['daily_order_id'],
-        'customer_id' => $customerId,
-        'driver_id' => (int)$stop['driver_id'],
-        'route_order' => (int)$stop['route_order'],
-        'carry_request_id' => (int)($request['id'] ?? 0),
-    ];
-    $placed = bakery_pan_carry_place($db, $placeStop, $targetDate);
     return [
-        'outcome' => (string)($placed['outcome'] ?? 'skipped'),
+        'outcome' => $outcome,
         'carry_id' => (int)($placed['carry_id'] ?? 0),
         'target_date' => $targetDate,
         'customer_name' => (string)$stop['customer_name'],
@@ -583,12 +650,21 @@ function bakery_stop_closeout_handle_post(PDO $db, array $post): string
         $result = bakery_stop_closeout_carry($db, $assignmentId, $userId);
         $flash['customer_name'] = (string)($result['customer_name'] ?? '');
         $flash['carry_id'] = (int)($result['carry_id'] ?? 0);
-        $flash['can_undo'] = $flash['carry_id'] > 0 && in_array((string)($result['outcome'] ?? ''), ['carried', 'restored'], true);
-        $flash['message'] = bakery_stop_closeout_text(
-            'stop_closeout.carried_done',
-            ['store' => $flash['customer_name'], 'date' => (string)($result['target_date'] ?? '')],
-            $flash['customer_name'] . ' carried to ' . (string)($result['target_date'] ?? '') . '.'
-        );
+        $outcome = (string)($result['outcome'] ?? '');
+        $flash['can_undo'] = $flash['carry_id'] > 0 && in_array($outcome, ['carried', 'restored'], true);
+        if ($outcome === 'deduped') {
+            $flash['message'] = bakery_stop_closeout_text(
+                'stop_closeout.carry_already',
+                ['store' => $flash['customer_name']],
+                $flash['customer_name'] . ' already has a stop on the next service day.'
+            );
+        } else {
+            $flash['message'] = bakery_stop_closeout_text(
+                'stop_closeout.carried_done',
+                ['store' => $flash['customer_name'], 'date' => (string)($result['target_date'] ?? '')],
+                $flash['customer_name'] . ' carried to ' . (string)($result['target_date'] ?? '') . '.'
+            );
+        }
     } elseif ($mutation === 'stop_closeout_undo_carry') {
         $carryId = (int)($post['carry_id'] ?? 0);
         if (!bakery_stop_closeout_undo_carry($db, $carryId, $userId)) {
@@ -610,7 +686,7 @@ function bakery_stop_closeout_handle_post(PDO $db, array $post): string
     }
 
     $_SESSION['stop_closeout_flash'] = $flash;
-    return (string)$flash['message'];
+    return '';
 }
 
 /**
@@ -695,7 +771,13 @@ function bakery_stop_closeout_stop_html(array $stop, string $viewDate): string
         <form method="post" class="stop-closeout__form" data-sf-loading data-stop-closeout="1">
             <?php echo $hidden; ?>
             <input type="hidden" name="manager_mutation" value="stop_closeout_deliver">
-            <?php if (($stop['payment_collection'] ?? '') === 'cod'): ?>
+            <?php if (!empty($stop['cod_cash_blocked'])): ?>
+                <p class="stop-closeout__plan"><?php echo bakery_stop_closeout_h(bakery_stop_closeout_text(
+                    'driver.prepaid_square',
+                    [],
+                    'This stop is already prepaid in Square. Do not collect COD cash.'
+                )); ?></p>
+            <?php elseif (($stop['payment_collection'] ?? '') === 'cod'): ?>
                 <label class="stop-closeout__label"><?php echo bakery_stop_closeout_h(bakery_stop_closeout_text(
                     'stop_closeout.cash_collected',
                     [],
@@ -714,27 +796,36 @@ function bakery_stop_closeout_stop_html(array $stop, string $viewDate): string
                 'Delivered as planned'
             )); ?></button>
         </form>
-        <form method="post" class="stop-closeout__form" data-sf-loading data-stop-closeout="1">
-            <?php echo $hidden; ?>
-            <input type="hidden" name="manager_mutation" value="stop_closeout_fail">
-            <?php echo bakery_stop_closeout_reason_chips('reason_code', $assignmentId); ?>
-            <label class="stop-closeout__label"><?php echo bakery_stop_closeout_h(bakery_stop_closeout_text(
-                'stop_closeout.note',
-                [],
-                'Note'
-            )); ?>
-                <textarea name="manager_note" rows="2" maxlength="2000" placeholder="<?php echo bakery_stop_closeout_h(bakery_stop_closeout_text(
-                    'stop_closeout.note_other',
+        <?php if (!empty($stop['can_fail'])): ?>
+            <details class="stop-closeout__fail">
+                <summary><?php echo bakery_stop_closeout_h(bakery_stop_closeout_text(
+                    'stop_closeout.not_delivered',
                     [],
-                    'Needed when the reason is Other'
-                )); ?>"></textarea>
-            </label>
-            <button class="exception-desk__btn" type="submit"><?php echo bakery_stop_closeout_h(bakery_stop_closeout_text(
-                'stop_closeout.not_delivered',
-                [],
-                'Not delivered'
-            )); ?></button>
-        </form>
+                    'Not delivered'
+                )); ?></summary>
+                <form method="post" class="stop-closeout__form" data-sf-loading data-stop-closeout="1">
+                    <?php echo $hidden; ?>
+                    <input type="hidden" name="manager_mutation" value="stop_closeout_fail">
+                    <?php echo bakery_stop_closeout_reason_chips('reason_code', $assignmentId); ?>
+                    <label class="stop-closeout__label"><?php echo bakery_stop_closeout_h(bakery_stop_closeout_text(
+                        'stop_closeout.note',
+                        [],
+                        'Note'
+                    )); ?>
+                        <textarea name="manager_note" rows="2" maxlength="2000" placeholder="<?php echo bakery_stop_closeout_h(bakery_stop_closeout_text(
+                            'stop_closeout.note_other',
+                            [],
+                            'Needed when the reason is Other'
+                        )); ?>"></textarea>
+                    </label>
+                    <button class="exception-desk__btn" type="submit"><?php echo bakery_stop_closeout_h(bakery_stop_closeout_text(
+                        'stop_closeout.not_delivered',
+                        [],
+                        'Not delivered'
+                    )); ?></button>
+                </form>
+            </details>
+        <?php endif; ?>
         <?php if (!empty($stop['is_pan'])): ?>
             <form method="post" class="stop-closeout__form" data-sf-loading data-stop-closeout="1">
                 <?php echo $hidden; ?>
@@ -751,13 +842,15 @@ function bakery_stop_closeout_stop_html(array $stop, string $viewDate): string
     return (string)ob_get_clean();
 }
 
-function bakery_stop_closeout_section_html(?PDO $db, string $viewDate): string
+function bakery_stop_closeout_section_html(?PDO $db, string $viewDate, ?string $today = null): string
 {
     if (!$db instanceof PDO) {
         return '';
     }
     $flash = bakery_stop_closeout_take_flash();
-    $list = bakery_stop_closeout_list($db);
+    $list = bakery_stop_closeout_list($db, $today);
+    $today = $today !== null && $today !== '' ? $today : date('Y-m-d');
+    $yesterday = (new DateTimeImmutable($today))->modify('-1 day')->format('Y-m-d');
     $csrf = function_exists('bakery_csrf_field') ? bakery_csrf_field() : '';
 
     ob_start();
@@ -800,12 +893,23 @@ function bakery_stop_closeout_section_html(?PDO $db, string $viewDate): string
         <?php elseif ((int)$list['count'] > 0): ?>
             <p class="stop-closeout__count"><?php echo bakery_stop_closeout_h(
                 (int)$list['count'] === 1
-                    ? bakery_stop_closeout_text('pan_carry.unrecorded_one', ['count' => 1], '1 stop was not closed. It was not copied onto today.')
-                    : bakery_stop_closeout_text('pan_carry.unrecorded_many', ['count' => (int)$list['count']], (int)$list['count'] . ' stops were not closed. They were not copied onto today.')
+                    ? bakery_stop_closeout_text('stop_closeout.count_one', ['count' => 1, 'days' => bakery_stop_closeout_lookback_days()], '1 stop from the last ' . bakery_stop_closeout_lookback_days() . ' days was not closed')
+                    : bakery_stop_closeout_text('stop_closeout.count_many', ['count' => (int)$list['count'], 'days' => bakery_stop_closeout_lookback_days()], (int)$list['count'] . ' stops from the last ' . bakery_stop_closeout_lookback_days() . ' days were not closed')
             ); ?></p>
             <?php foreach ($list['days'] as $day): ?>
-                <div class="stop-closeout__day">
-                    <h3><?php echo bakery_stop_closeout_h((string)$day['date']); ?></h3>
+                <?php
+                $dayCount = 0;
+                foreach ($day['drivers'] as $driverCount) {
+                    $dayCount += count($driverCount['stops']);
+                }
+                $dayDate = DateTimeImmutable::createFromFormat('!Y-m-d', (string)$day['date']) ?: new DateTimeImmutable((string)$day['date']);
+                $dayLabel = function_exists('bakery_localized_date_label')
+                    ? bakery_localized_date_label($dayDate, false, true)
+                    : (string)$day['date'];
+                $dayOpen = (string)$day['date'] === $yesterday;
+                ?>
+                <details class="stop-closeout__day"<?php echo $dayOpen ? ' open' : ''; ?>>
+                    <summary><?php echo bakery_stop_closeout_h($dayLabel . ' · ' . $dayCount); ?></summary>
                     <?php foreach ($day['drivers'] as $driver): ?>
                         <div class="stop-closeout__driver">
                             <p class="stop-closeout__driver-name"><?php echo bakery_stop_closeout_h(
@@ -820,8 +924,14 @@ function bakery_stop_closeout_section_html(?PDO $db, string $viewDate): string
                             <?php endforeach; ?>
                         </div>
                     <?php endforeach; ?>
-                </div>
+                </details>
             <?php endforeach; ?>
+        <?php else: ?>
+            <p class="stop-closeout__count"><?php echo bakery_stop_closeout_h(bakery_stop_closeout_text(
+                'stop_closeout.none',
+                [],
+                'Every stop from the last few days is closed.'
+            )); ?></p>
         <?php endif; ?>
     </section>
     <script>
@@ -830,6 +940,7 @@ function bakery_stop_closeout_section_html(?PDO $db, string $viewDate): string
         form.addEventListener('submit', function (event) {
           if (typeof navigator !== 'undefined' && navigator.onLine === false) {
             event.preventDefault();
+            event.stopImmediatePropagation();
             alert(<?php echo json_encode(bakery_stop_closeout_text(
                 'stop_closeout.online_only',
                 [],
