@@ -166,7 +166,7 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
         } elseif ($action === 'toggle_pack_check') {
             $lineKey = trim((string)($_POST['line_key'] ?? ''));
             if (!bakery_pack_line_key_valid($lineKey)) {
-                throw new InvalidArgumentException('Invalid pack line.');
+                throw new InvalidArgumentException(bakery_t('baker_day.error_invalid_pack_line'));
             }
             $checked = ((string)($_POST['checked'] ?? '0')) === '1';
             bakery_pack_set_checked($db, $postDate, $lineKey, $checked, $userId);
@@ -300,7 +300,11 @@ if (!$selectedDt instanceof DateTimeImmutable) {
 $prevDate = $selectedDt->modify('-1 day')->format('Y-m-d');
 $nextDate = $selectedDt->modify('+1 day')->format('Y-m-d');
 $selectedDayName = bakery_baker_day_delivery_day_name($selectedDate);
-$tomorrowBakeLabel = bakery_baker_day_tomorrow_bake_label();
+$sheetBakeDate = bakery_production_cadence_bake_date_for_delivery(
+    BAKERY_PRODUCTION_CADENCE_DAILY,
+    $selectedDate
+);
+$tomorrowBakeLabel = bakery_baker_day_tomorrow_bake_label(null, $sheetBakeDate);
 $missingFormulas = bakery_ingredient_missing_formula_notices($batches);
 
 $bdHref = static function (string $date, string $targetStage, ?string $targetPack = null) use ($packView): string {
@@ -372,10 +376,16 @@ require_once 'includes/nav.php';
             </label>
             <a class="bd-date__step" href="<?php echo htmlspecialchars($bdHref($nextDate, $stage), ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php bakery_te('ux.daily_orders.next_day'); ?>">&rarr;</a>
             <strong class="bd-date__human"><?php
-                $sheetWhen = $selectedDate === $homeDate
-                    ? $tomorrowBakeLabel
-                    : $selectedDayName;
-                echo htmlspecialchars($sheetWhen . ', ' . $selectedDt->format('M j'), ENT_QUOTES, 'UTF-8');
+                if ($selectedDate === $homeDate) {
+                    $bakeLabelDate = $sheetBakeDate ?: $selectedDate;
+                    $bakeLabelDt = DateTimeImmutable::createFromFormat('!Y-m-d', $bakeLabelDate, bakery_baker_day_zone());
+                    $sheetWhen = $tomorrowBakeLabel;
+                    $sheetDateBit = $bakeLabelDt instanceof DateTimeImmutable ? $bakeLabelDt->format('M j') : $selectedDt->format('M j');
+                } else {
+                    $sheetWhen = $selectedDayName;
+                    $sheetDateBit = $selectedDt->format('M j');
+                }
+                echo htmlspecialchars($sheetWhen . ', ' . $sheetDateBit, ENT_QUOTES, 'UTF-8');
             ?></strong>
         </form>
         <?php if ($missingFormulas !== []): ?>
@@ -550,6 +560,17 @@ require_once 'includes/nav.php';
                 <button type="submit"><?php bakery_te('baker_day.use_classic'); ?></button>
             <?php endif; ?>
         </form>
+    <?php endif; ?>
+
+    <?php if (!empty($view['make_ahead_notes'])): ?>
+        <section class="bd-make-ahead" aria-label="<?php bakery_te('baker_day.make_ahead_aria'); ?>">
+            <?php foreach ($view['make_ahead_notes'] as $aheadNote): ?>
+                <p class="bd-make-ahead__line">
+                    <strong><?php echo htmlspecialchars((string)($aheadNote['product_name'] !== '' ? $aheadNote['product_name'] : ('#' . (int)$aheadNote['product_id'])), ENT_QUOTES, 'UTF-8'); ?></strong>
+                    <span><?php echo htmlspecialchars((string)$aheadNote['text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                </p>
+            <?php endforeach; ?>
+        </section>
     <?php endif; ?>
 
     <?php if ($stage === 'mix'): ?>
@@ -811,6 +832,9 @@ require_once 'includes/nav.php';
                                 <div class="bd-prod__top">
                                     <div class="bd-prod__info">
                                         <h3 class="bd-prod__name"><?php echo htmlspecialchars((string)$product['product_name'], ENT_QUOTES, 'UTF-8'); ?></h3>
+                                        <?php if (!empty($product['make_ahead_text'])): ?>
+                                            <p class="bd-make-ahead__line"><?php echo htmlspecialchars((string)$product['make_ahead_text'], ENT_QUOTES, 'UTF-8'); ?></p>
+                                        <?php endif; ?>
                                         <p class="bd-prod__sub">
                                             <?php if (!empty($product['weight_grams'])): ?>
                                                 <span><?php echo number_format((int)$product['weight_grams']); ?>g</span>

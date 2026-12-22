@@ -415,6 +415,8 @@ function bakery_production_bake_list(PDO $db, string $date): array
         ];
     }
 
+    $items = bakery_production_bake_list_apply_make_ahead($db, $date, $items, $isCommitted);
+
     return [
         'available' => $state['available'],
         'committed' => $isCommitted,
@@ -423,6 +425,69 @@ function bakery_production_bake_list(PDO $db, string $date): array
         'has_daily' => !empty($demand['has_daily']),
         'items' => $items,
     ];
+}
+
+/**
+ * Overlay make-ahead pooling on bake-list rows. Products with N = 0, or a
+ * missing make_ahead_days column, are returned unchanged. A committed date
+ * keeps its snapshot bake_quantity; the pooled fields are still attached.
+ *
+ * @param list<array<string,mixed>> $items
+ * @return list<array<string,mixed>>
+ */
+function bakery_production_bake_list_apply_make_ahead(PDO $db, string $date, array $items, bool $isCommitted): array
+{
+    if (!function_exists('bakery_production_make_ahead_days_map')) {
+        require_once __DIR__ . '/production_cadence.php';
+    }
+    $daysMap = bakery_production_make_ahead_days_map($db);
+    if ($daysMap === []) {
+        return $items;
+    }
+
+    $byProduct = [];
+    foreach ($items as $item) {
+        $byProduct[(int)$item['product_id']] = $item;
+    }
+
+    $aheadByBake = [];
+    foreach ($daysMap as $productId => $days) {
+        $window = bakery_production_make_ahead_window($days, $date);
+        if ($window === null) {
+            continue;
+        }
+        $bakeDate = $window['bake_date'];
+        if (!isset($aheadByBake[$bakeDate])) {
+            $aheadByBake[$bakeDate] = bakery_production_make_ahead($db, $bakeDate);
+        }
+        $ahead = $aheadByBake[$bakeDate][$productId] ?? null;
+        if ($ahead === null) {
+            continue;
+        }
+        $row = $byProduct[$productId] ?? [
+            'product_id' => $productId,
+            'demand_quantity' => 0,
+            'bake_quantity' => 0,
+            'source' => $isCommitted ? 'committed_plan' : 'demand',
+        ];
+        $row['make_ahead_days'] = $days;
+        $row['ahead_quantity'] = (int)$ahead['ahead_quantity'];
+        $row['ahead_by_date'] = $ahead['by_date'];
+        $row['ahead_cover_dates'] = $ahead['cover_dates'];
+        $row['ahead_bake_date'] = $bakeDate;
+        $row['made_on'] = $window['later_covered'] ? $bakeDate : null;
+        if (!$isCommitted) {
+            $row['bake_quantity'] = $window['later_covered'] ? 0 : (int)$ahead['ahead_quantity'];
+            $row['source'] = $window['later_covered'] ? 'made_ahead' : 'make_ahead';
+        }
+        if ((int)$row['bake_quantity'] <= 0 && (int)$row['demand_quantity'] <= 0 && (int)$row['ahead_quantity'] <= 0 && empty($row['made_on'])) {
+            unset($byProduct[$productId]);
+            continue;
+        }
+        $byProduct[$productId] = $row;
+    }
+
+    return array_values($byProduct);
 }
 
 /**
@@ -1173,6 +1238,8 @@ function bakery_production_cycle_window(
         require_once __DIR__ . '/production_cadence.php';
     }
     $today = $today ?: date('Y-m-d');
+    // Home stays the next delivery day. The sheet is keyed on delivery date.
+    // The Baker Day label names the bake day that feeds that delivery.
     $homeDeliveryDate = date('Y-m-d', strtotime($today . ' +1 day'));
     $dt = DateTime::createFromFormat('!Y-m-d', $selectedDeliveryDate);
     if (!$dt || $dt->format('Y-m-d') !== $selectedDeliveryDate) {
@@ -1233,6 +1300,26 @@ function bakery_production_cycle_window(
             'families' => $activeFamilies,
             'bake_dates' => [],
         ];
+    }
+    if (!function_exists('bakery_production_make_ahead_days_map')) {
+        require_once __DIR__ . '/production_cadence.php';
+    }
+    $makeAheadDays = bakery_production_make_ahead_days_map($db);
+    if ($makeAheadDays !== []) {
+        if (is_array($allowedProductIds)) {
+            $makeAheadDays = array_intersect_key($makeAheadDays, array_fill_keys(array_map('intval', $allowedProductIds), true));
+        }
+        foreach ($makeAheadDays as $days) {
+            $window = bakery_production_make_ahead_window((int)$days, $selectedDeliveryDate);
+            if ($window === null) {
+                continue;
+            }
+            $bakeDates[$window['bake_date']] = true;
+            foreach ($window['cover_dates'] as $coverDate) {
+                $coverMap[$coverDate]['families']['make_ahead'] = true;
+                $coverMap[$coverDate]['bake_dates'][$window['bake_date']] = true;
+            }
+        }
     }
     ksort($coverMap);
 

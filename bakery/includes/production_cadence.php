@@ -262,3 +262,163 @@ function bakery_production_cadence_manager_bake_links(string $deliveryDate): arr
     }
     return $links;
 }
+
+/**
+ * products.make_ahead_days is optional until migration 131 runs.
+ */
+function bakery_production_make_ahead_ready(PDO $db): bool
+{
+    return function_exists('column_exists') && column_exists($db, 'products', 'make_ahead_days');
+}
+
+/**
+ * How many delivery days one bake covers. 0 keeps a single delivery day.
+ * N = 2 covers the next delivery day and 2 more days (3 days).
+ */
+function bakery_production_make_ahead_cover_length(int $days): int
+{
+    if ($days <= 0) {
+        return 1;
+    }
+    if ($days > 6) {
+        $days = 6;
+    }
+    return $days + 1;
+}
+
+/**
+ * Non-overlapping window that contains this delivery date.
+ * Bake day is the day before the first covered delivery.
+ *
+ * @return array{bake_date:string,cover_dates:list<string>,first_delivery:string,later_covered:bool}|null
+ */
+function bakery_production_make_ahead_window(int $days, string $deliveryDate): ?array
+{
+    if ($days <= 0) {
+        return null;
+    }
+    $delivery = bakery_production_cadence_parse_date($deliveryDate);
+    if (!$delivery) {
+        return null;
+    }
+    $length = bakery_production_make_ahead_cover_length($days);
+    $epoch = bakery_production_cadence_parse_date('2020-01-01');
+    if (!$epoch) {
+        return null;
+    }
+    $dayNumber = (int)$epoch->diff($delivery)->format('%r%a');
+    $offset = $dayNumber % $length;
+    if ($offset < 0) {
+        $offset += $length;
+    }
+    $first = clone $delivery;
+    if ($offset > 0) {
+        $first->modify('-' . $offset . ' days');
+    }
+    $cover = [];
+    $cursor = clone $first;
+    for ($i = 0; $i < $length; $i++) {
+        $cover[] = $cursor->format('Y-m-d');
+        $cursor->modify('+1 day');
+    }
+    $bake = clone $first;
+    $bake->modify('-1 day');
+    $firstDelivery = $first->format('Y-m-d');
+
+    return [
+        'bake_date' => $bake->format('Y-m-d'),
+        'cover_dates' => $cover,
+        'first_delivery' => $firstDelivery,
+        'later_covered' => $deliveryDate !== $firstDelivery,
+    ];
+}
+
+/**
+ * product_id => make_ahead_days. Missing column or N = 0 products are omitted.
+ *
+ * @return array<int,int>
+ */
+function bakery_production_make_ahead_days_map(PDO $db): array
+{
+    if (!bakery_production_make_ahead_ready($db) || !table_exists($db, 'products')) {
+        return [];
+    }
+    $stmt = $db->query('SELECT id, make_ahead_days FROM products WHERE make_ahead_days > 0');
+    $map = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $days = (int)$row['make_ahead_days'];
+        if ($days > 6) {
+            $days = 6;
+        }
+        if ($days > 0) {
+            $map[(int)$row['id']] = $days;
+        }
+    }
+    return $map;
+}
+
+/**
+ * Operating demand pooled for products baked on $bakeDate.
+ * Dated demand beats standing demand on each covered day, via bakery_operating_demand_by_product.
+ *
+ * @return array<int,array{product_id:int,make_ahead_days:int,bake_date:string,cover_dates:list<string>,ahead_quantity:int,by_date:array<string,int>}>
+ */
+function bakery_production_make_ahead(PDO $db, string $bakeDate): array
+{
+    $bake = bakery_production_cadence_parse_date($bakeDate);
+    if (!$bake) {
+        return [];
+    }
+    $daysMap = bakery_production_make_ahead_days_map($db);
+    if ($daysMap === []) {
+        return [];
+    }
+    if (!function_exists('bakery_operating_demand_by_product')) {
+        require_once __DIR__ . '/demand_review.php';
+    }
+
+    $first = clone $bake;
+    $first->modify('+1 day');
+    $firstDelivery = $first->format('Y-m-d');
+
+    $neededDates = [];
+    $windows = [];
+    foreach ($daysMap as $productId => $days) {
+        $window = bakery_production_make_ahead_window($days, $firstDelivery);
+        if ($window === null || $window['bake_date'] !== $bakeDate) {
+            continue;
+        }
+        $windows[$productId] = $window;
+        foreach ($window['cover_dates'] as $coverDate) {
+            $neededDates[$coverDate] = true;
+        }
+    }
+    if ($windows === []) {
+        return [];
+    }
+
+    $demandByDate = [];
+    foreach (array_keys($neededDates) as $coverDate) {
+        $demandByDate[$coverDate] = bakery_operating_demand_by_product($db, $coverDate);
+    }
+
+    $out = [];
+    foreach ($windows as $productId => $window) {
+        $byDate = [];
+        $sum = 0;
+        foreach ($window['cover_dates'] as $coverDate) {
+            $qty = (int)($demandByDate[$coverDate]['by_product'][$productId] ?? 0);
+            $byDate[$coverDate] = $qty;
+            $sum += $qty;
+        }
+        $out[$productId] = [
+            'product_id' => $productId,
+            'make_ahead_days' => (int)$daysMap[$productId],
+            'bake_date' => $bakeDate,
+            'cover_dates' => $window['cover_dates'],
+            'ahead_quantity' => $sum,
+            'by_date' => $byDate,
+        ];
+    }
+    return $out;
+}

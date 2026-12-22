@@ -172,6 +172,28 @@
     border-color: rgba(127, 211, 167, 0.65);
 }
 
+.bd-make-ahead {
+    margin: 0 0 12px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #fff7ee;
+    border: 1px solid #e4c7a8;
+}
+
+.bd-make-ahead__line {
+    margin: 0 0 8px;
+    font-size: 1rem;
+    line-height: 1.4;
+}
+
+.bd-make-ahead__line:last-child {
+    margin-bottom: 0;
+}
+
+.bd-make-ahead__line strong {
+    display: block;
+}
+
 .bd-stages {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
