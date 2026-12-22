@@ -96,3 +96,71 @@ function bakery_cod_turnins_for_date(PDO $db, string $date): array
     }
     return $out;
 }
+
+/**
+ * One turn-in row, with the recorder's name and role. Read only.
+ *
+ * @return array{id:int,driver_id:int,turnin_date:string,amount:float,recorded_by_user_id:?int,recorded_at:string,recorded_by_name:string,recorded_by_role:string}|null
+ */
+function bakery_cod_turnin_get_with_recorder(PDO $db, int $driverId, string $date): ?array
+{
+    if ($driverId <= 0 || !bakery_cod_turnins_ready($db)) {
+        return null;
+    }
+    $rows = bakery_cod_turnin_recorder_rows($db, $date, $driverId);
+    return $rows[$driverId] ?? null;
+}
+
+/**
+ * Every turn-in for a date, with the recorder's name and role. One query.
+ *
+ * @return array<int, array{id:int,driver_id:int,turnin_date:string,amount:float,recorded_by_user_id:?int,recorded_at:string,recorded_by_name:string,recorded_by_role:string}>
+ */
+function bakery_cod_turnins_with_recorder_for_date(PDO $db, string $date): array
+{
+    if (!bakery_cod_turnins_ready($db)) {
+        return [];
+    }
+    return bakery_cod_turnin_recorder_rows($db, $date, 0);
+}
+
+/**
+ * @return array<int, array{id:int,driver_id:int,turnin_date:string,amount:float,recorded_by_user_id:?int,recorded_at:string,recorded_by_name:string,recorded_by_role:string}>
+ */
+function bakery_cod_turnin_recorder_rows(PDO $db, string $date, int $driverId): array
+{
+    $usersReady = function_exists('table_exists') && table_exists($db, 'users') && table_exists($db, 'roles');
+    $nameSql = $usersReady ? "COALESCE(u.display_name, '')" : "''";
+    $roleSql = $usersReady ? "COALESCE(r.slug, '')" : "''";
+    $joinSql = $usersReady
+        ? 'LEFT JOIN users u ON u.id = ct.recorded_by_user_id LEFT JOIN roles r ON r.id = u.role_id'
+        : '';
+    $sql = "SELECT ct.id, ct.driver_id, ct.turnin_date, ct.amount, ct.recorded_by_user_id, ct.recorded_at,
+                   {$nameSql} AS recorded_by_name, {$roleSql} AS recorded_by_role
+            FROM cod_turnins ct
+            {$joinSql}
+            WHERE ct.turnin_date = ?";
+    $params = [$date];
+    if ($driverId > 0) {
+        $sql .= ' AND ct.driver_id = ?';
+        $params[] = $driverId;
+    }
+    $stmt = $db->prepare($sql);
+    $stmt->execute($params);
+    $out = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $id = (int)$row['driver_id'];
+        $userId = $row['recorded_by_user_id'];
+        $out[$id] = [
+            'id' => (int)$row['id'],
+            'driver_id' => $id,
+            'turnin_date' => (string)$row['turnin_date'],
+            'amount' => round((float)$row['amount'], 2),
+            'recorded_by_user_id' => ($userId === null || $userId === '') ? null : (int)$userId,
+            'recorded_at' => (string)($row['recorded_at'] ?? ''),
+            'recorded_by_name' => (string)($row['recorded_by_name'] ?? ''),
+            'recorded_by_role' => (string)($row['recorded_by_role'] ?? ''),
+        ];
+    }
+    return $out;
+}

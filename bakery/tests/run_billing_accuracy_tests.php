@@ -571,6 +571,17 @@ assert_true($exportHit, 'billing export includes a line whose product was delete
 $center = (string)file_get_contents($root . '/billing_center.php');
 assert_true(strpos($center, "?? 'cod'") !== false, 'Billing Center opens on the COD day');
 assert_true(strpos($center, 'billing_panel_cod_day.php') !== false, 'Billing Center renders the COD day panel');
+$codPanel = (string)file_get_contents($root . '/includes/billing_panel_cod_day.php');
+assert_true(strpos($codPanel, 'bakery_money_day') !== false, 'COD day panel reads ordered, billed, and collected from the money day helper');
+assert_true(strpos($codPanel, 'billing.money_not_recorded') !== false, 'COD day panel says not recorded for a stop nobody closed');
+assert_true(strpos($codPanel, 'bc-variance-alert') !== false, 'COD day panel marks a real cash variance');
+assert_true(strpos($codPanel, 'UPDATE ') === false, 'COD day panel stays read only');
+$moneySrc = (string)file_get_contents($root . '/includes/money_day.php');
+assert_true(strpos($moneySrc, 'function bakery_money_day') !== false, 'money day helper exists');
+assert_true(strpos($moneySrc, 'products.price') === false, 'money day does not price from the catalog');
+$turninSrc = (string)file_get_contents($root . '/includes/cod_turnins.php');
+assert_true(strpos($turninSrc, 'function bakery_cod_turnin_get_with_recorder') !== false, 'turn-in read helper returns the recorder');
+assert_true(strpos($turninSrc, 'ON DUPLICATE KEY UPDATE') !== false, 'turn-in write path is unchanged');
 $customersPage = (string)file_get_contents($root . '/customers.php');
 assert_true(strpos($customersPage, 'payment_terms') !== false, 'customer form stores payment terms');
 $loadItems = (string)file_get_contents($root . '/includes/billing.php');
