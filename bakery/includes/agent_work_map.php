@@ -1435,6 +1435,29 @@ function bakery_agent_work_map_core(): array
             'bugs' => [],
             'prompt' => null,
         ],
+        'ui-kit' => [
+            'title' => 'Shared escaping, toast, and badge helpers',
+            'aliases' => ['ui', 'bakery-ui', 'shared-ui'],
+            'files' => [
+                'includes/ui.php',
+                'includes/ui.js',
+                'tests/run_ui_kit_tests.php',
+            ],
+            'tests' => [
+                'tests/run_ui_kit_tests.php',
+                'tests/run_agent_work_map_tests.php',
+                'tests/run_i18n_tests.php',
+                'tests/run_integrity_tests.php',
+            ],
+            'invariants' => [
+                'Escape & < > " and \' in one place',
+                'Old helper names stay as thin wrappers',
+                'Do not restyle screens while switching call sites',
+                'A page toast keeps its own show/hide; the close button is opt-in',
+            ],
+            'bugs' => [],
+            'prompt' => null,
+        ],
         'general' => [
             'title' => 'Unscoped bakery coding mission',
             'aliases' => ['cursor-agent', 'anonymous-agent', 'admin', 'broken-windows'],
