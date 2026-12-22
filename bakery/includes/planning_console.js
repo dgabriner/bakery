@@ -720,6 +720,71 @@
     }
   });
 
+  /* ---------------- Drop standing for a driver with no order ---------------- */
+  root.addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-pc-drop]');
+    if (!btn || btn.disabled) {
+      return;
+    }
+    ev.preventDefault();
+    if (btn.getAttribute('data-pc-endpoint') !== 'som' || !urls.som) {
+      return;
+    }
+    var payloads;
+    try {
+      payloads = JSON.parse(btn.getAttribute('data-pc-drop') || '[]');
+    } catch (e) {
+      payloads = null;
+    }
+    if (!Array.isArray(payloads) || payloads.length === 0) {
+      toast(failText(''), 'error');
+      return;
+    }
+    var confirmText = btn.getAttribute('data-confirm');
+    if (confirmText && !window.confirm(confirmText)) {
+      return;
+    }
+    var scope = btn.closest('[data-customer][data-date]');
+    var customerId = scope ? scope.getAttribute('data-customer') : '';
+    var date = scope ? scope.getAttribute('data-date') : '';
+    btn.disabled = true;
+    toast(t.saving || '', 'busy');
+    var chain = Promise.resolve(true);
+    payloads.forEach(function (payload) {
+      chain = chain.then(function (ok) {
+        if (!ok) {
+          return false;
+        }
+        if (!payload || payload.action !== 'save_order') {
+          return false;
+        }
+        return postOne('save_order', payload).then(function (r) {
+          if (r.res.status === 401 || r.res.status === 403) {
+            toast(t.session_expired || '', 'error');
+            return false;
+          }
+          if (r.res.ok && r.json && r.json.success === true) {
+            return true;
+          }
+          toast(failText((r.json && (r.json.error || r.json.message)) || r.res.status), 'error');
+          return false;
+        }, function () {
+          toast(t.network_error || '', 'error');
+          return false;
+        });
+      });
+    });
+    chain.then(function (allOk) {
+      if (!allOk) {
+        btn.disabled = false;
+        return;
+      }
+      toast(t.saved || '', 'ok');
+      btn.closest('.pc-gaps__row') && btn.closest('.pc-gaps__row').classList.add('pc-ins--done');
+      return refreshAfterSave(customerId, date);
+    });
+  });
+
   /* ---------------- carry tonight ---------------- */
   function countPhrase(btn, kind, value) {
     var n = parseInt(value, 10) || 0;
