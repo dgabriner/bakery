@@ -56,9 +56,59 @@ function bakery_lead_signup_token_ok(string $token): bool
 }
 
 /** Site-relative link. The page makes it absolute for the QR and Text. */
-function bakery_lead_signup_url(string $token): string
+function bakery_lead_signup_url(string $token, string $locale = ''): string
 {
-    return BASE_URL . 'customer_qr_login.php?signup=' . rawurlencode($token);
+    $query = ['signup' => $token];
+    if (in_array($locale, ['en', 'es'], true)) {
+        $query['lang'] = $locale;
+    }
+    return BASE_URL . 'customer_qr_login.php?' . http_build_query($query);
+}
+
+/**
+ * Text for one catalog key in English or Spanish, without changing the
+ * salesperson's own language.
+ */
+function bakery_lead_signup_text_in(string $locale, string $key, array $params = []): string
+{
+    $locale = $locale === 'es' ? 'es' : 'en';
+    if (!function_exists('bakery_load_lang_catalog')) {
+        return function_exists('bakery_t') ? bakery_t($key, $params) : $key;
+    }
+    $catalog = bakery_load_lang_catalog($locale);
+    $text = (string)($catalog[$key] ?? '');
+    if ($text === '' && $locale !== 'en') {
+        $text = (string)(bakery_load_lang_catalog('en')[$key] ?? $key);
+    }
+    if ($text === '') {
+        $text = $key;
+    }
+    foreach ($params as $name => $value) {
+        $token = ltrim((string)$name, ':');
+        if ($token !== '') {
+            $text = str_replace(':' . $token, (string)$value, $text);
+        }
+    }
+    return $text;
+}
+
+/**
+ * After a link is made, remind sales to check whether the prospect signed up.
+ * A sooner follow-up already on the lead stays put.
+ */
+function bakery_lead_signup_set_check_followup(PDO $db, int $leadId): void
+{
+    $today = date('Y-m-d');
+    $target = date('Y-m-d', strtotime($today . ' +3 days'));
+    $stmt = $db->prepare('SELECT next_action_date FROM leads WHERE id = ? LIMIT 1');
+    $stmt->execute([$leadId]);
+    $current = substr((string)$stmt->fetchColumn(), 0, 10);
+    if ($current !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $current) === 1 && $current < $target) {
+        return;
+    }
+    $label = function_exists('bakery_t') ? bakery_t('signup.check_followup') : 'Check sign-up';
+    $db->prepare('UPDATE leads SET next_action = ?, next_action_date = ? WHERE id = ?')
+        ->execute([$label, $target, $leadId]);
 }
 
 function bakery_lead_signup_error_text(string $code): string
@@ -73,7 +123,7 @@ function bakery_lead_signup_error_text(string $code): string
  *
  * @return array{ok:bool,error?:string,token?:string,url?:string,signup_id?:int,expires_days?:int}
  */
-function bakery_lead_signup_create_link(PDO $db, int $leadId, int $userId): array
+function bakery_lead_signup_create_link(PDO $db, int $leadId, int $userId, string $locale = ''): array
 {
     if (!bakery_lead_signup_can_make()) {
         return ['ok' => false, 'error' => 'forbidden'];
@@ -115,13 +165,16 @@ function bakery_lead_signup_create_link(PDO $db, int $leadId, int $userId): arra
     if (!$hadLiveLink) {
         bakery_sales_leads_log($db, $leadId, $userId, bakery_t('signup.activity_link'), null, null, date('Y-m-d'));
     }
+    bakery_lead_signup_set_check_followup($db, $leadId);
+    $locale = in_array($locale, ['en', 'es'], true) ? $locale : '';
 
     return [
         'ok' => true,
         'token' => $token,
-        'url' => bakery_lead_signup_url($token),
+        'url' => bakery_lead_signup_url($token, $locale),
         'signup_id' => $signupId,
         'expires_days' => BAKERY_LEAD_SIGNUP_TTL_DAYS,
+        'locale' => $locale,
     ];
 }
 
@@ -240,6 +293,11 @@ function bakery_lead_signup_image_urls(PDO $db): array
  */
 function bakery_lead_signup_catalog(PDO $db): array
 {
+    static $memo = [];
+    $memoKey = spl_object_id($db);
+    if (isset($memo[$memoKey])) {
+        return $memo[$memoKey];
+    }
     $rows = $db->query(
         "SELECT p.id, p.name, p.price, p.wholesale_price, p.weight_grams,
                 pl.id AS product_line_id, pl.name AS product_line_name,
@@ -274,7 +332,8 @@ function bakery_lead_signup_catalog(PDO $db): array
             'image_url' => $images[(int)$row['id']] ?? null,
         ];
     }
-    return array_values($lines);
+    $memo[$memoKey] = array_values($lines);
+    return $memo[$memoKey];
 }
 
 /** @return array<int, string> product id to name, for the prospect catalog only */
@@ -820,7 +879,7 @@ function bakery_lead_signup_route_suggestions(PDO $db, array $zones): array
                 continue;
             }
             $name = bakery_standing_zone_fallback_name($day, $key);
-            if ($name !== null && isset($byName[$name]) && $name !== 'juan') {
+            if ($name !== null && isset($byName[$name])) {
                 $out[(int)$zone['id']][$day] = $byName[$name];
             }
         }

@@ -431,3 +431,38 @@
   display: block;
   font-size: 1.05rem;
 }
+
+.sales-signup__chip {
+  display: inline-block;
+  font-size: 1.05rem;
+  font-weight: 800;
+  margin: 0 0 0.45rem;
+}
+
+.sales-signup__lang {
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+}
+
+.sales-signup__lang legend {
+  font-weight: 700;
+  margin: 0 0 0.4rem;
+  width: 100%;
+}
+
+.sales-signup__lang label {
+  align-items: center;
+  display: inline-flex;
+  font-weight: 700;
+  gap: 0.4rem;
+  min-height: 44px;
+}
+
+.sales-signup__lang input {
+  height: 22px;
+  width: 22px;
+}
