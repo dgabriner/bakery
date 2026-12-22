@@ -84,6 +84,7 @@ require_once 'includes/nav.php';
 <?php else: ?>
 <?php echo bakery_planning_render_page($model, $drawer, []); ?>
 <script>window.__PLANNING_CONSOLE__ = <?php echo json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;</script>
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script src="<?php echo bakery_asset_href('includes/planning_console.js'); ?>" defer></script>
 <?php endif; ?>
 <?php require_once 'includes/footer.php'; ?>

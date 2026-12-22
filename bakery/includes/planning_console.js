@@ -65,6 +65,9 @@
     }
     toastEl.textContent = text;
     toastEl.className = 'pc-toast' + (kind ? ' pc-toast--' + kind : '');
+    if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+      window.BakeryUI.enhanceToast(toastEl);
+    }
     toastEl.hidden = false;
     if (toastTimer) {
       window.clearTimeout(toastTimer);
@@ -361,9 +364,7 @@
   });
 
   function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
+    return window.BakeryUI.escapeHtml(s);
   }
 
   root.addEventListener('click', function (ev) {

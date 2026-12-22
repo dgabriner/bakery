@@ -20,6 +20,8 @@ if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . '/ui.php';
+
 require_once __DIR__ . '/demand_review.php';
 require_once __DIR__ . '/standing_route_analysis.php';
 require_once __DIR__ . '/zones_catalog.php';
@@ -5225,7 +5227,7 @@ function bakery_planning_lapse_html(?array $lapse, ?string $lastConfirmed, int $
 
 function bakery_planning_h($value): string
 {
-    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+    return bakery_ui_h($value);
 }
 
 function bakery_planning_state_text(array $cell): string
