@@ -3865,6 +3865,91 @@ function bakery_dm_map_svg(array $points, array $planned, array $actual, string 
     return $svg . '</svg>';
 }
 
+/**
+ * English and Spanish copy used until Integration adds the catalog keys.
+ * Catalog strings win once lang/en.php and lang/es.php have the keys.
+ *
+ * @return array<string, array{en:string, es:string}>
+ */
+function bakery_dm_pending_copy(): array
+{
+    return [
+        'delivery_manager.refreshing' => ['en' => 'Refreshing suggestions…', 'es' => 'Actualizando sugerencias…'],
+        'delivery_manager.updated_now' => ['en' => 'Updated just now', 'es' => 'Actualizado ahora'],
+        'delivery_manager.updated_ago' => ['en' => 'Updated :sec s ago', 'es' => 'Actualizado hace :sec s'],
+        'delivery_manager.dispatch_aria' => ['en' => 'Morning dispatch check', 'es' => 'Revisión de despacho de la mañana'],
+        'delivery_manager.dispatch_title' => ['en' => 'Dispatch check', 'es' => 'Revisión de despacho'],
+        'delivery_manager.dispatch_body' => ['en' => 'What still needs a driver, a start, or a look before the vans leave.', 'es' => 'Lo que todavía necesita repartidor, salida o una mirada antes de que salgan las camionetas.'],
+        'delivery_manager.dispatch_clear' => ['en' => 'Nothing waiting. Every dated order with goods has a driver, and no route is over the limit.', 'es' => 'Nada pendiente. Cada pedido del día con mercancía tiene repartidor y ninguna ruta pasa del límite.'],
+        'delivery_manager.dispatch.unassigned' => ['en' => ':count orders with no driver', 'es' => ':count pedidos sin repartidor'],
+        'delivery_manager.dispatch.unassigned_one' => ['en' => '1 order with no driver', 'es' => '1 pedido sin repartidor'],
+        'delivery_manager.dispatch.reason.no_stop' => ['en' => 'This dated order has goods and no stop.', 'es' => 'Este pedido del día tiene mercancía y no tiene parada.'],
+        'delivery_manager.dispatch.reason.no_standing' => ['en' => 'This store has no regular driver today.', 'es' => 'Esta tienda no tiene repartidor regular hoy.'],
+        'delivery_manager.dispatch.reason.archived_standing' => ['en' => 'The regular driver for this store is archived.', 'es' => 'El repartidor regular de esta tienda está archivado.'],
+        'delivery_manager.dispatch.reason.route_not_built' => ['en' => 'The regular driver has no route built yet.', 'es' => 'El repartidor regular todavía no tiene ruta armada.'],
+        'delivery_manager.dispatch.assign_preview' => ['en' => 'Assign to :driver · :count of :limit stops', 'es' => 'Asignar a :driver · :count de :limit paradas'],
+        'delivery_manager.dispatch.assign' => ['en' => 'Assign', 'es' => 'Asignar'],
+        'delivery_manager.dispatch.over_limit' => ['en' => ':count routes over the limit', 'es' => ':count rutas sobre el límite'],
+        'delivery_manager.dispatch.over_limit_one' => ['en' => '1 route over the limit', 'es' => '1 ruta sobre el límite'],
+        'delivery_manager.dispatch.over_limit_detail' => ['en' => ':count stops (limit :limit)', 'es' => ':count paradas (límite :limit)'],
+        'delivery_manager.dispatch.archived' => ['en' => ':count routes still on archived drivers', 'es' => ':count rutas siguen con repartidores archivados'],
+        'delivery_manager.dispatch.archived_one' => ['en' => '1 route still on an archived driver', 'es' => '1 ruta sigue con un repartidor archivado'],
+        'delivery_manager.dispatch.archived_detail' => ['en' => ':count stops still on this archived driver', 'es' => ':count paradas siguen con este repartidor archivado'],
+        'delivery_manager.dispatch.not_started' => ['en' => ':count drivers not started', 'es' => ':count repartidores sin salir'],
+        'delivery_manager.dispatch.not_started_one' => ['en' => '1 driver not started', 'es' => '1 repartidor sin salir'],
+        'delivery_manager.dispatch.not_started_detail' => ['en' => 'Usual start :time, and no clock-in or app activity yet', 'es' => 'Salida habitual :time, y todavía no hay reloj ni actividad en la app'],
+        'delivery_manager.dispatch.silent' => ['en' => ':count drivers gone quiet', 'es' => ':count repartidores sin actividad'],
+        'delivery_manager.dispatch.silent_one' => ['en' => '1 driver gone quiet', 'es' => '1 repartidor sin actividad'],
+        'delivery_manager.dispatch.silent_detail' => ['en' => 'No stop, photo, or ping for :min min · :open stops still open', 'es' => 'Sin parada, foto ni aviso desde hace :min min · :open paradas abiertas'],
+        'delivery_manager.flag.late_risk' => ['en' => 'Late risk', 'es' => 'Riesgo de retraso'],
+        'delivery_manager.flag.silent' => ['en' => 'Gone quiet', 'es' => 'Sin actividad'],
+        'delivery_manager.flag.not_started' => ['en' => 'Not started', 'es' => 'Sin salir'],
+        'delivery_manager.copy_note' => ['en' => 'Copy late note', 'es' => 'Copiar aviso de retraso'],
+        'delivery_manager.flash.assigned' => ['en' => 'Stop added. This route now has :count of :limit stops.', 'es' => 'Parada agregada. Esta ruta ahora tiene :count de :limit paradas.'],
+        'delivery_manager.error.order_missing' => ['en' => 'Choose the order to assign.', 'es' => 'Elija el pedido a asignar.'],
+        'delivery_manager.error.order_no_goods' => ['en' => 'That order has no goods to deliver.', 'es' => 'Ese pedido no tiene mercancía para entregar.'],
+        'delivery_manager.error.already_assigned' => ['en' => 'That order already has a driver.', 'es' => 'Ese pedido ya tiene repartidor.'],
+        'delivery_manager.error.no_driver' => ['en' => 'Choose an active driver.', 'es' => 'Elija un repartidor activo.'],
+        'delivery_manager.error.assign_failed' => ['en' => 'The stop was not added. Try again.', 'es' => 'No se agregó la parada. Intente de nuevo.'],
+        'delivery_manager.change.dispatch_assign' => ['en' => 'Assigned :store to :driver on :date', 'es' => 'Se asignó :store a :driver el :date'],
+        'manager_phone.open_dispatch' => ['en' => 'Open dispatch', 'es' => 'Abrir despacho'],
+    ];
+}
+
+/** @return list<string> */
+function bakery_dm_pending_keys(): array
+{
+    return array_keys(bakery_dm_pending_copy());
+}
+
+/**
+ * Translate a Delivery Manager string. Falls back to readable English or
+ * Spanish when Integration has not added the catalog key yet.
+ *
+ * @param array<string, scalar|null> $params
+ */
+function bakery_dm_t(string $key, array $params = []): string
+{
+    $catalog = bakery_t($key);
+    if ($catalog !== $key) {
+        return bakery_t($key, $params);
+    }
+    $pending = bakery_dm_pending_copy();
+    if (!isset($pending[$key])) {
+        return bakery_t($key, $params);
+    }
+    $locale = (function_exists('bakery_locale') && bakery_locale() === 'es') ? 'es' : 'en';
+    $text = (string)($pending[$key][$locale] ?? $pending[$key]['en']);
+    foreach ($params as $name => $value) {
+        $token = ltrim((string)$name, ':');
+        if ($token === '') {
+            continue;
+        }
+        $text = str_replace(':' . $token, (string)$value, $text);
+    }
+    return $text;
+}
+
 /* ------------------------------------------------------------------ */
 /* Today dispatch: 5-7 AM control room                                 */
 /* ------------------------------------------------------------------ */
@@ -4165,10 +4250,10 @@ function bakery_dm_assign_unassigned(PDO $db, int $dailyOrderId, int $driverId, 
     bakery_require_role(['administrator', 'manager']);
     $date = bakery_driver_validate_delivery_date($date);
     if ($dailyOrderId <= 0) {
-        throw new RuntimeException(bakery_t('delivery_manager.error.order_missing'));
+        throw new RuntimeException(bakery_dm_t('delivery_manager.error.order_missing'));
     }
     if (!bakery_dated_order_has_positive_goods($db, $dailyOrderId)) {
-        throw new RuntimeException(bakery_t('delivery_manager.error.order_no_goods'));
+        throw new RuntimeException(bakery_dm_t('delivery_manager.error.order_no_goods'));
     }
     $open = bakery_dm_unassigned_orders($db, $date);
     $found = null;
@@ -4179,7 +4264,7 @@ function bakery_dm_assign_unassigned(PDO $db, int $dailyOrderId, int $driverId, 
         }
     }
     if ($found === null) {
-        throw new RuntimeException(bakery_t('delivery_manager.error.already_assigned'));
+        throw new RuntimeException(bakery_dm_t('delivery_manager.error.already_assigned'));
     }
     $model = bakery_dm_model($db);
     $standing = bakery_dm_standing_routes($db);
@@ -4202,7 +4287,7 @@ function bakery_dm_assign_unassigned(PDO $db, int $dailyOrderId, int $driverId, 
         $driverId = (int)$pick['driver_id'];
     }
     if ($driverId <= 0 || !isset($active[$driverId])) {
-        throw new RuntimeException(bakery_t('delivery_manager.error.no_driver'));
+        throw new RuntimeException(bakery_dm_t('delivery_manager.error.no_driver'));
     }
     $before = (int)($counts[$driverId] ?? 0);
     bakery_driver_assign_orders($db, $driverId, $date, [['daily_order_id' => $dailyOrderId]], 'append');
@@ -4249,7 +4334,7 @@ function bakery_dm_assign_unassigned(PDO $db, int $dailyOrderId, int $driverId, 
         $seen[(int)$stop['daily_order_id']] = true;
     }
     if (!isset($seen[$dailyOrderId])) {
-        throw new RuntimeException(bakery_t('delivery_manager.error.assign_failed'));
+        throw new RuntimeException(bakery_dm_t('delivery_manager.error.assign_failed'));
     }
     bakery_dm_log_change($db, [
         'change_kind' => 'dispatch_assign',
@@ -4258,7 +4343,7 @@ function bakery_dm_assign_unassigned(PDO $db, int $dailyOrderId, int $driverId, 
         'delivery_date' => $date,
         'before' => [$before],
         'after' => [$after],
-        'summary' => bakery_t('delivery_manager.change.dispatch_assign', [
+        'summary' => bakery_dm_t('delivery_manager.change.dispatch_assign', [
             'store' => (string)$found['name'],
             'driver' => $active[$driverId],
             'date' => $date,

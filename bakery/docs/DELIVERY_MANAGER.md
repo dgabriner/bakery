@@ -18,7 +18,7 @@ Administrators and managers open it. It is the home of the administrator's Drive
 | Nightly refresh | `scripts/delivery_manager_suggestions.php` |
 | Tables | `database/schema/130_delivery_manager_routes.sql` |
 | Tests | `tests/run_delivery_manager_tests.php` |
-| Strings | `delivery_manager.*`, `page.delivery_manager`, `nav.item(_desc).delivery_manager`, `mode.bar.delivery_manager`, `manager_phone.delivery_manager` |
+| Strings | `delivery_manager.*`, `page.delivery_manager`, `nav.item(_desc).delivery_manager`, `mode.bar.delivery_manager`, `manager_phone.delivery_manager`, `manager_phone.open_dispatch`. Dispatch keys stay listed for Integration; until those catalog rows land, Today and the Routes card use English and Spanish fallbacks. |
 | Agent mission | `delivery-manager` in `includes/agent_work_map.php` |
 
 ## Tabs
