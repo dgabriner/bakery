@@ -67,6 +67,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 /** Short page text with an English fallback, so a missing key never shows its name. */
 function da_t(string $key, array $params = [], string $fallback = ''): string
 {
+    static $spanish = [
+        'reason_removed_prep' => 'Quitada en preparación por :name',
+        'reason_driver_archived' => 'repartidor archivado',
+        'reason_skip_restored' => 'Se restauró el día saltado',
+        'reason_new_store' => 'Tienda nueva',
+        'reason_no_standing' => 'Sin repartidor habitual',
+        'reason_not_on_route' => 'No está en la ruta de hoy',
+        'add_to_limit' => 'Agregar a :name → :stops',
+        'hidden_zero' => 'Se ocultan :count pedidos sin piezas',
+        'giveaway' => 'Más fáciles de pasar a otro: :stores',
+        'giveaway_detail' => 'Solo es un consejo. Más fáciles de pasar a otro: :stores. Usa Mover para cambiar la ruta.',
+        'save_weekday_confirm' => '¿Hacer de las rutas de hoy las rutas habituales del :day? Las tiendas que no están en la ruta de hoy conservan su repartidor habitual del :day.',
+        'save_weekday_done' => 'Se guardaron :count paradas como la ruta habitual del :day. Se conservaron :kept tiendas.',
+        'someone' => 'alguien',
+    ];
+    if ($fallback !== '' && function_exists('bakery_locale') && bakery_locale() === 'es' && isset($spanish[$key])) {
+        $fallback = $spanish[$key];
+    }
     return bakery_route_load_text('driver_assignment.ui.' . $key, $params, $fallback);
 }
 

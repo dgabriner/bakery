@@ -31,12 +31,13 @@ $driverArchiveSnapshot = [];
 foreach ($db->query('SELECT id, COALESCE(archived, 0) AS archived FROM drivers') as $archiveRow) {
     $driverArchiveSnapshot[(int)$archiveRow['id']] = (int)$archiveRow['archived'];
 }
-register_shutdown_function(static function () use ($db, $driverArchiveSnapshot): void {
+$restoreDriverArchives = static function () use ($db, $driverArchiveSnapshot): void {
     $restore = $db->prepare('UPDATE drivers SET archived = ? WHERE id = ?');
     foreach ($driverArchiveSnapshot as $driverId => $archived) {
         $restore->execute([$archived, $driverId]);
     }
-});
+};
+register_shutdown_function($restoreDriverArchives);
 
 $date = '2099-08-17';
 $snapshotCustomerIds = $db->query("SELECT id FROM customers ORDER BY id LIMIT 3")->fetchAll(PDO::FETCH_COLUMN);
@@ -739,43 +740,47 @@ $limitCustomer = 'Limit ' . substr(bin2hex(random_bytes(4)), 0, 8);
 $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute([$limitCustomer]);
 $limitCustomerId = (int)$db->lastInsertId();
 $db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id) VALUES (1, 1, ?)')->execute([$limitCustomerId]);
-$db->prepare('UPDATE drivers SET archived = 1 WHERE id = 2')->execute();
-$archivedRejected = false;
 try {
+    $db->prepare('UPDATE drivers SET archived = 1 WHERE id = 2')->execute();
+    $archivedRejected = false;
+    try {
+        bakery_driver_assignment_action_save_standing_route($db, [
+            'customer_id' => $limitCustomerId,
+            'day_of_week' => 1,
+            'driver_id' => 2,
+        ]);
+    } catch (Throwable $e) {
+        $archivedRejected = true;
+    }
+    assert_true($archivedRejected, 'an archived driver is rejected');
+    $kept = $db->prepare('SELECT driver_id, day_of_week FROM standing_routes WHERE customer_id = ? AND day_of_week = 1');
+    $kept->execute([$limitCustomerId]);
+    $keptRow = $kept->fetch(PDO::FETCH_ASSOC);
+    assert_eq(1, (int)($keptRow['driver_id'] ?? 0), 'an archived driver leaves the standing route untouched');
+    $invalidRejected = false;
+    try {
+        bakery_driver_assignment_action_save_standing_route($db, [
+            'customer_id' => $limitCustomerId,
+            'day_of_week' => 1,
+            'driver_id' => 999999,
+        ]);
+    } catch (Throwable $e) {
+        $invalidRejected = true;
+    }
+    assert_true($invalidRejected, 'an unknown driver is rejected');
+    $kept->execute([$limitCustomerId]);
+    assert_eq(1, (int)$kept->fetchColumn(), 'an unknown driver leaves the standing route untouched');
+    $db->prepare('UPDATE drivers SET archived = 0 WHERE id = 2')->execute();
     bakery_driver_assignment_action_save_standing_route($db, [
         'customer_id' => $limitCustomerId,
         'day_of_week' => 1,
         'driver_id' => 2,
     ]);
-} catch (Throwable $e) {
-    $archivedRejected = true;
+    $kept->execute([$limitCustomerId]);
+    assert_eq(2, (int)$kept->fetchColumn(), 'a valid driver still replaces the standing route');
+} finally {
+    $restoreDriverArchives();
 }
-assert_true($archivedRejected, 'an archived driver is rejected');
-$kept = $db->prepare('SELECT driver_id, day_of_week FROM standing_routes WHERE customer_id = ? AND day_of_week = 1');
-$kept->execute([$limitCustomerId]);
-$keptRow = $kept->fetch(PDO::FETCH_ASSOC);
-assert_eq(1, (int)($keptRow['driver_id'] ?? 0), 'an archived driver leaves the standing route untouched');
-$invalidRejected = false;
-try {
-    bakery_driver_assignment_action_save_standing_route($db, [
-        'customer_id' => $limitCustomerId,
-        'day_of_week' => 1,
-        'driver_id' => 999999,
-    ]);
-} catch (Throwable $e) {
-    $invalidRejected = true;
-}
-assert_true($invalidRejected, 'an unknown driver is rejected');
-$kept->execute([$limitCustomerId]);
-assert_eq(1, (int)$kept->fetchColumn(), 'an unknown driver leaves the standing route untouched');
-$db->prepare('UPDATE drivers SET archived = 0 WHERE id = 2')->execute();
-bakery_driver_assignment_action_save_standing_route($db, [
-    'customer_id' => $limitCustomerId,
-    'day_of_week' => 1,
-    'driver_id' => 2,
-]);
-$kept->execute([$limitCustomerId]);
-assert_eq(2, (int)$kept->fetchColumn(), 'a valid driver still replaces the standing route');
 
 echo "\n=== Sunday standing save keeps a skipped regular store ===\n";
 $_SESSION['user_role_slug'] = 'administrator';
@@ -875,6 +880,7 @@ $db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id, 
 $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 12)")->execute([$archivedStoreId, $boardDate]);
 $archivedOrderId = (int)$db->lastInsertId();
 $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 8, 1.50, 12.00)')->execute([$archivedOrderId, $productId]);
+try {
 $db->prepare('UPDATE drivers SET archived = 1 WHERE id = 2')->execute();
 
 $zeroStore = 'Zero Pieces ' . substr(bin2hex(random_bytes(3)), 0, 6);
@@ -955,7 +961,9 @@ assert_eq('16/15', (string)$added['limit_label'], 'the saved route reads 16/15')
 $stillAssigned = $db->prepare("SELECT COUNT(*) FROM daily_order_assignments WHERE driver_id = 1 AND delivery_date = ? AND delivery_status <> 'cancelled'");
 $stillAssigned->execute([$limitDate]);
 assert_eq(16, (int)$stillAssigned->fetchColumn(), 'all 16 stops stay assigned');
-$db->prepare('UPDATE drivers SET archived = 0 WHERE id = 2')->execute();
+} finally {
+    $restoreDriverArchives();
+}
 
 echo "\n=== One move refreshes the board in fewer statements ===\n";
 $_SESSION['user_id'] = 1;
@@ -1089,6 +1097,7 @@ $lateAssigned = $db->prepare('SELECT driver_id FROM daily_order_assignments WHER
 $lateAssigned->execute([$lateOrder, $fixDate]);
 assert_eq(1, (int)$lateAssigned->fetchColumn(), 'the late add is on the route');
 
+try {
 $db->prepare('UPDATE drivers SET archived = 1 WHERE id = 2')->execute();
 $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute(['Dated Archived ' . substr(bin2hex(random_bytes(2)), 0, 4)]);
 $datedArchivedCustomer = (int)$db->lastInsertId();
@@ -1113,6 +1122,7 @@ $archivedPageBody = json_decode($archivedPage['body'], true);
 $archivedHtml = (string)($archivedPageBody['html'] ?? '');
 assert_true(strpos($archivedHtml, $datedArchivedName) !== false && strpos($archivedHtml, 'driver archived') !== false, 'the board lists the archived-driver stop under Not on a route');
 assert_true(strpos($archivedHtml, 'id="order-' . $datedArchivedOrder . '"') !== false && strpos($archivedHtml, 'da-unrouted-item') !== false, 'the archived-driver stop is an unrouted row');
+assert_true(preg_match('/<li class="da-stop[^"]*"[^>]*id="order-' . $datedArchivedOrder . '"/', $archivedHtml) !== 1, 'the archived-driver stop is not counted on a driver route');
 
 $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute(['Standing Keep ' . substr(bin2hex(random_bytes(2)), 0, 4)]);
 $standingKeepCustomer = (int)$db->lastInsertId();
@@ -1123,6 +1133,7 @@ $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantit
 $db->prepare("INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status) VALUES (?, 2, ?, 2, 'pending')")->execute([$standingKeepOrder, $fixDate]);
 $saveSkip = bakery_driver_assignment_action_save_as_standing_route($db, ['delivery_date' => $fixDate]);
 assert_true(!empty($saveSkip['success']), 'save as usual succeeds when one stop is on an archived driver');
+assert_true((int)($saveSkip['kept_count'] ?? 0) >= 1, 'save as usual reports the skipped archived-driver store as kept');
 $keptStanding = $db->prepare('SELECT driver_id, route_order FROM standing_routes WHERE customer_id = ? AND day_of_week = 6');
 $keptStanding->execute([$standingKeepCustomer]);
 $keptStandingRow = $keptStanding->fetch(PDO::FETCH_ASSOC);
@@ -1134,11 +1145,10 @@ $chipReply = $http('GET', 'http://127.0.0.1:' . $port . '/driver_assignment.php?
 $chipBody = json_decode($chipReply['body'], true);
 assert_true(is_array($chipBody) && strpos((string)($chipBody['html'] ?? ''), 'ops-row-chips') !== false, 'board=json still contains the exception chip on a routed stop');
 assert_true(isset($chipBody['week_stops']), 'board=json returns the selected day stop count');
-
-if (is_resource($server)) {
-    proc_terminate($server);
-    proc_close($server);
+} finally {
+    $restoreDriverArchives();
 }
+
 if (is_resource($server)) {
     proc_terminate($server);
     proc_close($server);

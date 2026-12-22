@@ -267,6 +267,9 @@ function bakery_driver_assignment_action_save_as_standing_route(PDO $db, array $
         $keptCount += count($ids);
     }
     $dayName = bakery_driver_assignment_day_name($deliveryDate);
+    $doneFallback = (function_exists('bakery_locale') && bakery_locale() === 'es')
+        ? 'Se guardaron ' . $savedCount . ' paradas como la ruta habitual del ' . $dayName . '. Se conservaron ' . $keptCount . ' tiendas.'
+        : 'Saved ' . $savedCount . ' stops as the usual ' . $dayName . ' route. Kept ' . $keptCount . ' stores.';
 
     return [
         'success' => true,
@@ -277,7 +280,7 @@ function bakery_driver_assignment_action_save_as_standing_route(PDO $db, array $
                 'day' => $dayName,
                 'kept' => (string)$keptCount,
             ],
-            'Saved ' . $savedCount . ' stops as the usual ' . $dayName . ' route. Kept ' . $keptCount . ' stores.'
+            $doneFallback
         ),
         'saved_count' => $savedCount,
         'kept_count' => $keptCount,
