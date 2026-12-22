@@ -206,12 +206,7 @@ function bakery_demand_review_build(PDO $db, $date, array $filters = []) {
     // piece join; the order header (and its money) still comes through.
     $goodsDoi = bakery_order_goods_only_sql($db, 'doi');
     $goodsDoi2 = bakery_order_goods_only_sql($db, 'doi2');
-    $creditFlagSelect = (function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_store_credit'))
-        ? '(SELECT 1 FROM daily_order_items doi_credit
-            WHERE doi_credit.daily_order_id = do.id
-              AND COALESCE(doi_credit.is_store_credit, 0) = 1
-            LIMIT 1) AS has_credit_line'
-        : '0 AS has_credit_line';
+    $creditFlagSelect = bakery_order_has_credit_line_select_sql($db, 'do');
     $dailySql = "
         SELECT do.id AS daily_order_id, do.customer_id, do.status, do.total_amount,
                {$fillBlockSelect},

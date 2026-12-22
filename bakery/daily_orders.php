@@ -1017,7 +1017,7 @@ $summary = $demandSummaryAll['summary'];
                             <?php
                                 $skipPositive = 0;
                                 foreach ($orderItems[$order['id']] ?? [] as $skipLine) {
-                                    if ((int)$skipLine['quantity'] > 0 && bakery_order_line_is_goods($skipLine)) {
+                                    if ((int)$skipLine['quantity'] > 0) {
                                         $skipPositive++;
                                     }
                                 }
@@ -1162,20 +1162,14 @@ $summary = $demandSummaryAll['summary'];
                                                 </td>
                                             </tr>
                                         <?php endforeach; ?>
+                                        <?php
+                                            $creditLabel = bakery_t('closeout.door_credits');
+                                        ?>
                                         <?php foreach ($orderCredits[$order['id']] ?? [] as $creditLine): ?>
-                                            <?php
-                                                $creditLabel = bakery_t('order.store_credit_label');
-                                                if ($creditLabel === 'order.store_credit_label') {
-                                                    $creditLabel = 'Store credit';
-                                                }
-                                            ?>
                                             <tr class="row-match">
-                                                <td>
-                                                    <?= htmlspecialchars($creditLabel) ?>
-                                                    <div class="source-tag"><?= htmlspecialchars($creditLabel) ?></div>
-                                                </td>
+                                                <td><?= htmlspecialchars($creditLabel) ?></td>
                                                 <td><span class="muted">-</span></td>
-                                                <td><?= (int)$creditLine['quantity'] ?></td>
+                                                <td><span class="muted">-</span></td>
                                                 <td><span class="delivery-quantity-pending">&mdash;</span></td>
                                                 <td>$<?= number_format((float)$creditLine['unit_price'], 2) ?></td>
                                                 <td>$<?= number_format((float)$creditLine['line_total'], 2) ?></td>

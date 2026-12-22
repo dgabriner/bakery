@@ -126,9 +126,9 @@ try {
     }
 
     if ($creditLines !== []) {
-        $creditLabel = function_exists('bakery_t') ? bakery_t('order.store_credit_label') : 'Store credit';
-        if ($creditLabel === 'order.store_credit_label') {
-            $creditLabel = 'Store credit';
+        $creditLabel = function_exists('bakery_t') ? bakery_t('closeout.door_credits') : 'Door credits';
+        if ($creditLabel === 'closeout.door_credits') {
+            $creditLabel = 'Door credits';
         }
         $html .= '<div class="product-line-group store-credit-stop">';
         $html .= '<div class="product-line-header">' . htmlspecialchars($creditLabel, ENT_QUOTES, 'UTF-8') . '</div>';

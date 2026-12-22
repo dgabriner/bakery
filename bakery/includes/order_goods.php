@@ -64,6 +64,26 @@ function bakery_dated_order_has_positive_goods(PDO $db, int $dailyOrderId): bool
 }
 
 /**
+ * SELECT fragment for a has-credit-line flag on daily_orders alias $orderAlias.
+ * One subquery in the parent read; never a query per order.
+ */
+function bakery_order_has_credit_line_select_sql(PDO $db, string $orderAlias = 'do'): string
+{
+    if ($orderAlias !== '' && preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $orderAlias) !== 1) {
+        throw new InvalidArgumentException('Invalid order alias');
+    }
+    if (!function_exists('column_exists') || !column_exists($db, 'daily_order_items', 'is_store_credit')) {
+        return '0 AS has_credit_line';
+    }
+    $orderId = ($orderAlias !== '' ? $orderAlias . '.' : '') . 'id';
+
+    return '(SELECT 1 FROM daily_order_items doi_credit
+            WHERE doi_credit.daily_order_id = ' . $orderId . '
+              AND COALESCE(doi_credit.is_store_credit, 0) = 1
+            LIMIT 1) AS has_credit_line';
+}
+
+/**
  * True when this dated order carries a store-credit line.
  */
 function bakery_dated_order_has_credit_line(PDO $db, int $dailyOrderId): bool

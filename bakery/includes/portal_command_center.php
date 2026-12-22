@@ -351,9 +351,11 @@ function bakery_portal_cmd_schedule_deliveries(PDO $db, $customerId, $daysAhead 
 
     $dailyByDate = [];
     $orderIds = [];
+    $creditFlagSelect = bakery_order_has_credit_line_select_sql($db, 'daily_orders');
     $dailyStmt = $db->prepare(
         'SELECT id, order_date, status, total_amount, notes, delivery_confirmed_at,
-                delivery_order_total, delivered_pieces, credits_taken_back
+                delivery_order_total, delivered_pieces, credits_taken_back,
+                ' . $creditFlagSelect . '
          FROM daily_orders
          WHERE customer_id = ? AND order_date BETWEEN ? AND ?'
     );

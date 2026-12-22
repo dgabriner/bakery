@@ -1210,13 +1210,7 @@ function bakery_dated_order_has_no_positive_quantity(PDO $db, int $dailyOrderId)
     if ($dailyOrderId <= 0) {
         return false;
     }
-    $stmt = $db->prepare(
-        'SELECT COALESCE(SUM(CASE WHEN quantity > 0 THEN quantity ELSE 0 END), 0)
-         FROM daily_order_items
-         WHERE daily_order_id = ?' . bakery_order_goods_only_sql($db)
-    );
-    $stmt->execute([$dailyOrderId]);
-    if ((int)$stmt->fetchColumn() > 0) {
+    if (bakery_dated_order_has_positive_goods($db, $dailyOrderId)) {
         return false;
     }
     if (!function_exists('bakery_special_order_has_positive_qty')) {
@@ -1572,7 +1566,7 @@ function bakery_driver_add_customer_to_route(
 
         if ($hadExistingOrder && $standingOrdersUpdated > 0) {
             $items = bakery_customer_daily_items($db, $dailyOrderId);
-            if ($items === []) {
+            if ($items === [] && !bakery_dated_order_has_credit_line($db, $dailyOrderId)) {
                 $standingLines = bakery_customer_standing_lines($db, $customerId, $dayOfWeek);
                 foreach ($standingLines as $line) {
                     $qty = (int)$line['quantity'];

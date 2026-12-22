@@ -332,11 +332,13 @@ function bakery_customer_record_date_context(PDO $db, $customerId, $date, $dayOf
             ? 'do.unallocated_delivered_pieces'
             : '0 AS unallocated_delivered_pieces';
         $goodsJoin = bakery_order_goods_only_sql($db, 'doi');
+        $creditFlagSelect = bakery_order_has_credit_line_select_sql($db, 'do');
         $dailyStmt = $db->prepare("
             SELECT do.id AS daily_order_id, do.status, do.total_amount, do.notes,
                    do.delivery_confirmed_at, do.delivery_order_total,
                    do.delivered_pieces, do.credits_taken_back,
                    {$unallocatedSelect},
+                   {$creditFlagSelect},
                    doi.id AS item_id, doi.product_id, doi.quantity,
                    doi.delivered_quantity, {$estimatedSelect}, doi.unit_price,
                    p.name AS product_name
@@ -357,6 +359,7 @@ function bakery_customer_record_date_context(PDO $db, $customerId, $date, $dayOf
     $deliveryConfirmedAt = null;
     $deliveryOrderTotal = null;
     $unallocatedDeliveredPieces = 0;
+    $hasCreditLine = false;
     $lineMap = [];
 
     foreach ($standingRows as $row) {
@@ -386,6 +389,9 @@ function bakery_customer_record_date_context(PDO $db, $customerId, $date, $dayOf
         }
         if (isset($row['unallocated_delivered_pieces'])) {
             $unallocatedDeliveredPieces = max($unallocatedDeliveredPieces, (int)$row['unallocated_delivered_pieces']);
+        }
+        if (!empty($row['has_credit_line'])) {
+            $hasCreditLine = true;
         }
         if ($row['product_id'] === null) {
             continue;
@@ -418,9 +424,13 @@ function bakery_customer_record_date_context(PDO $db, $customerId, $date, $dayOf
         $datedRoute = bakery_customer_record_dated_route($db, $dailyOrderId, $date);
     }
 
+    if (!$hasCreditLine && is_array($opts['daily_order'] ?? null) && !empty($opts['daily_order']['has_credit_line'])) {
+        $hasCreditLine = true;
+    }
     $reviewCustomer = [
         'has_standing' => count($standingRows) > 0,
         'has_daily' => $dailyOrderId !== null,
+        'has_credit_line' => $hasCreditLine,
         'paused' => false,
         'line_map' => $lineMap,
         'status' => $status,
