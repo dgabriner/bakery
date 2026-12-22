@@ -7466,6 +7466,8 @@ return [
     'signup.activity_confirmed_routes' => 'Deliveries confirmed: :count standing order lines, :routes route days',
     'signup.alert_route_title' => 'New customer not on a route: :name',
     'signup.alert_route_detail' => 'Orders with no driver on :days.',
+    'nav.find_page' => 'Find a page',
+    'nav.find_page_none' => 'No page matches that search.',
     'route_summary.subtitle_timeline' => 'Each driver’s stops in the order they were delivered, with the drive between stops and the time in each store.',
     'route_summary.time_help' => 'Arrival is the arrival photo. Delivered is the departure photo or the time the driver marked the stop delivered, whichever came first.',
     'route_summary.timeline_label' => 'Stops in delivery order',

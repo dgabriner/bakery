@@ -7467,6 +7467,8 @@ return [
     'signup.activity_confirmed_routes' => 'Entregas confirmadas: :count líneas de pedido recurrente, :routes días con ruta',
     'signup.alert_route_title' => 'Cliente nuevo sin ruta: :name',
     'signup.alert_route_detail' => 'Pedidos sin repartidor el :days.',
+    'nav.find_page' => 'Buscar página',
+    'nav.find_page_none' => 'Ninguna página coincide con esa búsqueda.',
     'route_summary.subtitle_timeline' => 'Las paradas de cada repartidor en el orden en que se entregaron, con el camino entre paradas y el tiempo en cada tienda.',
     'route_summary.time_help' => 'La llegada es la foto de llegada. La entrega es la foto de salida o la hora en que el repartidor marcó la parada entregada, lo que haya sido primero.',
     'route_summary.timeline_label' => 'Paradas en orden de entrega',
