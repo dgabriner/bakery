@@ -7,6 +7,7 @@ define('ACCESS_ALLOWED', true);
 require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/sales_leads.php';
+require_once __DIR__ . '/includes/lead_signup_card.php';
 
 bakery_sales_leads_require_access();
 
@@ -177,6 +178,28 @@ if (!$ready) {
             exit;
         }
         $error = bakery_sales_leads_error_text((string)($logged['error'] ?? 'save_failed'));
+    } elseif ($action === 'signup_link' || $action === 'signup_confirm') {
+        $leadId = (int)($_POST['internal_id'] ?? 0);
+        $signupLead = bakery_sales_leads_find($db, (string)$leadId);
+        $target = $signupLead && trim((string)($signupLead['external_id'] ?? '')) !== ''
+            ? (string)$signupLead['external_id']
+            : (string)$leadId;
+        if ($action === 'signup_link') {
+            $made = bakery_lead_signup_create_link($db, $leadId, $actorId);
+            if (!empty($made['ok'])) {
+                bakery_lead_signup_flash_store($leadId, (string)$made['token']);
+                header('Location: ' . BASE_URL . 'leads.php?lead=' . rawurlencode($target) . '#signup');
+                exit;
+            }
+            $error = bakery_lead_signup_error_text((string)($made['error'] ?? 'save_failed'));
+        } else {
+            $confirmed = bakery_lead_signup_confirm($db, (int)($_POST['signup_id'] ?? 0), $actorId, $_POST);
+            if (!empty($confirmed['ok'])) {
+                header('Location: ' . BASE_URL . 'leads.php?lead=' . rawurlencode($target) . '&signup_confirmed=1#signup');
+                exit;
+            }
+            $error = bakery_lead_signup_error_text((string)($confirmed['error'] ?? 'save_failed'));
+        }
     }
 }
 
@@ -190,6 +213,8 @@ if (isset($_GET['saved'])) {
     $notice = bakery_t('leads.sample_saved');
 } elseif (isset($_GET['merged'])) {
     $notice = bakery_t('leads.merged');
+} elseif (isset($_GET['signup_confirmed'])) {
+    $notice = bakery_t('signup.confirmed_saved');
 } elseif (isset($_GET['imported'])) {
     $notice = bakery_t('leads.imported', [
         'new' => (string)(int)($_GET['new'] ?? 0),
@@ -430,6 +455,13 @@ $exportQuery = http_build_query(array_filter([
         <?php endif; ?>
         <?php if ($recordWonReadOnly): ?>
             <p class="sales-leads-banner"><?php echo bakery_sales_leads_h(bakery_t('leads.won_readonly')); ?></p>
+        <?php endif; ?>
+        <?php if (is_array($lead)): ?>
+            <?php echo bakery_lead_signup_card_html($db, $lead, [
+                'lead_key' => $leadKey,
+                'zones' => $zones,
+                'can_confirm' => bakery_lead_signup_can_confirm(),
+            ]); ?>
         <?php endif; ?>
         <?php if (!$recordWonReadOnly): ?>
         <h2><?php echo bakery_sales_leads_h($lead ? bakery_t('leads.edit_title') : bakery_t('leads.new_title')); ?></h2>
@@ -721,6 +753,26 @@ $exportQuery = http_build_query(array_filter([
             <?php endif; ?>
         <?php endif; ?>
     <?php elseif ($ready): ?>
+        <?php $signupsWaiting = bakery_lead_signup_waiting($db); ?>
+        <?php if ($signupsWaiting !== []): ?>
+            <section class="sales-signup-waiting" data-signup-waiting="1">
+                <h2><?php echo bakery_sales_leads_h(bakery_t('signup.waiting_title')); ?> (<?php echo count($signupsWaiting); ?>)</h2>
+                <ul>
+                    <?php foreach ($signupsWaiting as $waitingRow): ?>
+                        <?php
+                        $waitingKey = trim((string)($waitingRow['external_id'] ?? ''));
+                        if ($waitingKey === '') {
+                            $waitingKey = (string)(int)$waitingRow['lead_id'];
+                        }
+                        ?>
+                        <li><a href="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?lead=' . rawurlencode($waitingKey) . '#signup'); ?>"><?php echo bakery_sales_leads_h(bakery_t('signup.waiting_row', [
+                            'name' => (string)$waitingRow['name'],
+                            'date' => bakery_lead_signup_date_label((string)$waitingRow['completed_at']),
+                        ])); ?></a></li>
+                    <?php endforeach; ?>
+                </ul>
+            </section>
+        <?php endif; ?>
         <?php if ($showWriterTools): ?>
         <div class="sales-leads-actions">
             <a class="btn btn-primary" href="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?lead=new' . ($view !== '' ? '&view=' . rawurlencode($view) : '')); ?>"><?php echo bakery_sales_leads_h(bakery_t('leads.add')); ?></a>

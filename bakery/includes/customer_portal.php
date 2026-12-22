@@ -178,7 +178,7 @@ function bakery_portal_customer(PDO $db) {
     }
     bakery_ensure_portal_schema($db);
     $stmt = $db->prepare(
-        'SELECT id, name, phone, portal_phone, portal_enabled, pricing_tier, default_pan_dulce_price, is_active
+        'SELECT id, name, address, phone, portal_phone, portal_enabled, pricing_tier, default_pan_dulce_price, is_active
          FROM customers WHERE id = ? AND portal_enabled = 1 AND is_active = 1 LIMIT 1'
     );
     $stmt->execute([$id]);
@@ -604,7 +604,119 @@ function bakery_portal_sfb_bridge_card(PDO $db, array $customer) {
 }
 
 /**
+ * Request cache for products the driver counts apart from the pan dulce
+ * total, keyed by connection. Migration 128 adds the column.
+ *
+ * @return array<int, array<int, array{id:int,name:string,price:float}>>
+ */
+function &bakery_counted_separately_cache(): array {
+    static $cache = [];
+    return $cache;
+}
+
+/** Drop the cached list. The product editor calls this after a save. */
+function bakery_counted_separately_forget(): void {
+    $cache = &bakery_counted_separately_cache();
+    $cache = [];
+}
+
+function bakery_counted_separately_ready(PDO $db): bool {
+    return function_exists('column_exists') && column_exists($db, 'products', 'counted_separately');
+}
+
+/**
+ * Products counted apart from pan dulce pieces (barras, bolillos), by id.
+ * The driver is asked for each one's count, and it is billed on its own line
+ * at its own price. It is never part of the piece total or the piece price.
+ *
+ * @return array<int, array{id:int,name:string,price:float}>
+ */
+function bakery_counted_separately_products(PDO $db): array {
+    $cache = &bakery_counted_separately_cache();
+    $key = spl_object_id($db);
+    if (!isset($cache[$key])) {
+        $rows = [];
+        if (bakery_counted_separately_ready($db)) {
+            $stmt = $db->query(
+                'SELECT id, name, price FROM products WHERE counted_separately = 1 ORDER BY name'
+            );
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $rows[(int)$row['id']] = [
+                    'id' => (int)$row['id'],
+                    'name' => (string)$row['name'],
+                    'price' => round((float)($row['price'] ?? 0), 2),
+                ];
+            }
+        }
+        $cache[$key] = $rows;
+    }
+    return $cache[$key];
+}
+
+function bakery_product_counted_separately(PDO $db, int $productId): bool {
+    return $productId > 0 && isset(bakery_counted_separately_products($db)[$productId]);
+}
+
+/**
+ * SQL that keeps (or, with $separate, selects only) counted-separately lines
+ * in a query that joins products under $productAlias. Empty before migration 128.
+ */
+function bakery_counted_separately_sql(PDO $db, string $productAlias, bool $separate = false): string {
+    if (!bakery_counted_separately_ready($db)) {
+        return $separate ? ' AND 1 = 0' : '';
+    }
+    $column = ($productAlias !== '' ? $productAlias . '.' : '') . 'counted_separately';
+    return $separate ? " AND {$column} = 1" : " AND COALESCE({$column}, 0) = 0";
+}
+
+/**
+ * Request cache for store product prices (customer_product_prices), keyed by
+ * connection. The table holds a few rows, so one query serves every line.
+ *
+ * @return array<int, array<int, array<int, float>>>
+ */
+function &bakery_customer_product_prices_cache(): array {
+    static $cache = [];
+    return $cache;
+}
+
+/** Drop cached store prices. Every writer of customer_product_prices calls this. */
+function bakery_customer_product_prices_forget(): void {
+    $cache = &bakery_customer_product_prices_cache();
+    $cache = [];
+}
+
+/**
+ * Store prices for one customer, by product id.
+ *
+ * @return array<int, float>
+ */
+function bakery_customer_product_prices(PDO $db, int $customerId): array {
+    $cache = &bakery_customer_product_prices_cache();
+    $key = spl_object_id($db);
+    if (!isset($cache[$key])) {
+        $byCustomer = [];
+        if (table_exists($db, 'customer_product_prices')) {
+            $rows = $db->query('SELECT customer_id, product_id, unit_price FROM customer_product_prices')
+                ->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($rows as $row) {
+                if ($row['unit_price'] === null) {
+                    continue;
+                }
+                $byCustomer[(int)$row['customer_id']][(int)$row['product_id']] = round((float)$row['unit_price'], 2);
+            }
+        }
+        $cache[$key] = $byCustomer;
+    }
+    return $cache[$key][$customerId] ?? [];
+}
+
+/**
  * Resolve unit price for a customer/product pair.
+ *
+ * A store price for the product wins on any tier. A product counted apart
+ * from pan dulce (barras, bolillos) never takes the store's pan dulce piece
+ * price: it is the store price, then the catalog price.
  *
  * @param array $customer Row with id, pricing_tier, default_pan_dulce_price
  * @param array $product Row with id, price, wholesale_price, product_line_name (optional)
@@ -614,19 +726,21 @@ function bakery_resolve_customer_price(PDO $db, array $customer, array $product)
     $productId = (int)$product['id'];
     $tier = $customer['pricing_tier'] ?? 'retail';
 
-    if ($tier === 'custom' && table_exists($db, 'customer_product_prices')) {
-        $stmt = $db->prepare(
-            'SELECT unit_price FROM customer_product_prices WHERE customer_id = ? AND product_id = ? LIMIT 1'
-        );
-        $stmt->execute([$customerId, $productId]);
-        $custom = $stmt->fetchColumn();
-        if ($custom !== false && $custom !== null) {
-            return (float)$custom;
-        }
+    $storePrices = bakery_customer_product_prices($db, $customerId);
+    if (array_key_exists($productId, $storePrices)) {
+        return (float)$storePrices[$productId];
     }
 
     if ($tier === 'wholesale' && !empty($product['wholesale_price'])) {
         return (float)$product['wholesale_price'];
+    }
+
+    $separate = bakery_counted_separately_products($db)[$productId] ?? null;
+    if ($separate !== null) {
+        $catalog = array_key_exists('price', $product)
+            ? (float)$product['price']
+            : (float)$separate['price'];
+        return $catalog > 0 ? $catalog : 0.0;
     }
 
     $productLine = trim((string)($product['product_line_name'] ?? ''));
@@ -937,7 +1051,36 @@ function bakery_portal_ordered_product_ids(PDO $db, $customerId) {
 }
 
 /**
+ * Products a customer may add in the portal: every product in a product line
+ * except the store shelf (Retail) line, plus anything already on this
+ * customer's regular order. Store credit (no line) and shelf items stay out.
+ *
+ * @return array<int, true> product id set
+ */
+function bakery_portal_orderable_product_ids(PDO $db, int $customerId): array
+{
+    $ids = [];
+    $rows = $db->query(
+        "SELECT p.id FROM products p
+         JOIN dough_types dt ON dt.id = p.dough_type_id
+         JOIN product_lines pl ON pl.id = dt.product_line_id
+         WHERE pl.name <> 'Retail'"
+    )->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($rows as $id) {
+        $ids[(int)$id] = true;
+    }
+    if ($customerId > 0) {
+        foreach (bakery_portal_standing_product_ids($db, $customerId) as $id) {
+            $ids[(int)$id] = true;
+        }
+    }
+    return $ids;
+}
+
+/**
  * Catalog rows with customer pricing and discovery metadata.
+ * Only orderable products (bakery_portal_orderable_product_ids). Product
+ * descriptions are not sent: some hold kitchen notes, not customer copy.
  */
 function bakery_portal_catalog_products(PDO $db, array $customer) {
     $customerId = (int)$customer['id'];
@@ -952,7 +1095,10 @@ function bakery_portal_catalog_products(PDO $db, array $customer) {
          LEFT JOIN product_lines pl ON pl.id = dt.product_line_id
          ORDER BY pl.sort_order, pl.name, p.name'
     );
-    $rows = $productsStmt->fetchAll(PDO::FETCH_ASSOC);
+    $orderable = bakery_portal_orderable_product_ids($db, $customerId);
+    $rows = array_values(array_filter($productsStmt->fetchAll(PDO::FETCH_ASSOC), static function ($row) use ($orderable) {
+        return isset($orderable[(int)$row['id']]);
+    }));
 
     $standingIds = array_flip(bakery_portal_standing_product_ids($db, $customerId));
     $orderedIds = array_flip(bakery_portal_ordered_product_ids($db, $customerId));
@@ -1042,7 +1188,7 @@ function bakery_portal_catalog_products(PDO $db, array $customer) {
         $catalog[] = [
             'id' => $productId,
             'name' => $product['name'],
-            'description' => $product['description'] ?? '',
+            'description' => '',
             'product_line_id' => $product['product_line_id'] !== null ? (int)$product['product_line_id'] : null,
             'product_line_name' => $product['product_line_name'] ?? '',
             'product_line_description' => $product['product_line_description'] ?? '',

@@ -1,0 +1,76 @@
+name: Stage main
+
+# The one path to Staging. When the test gate passes on a push to main, this
+# deploys that commit's bakery/ deploy files to Staging, applies committed
+# schema files, checks the login page and writes stage_version.json.
+# Live is never a target: the job holds Staging secrets only, and
+# scripts/ci_stage_deploy.py refuses any other account or root.
+
+on:
+  workflow_run:
+    workflows: ["Bakery test gate"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Shared with stage-branch.yml so two deploys never overlap.
+concurrency:
+  group: staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy main to Staging
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: staging
+    defaults:
+      run:
+        working-directory: bakery
+    steps:
+      - name: Checkout the commit the gate passed
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup PHP 8.3 (lint gate)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install paramiko
+        run: python -m pip install --disable-pip-version-check --quiet paramiko
+
+      - name: Deploy to Staging
+        env:
+          SFTP_HOST: ${{ secrets.STAGING_SFTP_HOST }}
+          SFTP_USER: ${{ secrets.STAGING_SFTP_USER }}
+          SFTP_PASSWORD: ${{ secrets.STAGING_SFTP_PASSWORD }}
+          SFTP_REMOTE_ROOT: ${{ secrets.STAGING_SFTP_REMOTE_ROOT }}
+          STAGING_BUNDLE: ${{ secrets.STAGING }}
+          SFTP_TARGET: dreamhost-stage
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          python scripts/ci_stage_deploy.py deploy
+          --site-root "$GITHUB_WORKSPACE/bakery"
+          --commit "$HEAD_SHA"
+          --source main
+          --ref main
+          --run-url "$RUN_URL"

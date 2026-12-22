@@ -1,4 +1,19 @@
 (function () {
+  // Driver names stick just below whichever staff top bar this role sees.
+  function setStickyTop() {
+    var nav = document.querySelector('.bakery-nav');
+    var height = 0;
+    if (nav) {
+      var position = window.getComputedStyle(nav).position;
+      if (position === 'sticky' || position === 'fixed') {
+        height = nav.getBoundingClientRect().height;
+      }
+    }
+    document.documentElement.style.setProperty('--rs-sticky-top', Math.round(height) + 'px');
+  }
+  setStickyTop();
+  window.addEventListener('resize', setStickyTop);
+
   var lightbox = document.getElementById('rsLightbox');
   if (!lightbox) {
     return;

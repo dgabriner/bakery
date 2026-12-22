@@ -329,10 +329,11 @@ function bakery_delivery_saved_line_plan(array $items, int $targetPieces): ?arra
  * Decide line counts for one confirmed total.
  *
  * Counts the driver entered are stored as given. Line counts already saved
- * that add up to the confirmed total are kept. A total above the order does
- * not invent a per-product overage: each product stays at its ordered count
- * and the extra pieces are unallocated. A short total with no saved line
- * counts is still split in proportion, and those lines are estimated.
+ * that add up to the confirmed total are kept. Any other total, short or
+ * over, is split across the products in the order's own mix, and those lines
+ * are marked estimated. Every delivered piece lands on a priced line, so the
+ * bill counts it. Pieces are unallocated only when nothing was ordered to
+ * split by.
  *
  * @param list<array<string, mixed>> $items
  * @param array<int, int> $lineQuantities
@@ -382,18 +383,6 @@ function bakery_delivery_quantity_plan(array $items, int $targetPieces, array $l
         return ['lines' => $lines, 'unallocated' => 0];
     }
 
-    if ($targetPieces > $orderedTotal) {
-        $lines = [];
-        foreach ($items as $item) {
-            $lines[] = [
-                'id' => (int)$item['id'],
-                'delivered' => max(0, (int)$item['quantity']),
-                'estimated' => 0,
-            ];
-        }
-        return ['lines' => $lines, 'unallocated' => $targetPieces - $orderedTotal];
-    }
-
     if ($targetPieces === $orderedTotal || $orderedTotal <= 0) {
         $lines = [];
         foreach ($items as $item) {
@@ -403,10 +392,11 @@ function bakery_delivery_quantity_plan(array $items, int $targetPieces, array $l
                 'estimated' => 0,
             ];
         }
-        return ['lines' => $lines, 'unallocated' => 0];
+        $unallocated = $orderedTotal <= 0 ? $targetPieces : 0;
+        return ['lines' => $lines, 'unallocated' => $unallocated];
     }
 
-    $allocations = bakery_delivery_spread_short_quantities($items, $orderedTotal, $targetPieces);
+    $allocations = bakery_delivery_spread_quantities($items, $orderedTotal, $targetPieces);
     $lines = [];
     foreach ($items as $idx => $item) {
         $lines[] = [
@@ -419,52 +409,47 @@ function bakery_delivery_quantity_plan(array $items, int $targetPieces, array $l
 }
 
 /**
- * Largest-remainder split of a short delivered total. Each share stays at or
- * under that product's ordered quantity.
+ * Largest-remainder split of a delivered total in the order's own mix,
+ * short or over. Whole-number math, so the driver sheet's preview
+ * (estimateProductCounts in driver_delivery.js) lands on the same counts:
+ * each product gets floor(ordered * total / ordered total), and the pieces
+ * left over go to the largest remainders, ties to the lower line id.
  *
  * @param list<array<string, mixed>> $items
  * @return array<int, int>
  */
-function bakery_delivery_spread_short_quantities(array $items, int $orderedTotal, int $targetPieces): array
+function bakery_delivery_spread_quantities(array $items, int $orderedTotal, int $targetPieces): array
 {
     $allocations = [];
     $allocated = 0;
+    $remainders = [];
+    $targetPieces = max(0, $targetPieces);
     foreach ($items as $idx => $item) {
         $ordered = max(0, (int)$item['quantity']);
         if ($ordered <= 0 || $orderedTotal <= 0) {
             $allocations[$idx] = 0;
             continue;
         }
-        $share = ($ordered / $orderedTotal) * $targetPieces;
-        $whole = (int)floor($share);
+        $scaled = $ordered * $targetPieces;
+        $whole = intdiv($scaled, $orderedTotal);
         $allocations[$idx] = $whole;
         $allocated += $whole;
+        $remainders[] = [
+            'idx' => $idx,
+            'id' => (int)($item['id'] ?? 0),
+            'rem' => $scaled % $orderedTotal,
+        ];
     }
-
-    $remainder = $targetPieces - $allocated;
-    if ($remainder > 0 && $orderedTotal > 0) {
-        $fractions = [];
-        foreach ($items as $idx => $item) {
-            $ordered = max(0, (int)$item['quantity']);
-            if ($ordered <= 0) {
-                continue;
-            }
-            $fractions[] = [
-                'idx' => $idx,
-                'frac' => (($ordered / $orderedTotal) * $targetPieces) - floor(($ordered / $orderedTotal) * $targetPieces),
-            ];
+    usort($remainders, static function ($a, $b) {
+        if ($a['rem'] !== $b['rem']) {
+            return $b['rem'] <=> $a['rem'];
         }
-        usort($fractions, static function ($a, $b) {
-            if ($a['frac'] === $b['frac']) {
-                return $a['idx'] <=> $b['idx'];
-            }
-            return $b['frac'] <=> $a['frac'];
-        });
-        for ($i = 0; $i < $remainder && $i < count($fractions); $i++) {
-            $allocations[$fractions[$i]['idx']]++;
-        }
+        return $a['id'] <=> $b['id'];
+    });
+    $left = $targetPieces - $allocated;
+    for ($i = 0; $i < $left && $i < count($remainders); $i++) {
+        $allocations[$remainders[$i]['idx']]++;
     }
-
     return $allocations;
 }
 
@@ -499,7 +484,7 @@ function bakery_apply_delivery_line_quantities(PDO $db, int $dailyOrderId, array
     $itemStmt = $db->prepare(
         'SELECT id, quantity, delivered_quantity, unit_price' . $estimatedSelect . '
          FROM daily_order_items
-         WHERE daily_order_id = ?' . bakery_delivery_goods_only_sql($db) . '
+         WHERE daily_order_id = ?' . bakery_delivery_goods_only_sql($db) . bakery_delivery_pieces_only_sql($db) . '
          ORDER BY id'
     );
     $itemStmt->execute([$dailyOrderId]);
@@ -548,7 +533,7 @@ function bakery_pan_dulce_catalog_standard_price(PDO $db): float {
              FROM products p
              JOIN dough_types dt ON dt.id = p.dough_type_id
              JOIN product_lines pl ON pl.id = dt.product_line_id
-             WHERE pl.name = 'Pan Dulce'"
+             WHERE pl.name = 'Pan Dulce'" . bakery_counted_separately_sql($db, 'p')
         )->fetch(PDO::FETCH_ASSOC);
     } catch (Throwable $e) {
         $cached = 0.0;
@@ -593,6 +578,11 @@ function bakery_delivery_resolve_missing_price(PDO $db, array $order, array $ite
     $resolved = round((float)bakery_resolve_customer_price($db, $customer, $product), 2);
     if ($resolved > 0) {
         return ['price' => $resolved, 'source' => 'customer_catalog'];
+    }
+
+    // A barra or bolillo is not a pan dulce piece: the piece price is not its price.
+    if (bakery_product_counted_separately($db, (int)$product['id'])) {
+        return ['price' => 0.0, 'source' => 'unset'];
     }
 
     $catalogStandard = bakery_pan_dulce_catalog_standard_price($db);
@@ -731,6 +721,20 @@ function bakery_delivery_goods_only_sql(PDO $db, string $alias = ''): string {
     return " AND COALESCE({$column}, 0) = 0";
 }
 
+/**
+ * SQL that keeps counted-separately lines (barras, bolillos) out of a query
+ * about the pan dulce pieces on an order. Those lines have their own count
+ * and price; in the piece total they would change the stop's piece price.
+ */
+function bakery_delivery_pieces_only_sql(PDO $db, string $alias = ''): string {
+    $ids = array_keys(bakery_counted_separately_products($db));
+    if ($ids === []) {
+        return '';
+    }
+    $column = ($alias !== '' ? $alias . '.' : '') . 'product_id';
+    return " AND {$column} NOT IN (" . implode(',', array_map('intval', $ids)) . ')';
+}
+
 function bakery_delivery_invoice(PDO $db, int $dailyOrderId): array {
     $orderStmt = $db->prepare(
         'SELECT do.id, do.customer_id, do.order_date, do.status, do.total_amount,
@@ -764,8 +768,11 @@ function bakery_delivery_invoice(PDO $db, int $dailyOrderId): array {
     }
 
     $noChargeSelect = bakery_order_line_no_charge_select($db);
+    $estimatedSelect = function_exists('column_exists') && column_exists($db, 'daily_order_items', 'delivered_quantity_estimated')
+        ? 'doi.delivered_quantity_estimated'
+        : '0 AS delivered_quantity_estimated';
     $itemStmt = $db->prepare(
-        "SELECT doi.id, doi.product_id, doi.quantity, doi.delivered_quantity,
+        "SELECT doi.id, doi.product_id, doi.quantity, doi.delivered_quantity, {$estimatedSelect},
                 doi.unit_price, doi.line_total, {$noChargeSelect}, p.name AS product_name,
                 p.price AS standard_price, p.wholesale_price,
                 pl.name AS product_line_name,
@@ -788,6 +795,16 @@ function bakery_delivery_invoice(PDO $db, int $dailyOrderId): array {
     $storePrice = isset($order['default_pan_dulce_price']) && $order['default_pan_dulce_price'] !== ''
         ? (float)$order['default_pan_dulce_price']
         : 0.0;
+    // Barras and bolillos are counted and priced on their own. They are not
+    // pieces, so they stay out of the piece total and the piece price.
+    $separateLines = [];
+    foreach ($items as $idx => $item) {
+        if (bakery_product_counted_separately($db, (int)$item['product_id'])) {
+            $separateLines[(int)$item['product_id']] = $item;
+            unset($items[$idx]);
+        }
+    }
+    $items = array_values($items);
     foreach ($items as &$item) {
         $quantity = (int)$item['quantity'];
         // A stored $0 on a line with quantity stays $0. Filling it from today's
@@ -833,6 +850,12 @@ function bakery_delivery_invoice(PDO $db, int $dailyOrderId): array {
     }
     $specialTotal = round($specialTotal, 2);
 
+    $separateItems = bakery_delivery_separate_items($db, $order, $separateLines);
+    $separateTotal = 0.0;
+    foreach ($separateItems as $separateItem) {
+        $separateTotal += (float)$separateItem['line_total'];
+    }
+
     $pricingLabel = (string)($order['delivery_pricing_label'] ?? '');
     if ($pricingLabel === '') {
         $pricingLabel = bakery_delivery_pricing_label_code($hasStorePrice, $hasStandardPrice, $hasPanDulce);
@@ -857,7 +880,169 @@ function bakery_delivery_invoice(PDO $db, int $dailyOrderId): array {
         'pricing_label' => $pricingLabel,
         'special_items' => $specialItems,
         'special_total' => $specialTotal,
+        'separate_items' => $separateItems,
+        'separate_total' => round($separateTotal, 2),
     ];
+}
+
+/**
+ * The counted-separately products for one stop, for the driver sheet and the
+ * confirm. Each row says whether the driver is asked for it: the order has a
+ * line for it, the stop already recorded some, or the store has its own price
+ * for it (Customer pricing). The others are offered as a one-tap add.
+ *
+ * Price: the line's booked price, else the store price, else the catalog.
+ * A no-charge line stays $0. A booked $0 on an ordered line stays $0 and is
+ * flagged, as for pan dulce lines.
+ *
+ * @param array<string, mixed> $order bakery_delivery_invoice order row
+ * @param array<int, array<string, mixed>> $lines counted-separately lines by product id
+ * @return list<array<string, mixed>>
+ */
+function bakery_delivery_separate_items(PDO $db, array $order, array $lines): array
+{
+    $products = bakery_counted_separately_products($db);
+    if ($products === []) {
+        return [];
+    }
+    $customer = [
+        'id' => (int)($order['customer_id'] ?? 0),
+        'pricing_tier' => $order['pricing_tier'] ?? 'retail',
+        'default_pan_dulce_price' => $order['default_pan_dulce_price'] ?? null,
+    ];
+    $storePrices = bakery_customer_product_prices($db, (int)($order['customer_id'] ?? 0));
+    $confirmed = !empty($order['delivery_confirmed_at']);
+    $rows = [];
+    foreach ($products as $productId => $product) {
+        $line = $lines[$productId] ?? null;
+        $quantity = $line ? max(0, (int)$line['quantity']) : 0;
+        $deliveredRaw = $line['delivered_quantity'] ?? null;
+        $delivered = ($deliveredRaw !== null && $deliveredRaw !== '') ? max(0, (int)$deliveredRaw) : null;
+        $noCharge = $line ? bakery_order_line_is_no_charge($line) : false;
+        $missingPrice = false;
+        if ($noCharge) {
+            $unitPrice = 0.0;
+        } elseif ($line && $line['unit_price'] !== null && $line['unit_price'] !== '') {
+            $unitPrice = round((float)$line['unit_price'], 2);
+            if ($unitPrice <= 0 && $quantity > 0) {
+                $missingPrice = true;
+            }
+            if ($unitPrice <= 0 && $quantity <= 0) {
+                $unitPrice = round((float)bakery_resolve_customer_price($db, $customer, ['id' => $productId]), 2);
+            }
+        } else {
+            $unitPrice = round((float)bakery_resolve_customer_price($db, $customer, ['id' => $productId]), 2);
+        }
+        $billQty = ($confirmed && $delivered !== null) ? $delivered : $quantity;
+        $ask = $quantity > 0 || ($delivered !== null && $delivered > 0) || array_key_exists($productId, $storePrices);
+        $rows[] = [
+            'product_id' => $productId,
+            'product_name' => (string)$product['name'],
+            'line_id' => $line ? (int)$line['id'] : 0,
+            'quantity' => $quantity,
+            'delivered_quantity' => $delivered,
+            'unit_price' => $unitPrice,
+            'line_total' => round($billQty * $unitPrice, 2),
+            'is_no_charge' => $noCharge ? 1 : 0,
+            'missing_price' => $missingPrice ? 1 : 0,
+            'ask' => $ask,
+        ];
+    }
+    return $rows;
+}
+
+/**
+ * Book the driver's barras and bolillos counts on their own lines.
+ *
+ * $posted maps product id to the count the driver typed. A product with a
+ * line on the order takes that count as delivered. A product with no line
+ * gets one when the count is above zero, priced from the store or catalog;
+ * the count is both ordered and delivered, as for a product added at the
+ * door. A line the driver did not answer keeps a saved count, else its
+ * ordered quantity. Runs inside the confirm transaction.
+ *
+ * @param array<int|string, int|string>|null $posted
+ */
+function bakery_delivery_book_separate_items(PDO $db, int $dailyOrderId, ?array $posted): void
+{
+    $invoice = bakery_delivery_invoice($db, $dailyOrderId);
+    $rows = $invoice['separate_items'] ?? [];
+    if ($rows === []) {
+        return;
+    }
+    $counts = [];
+    foreach ((array)$posted as $productId => $raw) {
+        $parsed = filter_var($raw, FILTER_VALIDATE_INT);
+        if ($parsed === false || (int)$parsed < 0) {
+            throw new Exception(bakery_delivery_qty_invalid_message());
+        }
+        $counts[(int)$productId] = (int)$parsed;
+    }
+    $hasEstimated = function_exists('column_exists')
+        && column_exists($db, 'daily_order_items', 'delivered_quantity_estimated');
+    $update = $db->prepare(
+        'UPDATE daily_order_items
+         SET delivered_quantity = ?, line_total = ROUND(? * unit_price, 2)'
+        . ($hasEstimated ? ', delivered_quantity_estimated = 0' : '') . '
+         WHERE id = ? AND daily_order_id = ?'
+    );
+    // An unset price, or a $0 on a line nobody ordered, takes the price the
+    // driver saw. A booked $0 on an ordered line and a no-charge line stay $0.
+    $fillPrice = $db->prepare(
+        'UPDATE daily_order_items SET unit_price = ?
+         WHERE id = ? AND daily_order_id = ?
+           AND (unit_price IS NULL OR (unit_price = 0 AND quantity = 0'
+        . (bakery_order_line_no_charge_ready($db) ? ' AND COALESCE(is_no_charge, 0) = 0' : '') . '))'
+    );
+    $insert = $db->prepare(
+        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, delivered_quantity, unit_price, line_total)
+         VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    foreach ($rows as $row) {
+        $productId = (int)$row['product_id'];
+        $lineId = (int)$row['line_id'];
+        if ($lineId > 0) {
+            if (array_key_exists($productId, $counts)) {
+                $count = $counts[$productId];
+            } elseif ($row['delivered_quantity'] !== null) {
+                $count = (int)$row['delivered_quantity'];
+            } else {
+                $count = (int)$row['quantity'];
+            }
+            $fillPrice->execute([(float)$row['unit_price'], $lineId, $dailyOrderId]);
+            $update->execute([$count, $count, $lineId, $dailyOrderId]);
+            continue;
+        }
+        $count = $counts[$productId] ?? 0;
+        if ($count <= 0) {
+            continue;
+        }
+        $price = round((float)$row['unit_price'], 2);
+        $insert->execute([$dailyOrderId, $productId, $count, $count, $price, round($count * $price, 2)]);
+        bakery_audit_daily_line_diff(
+            $db,
+            null,
+            bakery_audit_daily_line_lookup($db, $dailyOrderId, $productId)
+        );
+    }
+}
+
+/** Driver's barras and bolillos total for a stop, from the typed counts. */
+function bakery_delivery_separate_total(array $invoice, ?array $posted): float
+{
+    $sum = 0.0;
+    foreach ($invoice['separate_items'] ?? [] as $row) {
+        $productId = (int)$row['product_id'];
+        if (is_array($posted) && array_key_exists($productId, $posted)) {
+            $count = max(0, (int)$posted[$productId]);
+        } elseif ((int)$row['line_id'] > 0) {
+            $count = $row['delivered_quantity'] !== null ? (int)$row['delivered_quantity'] : (int)$row['quantity'];
+        } else {
+            $count = 0;
+        }
+        $sum += $count * (float)$row['unit_price'];
+    }
+    return round($sum, 2);
 }
 
 function bakery_delivery_pricing_missing(array $invoice): bool {
@@ -948,7 +1133,8 @@ function bakery_delivery_repair_missing_item_prices(PDO $db, int $dailyOrderId):
         $fill = bakery_delivery_resolve_missing_price($db, $order, $item);
         $price = $fill['price'];
         $source = $fill['source'];
-        if ($price <= 0 && $fallback > 0) {
+        if ($price <= 0 && $fallback > 0
+            && !bakery_product_counted_separately($db, (int)$item['product_id'])) {
             $price = $fallback;
             $source = 'known_fallback';
         }
@@ -1039,9 +1225,10 @@ function bakery_apply_driver_price(PDO $db, int $dailyOrderId, float $pricePerPi
     $noChargeSelect = bakery_order_line_no_charge_ready($db)
         ? 'is_no_charge'
         : '0 AS is_no_charge';
+    // The typed price is a pan dulce piece price. Barras and bolillos keep their own.
     $itemStmt = $db->prepare(
         "SELECT id, quantity, unit_price, {$noChargeSelect} FROM daily_order_items WHERE daily_order_id = ?"
-        . bakery_delivery_goods_only_sql($db)
+        . bakery_delivery_goods_only_sql($db) . bakery_delivery_pieces_only_sql($db)
     );
     $itemStmt->execute([$dailyOrderId]);
     $items = $itemStmt->fetchAll(PDO::FETCH_ASSOC);
@@ -1145,6 +1332,11 @@ function bakery_delivery_order_is_empty(array $invoice): bool
         return false;
     }
     foreach ($invoice['special_items'] ?? [] as $item) {
+        if ((int)($item['quantity'] ?? 0) > 0) {
+            return false;
+        }
+    }
+    foreach ($invoice['separate_items'] ?? [] as $item) {
         if ((int)($item['quantity'] ?? 0) > 0) {
             return false;
         }
@@ -1463,8 +1655,22 @@ function bakery_confirm_delivery(
         bakery_delivery_assert_not_delivered($db, $dailyOrderId);
     }
 
+    $separatePosted = null;
+    if (isset($options['separate_quantities']) && is_array($options['separate_quantities'])) {
+        $separatePosted = [];
+        foreach ($options['separate_quantities'] as $productId => $raw) {
+            $parsed = filter_var($raw, FILTER_VALIDATE_INT);
+            if ($parsed === false || (int)$parsed < 0) {
+                throw new Exception(bakery_delivery_qty_invalid_message());
+            }
+            $separatePosted[(int)$productId] = (int)$parsed;
+        }
+    }
+
     $invoice = bakery_delivery_invoice($db, $dailyOrderId);
-    if (bakery_delivery_order_is_empty($invoice) && $deliveredPieces <= 0) {
+    // A stop that took only barras or bolillos is not empty.
+    $separateDelivered = $separatePosted !== null && array_sum($separatePosted) > 0;
+    if (bakery_delivery_order_is_empty($invoice) && $deliveredPieces <= 0 && !$separateDelivered) {
         throw new Exception(bakery_delivery_empty_order_office_message());
     }
     $summary = [
@@ -1606,7 +1812,10 @@ function bakery_confirm_delivery(
         if ($creditPrice === null) {
             $creditPrice = bakery_delivery_credit_price_per_piece($invoice, (float)$pricePerPiece);
         }
-        $total = round($billablePieces * $pricePerPiece, 2);
+        $total = round(
+            $billablePieces * $pricePerPiece + bakery_delivery_separate_total($invoice, $separatePosted),
+            2
+        );
 
         $tot = $db->prepare(
             'UPDATE daily_orders
@@ -1643,6 +1852,9 @@ function bakery_confirm_delivery(
             $lineQuantities = $options['line_quantities'];
         }
         bakery_mark_delivery_delivered($db, $dailyOrderId, $lineQuantities);
+        // Barras and bolillos go on their own lines before the header is
+        // summed from the lines, so the stop total carries them.
+        bakery_delivery_book_separate_items($db, $dailyOrderId, $separatePosted);
         if (function_exists('bakery_billing_apply_confirm_credit_and_header')
             && function_exists('column_exists')
             && column_exists($db, 'daily_order_items', 'is_store_credit')) {
@@ -1697,6 +1909,7 @@ function bakery_confirm_delivery(
         'amount_collected' => $amountCollected,
         'payment_collection' => $paymentCollection,
         'ordered_pieces' => (int)$invoice['ordered_pieces'],
+        'separate_total' => bakery_delivery_separate_total($invoice, $separatePosted),
         'invoice' => $invoice,
     ];
 }
@@ -1753,6 +1966,7 @@ try {
                 'items' => $invoice['items'],
                 'special_items' => $invoice['special_items'] ?? [],
                 'special_total' => $invoice['special_total'] ?? 0,
+                'separate_items' => $invoice['separate_items'] ?? [],
                 'square_prepaid' => bakery_stop_square_prepaid($summaryGuard),
                 'cod_cash_blocked' => ($paymentCollection === 'cod') && bakery_cod_cash_blocked($summaryGuard),
                 'cod_override_reason' => $summaryGuard['cod_square_override_reason'],
@@ -1873,6 +2087,17 @@ try {
                 if ($specialQuantities !== []) {
                     $confirmOptions['special_quantities'] = $specialQuantities;
                 }
+            }
+            if (isset($_POST['separate_delivered']) && is_array($_POST['separate_delivered'])) {
+                $separateQuantities = [];
+                foreach ($_POST['separate_delivered'] as $productId => $qty) {
+                    $count = bakery_delivery_parse_whole_count($qty);
+                    if ($count === null) {
+                        throw new Exception(bakery_delivery_qty_invalid_message());
+                    }
+                    $separateQuantities[(int)$productId] = $count;
+                }
+                $confirmOptions['separate_quantities'] = $separateQuantities;
             }
             if (isset($_POST['line_delivered']) && is_array($_POST['line_delivered'])) {
                 $lineQuantities = [];

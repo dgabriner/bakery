@@ -528,7 +528,8 @@ $navClockReturn = (string)($_SERVER['REQUEST_URI'] ?? '');
           <span class="bakery-nav__label-full" aria-hidden="true"><?php bakery_te('nav.more'); ?></span>
           <span class="bakery-nav__label-short" aria-hidden="true"><?php bakery_te('nav.more_short'); ?></span>
         </summary>
-        <div class="bakery-nav__more-sheet bakery-nav__more-sheet--manager">
+        <div class="bakery-nav__more-sheet bakery-nav__more-sheet--manager" data-nav-popover>
+          <div class="bakery-nav__more-quick">
           <?php if ($navStaffOwnDriverId > 0): ?>
           <a class="bakery-nav__more-link bakery-nav__more-link--staff" href="<?php echo htmlspecialchars($navStaffMyRouteHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('nav.my_route'); ?></a>
           <?php endif; ?>
@@ -537,14 +538,21 @@ $navClockReturn = (string)($_SERVER['REQUEST_URI'] ?? '');
           <?php if (function_exists('bakery_sandbox_home_for_user') && bakery_sandbox_home_for_user($navUser)): ?>
           <a class="bakery-nav__more-link<?php echo $currentPage === 'sandbox' ? ' bakery-nav__more-link--active' : ''; ?>" href="<?php echo htmlspecialchars(BASE_URL . 'sandbox.php', ENT_QUOTES, 'UTF-8'); ?>"<?php echo $currentPage === 'sandbox' ? ' aria-current="page"' : ''; ?>><?php bakery_te('nav.item.sandbox'); ?></a>
           <?php endif; ?>
+          </div>
+          <div class="bakery-nav__more-columns">
           <?php foreach ($navManagerToolGroups as $group): ?>
-            <p class="bakery-nav__more-group"><?php echo htmlspecialchars((string)$group['label'], ENT_QUOTES, 'UTF-8'); ?></p>
-            <?php foreach ($group['items'] as $item): ?>
+            <div class="bakery-nav__more-column">
+              <p class="bakery-nav__more-group"><?php echo htmlspecialchars((string)$group['label'], ENT_QUOTES, 'UTF-8'); ?></p>
+              <?php foreach ($group['items'] as $item): ?>
               <a class="bakery-nav__more-link" href="<?php echo htmlspecialchars(BASE_URL . $item['href'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars((string)$item['label'], ENT_QUOTES, 'UTF-8'); ?></a>
-            <?php endforeach; ?>
+              <?php endforeach; ?>
+            </div>
           <?php endforeach; ?>
-          <?php $langSwitchVariant = 'nav'; require __DIR__ . '/language_switch.php'; ?>
-          <?php echo $navLogoutForm; ?>
+          </div>
+          <div class="bakery-nav__more-account">
+            <?php $langSwitchVariant = 'nav'; require __DIR__ . '/language_switch.php'; ?>
+            <?php echo $navLogoutForm; ?>
+          </div>
         </div>
       </details>
     </div>
@@ -677,6 +685,10 @@ $navClockReturn = (string)($_SERVER['REQUEST_URI'] ?? '');
         <?php $langSwitchVariant = 'nav'; require __DIR__ . '/language_switch.php'; ?>
         <?php echo $navOpsLogoutForm; ?>
       </div>
+      <div class="bakery-nav__find" data-nav-find>
+        <input class="bakery-nav__find-input" type="search" autocomplete="off" spellcheck="false" enterkeyhint="go" placeholder="<?php bakery_te('nav.find_page'); ?>" aria-label="<?php bakery_te('nav.find_page'); ?>" aria-controls="bakeryNavFindResults" aria-expanded="false" data-nav-find-input>
+        <div class="bakery-nav__find-results" id="bakeryNavFindResults" data-nav-popover data-nav-find-results data-empty="<?php bakery_te('nav.find_page_none'); ?>" hidden></div>
+      </div>
       <?php
         $navUsageLegend = '<div class="bakery-nav__usage-legend" aria-label="'
           . htmlspecialchars(bakery_t('nav.usage.legend_aria'), ENT_QUOTES, 'UTF-8')
@@ -722,7 +734,7 @@ $navClockReturn = (string)($_SERVER['REQUEST_URI'] ?? '');
         ?>
         <details class="<?php echo htmlspecialchars($navGroupClass, ENT_QUOTES, 'UTF-8'); ?>"<?php echo $navGroupKey === 'mode_focus' ? ' open' : ''; ?>>
           <summary><?php echo htmlspecialchars($group['label'], ENT_QUOTES, 'UTF-8'); ?></summary>
-          <div class="bakery-nav__panel">
+          <div class="bakery-nav__panel<?php echo count($group['items']) > 8 ? ' bakery-nav__panel--wide' : ''; ?>" data-nav-popover>
             <div class="bakery-nav__usage-legend-slot bakery-nav__usage-legend-slot--panel">
               <?php echo $navUsageLegend; ?>
             </div>
@@ -851,4 +863,5 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 </script>
 <?php endif; ?>
+<script defer src="<?php echo htmlspecialchars(function_exists('bakery_asset_href') ? bakery_asset_href('includes/nav_menus.js') : BASE_URL . 'includes/nav_menus.js', ENT_QUOTES, 'UTF-8'); ?>"></script>
 <?php require __DIR__ . '/store_photo_quick.php'; ?>

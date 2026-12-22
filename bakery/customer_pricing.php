@@ -37,6 +37,8 @@ foreach ($customers as $c) {
     }
 }
 
+$separateProducts = bakery_counted_separately_products($db);
+
 $products = $db->query(
     'SELECT p.id, p.name, p.price, pl.name AS product_line_name
      FROM products p
@@ -60,7 +62,13 @@ require_once __DIR__ . '/includes/nav.php';
 
 <div class="container" style="max-width:960px;margin:0 auto;padding:20px;">
   <h1>Customer Custom Pricing</h1>
-  <p style="color:#716458;margin-bottom:20px;">Set per-product prices for customers on the <strong>Custom</strong> pricing tier. Leave blank to use retail price as fallback.</p>
+  <p style="color:#716458;margin-bottom:20px;">Set a store's own price for a product. It applies on every pricing tier. Leave blank to use the store's usual price.</p>
+  <?php if ($separateProducts): ?>
+    <p style="background:#f3f6ee;border:1px solid #cfdcbc;border-radius:8px;padding:12px;margin-bottom:16px;">
+      <strong><?php echo htmlspecialchars(implode(', ', array_column($separateProducts, 'name'))); ?></strong>
+      are counted apart from the pan dulce pieces. A price here for one of them also makes the driver ask how many at every stop for this store.
+    </p>
+  <?php endif; ?>
 
   <div style="margin-bottom:20px;">
     <label style="font-weight:600;display:block;margin-bottom:6px;">Customer</label>
@@ -73,12 +81,6 @@ require_once __DIR__ . '/includes/nav.php';
     </select>
   </div>
 
-  <?php if ($selectedCustomer && ($selectedCustomer['pricing_tier'] ?? '') !== 'custom'): ?>
-    <div style="background:#fff4c6;border:1px solid #ffc043;border-radius:8px;padding:12px;margin-bottom:16px;">
-      This customer is on <strong><?php echo htmlspecialchars(bakery_pricing_tier_label($selectedCustomer['pricing_tier'])); ?></strong> pricing.
-      Change their tier to Custom in <a href="customers.php">Customers</a> to use these overrides in the catalog.
-    </div>
-  <?php endif; ?>
 
   <table style="width:100%;border-collapse:collapse;background:#fff;">
     <thead>
@@ -96,6 +98,9 @@ require_once __DIR__ . '/includes/nav.php';
               <small style="color:#958578;"><?php echo htmlspecialchars($product['product_line_name']); ?></small><br>
             <?php endif; ?>
             <?php echo htmlspecialchars($product['name']); ?>
+            <?php if (isset($separateProducts[(int)$product['id']])): ?>
+              <small style="color:#3f5a24;font-weight:700;">· counted apart</small>
+            <?php endif; ?>
           </td>
           <td style="padding:10px;border-bottom:1px solid #f3eee2;">$<?php echo number_format((float)$product['price'], 2); ?></td>
           <td style="padding:10px;border-bottom:1px solid #f3eee2;">

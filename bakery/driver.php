@@ -553,6 +553,81 @@ function bakery_driver_route_stop_edit_lines(PDO $db, int $driverId, string $dat
 }
 
 /**
+ * Products each stop's customer usually takes: their standing order, then
+ * what their dated orders carried in the last eight weeks. Change quantities
+ * uses this when the dated order has no lines, so a driver who delivers to a
+ * store with no order can still type what was left. Today's pickup load is
+ * not enough on its own: an empty order puts nothing on the van list.
+ *
+ * @return array<int, list<array{product_id:int,name:string}>> keyed by daily_order_id
+ */
+function bakery_driver_route_stop_usual_products(PDO $db, int $driverId, string $date): array
+{
+    $byOrder = [];
+    if ($driverId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+        return $byOrder;
+    }
+    $stopStmt = $db->prepare(
+        'SELECT do.id AS daily_order_id, do.customer_id
+         FROM daily_orders do
+         INNER JOIN daily_order_assignments doa ON doa.daily_order_id = do.id
+         WHERE doa.driver_id = ? AND do.order_date = ?'
+    );
+    $stopStmt->execute([$driverId, $date]);
+    $customerByOrder = [];
+    foreach ($stopStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $customerId = (int)$row['customer_id'];
+        if ($customerId > 0) {
+            $customerByOrder[(int)$row['daily_order_id']] = $customerId;
+        }
+    }
+    if ($customerByOrder === []) {
+        return $byOrder;
+    }
+    $customerIds = array_values(array_unique($customerByOrder));
+    $marks = implode(',', array_fill(0, count($customerIds), '?'));
+    $activeSql = function_exists('column_exists') && column_exists($db, 'products', 'is_active')
+        ? ' AND COALESCE(p.is_active, 1) = 1'
+        : '';
+    $sinceDate = (new DateTimeImmutable($date))->modify('-56 days')->format('Y-m-d');
+    $parts = [];
+    $params = [];
+    if (function_exists('table_exists') ? table_exists($db, 'standing_orders') : true) {
+        $parts[] = 'SELECT so.customer_id, so.product_id
+                    FROM standing_orders so
+                    WHERE so.customer_id IN (' . $marks . ') AND so.quantity > 0';
+        $params = array_merge($params, $customerIds);
+    }
+    $parts[] = 'SELECT d.customer_id, di.product_id
+                FROM daily_order_items di
+                INNER JOIN daily_orders d ON d.id = di.daily_order_id
+                WHERE d.customer_id IN (' . $marks . ') AND di.quantity > 0
+                  AND d.order_date >= ? AND d.order_date < ?';
+    $params = array_merge($params, $customerIds, [$sinceDate, $date]);
+    $stmt = $db->prepare(
+        'SELECT DISTINCT u.customer_id, p.id AS product_id, p.name AS product_name
+         FROM (' . implode(' UNION ', $parts) . ') u
+         INNER JOIN products p ON p.id = u.product_id
+         WHERE 1 = 1' . $activeSql . '
+         ORDER BY u.customer_id, p.name'
+    );
+    $stmt->execute($params);
+    $byCustomer = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $byCustomer[(int)$row['customer_id']][] = [
+            'product_id' => (int)$row['product_id'],
+            'name' => (string)$row['product_name'],
+        ];
+    }
+    foreach ($customerByOrder as $orderId => $customerId) {
+        if (!empty($byCustomer[$customerId])) {
+            $byOrder[$orderId] = $byCustomer[$customerId];
+        }
+    }
+    return $byOrder;
+}
+
+/**
  * Compact JSON of a stop's lines for the Now card: dated items, then special-order lines.
  */
 function bakery_driver_stop_lines_json(array $stop, string $date): string
@@ -708,7 +783,8 @@ function bakery_render_driver_stop_item(
         data-maps-url="<?php echo htmlspecialchars($mapsHref, ENT_QUOTES, 'UTF-8'); ?>"
         data-assignment-id="<?php echo (int)($stop['assignment_id'] ?? 0); ?>"
         data-lines="<?php echo htmlspecialchars(bakery_driver_stop_lines_json($stop, $selectedDate), ENT_QUOTES, 'UTF-8'); ?>"
-        <?php if (!empty($GLOBALS['driverControlsShown'])): ?>data-edit-lines="<?php echo htmlspecialchars((string)json_encode(array_values($stop['edit_lines'] ?? []), JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>"<?php endif; ?>
+        <?php if (!empty($GLOBALS['driverControlsShown'])): ?>data-edit-lines="<?php echo htmlspecialchars((string)json_encode(array_values($stop['edit_lines'] ?? []), JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>"
+        data-usual-products="<?php echo htmlspecialchars((string)json_encode(array_values($stop['usual_products'] ?? []), JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>"<?php endif; ?>
 
         data-status="<?php echo htmlspecialchars($statusClass, ENT_QUOTES, 'UTF-8'); ?>"
         data-has-after="<?php echo !empty($stop['has_after_photo']) ? '1' : '0'; ?>">
@@ -949,6 +1025,16 @@ if ($selectedDriverId > 0 && $driver) {
         if (column_exists($db, 'daily_orders', 'cod_square_override_reason')) {
             $sweepSquareSelect .= 'do.cod_square_override_reason,';
         }
+        // A stop's pieces are its pan dulce pieces: the count the delivery
+        // sheet and the end-of-day sweep confirm. Store-credit lines are not
+        // goods, and barras and bolillos are counted apart (#213).
+        $stopPiecesSql = bakery_order_goods_only_sql($db, 'doi');
+        $separateProductIds = function_exists('bakery_counted_separately_products')
+            ? array_keys(bakery_counted_separately_products($db))
+            : [];
+        if ($separateProductIds !== []) {
+            $stopPiecesSql .= ' AND doi.product_id NOT IN (' . implode(',', array_map('intval', $separateProductIds)) . ')';
+        }
 
         $stmt = $db->prepare("
             SELECT
@@ -976,7 +1062,7 @@ if ($selectedDriverId > 0 && $driver) {
                 d.name as driver_name,
                 (SELECT COALESCE(SUM(doi.quantity), 0)
                  FROM daily_order_items doi
-                 WHERE doi.daily_order_id = do.id) as ordered_pieces
+                 WHERE doi.daily_order_id = do.id{$stopPiecesSql}) as ordered_pieces
             FROM daily_orders do
             INNER JOIN customers c ON do.customer_id = c.id
             " . bakery_sfb_ops_origin_clause('c', $db) . "
@@ -991,6 +1077,9 @@ if ($selectedDriverId > 0 && $driver) {
         $routeLinesByOrder = bakery_driver_route_stop_lines($db, (int)$selectedDriverId, $selectedDate);
         $routeEditLinesByOrder = $driverControlsShown
             ? bakery_driver_route_stop_edit_lines($db, (int)$selectedDriverId, $selectedDate)
+            : [];
+        $routeUsualProductsByOrder = $driverControlsShown
+            ? bakery_driver_route_stop_usual_products($db, (int)$selectedDriverId, $selectedDate)
             : [];
         $officeFlaggedOrders = function_exists('bakery_delivery_empty_flagged_order_ids')
             ? bakery_delivery_empty_flagged_order_ids($db, $selectedDate)
@@ -1036,6 +1125,7 @@ if ($selectedDriverId > 0 && $driver) {
                 'has_proof' => false,
                 'lines' => $routeLinesByOrder[(int)$row['daily_order_id']] ?? [],
                 'edit_lines' => $routeEditLinesByOrder[(int)$row['daily_order_id']] ?? [],
+                'usual_products' => $routeUsualProductsByOrder[(int)$row['daily_order_id']] ?? [],
                 'order_notes' => trim((string)($row['order_notes'] ?? '')),
                 'assignment_notes' => trim((string)($row['assignment_notes'] ?? '')),
                 'driver_id' => $row['driver_id'],
@@ -1452,8 +1542,14 @@ document.body.classList.add('driver-route-prep');
                 <div class="route-map-scope" role="group" aria-label="<?php echo htmlspecialchars(bakery_t('driver.map_scope_aria'), ENT_QUOTES, 'UTF-8'); ?>">
                     <button type="button" class="route-map-scope-btn" id="routeMapNext" data-map-scope="next" aria-pressed="true"><?php bakery_te('driver.map_next'); ?></button>
                     <button type="button" class="route-map-scope-btn" id="routeMapNearby" data-map-scope="nearby" aria-pressed="false"><?php bakery_te('driver.map_nearby'); ?></button>
-                    <button type="button" class="route-map-scope-btn" id="routeMapDay" data-map-scope="day" aria-pressed="false"><?php bakery_te('driver.map_day'); ?></button>
+                    <button type="button" class="route-map-scope-btn" id="routeMapFive" data-map-scope="five" aria-pressed="false"><?php bakery_te('driver.map_five'); ?></button>
+                    <button type="button" class="route-map-scope-btn" id="routeMapDay" data-map-scope="day" aria-pressed="false"><?php bakery_te('driver.map_all'); ?></button>
                 </div>
+                <label class="route-map-history" id="routeMapHistory" hidden>
+                    <input type="checkbox" id="routeMapShowDone">
+                    <span><?php bakery_te('driver.map_show_done'); ?></span>
+                    <span class="route-map-history-count" id="routeMapDoneCount"></span>
+                </label>
                 <div class="route-map-tools">
                     <button type="button" class="route-map-tool" id="routeMapLocate"><?php bakery_te('driver.map_me'); ?></button>
                     <button type="button" class="route-map-tool" id="routeMapFollow" aria-pressed="false"><?php bakery_te('driver.map_follow'); ?></button>
@@ -1490,7 +1586,7 @@ document.body.classList.add('driver-route-prep');
                 <p class="route-map-sheet-meta" id="routeMapSheetMeta"></p>
                 <div class="route-map-sheet-actions">
                     <a class="route-map-sheet-btn route-map-sheet-btn--nav" id="routeMapSheetNavigate" target="_blank" rel="noopener"><?php bakery_te('driver.map_navigate'); ?></a>
-                    <button type="button" class="route-map-sheet-btn" id="routeMapSheetGoNext"><?php bakery_te('driver.go_next'); ?></button>
+                    <button type="button" class="route-map-sheet-btn" id="routeMapSheetGoNext"><?php bakery_te($routePrepMode ? 'driver.prep_make_first' : 'driver.go_next'); ?></button>
                     <button type="button" class="route-map-sheet-btn" id="routeMapSheetPhoto"><?php bakery_te('driver.photo'); ?></button>
                 </div>
             </div>
@@ -2100,9 +2196,18 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                                 <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryPiecesInput" data-quantity-step="1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.increase_pieces')); ?>">+</button>
                             </div>
                         </label>
+                        <?php /* The pan dulce total split by product: the order's mix as an estimate, or the driver's own counts. Closed until asked for. */ ?>
+                        <button type="button" class="delivery-split-toggle" id="deliveryProductCountsToggle" aria-controls="deliveryProductCounts" aria-expanded="false" hidden></button>
                         <div id="deliveryProductCounts" class="delivery-product-counts" hidden>
                             <p id="deliveryProductCountsPrompt"></p>
+                            <button type="button" class="delivery-split-reset" id="deliveryProductCountsReset" hidden><?php bakery_te('driver.split_use_estimate'); ?></button>
                             <div id="deliveryProductCountList"></div>
+                        </div>
+                        <?php /* Barras and bolillos: counted and billed apart from the pan dulce total. */ ?>
+                        <div id="deliverySeparateCounts" class="delivery-separate-counts" hidden>
+                            <p class="delivery-separate-counts__label"><?php bakery_te('driver.separate_heading'); ?></p>
+                            <div id="deliverySeparateCountList"></div>
+                            <div id="deliverySeparateAdd" class="delivery-separate-add"></div>
                         </div>
                         <div id="deliverySpecialCounts" class="delivery-special-counts" hidden>
                             <p id="deliverySpecialCountsLabel" class="delivery-special-counts__label"></p>
@@ -2383,6 +2488,7 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'map_day' => bakery_t('driver.map_day'),
     'map_scope_next' => bakery_t('driver.map_scope_next'),
     'map_scope_nearby' => bakery_t('driver.map_scope_nearby'),
+    'map_scope_five' => bakery_t('driver.map_scope_five'),
     'map_scope_day' => bakery_t('driver.map_scope_day'),
     'map_zoom_in' => bakery_t('driver.map_zoom_in'),
     'map_zoom_out' => bakery_t('driver.map_zoom_out'),
@@ -2436,6 +2542,7 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'status_delivered' => bakery_t('driver.status_delivered'),
     'status_office_flag' => bakery_t('driver.status_office_flag'),
     'empty_order_call_office' => bakery_t('driver.empty_order_call_office'),
+    'qty_empty_order' => bakery_t('driver.qty_empty_order'),
     'empty_order_enter_qty' => bakery_t('driver.empty_order_enter_qty'),
     'empty_order_flagged' => bakery_t('driver.empty_order_flagged'),
     'special_order_heading' => bakery_t('driver.special_order_heading'),
@@ -2500,6 +2607,14 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'product_count_label' => bakery_t('driver.product_count_label'),
     'well_over_ordered' => bakery_t('driver.well_over_ordered'),
     'product_counts_mismatch' => bakery_t('driver.product_counts_mismatch'),
+    'split_toggle_estimate' => bakery_t('driver.split_toggle_estimate'),
+    'split_toggle_typed' => bakery_t('driver.split_toggle_typed'),
+    'split_estimate_hint' => bakery_t('driver.split_estimate_hint'),
+    'split_typed_hint' => bakery_t('driver.split_typed_hint'),
+    'separate_question' => bakery_t('driver.separate_question'),
+    'separate_each' => bakery_t('driver.separate_each'),
+    'separate_add' => bakery_t('driver.separate_add'),
+    'separate_required' => bakery_t('driver.separate_required'),
     'enter_cod_details' => bakery_t('driver.enter_cod_details'),
     'enter_delivery_details' => bakery_t('driver.enter_delivery_details'),
     'billable_pieces' => bakery_t('driver.billable_pieces'),

@@ -729,7 +729,11 @@ function bakery_sales_leads_system_note_templates(): array
     if (!function_exists('bakery_load_lang_catalog')) {
         return $built;
     }
-    $keys = ['leads.activity_converted', 'leads.activity_sample', 'leads.activity_merged'];
+    $keys = [
+        'leads.activity_converted', 'leads.activity_sample', 'leads.activity_merged',
+        'signup.activity_link', 'signup.activity_signed_up', 'signup.activity_confirmed',
+        'signup.activity_confirmed_routes',
+    ];
     foreach (['en', 'es'] as $locale) {
         $catalog = bakery_load_lang_catalog($locale);
         foreach ($keys as $key) {
@@ -749,7 +753,7 @@ function bakery_sales_leads_system_note_templates(): array
 }
 
 /**
- * Show a note the app wrote itself (convert, sample drop, merge) in the
+ * Show a note the app wrote itself (convert, sample drop, merge, sign-up) in the
  * viewer's language. Notes people typed are returned untouched.
  */
 function bakery_sales_leads_localize_note(string $note): string
@@ -1678,8 +1682,9 @@ function bakery_sales_leads_can_merge(): bool
 }
 
 /**
- * Sales can save a lead, change its stage, and add a note.
- * Merge, import, convert, and sample logging stay with managers.
+ * Sales can save a lead, change its stage, add a note, and make a sign-up
+ * link for the prospect. Merge, import, convert, and sample logging stay with
+ * managers, and so does confirming a sign-up.
  *
  * @param array<string, mixed> $post
  */
@@ -1690,7 +1695,7 @@ function bakery_sales_leads_sales_write_blocked(PDO $db, array $post, string $vi
     }
     unset($db, $view);
     $action = (string)($post['action'] ?? '');
-    return !in_array($action, ['save', 'add_note'], true);
+    return !in_array($action, ['save', 'add_note', 'signup_link'], true);
 }
 
 /**
