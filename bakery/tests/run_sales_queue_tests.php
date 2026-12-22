@@ -228,7 +228,9 @@ echo "NOTE  Sales Home request statements on main: " . BAKERY_SALES_HOME_STATEME
 sales_queue_assert($newCount === $extraCount, 'adding a lead does not add a Sales Home query');
 sales_queue_assert($newCount <= 6, 'new Sales Home data path stays a small fixed statement count');
 sales_queue_assert(BAKERY_SALES_HOME_STATEMENTS_BEFORE === 12, 'before count recorded from the main Sales Home request is 12');
-sales_queue_assert(strpos((string)file_get_contents($root . '/includes/sales_queue.php'), 'bakery_sales_queue_touch_sql') !== false, 'last touch uses the shared contact-touch helper');
+$queueSrc = (string)file_get_contents($root . '/includes/sales_queue.php');
+sales_queue_assert(strpos($queueSrc, "function_exists('bakery_sales_touch_where_sql')") !== false, 'last touch calls the shared helper when loop 08 has landed');
+sales_queue_assert(strpos($queueSrc, 'bakery_sales_queue_touch_sql') !== false, 'last touch keeps the same contact rule until that helper exists');
 
 $db->prepare('DELETE FROM lead_activity WHERE lead_id IN (SELECT id FROM leads WHERE external_id LIKE ?)')->execute([$marker . '%']);
 $db->prepare('DELETE FROM leads WHERE external_id LIKE ?')->execute([$marker . '%']);

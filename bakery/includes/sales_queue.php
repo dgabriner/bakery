@@ -207,7 +207,8 @@ function bakery_sales_queue_activity_has_kind(PDO $db): bool
  *
  * A touch is a call, visit, text, email, or a loop 06 one-tap kind, logged
  * by any signed-in person. Creation rows, import rows, snooze rows, and
- * clean-up rows do not count. Loop 08 should call this same helper.
+ * clean-up rows do not count. This is the fallback until
+ * bakery_sales_touch_where_sql() from loop 08 is on the branch.
  */
 function bakery_sales_queue_touch_sql(PDO $db, string $alias = 'a'): string
 {
@@ -271,7 +272,11 @@ function bakery_sales_queue_rows(PDO $db, string $today): array
     }
     $horizon = bakery_sales_queue_shift($today, BAKERY_SALES_QUEUE_NEXT_DAYS);
     $joinZone = function_exists('table_exists') && table_exists($db, 'zones');
-    $touchSql = bakery_sales_queue_touch_sql($db, 'a');
+    // Loop 08 owns bakery_sales_touch_where_sql(). Until that lands, use the
+    // same contact rule inline. Claude removes this fallback at merge.
+    $touchSql = function_exists('bakery_sales_touch_where_sql')
+        ? bakery_sales_touch_where_sql('a')
+        : bakery_sales_queue_touch_sql($db, 'a');
     $sql = 'SELECT l.id, l.external_id, l.customer_name, l.phone, l.contact_channel, l.address,
                    l.neighborhood, l.stage, l.next_action, l.next_action_date, l.zone_id, l.notes'
         . ($joinZone ? ', z.name AS zone_name' : ', NULL AS zone_name')
