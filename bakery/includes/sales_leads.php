@@ -141,12 +141,10 @@ function bakery_sales_leads_presented_token(array $server): string
  */
 function bakery_sales_leads_api_auth_status(array $server): int
 {
-    $user = bakery_current_user();
-    if (is_array($user) && (int)($user['id'] ?? 0) > 0) {
-        if (bakery_user_has_role(['administrator', 'manager'])) {
-            return 200;
-        }
-        return 403;
+    $gateDb = (isset($GLOBALS['db']) && $GLOBALS['db'] instanceof PDO) ? $GLOBALS['db'] : null;
+    $sessionStatus = bakery_staff_json_session_role_status($gateDb, ['administrator', 'manager']);
+    if ($sessionStatus !== null) {
+        return $sessionStatus;
     }
 
     $expected = bakery_sales_leads_configured_token();

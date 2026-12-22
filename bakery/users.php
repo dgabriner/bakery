@@ -41,7 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
     $accessTargetId = (int)($_POST['id'] ?? 0);
     $accessBefore = null;
-    if ($accessTargetId > 0 && in_array($action, ['update', 'deactivate', 'change_role'], true)) {
+    if ($accessTargetId > 0 && in_array($action, ['update', 'deactivate', 'activate', 'change_role'], true)) {
         $accessBefore = bakery_users_load($db, $accessTargetId);
     }
     try {
@@ -59,6 +59,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $success = bakery_users_set_active($db, $id, 0, $reason);
         } elseif ($action === 'activate') {
             $success = bakery_users_set_active($db, (int)($_POST['id'] ?? 0), 1);
+        } elseif ($action === 'sign_out_everywhere') {
+            $id = (int)($_POST['id'] ?? 0);
+            $success = bakery_users_sign_out_everywhere($db, $id);
+            $current = bakery_current_user();
+            if ($current && (int)$current['id'] === $id) {
+                bakery_logout(true);
+                header('Location: ' . BASE_URL . 'login.php', true, 303);
+                exit;
+            }
         } elseif ($action === 'change_role_review') {
             $roleChangePreview = bakery_users_role_change_preview(
                 $db,
@@ -88,7 +97,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $error = $safeError;
     }
-    if ($error === '' && is_array($accessBefore) && in_array($action, ['update', 'deactivate', 'change_role'], true)) {
+    if ($error === '' && is_array($accessBefore) && in_array($action, ['update', 'deactivate', 'activate', 'change_role'], true)) {
         $accessAfter = bakery_users_load($db, $accessTargetId);
         if (is_array($accessAfter) && bakery_staff_access_revoked($accessBefore, $accessAfter)) {
             bakery_end_staff_access($db, $accessTargetId);
@@ -97,7 +106,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // Post, redirect, get: a save lands on a plain page, so Back and reload
     // never offer to send the form again. The review step and errors still
     // render here, with what was typed.
-    if ($error === '' && $success !== '' && in_array($action, ['create', 'update', 'deactivate', 'activate', 'change_role'], true)) {
+    if ($error === '' && $success !== '' && (in_array($action, ['create', 'update', 'deactivate', 'activate', 'change_role'], true) || $action === 'sign_out_everywhere')) {
         $_SESSION['users_flash'] = $success;
         header('Location: ' . BASE_URL . 'users.php', true, 303);
         exit;
@@ -368,6 +377,12 @@ require_once __DIR__ . '/includes/nav.php';
                       <button type="submit">Activate</button>
                     </form>
                   <?php endif; ?>
+                  <form method="post" style="display:inline" onsubmit="return confirm(<?php echo htmlspecialchars(json_encode(bakery_t('users.sign_out_everywhere_confirm')), ENT_QUOTES, 'UTF-8'); ?>);">
+                    <?php echo bakery_csrf_field(); ?>
+                    <input type="hidden" name="action" value="sign_out_everywhere">
+                    <input type="hidden" name="id" value="<?php echo (int)$u['id']; ?>">
+                    <button type="submit"><?php bakery_te('users.sign_out_everywhere'); ?></button>
+                  </form>
                 </div>
               </td>
             </tr>

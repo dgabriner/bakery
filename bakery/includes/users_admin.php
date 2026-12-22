@@ -193,6 +193,20 @@ function bakery_users_save(PDO $db, array $input): array
                 BAKERY_AUDIT_CODE_CHANGED
             );
         }
+        $afterSave = [
+            'is_active' => $isActive,
+            'role_id' => $roleId,
+            'login_code' => $storedCode,
+        ];
+        if (function_exists('bakery_staff_access_revoked')
+            && bakery_staff_access_revoked($existing, $afterSave)) {
+            if (function_exists('bakery_bump_user_session_version')) {
+                bakery_bump_user_session_version($db, $id);
+            }
+            if (function_exists('bakery_end_staff_access')) {
+                bakery_end_staff_access($db, $id);
+            }
+        }
         $message = 'User updated.';
     }
 
@@ -248,6 +262,12 @@ function bakery_users_set_active(PDO $db, int $id, int $active, string $reason =
             (string)(int)$existing['is_active'],
             (string)$active
         );
+        if (function_exists('bakery_bump_user_session_version')) {
+            bakery_bump_user_session_version($db, $id);
+        }
+        if (function_exists('bakery_end_staff_access')) {
+            bakery_end_staff_access($db, $id);
+        }
         if ($active === 0 && function_exists('bakery_record_operational_event')) {
             $reason = $reason === 'inactive_60_days' ? 'inactive_60_days' : 'admin';
             bakery_record_operational_event(
@@ -365,10 +385,36 @@ function bakery_users_change_role(PDO $db, int $id, string $roleSlug): array
         $stmt->execute([$role['id'], $id]);
     }
     bakery_audit_write($db, 'user', $id, 'update', 'role', $preview['old_role'], $preview['new_role']);
+    if (function_exists('bakery_bump_user_session_version')) {
+        bakery_bump_user_session_version($db, $id);
+    }
+    if (function_exists('bakery_end_staff_access')) {
+        bakery_end_staff_access($db, $id);
+    }
     return [
         'id' => $id,
         'old_role' => $preview['old_role'],
         'new_role' => $preview['new_role'],
         'driver_cleared' => $preview['driver_will_clear'],
     ];
+}
+
+/**
+ * End every open session for one staff member.
+ *
+ * @return string
+ */
+function bakery_users_sign_out_everywhere(PDO $db, int $id): string
+{
+    if ($id <= 0) {
+        throw new Exception(bakery_t('users.change_role_missing'));
+    }
+    $existing = bakery_users_load($db, $id);
+    if (!$existing) {
+        throw new Exception(bakery_t('users.change_role_missing'));
+    }
+    if (function_exists('bakery_sign_out_staff_everywhere')) {
+        bakery_sign_out_staff_everywhere($db, $id);
+    }
+    return bakery_t('users.sign_out_everywhere_done');
 }
