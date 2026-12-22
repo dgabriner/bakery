@@ -137,13 +137,14 @@ function bakery_billing_classify_order(array $order, array $items, ?array $atten
             $lineTotal = round($unitPrice * $delivered, 2);
         }
         $isSpecialOrder = !empty($item['is_special_order']);
-        if (!$isSpecialOrder) {
+        // A door credit reduces the bill, but adds no ordered or delivered goods.
+        if (!$isSpecialOrder && !$isStoreCredit) {
             $orderedPieces += $ordered;
         }
         $lineTotalSum += $lineTotal;
 
         $variance = null;
-        if ($delivered !== null) {
+        if ($delivered !== null && !$isStoreCredit) {
             $itemsWithDelivered++;
             $deliveredItemPieces += $delivered;
             $variance = $delivered - $ordered;
@@ -1124,9 +1125,17 @@ function bakery_billing_export_rows_query(PDO $db, array $filters) {
  */
 function bakery_billing_mark_invoiced(PDO $db, $orderId, $userId = null) {
     $orderId = (int)$orderId;
-    $stmt = $db->prepare("UPDATE daily_orders SET status = 'invoiced' WHERE id = ? AND delivery_confirmed_at IS NOT NULL");
+    $stmt = $db->prepare("UPDATE daily_orders SET status = 'invoiced'
+        WHERE id = ? AND delivery_confirmed_at IS NOT NULL AND (status IS NULL OR status <> 'invoiced')");
     $stmt->execute([$orderId]);
     if ($stmt->rowCount() === 0) {
+        // Retrying a confirmed invoice succeeds without a second audit entry.
+        $already = $db->prepare("SELECT 1 FROM daily_orders
+            WHERE id = ? AND delivery_confirmed_at IS NOT NULL AND status = 'invoiced' FOR UPDATE");
+        $already->execute([$orderId]);
+        if ($already->fetchColumn()) {
+            return true;
+        }
         throw new RuntimeException('Order not found or delivery not confirmed');
     }
     if (function_exists('log_user_action')) {
