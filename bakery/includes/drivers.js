@@ -1214,6 +1214,30 @@
         if (event.target === document.getElementById('driverModal')) window.closeDriverModal();
     });
 
+    // Stops with no place in their route: place them from the driver's recent routes.
+    const orderFillButton = document.querySelector('[data-order-fill-run]');
+    if (orderFillButton) {
+        const orderFillStatus = document.querySelector('[data-order-fill-status]');
+        orderFillButton.addEventListener('click', async () => {
+            if (!window.confirm(S.orderFillConfirm)) return;
+            orderFillButton.disabled = true;
+            if (orderFillStatus) orderFillStatus.textContent = S.orderFillWorking;
+            try {
+                const result = await post({ action: 'fill_route_order' });
+                if (orderFillStatus) {
+                    orderFillStatus.textContent = String(S.orderFillDone || '')
+                        .replace(':stops', String(result.stops || 0))
+                        .replace(':routes', String(result.routes || 0));
+                }
+                window.setTimeout(() => window.location.reload(), 900);
+            } catch (error) {
+                orderFillButton.disabled = false;
+                if (orderFillStatus) orderFillStatus.textContent = '';
+                showMessage(error.message || S.errorGeneric, 'error');
+            }
+        });
+    }
+
     // ---------------------------------------------------------------- start
 
     try { localStorage.removeItem('preserveFilterDay'); } catch (e) { /* private mode */ }

@@ -132,6 +132,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
                 echo json_encode(['success' => true, 'message' => 'Standing route order saved']);
                 exit;
+
+            case 'fill_route_order':
+                // Give every stop with no place a place, from the driver's recent routes.
+                require_once __DIR__ . '/includes/standing_route_analysis.php';
+                $filled = bakery_standing_route_fill_all_missing_order($db);
+                echo json_encode(['success' => true, 'routes' => $filled['routes'], 'stops' => $filled['stops']]);
+                exit;
         }
     } catch (Exception $e) {
         http_response_code(400);
@@ -189,6 +196,18 @@ foreach ($allDriversById as $driverId => $driverInfo) {
         'archived' => !empty($driverInfo['archived']),
     ];
 }
+
+// Stops with no place in their route: the overnight build puts them last.
+$missingOrder = [];
+if (!$viewingArchived) {
+    require_once __DIR__ . '/includes/standing_route_analysis.php';
+    try {
+        $missingOrder = bakery_standing_route_missing_order($db);
+    } catch (Throwable $e) {
+        $missingOrder = [];
+    }
+}
+$missingOrderStops = array_sum(array_column($missingOrder, 'missing'));
 
 $weekStopsLabel = function (int $count): string {
     return bakery_t_count('drivers.week_stops_one', 'drivers.week_stops_many', $count);
@@ -258,6 +277,29 @@ require_once 'includes/nav.php';
         <h1><?php bakery_te('page.drivers'); ?></h1>
         <p><?php bakery_te('drivers.subtitle'); ?></p>
     </div>
+
+    <?php if ($missingOrderStops > 0): ?>
+    <section class="order-fill" data-order-fill aria-labelledby="orderFillTitle">
+        <div class="order-fill-text">
+            <h2 id="orderFillTitle"><?php echo htmlspecialchars(bakery_t_count('drivers.order_fill_title_one', 'drivers.order_fill_title_many', $missingOrderStops)); ?></h2>
+            <p><?php bakery_te('drivers.order_fill_body'); ?></p>
+            <ul class="order-fill-list">
+                <?php foreach ($missingOrder as $route): ?>
+                    <li><?php echo htmlspecialchars(bakery_t('drivers.order_fill_route', [
+                        'driver' => $route['driver_name'] !== '' ? $route['driver_name'] : ('#' . $route['driver_id']),
+                        'day' => $dayShortNames[$route['day_of_week']] ?? (string)$route['day_of_week'],
+                        'missing' => $route['missing'],
+                        'stops' => $route['stops'],
+                    ])); ?></li>
+                <?php endforeach; ?>
+            </ul>
+        </div>
+        <div class="order-fill-actions">
+            <button type="button" class="btn btn-primary" data-order-fill-run><?php bakery_te('drivers.order_fill_button'); ?></button>
+            <p class="order-fill-status" data-order-fill-status role="status" aria-live="polite"></p>
+        </div>
+    </section>
+    <?php endif; ?>
 
     <div class="drivers-layout">
         <!-- Driver List Sidebar -->
@@ -623,6 +665,9 @@ $driversBoot = [
         'archiveConfirm' => bakery_t('drivers.archive_confirm'),
         'zoneCountOne' => bakery_t('drivers.zone_count_one'),
         'zoneCountMany' => bakery_t('drivers.zone_count_many'),
+        'orderFillConfirm' => bakery_t('drivers.order_fill_confirm'),
+        'orderFillWorking' => bakery_t('drivers.order_fill_working'),
+        'orderFillDone' => bakery_t('drivers.order_fill_done'),
     ],
 ];
 ?>

@@ -153,6 +153,115 @@ assert_true(strpos($src, 'view=stores') !== false, 'Standing Routes has By store
 assert_true(strpos($src, 'bakery_standing_route_store_analysis') !== false, 'page uses analysis helper');
 assert_true(strpos($src, 'standing_routes.php?view=stores') !== false, 'store tab stays on standing_routes.php');
 
+echo "\n=== Stop order: stops with no place get one from recent routes ===\n";
+$orderStamp = 'SROrder ' . substr(bin2hex(random_bytes(4)), 0, 8);
+$db->prepare('INSERT INTO drivers (name) VALUES (?)')->execute(['Driver ' . $orderStamp]);
+$orderDriver = (int)$db->lastInsertId();
+$orderCustomers = [];
+foreach (['A', 'B', 'C', 'E', 'F', 'G', 'H'] as $letter) {
+    $db->prepare('INSERT INTO customers (name, zone, is_active) VALUES (?, ?, ?)')
+        ->execute([$orderStamp . ' ' . $letter, 'Centro', $letter === 'G' ? 0 : 1]);
+    $orderCustomers[$letter] = (int)$db->lastInsertId();
+}
+// Monday route: A and B have places; C, E and F have none; G is an inactive store.
+$insertRoute = $db->prepare('INSERT INTO standing_routes (driver_id, customer_id, day_of_week, route_order) VALUES (?, ?, 1, ?)');
+$insertRoute->execute([$orderDriver, $orderCustomers['A'], 1]);
+$insertRoute->execute([$orderDriver, $orderCustomers['B'], 2]);
+foreach (['C', 'E', 'F', 'G'] as $letter) {
+    $insertRoute->execute([$orderDriver, $orderCustomers[$letter], null]);
+}
+// Two recent Mondays: C first then A, B, E; and A, C, B, E. F was never on a route.
+$orderToday = '2030-01-07';
+assert_eq(1, (int)date('N', strtotime($orderToday)), '2030-01-07 is a Monday');
+$historyOrderIds = [];
+foreach (['2029-12-31' => ['C', 'A', 'B', 'E'], '2029-12-24' => ['A', 'C', 'B', 'E']] as $date => $sequence) {
+    foreach ($sequence as $position => $letter) {
+        $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 0)")
+            ->execute([$orderCustomers[$letter], $date]);
+        $historyOrderId = (int)$db->lastInsertId();
+        $historyOrderIds[] = $historyOrderId;
+        $db->prepare(
+            "INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+             VALUES (?, ?, ?, ?, 'delivered')"
+        )->execute([$historyOrderId, $orderDriver, $date, $position + 1]);
+    }
+}
+
+$missingRows = array_values(array_filter(
+    bakery_standing_route_missing_order($db),
+    static fn(array $row): bool => $row['driver_id'] === $orderDriver
+));
+assert_eq(1, count($missingRows), 'the route day with unplaced stops is listed once');
+assert_eq(3, (int)($missingRows[0]['missing'] ?? 0), 'three active stops have no place (the inactive store is not counted)');
+assert_eq(5, (int)($missingRows[0]['stops'] ?? 0), 'the route has five active stops');
+assert_eq(3, bakery_standing_route_next_order($db, $orderDriver, 1), 'the next place is after the last placed stop');
+
+$expected = array_map(static fn(string $l): int => $orderCustomers[$l], ['A', 'C', 'B', 'E', 'F', 'G']);
+assert_eq($expected, bakery_standing_route_order_from_history($db, $orderDriver, 1, 8, $orderToday),
+    'placed stops keep their order, unplaced stops go where the driver delivers them, never-routed and inactive go last');
+
+assert_eq(4, bakery_standing_route_fill_missing_order($db, $orderDriver, 1, $orderToday),
+    'filling reports every unplaced row, inactive included');
+$saved = $db->prepare('SELECT customer_id FROM standing_routes WHERE driver_id = ? AND day_of_week = 1 ORDER BY route_order');
+$saved->execute([$orderDriver]);
+assert_eq($expected, array_map('intval', $saved->fetchAll(PDO::FETCH_COLUMN)), 'the filled route is saved in that order');
+$nullLeft = $db->prepare('SELECT COUNT(*) FROM standing_routes WHERE driver_id = ? AND route_order IS NULL');
+$nullLeft->execute([$orderDriver]);
+assert_eq(0, (int)$nullLeft->fetchColumn(), 'no stop on the route is left without a place');
+assert_eq(0, bakery_standing_route_fill_missing_order($db, $orderDriver, 1, $orderToday), 'a second fill changes nothing');
+
+echo "\n=== Stop order: every route save gives the stop a place ===\n";
+require_once $root . '/includes/driver_assignment_actions.php';
+bakery_driver_assignment_action_save_standing_route($db, [
+    'customer_id' => $orderCustomers['H'],
+    'day_of_week' => 1,
+    'driver_id' => $orderDriver,
+]);
+$place = $db->prepare('SELECT route_order FROM standing_routes WHERE customer_id = ? AND day_of_week = 1');
+$place->execute([$orderCustomers['H']]);
+assert_eq(7, (int)$place->fetchColumn(), 'a store added on Driver Assignment goes to the end of the route');
+bakery_driver_assignment_action_save_standing_route($db, [
+    'customer_id' => $orderCustomers['C'],
+    'day_of_week' => 1,
+    'driver_id' => $orderDriver,
+]);
+$place->execute([$orderCustomers['C']]);
+assert_eq(2, (int)$place->fetchColumn(), 'saving the same driver keeps the stop\'s place');
+bakery_driver_assignment_action_save_standing_route($db, [
+    'customer_id' => $orderCustomers['H'],
+    'day_of_week' => 1,
+    'driver_id' => 0,
+]);
+$place->execute([$orderCustomers['H']]);
+assert_eq(false, $place->fetchColumn(), 'driver 0 removes the route day');
+
+foreach (['customer_overview.php', 'customer_schedule.php', 'includes/driver_assignment_actions.php'] as $writerFile) {
+    $writerSrc = (string)file_get_contents($root . '/' . $writerFile);
+    assert_true(strpos($writerSrc, 'bakery_standing_route_save(') !== false, $writerFile . ' saves standing drivers through the one writer');
+}
+foreach (['customer_overview.php', 'customer_schedule.php'] as $writerFile) {
+    $writerSrc = (string)file_get_contents($root . '/' . $writerFile);
+    assert_true(stripos($writerSrc, 'INSERT INTO standing_routes') === false, $writerFile . ' no longer inserts a route row without a place');
+}
+$driversSrc = (string)file_get_contents($root . '/drivers.php');
+assert_true(strpos($driversSrc, "case 'fill_route_order':") !== false, 'Driver Management can fill missing stop places');
+assert_true(strpos($driversSrc, 'bakery_standing_route_missing_order(') !== false, 'Driver Management shows how many stops have no place');
+$driversJs = (string)file_get_contents($root . '/includes/drivers.js');
+assert_true(strpos($driversJs, "action: 'fill_route_order'") !== false, 'the fill button posts the fill action');
+assert_true(strpos($driversJs, 'window.confirm(S.orderFillConfirm)') !== false, 'the fill asks before it writes');
+
+if ($historyOrderIds) {
+    $in = implode(',', array_map('intval', $historyOrderIds));
+    $db->exec("DELETE FROM daily_order_assignments WHERE daily_order_id IN ($in)");
+    $db->exec("DELETE FROM daily_orders WHERE id IN ($in)");
+}
+$db->prepare('DELETE FROM standing_routes WHERE driver_id = ?')->execute([$orderDriver]);
+foreach ($orderCustomers as $orderCustomerId) {
+    $db->prepare('DELETE FROM standing_orders WHERE customer_id = ?')->execute([$orderCustomerId]);
+    $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$orderCustomerId]);
+}
+$db->prepare('DELETE FROM drivers WHERE id = ?')->execute([$orderDriver]);
+
 echo "\n=== Zone helpers ===\n";
 assert_eq('daly', bakery_standing_zone_key('Daly City/San Mateo'), 'Daly zone key');
 assert_true(bakery_standing_zone_is_fuzzy(2, 'mission'), 'Tue Mission fuzzy');

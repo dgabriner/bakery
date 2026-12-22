@@ -8106,6 +8106,15 @@ return [
     'delivery_manager.model.start_point_none' => 'Not set: the first stop',
     'delivery_manager.model_body' => 'Stop and drive times are learned from delivery photos and confirmations. Until a store or a drive between two stores has enough history, these defaults are used.',
 
+    'drivers.order_fill_title_one' => ':count stop has no place in its route',
+    'drivers.order_fill_title_many' => ':count stops have no place in their routes',
+    'drivers.order_fill_body' => 'New routes put these stops last, so drivers start the day reordering them. Place each one where its driver has delivered it on that weekday in the last 8 weeks. Stops that already have a place keep it, and you can still drag any stop afterwards.',
+    'drivers.order_fill_route' => ':driver · :day: :missing of :stops',
+    'drivers.order_fill_button' => 'Order them from recent routes',
+    'drivers.order_fill_confirm' => "Place every stop that has no place yet, using each driver's recent routes?\n\nStops that already have a place keep their order.",
+    'drivers.order_fill_working' => 'Placing stops…',
+    'drivers.order_fill_done' => ':stops stops placed on :routes routes.',
+
     'ux.stage.demand' => 'Demand',
     'ux.stage.production' => 'Production',
     'ux.stage.pack' => 'Pack',

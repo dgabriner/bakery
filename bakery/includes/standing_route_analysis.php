@@ -326,12 +326,7 @@ function bakery_standing_route_save(PDO $db, int $customerId, int $driverId, int
                 if ($currentRow && (int)$currentRow['driver_id'] === $driverId && $currentRow['route_order'] !== null) {
                     $routeOrder = (int)$currentRow['route_order'];
                 } else {
-                    $max = $db->prepare(
-                        "SELECT COALESCE(MAX(route_order), 0) FROM standing_routes
-                         WHERE driver_id = ? AND day_of_week $dayClause"
-                    );
-                    $max->execute(array_merge([$driverId], $dayParams));
-                    $routeOrder = (int)$max->fetchColumn() + 1;
+                    $routeOrder = bakery_standing_route_next_order($db, $driverId, $dayOfWeek);
                 }
                 $db->prepare(
                     'INSERT INTO standing_routes (driver_id, customer_id, day_of_week, route_order) VALUES (?, ?, ?, ?)'
@@ -413,6 +408,222 @@ function bakery_standing_route_save_order(PDO $db, int $driverId, int $dayOfWeek
         }
         throw $e;
     }
+}
+
+/**
+ * The position at the end of one driver's standing route for a weekday.
+ * Sunday is 7; legacy Sunday rows stored as 0 count too.
+ */
+function bakery_standing_route_next_order(PDO $db, int $driverId, int $dayOfWeek): int
+{
+    $dayOfWeek = bakery_normalize_standing_day($dayOfWeek);
+    $daySql = $dayOfWeek === 7 ? 'day_of_week IN (0, 7)' : 'day_of_week = ?';
+    $stmt = $db->prepare("SELECT COALESCE(MAX(route_order), 0) FROM standing_routes WHERE driver_id = ? AND $daySql");
+    $stmt->execute($dayOfWeek === 7 ? [$driverId] : [$driverId, $dayOfWeek]);
+    return (int)$stmt->fetchColumn() + 1;
+}
+
+/**
+ * Standing route days with stops that have no position in the route.
+ *
+ * The overnight build puts those stops last, in the order they were added, so the
+ * driver's route starts out of order. Counts only active stores (the stops the build uses).
+ *
+ * @return list<array{driver_id:int, driver_name:string, day_of_week:int, missing:int, stops:int}>
+ */
+function bakery_standing_route_missing_order(PDO $db): array
+{
+    if (!table_exists($db, 'standing_routes') || !column_exists($db, 'standing_routes', 'route_order')) {
+        return [];
+    }
+    $rows = $db->query(
+        "SELECT sr.driver_id, COALESCE(d.name, '') AS driver_name,
+                CASE WHEN sr.day_of_week = 0 THEN 7 ELSE sr.day_of_week END AS dow,
+                SUM(CASE WHEN sr.route_order IS NULL THEN 1 ELSE 0 END) AS missing,
+                COUNT(*) AS stops
+         FROM standing_routes sr
+         JOIN customers c ON c.id = sr.customer_id AND c.is_active = 1
+         LEFT JOIN drivers d ON d.id = sr.driver_id
+         WHERE sr.driver_id > 0
+         GROUP BY sr.driver_id, d.name, CASE WHEN sr.day_of_week = 0 THEN 7 ELSE sr.day_of_week END
+         HAVING SUM(CASE WHEN sr.route_order IS NULL THEN 1 ELSE 0 END) > 0
+         ORDER BY d.name, dow"
+    )->fetchAll(PDO::FETCH_ASSOC);
+    $out = [];
+    foreach ($rows as $row) {
+        $out[] = [
+            'driver_id' => (int)$row['driver_id'],
+            'driver_name' => (string)$row['driver_name'],
+            'day_of_week' => (int)$row['dow'],
+            'missing' => (int)$row['missing'],
+            'stops' => (int)$row['stops'],
+        ];
+    }
+    return $out;
+}
+
+/**
+ * A visit order for one driver's weekday route that gives every stop a position.
+ *
+ * Stops that already have a position keep their order. A stop without one goes
+ * where this driver has recently delivered it on this weekday: its average place in
+ * the dated routes of the last $weeks weeks. Each place is relative to that day's
+ * route, so a long and a short day count the same. Stops not on any recent route go
+ * after the rest, by name; inactive stores go last. Every row on the route is in the
+ * result, so it can be passed to bakery_standing_route_save_order.
+ *
+ * @return list<int> customer ids in visit order
+ */
+function bakery_standing_route_order_from_history(PDO $db, int $driverId, int $dayOfWeek, int $weeks = 8, ?string $today = null): array
+{
+    $dayOfWeek = bakery_normalize_standing_day($dayOfWeek);
+    $daySql = $dayOfWeek === 7 ? 'sr.day_of_week IN (0, 7)' : 'sr.day_of_week = ?';
+    $stmt = $db->prepare(
+        "SELECT sr.customer_id, sr.route_order, COALESCE(c.name, '') AS name, COALESCE(c.is_active, 0) AS is_active
+         FROM standing_routes sr
+         LEFT JOIN customers c ON c.id = sr.customer_id
+         WHERE sr.driver_id = ? AND $daySql
+         ORDER BY sr.id"
+    );
+    $stmt->execute($dayOfWeek === 7 ? [$driverId] : [$driverId, $dayOfWeek]);
+    $stops = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $cid = (int)$row['customer_id'];
+        if ($cid <= 0 || isset($stops[$cid])) {
+            continue;
+        }
+        $stops[$cid] = [
+            'id' => $cid,
+            'order' => $row['route_order'] === null ? null : (int)$row['route_order'],
+            'name' => (string)$row['name'],
+            'active' => (int)$row['is_active'] === 1,
+        ];
+    }
+    if ($stops === []) {
+        return [];
+    }
+
+    // Recent places: each dated route of this driver on this weekday, positions scaled to 0..1.
+    $today = $today ?? (function_exists('bakery_operating_today_date') ? bakery_operating_today_date() : date('Y-m-d'));
+    $from = (new DateTimeImmutable($today))->modify('-' . max(1, $weeks) . ' weeks')->format('Y-m-d');
+    $history = $db->prepare(
+        "SELECT doa.delivery_date, do.customer_id
+         FROM daily_order_assignments doa
+         JOIN daily_orders do ON do.id = doa.daily_order_id
+         WHERE doa.driver_id = ? AND doa.delivery_date >= ? AND doa.delivery_date < ?
+           AND doa.route_order IS NOT NULL
+         ORDER BY doa.delivery_date, doa.route_order, doa.id"
+    );
+    $history->execute([$driverId, $from, $today]);
+    $routes = [];
+    foreach ($history->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $date = (string)$row['delivery_date'];
+        if ((int)date('N', strtotime($date)) !== $dayOfWeek) {
+            continue;
+        }
+        $cid = (int)$row['customer_id'];
+        if (!in_array($cid, $routes[$date] ?? [], true)) {
+            $routes[$date][] = $cid;
+        }
+    }
+    $sum = [];
+    $count = [];
+    foreach ($routes as $route) {
+        $n = count($route);
+        foreach ($route as $index => $cid) {
+            $sum[$cid] = ($sum[$cid] ?? 0.0) + ($n > 1 ? $index / ($n - 1) : 0.5);
+            $count[$cid] = ($count[$cid] ?? 0) + 1;
+        }
+    }
+    $place = static function (int $cid) use ($sum, $count): ?float {
+        return isset($count[$cid]) ? $sum[$cid] / $count[$cid] : null;
+    };
+
+    $placed = [];
+    $waiting = [];
+    $unknown = [];
+    $inactive = [];
+    foreach ($stops as $stop) {
+        if (!$stop['active']) {
+            $inactive[] = $stop;
+        } elseif ($stop['order'] !== null) {
+            $placed[] = $stop;
+        } elseif ($place($stop['id']) !== null) {
+            $waiting[] = $stop + ['place' => $place($stop['id'])];
+        } else {
+            $unknown[] = $stop;
+        }
+    }
+    usort($placed, static fn(array $a, array $b): int => [$a['order'], $a['id']] <=> [$b['order'], $b['id']]);
+    usort($waiting, static fn(array $a, array $b): int => [$a['place'], $a['name']] <=> [$b['place'], $b['name']]);
+    $byName = static fn(array $a, array $b): int => strcasecmp($a['name'], $b['name']) ?: $a['id'] <=> $b['id'];
+    usort($unknown, $byName);
+    usort($inactive, $byName);
+
+    // Keep the placed stops in their order. Before each placed stop with a recent place,
+    // put the waiting stops the driver has been reaching earlier than it.
+    $result = [];
+    foreach ($placed as $stop) {
+        $anchor = $place($stop['id']);
+        if ($anchor !== null) {
+            while ($waiting !== [] && $waiting[0]['place'] < $anchor) {
+                $result[] = array_shift($waiting)['id'];
+            }
+        }
+        $result[] = $stop['id'];
+    }
+    foreach (array_merge($waiting, $unknown, $inactive) as $stop) {
+        $result[] = $stop['id'];
+    }
+    return $result;
+}
+
+/**
+ * Give every stop on one driver's weekday route a position, from recent routes.
+ * Writes through bakery_standing_route_save_order. Returns how many stops had none.
+ */
+function bakery_standing_route_fill_missing_order(PDO $db, int $driverId, int $dayOfWeek, ?string $today = null): int
+{
+    $dayOfWeek = bakery_normalize_standing_day($dayOfWeek);
+    if ($driverId <= 0 || $dayOfWeek < 1 || $dayOfWeek > 7) {
+        throw new InvalidArgumentException('Invalid route');
+    }
+    $daySql = $dayOfWeek === 7 ? 'day_of_week IN (0, 7)' : 'day_of_week = ?';
+    $count = $db->prepare("SELECT COUNT(*) FROM standing_routes WHERE driver_id = ? AND $daySql AND route_order IS NULL");
+    $count->execute($dayOfWeek === 7 ? [$driverId] : [$driverId, $dayOfWeek]);
+    $missing = (int)$count->fetchColumn();
+    if ($missing === 0) {
+        return 0;
+    }
+    bakery_standing_route_save_order($db, $driverId, $dayOfWeek, bakery_standing_route_order_from_history($db, $driverId, $dayOfWeek, 8, $today));
+    return $missing;
+}
+
+/**
+ * Fill the missing positions on every standing route day that has any.
+ *
+ * @return array{routes:int, stops:int}
+ */
+function bakery_standing_route_fill_all_missing_order(PDO $db, ?string $today = null): array
+{
+    bakery_require_role(['administrator', 'manager']);
+    if (!table_exists($db, 'standing_routes') || !column_exists($db, 'standing_routes', 'route_order')) {
+        return ['routes' => 0, 'stops' => 0];
+    }
+    $days = $db->query(
+        "SELECT DISTINCT driver_id, CASE WHEN day_of_week = 0 THEN 7 ELSE day_of_week END AS dow
+         FROM standing_routes WHERE route_order IS NULL AND driver_id > 0"
+    )->fetchAll(PDO::FETCH_ASSOC);
+    $routes = 0;
+    $stops = 0;
+    foreach ($days as $day) {
+        $filled = bakery_standing_route_fill_missing_order($db, (int)$day['driver_id'], (int)$day['dow'], $today);
+        if ($filled > 0) {
+            $routes++;
+            $stops += $filled;
+        }
+    }
+    return ['routes' => $routes, 'stops' => $stops];
 }
 
 /**

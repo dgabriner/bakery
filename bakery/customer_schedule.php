@@ -73,40 +73,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         }
         $driverId = empty($_POST['driver_id']) ? null : $_POST['driver_id'];
         
-        if ($driverId === null) {
-            // Remove the standing route entry
-            if ($dayOfWeek === 7) {
-                // Remove both canonical Sunday=7 and legacy Sunday=0 rows.
-                $stmt = $db->prepare("DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week IN (0, 7)");
-                $stmt->execute([$customerId]);
-            } else {
-                $stmt = $db->prepare("DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week = ?");
-                $stmt->execute([$customerId, $dayOfWeek]);
-            }
-        } else {
-            // Clean up a possible legacy Sunday row before saving canonical Sunday=7.
-            if ($dayOfWeek === 7) {
-                $stmt = $db->prepare("DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week = 0");
-                $stmt->execute([$customerId]);
-            }
-            // Check if route already exists
-            $stmt = $db->prepare("SELECT id FROM standing_routes WHERE customer_id = ? AND day_of_week = ?");
-            $stmt->execute([$customerId, $dayOfWeek]);
-            $existing = $stmt->fetch();
-            
-            if ($existing) {
-                // Update existing route
-                $stmt = $db->prepare("UPDATE standing_routes SET driver_id = ? WHERE customer_id = ? AND day_of_week = ?");
-                $stmt->execute([$driverId, $customerId, $dayOfWeek]);
-            } else {
-                // Create new route
-                $stmt = $db->prepare("INSERT INTO standing_routes (customer_id, driver_id, day_of_week) VALUES (?, ?, ?)");
-                $stmt->execute([$customerId, $driverId, $dayOfWeek]);
-            }
-            // A new route day starts from the store's regular order.
-            require_once __DIR__ . '/includes/customer_order_mutations.php';
-            bakery_customer_seed_route_day_standing($db, (int)$customerId, (int)$dayOfWeek);
-        }
+        // One writer for a store's standing driver per weekday (0 removes it, Sunday is 7
+        // and legacy Sunday 0 rows go too). It refuses unknown and archived drivers, keeps
+        // the stop's place for the same driver, and puts a moved stop at the end of the
+        // new driver's route instead of carrying the old driver's position.
+        require_once __DIR__ . '/includes/standing_route_analysis.php';
+        bakery_standing_route_save($db, (int)$customerId, max(0, (int)($driverId ?? 0)), $dayOfWeek);
         
         echo json_encode(['success' => true]);
         exit;
