@@ -111,7 +111,7 @@ function bakery_delivery_pricing_label_display(string $label): string
 if (PHP_SAPI !== 'cli') {
     $browserMethod = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     if ($browserMethod === 'GET' || $browserMethod === 'HEAD') {
-        $browserDb = check_mysql_connection();
+        $browserDb = $GLOBALS['db'] ?? check_mysql_connection();
         $browserPlan = bakery_complete_delivery_browser_get_plan($browserDb, $_GET);
         if ($browserPlan['kind'] === 'redirect') {
             header('Location: ' . $browserPlan['location']);
@@ -764,7 +764,7 @@ function bakery_delivery_invoice(PDO $db, int $dailyOrderId): array {
     $orderStmt->execute([$dailyOrderId]);
     $order = $orderStmt->fetch(PDO::FETCH_ASSOC);
     if (!$order) {
-        throw new Exception('Order not found');
+        throw new Exception(bakery_t('driver.order_not_found'));
     }
 
     $noChargeSelect = bakery_order_line_no_charge_select($db);
@@ -1219,7 +1219,7 @@ function bakery_delivery_apply_known_price_if_missing(PDO $db, int $dailyOrderId
 function bakery_apply_driver_price(PDO $db, int $dailyOrderId, float $pricePerPiece, bool $fillStoredZero = false): array {
     $pricePerPiece = round($pricePerPiece, 2);
     if ($pricePerPiece <= 0) {
-        throw new Exception('Enter a price greater than zero');
+        throw new Exception(bakery_t('driver.price_greater_than_zero'));
     }
 
     $noChargeSelect = bakery_order_line_no_charge_ready($db)
@@ -1449,16 +1449,16 @@ function bakery_delivery_fill_empty_order_lines(PDO $db, int $dailyOrderId, int 
 function bakery_flag_empty_delivery(PDO $db, int $dailyOrderId): array
 {
     if ($dailyOrderId <= 0) {
-        throw new Exception('Daily order ID is required');
+        throw new Exception(bakery_t('driver.daily_order_id_required'));
     }
     $invoice = bakery_delivery_invoice($db, $dailyOrderId);
     if (!bakery_delivery_order_is_empty($invoice)) {
-        throw new Exception('This order is not empty');
+        throw new Exception(bakery_t('driver.order_not_empty'));
     }
     $statusStmt = $db->prepare('SELECT status FROM daily_orders WHERE id = ?');
     $statusStmt->execute([$dailyOrderId]);
     if ((string)$statusStmt->fetchColumn() === 'delivered') {
-        throw new Exception('This stop is already delivered');
+        throw new Exception(bakery_t('driver.stop_already_delivered'));
     }
     $message = function_exists('bakery_t')
         ? bakery_t('driver.empty_order_flagged')
@@ -1512,7 +1512,7 @@ function bakery_confirm_delivery_replay(PDO $db, int $dailyOrderId, string $clie
         return null;
     }
     if ((int)$existing['id'] !== $dailyOrderId) {
-        throw new Exception('This confirmation was already recorded for another stop');
+        throw new Exception(bakery_t('driver.confirm_other_stop'));
     }
     $delivered = (int)($existing['delivered_pieces'] ?? 0);
     $credits = (int)($existing['credits_taken_back'] ?? 0);
@@ -1531,7 +1531,7 @@ function bakery_confirm_delivery_replay(PDO $db, int $dailyOrderId, string $clie
     return [
         'success' => true,
         'duplicate' => true,
-        'message' => 'Delivery already confirmed.',
+        'message' => bakery_t('driver.delivery_already_confirmed'),
         'delivered_pieces' => $delivered,
         'credits_taken_back' => $credits,
         'billable_pieces' => $billable,
@@ -1633,13 +1633,13 @@ function bakery_confirm_delivery(
     array $options = []
 ): array {
     if ($dailyOrderId <= 0) {
-        throw new Exception('Daily order ID is required');
+        throw new Exception(bakery_t('driver.daily_order_id_required'));
     }
     if ($deliveredPieces < 0 || $creditsTakenBack < 0) {
-        throw new Exception('Enter whole numbers of pieces and credits');
+        throw new Exception(bakery_t('driver.whole_numbers_pieces_credits'));
     }
     if ($creditsTakenBack > $deliveredPieces) {
-        throw new Exception('Credits taken back cannot exceed pieces delivered');
+        throw new Exception(bakery_t('driver.credits_cannot_exceed_delivered'));
     }
 
     $clientRequestId = bakery_normalize_client_request_id($options['client_request_id'] ?? '');
@@ -1693,11 +1693,11 @@ function bakery_confirm_delivery(
             // Store / catalog price is on file — do not block the driver.
             $driverPrice = $known;
         } elseif (!array_key_exists('price_per_piece', $options)) {
-            throw new Exception('Enter a price per piece for this customer');
+            throw new Exception(bakery_t('driver.price_per_piece_for_customer'));
         } else {
             $driverPrice = filter_var($options['price_per_piece'], FILTER_VALIDATE_FLOAT);
             if ($driverPrice === false || $driverPrice <= 0) {
-                throw new Exception('Enter a valid price per piece greater than zero');
+                throw new Exception(bakery_t('driver.price_per_piece_invalid'));
             }
         }
     } elseif (array_key_exists('price_per_piece', $options)) {
@@ -1726,7 +1726,7 @@ function bakery_confirm_delivery(
         $overrideReason = trim((string)($options['cod_override_reason'] ?? ''));
         if ($overrideReason === '') {
             if (array_key_exists('amount_collected', $options)) {
-                throw new Exception('This stop is prepaid in Square. COD cash is blocked unless a manager records a reason.');
+                throw new Exception(bakery_t('driver.cod_square_prepaid_blocked'));
             }
         } else {
             $actor = isset($options['actor']) && is_array($options['actor'])
@@ -1738,11 +1738,11 @@ function bakery_confirm_delivery(
     }
     if ($paymentCollection === 'cod' && !$codBlocked) {
         if (!array_key_exists('amount_collected', $options)) {
-            throw new Exception('Cash collected amount is required for COD customers');
+            throw new Exception(bakery_t('driver.cash_collected_required_cod'));
         }
         $amountCollected = filter_var($options['amount_collected'], FILTER_VALIDATE_FLOAT);
         if ($amountCollected === false || $amountCollected < 0) {
-            throw new Exception('Enter a valid cash amount collected');
+            throw new Exception(bakery_t('driver.cash_amount_invalid'));
         }
         $amountCollected = round($amountCollected, 2);
     }
@@ -1797,7 +1797,7 @@ function bakery_confirm_delivery(
         $creditPrice = null;
         if ($summary['pricing_missing']) {
             if ($driverPrice === null || $driverPrice <= 0) {
-                throw new Exception('Enter a price per piece for this customer');
+                throw new Exception(bakery_t('driver.price_per_piece_for_customer'));
             }
             $summary = bakery_apply_driver_price(
                 $db,
@@ -1845,7 +1845,7 @@ function bakery_confirm_delivery(
         $verify = $db->prepare('SELECT id FROM daily_orders WHERE id = ?');
         $verify->execute([$dailyOrderId]);
         if (!$verify->fetchColumn()) {
-            throw new Exception('Could not save the delivery invoice');
+            throw new Exception(bakery_t('driver.invoice_save_failed'));
         }
         $lineQuantities = [];
         if (isset($options['line_quantities']) && is_array($options['line_quantities'])) {
@@ -1916,10 +1916,10 @@ function bakery_confirm_delivery(
 
 if (PHP_SAPI !== 'cli') {
 try {
-    $db = check_mysql_connection();
+    $db = $GLOBALS['db'] ?? check_mysql_connection();
 
     if (!isset($_POST['action'])) {
-        throw new Exception('Action is required');
+        throw new Exception(bakery_t('driver.action_required'));
     }
 
     $action = $_POST['action'];
@@ -1927,7 +1927,7 @@ try {
     switch ($action) {
         case 'get_delivery_summary':
             if (!isset($_POST['daily_order_id'])) {
-                throw new Exception('Daily order ID is required');
+                throw new Exception(bakery_t('driver.daily_order_id_required'));
             }
             $dailyOrderId = (int)$_POST['daily_order_id'];
             bakery_delivery_assert_driver_access($db, $dailyOrderId);
@@ -1937,7 +1937,7 @@ try {
             $orderStmt->execute([$dailyOrderId]);
             $order = $orderStmt->fetch(PDO::FETCH_ASSOC);
             if (!$order) {
-                throw new Exception('Order not found');
+                throw new Exception(bakery_t('driver.order_not_found'));
             }
             $paymentCollection = $invoice['order']['payment_collection'] ?? 'cod';
             if (!in_array($paymentCollection, ['cod', 'signature'], true)) {
@@ -1977,7 +1977,7 @@ try {
 
         case 'get_delivery_invoice':
             if (!isset($_POST['daily_order_id'])) {
-                throw new Exception('Daily order ID is required');
+                throw new Exception(bakery_t('driver.daily_order_id_required'));
             }
             $dailyOrderId = (int)$_POST['daily_order_id'];
             bakery_delivery_assert_driver_access($db, $dailyOrderId);
@@ -2008,7 +2008,7 @@ try {
 
         case 'flag_empty_order':
             if (!isset($_POST['daily_order_id'])) {
-                throw new Exception('Daily order ID is required');
+                throw new Exception(bakery_t('driver.daily_order_id_required'));
             }
             $flagOrderId = (int)$_POST['daily_order_id'];
             bakery_delivery_assert_driver_access($db, $flagOrderId);
@@ -2017,7 +2017,7 @@ try {
 
         case 'confirm_delivery':
             if (!isset($_POST['daily_order_id'], $_POST['delivered_pieces'], $_POST['credits_taken_back'])) {
-                throw new Exception('Delivery pieces and credits are required');
+                throw new Exception(bakery_t('driver.delivery_counts_required'));
             }
             $dailyOrderId = (int)$_POST['daily_order_id'];
             bakery_delivery_assert_driver_access($db, $dailyOrderId);
@@ -2080,7 +2080,7 @@ try {
                 foreach ($_POST['special_delivered'] as $lineId => $qty) {
                     $count = filter_var($qty, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
                     if ($count === false) {
-                        throw new Exception('Enter whole numbers for special order quantities');
+                        throw new Exception(bakery_t('driver.special_qty_whole_numbers'));
                     }
                     $specialQuantities[(int)$lineId] = (int)$count;
                 }
@@ -2185,10 +2185,10 @@ try {
 
         case 'skip_stop':
             if (!isset($_POST['daily_order_id'])) {
-                throw new Exception('Daily order ID is required');
+                throw new Exception(bakery_t('driver.daily_order_id_required'));
             }
             if (!isset($_POST['reason'])) {
-                throw new Exception('A reason is required to skip this stop');
+                throw new Exception(bakery_t('driver.skip_reason_api_required'));
             }
             $dailyOrderId = (int)$_POST['daily_order_id'];
             bakery_delivery_assert_driver_access($db, $dailyOrderId);
@@ -2203,7 +2203,7 @@ try {
             $dailyOrderId = (int)($_POST['daily_order_id'] ?? 0);
             $assignmentId = (int)($_POST['assignment_id'] ?? 0);
             if ($dailyOrderId <= 0 && $assignmentId <= 0) {
-                throw new Exception('Daily order ID is required');
+                throw new Exception(bakery_t('driver.daily_order_id_required'));
             }
             if ($dailyOrderId > 0) {
                 bakery_delivery_assert_driver_access($db, $dailyOrderId);
@@ -2226,7 +2226,7 @@ try {
 
         case 'unskip_stop':
             if (!isset($_POST['daily_order_id'])) {
-                throw new Exception('Daily order ID is required');
+                throw new Exception(bakery_t('driver.daily_order_id_required'));
             }
             $dailyOrderId = (int)$_POST['daily_order_id'];
             require_once __DIR__ . '/includes/driver_route_control.php';
@@ -2268,7 +2268,7 @@ try {
             $driverId = (int)($_POST['driver_id'] ?? 0);
             $deliveryDate = bakery_driver_validate_delivery_date(trim((string)($_POST['date'] ?? '')));
             if ($driverId <= 0) {
-                throw new RuntimeException('Invalid driver_id');
+                throw new RuntimeException(bakery_t('driver.invalid_driver_id'));
             }
             bakery_assert_driver_identity($db, $driverId, $deliveryDate);
             $snapshot = bakery_driver_route_snapshot($db, $driverId, $deliveryDate);
@@ -2337,7 +2337,7 @@ try {
             break;
 
         default:
-            throw new Exception('Unknown action');
+            throw new Exception(bakery_t('driver.unknown_action'));
     }
 } catch (Exception $e) {
     if (isset($db) && $db instanceof PDO && $db->inTransaction()) {
