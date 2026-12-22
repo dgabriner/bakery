@@ -282,7 +282,10 @@ login_history_assert(
     strpos($retentionSrc, "bakery_log_retention_table(\$db, 'login_audit_activity'") < strpos($retentionSrc, "bakery_log_retention_table(\$db, 'login_audit',"),
     'retention lists login_audit_activity before login_audit'
 );
-login_history_assert(defined('BAKERY_SKIP_REQUEST_SECURITY') || true, 'retention constants stay at the top of the script');
+define('BAKERY_LOG_RETENTION_NO_RUN', true);
+require_once dirname(__DIR__) . '/scripts/log_retention.php';
+$tooLow = bakery_log_retention_table($db, 'client_errors', 'created_at', 5, false);
+login_history_assert(!empty($tooLow['skipped']) && ($tooLow['reason'] ?? '') === 'too_low', 'a 5-day retention value is refused as too_low');
 
 $userId = (int)$db->query('SELECT id FROM users ORDER BY id LIMIT 1')->fetchColumn();
 $oldLogin = $db->prepare(
@@ -357,8 +360,55 @@ login_history_assert($newId > 0, 'login_audit_start inserts a new row');
 login_history_assert($db->query('SELECT logout_at FROM login_audit WHERE id = ' . $freshId)->fetchColumn() !== null, 'a new sign-in closes that user\'s older open rows');
 login_history_assert($db->query('SELECT logout_at FROM login_audit WHERE id = ' . $newId)->fetchColumn() === null, 'the new sign-in row stays open');
 
-$db->prepare('DELETE FROM login_audit_activity WHERE login_audit_id IN (?, ?, ?)')->execute([$staleId, $freshId, $newId]);
-$db->prepare('DELETE FROM login_audit WHERE id IN (?, ?, ?) OR principal IN (\'Retention Probe\', \'Stale Probe\', \'Fresh Probe\', \'Start Probe\')')->execute([$staleId, $freshId, $newId]);
+$otherUserId = (int)$db->query('SELECT id FROM users WHERE id <> ' . (int)$userId . ' ORDER BY id LIMIT 1')->fetchColumn();
+$otherOpenId = 0;
+if ($otherUserId > 0) {
+    $other = $db->prepare(
+        'INSERT INTO login_audit (auth_type, user_id, principal, outcome, login_at, last_seen_at, logout_at)
+         VALUES (\'staff\', ?, \'Other Probe\', \'success\', NOW(), NOW(), NULL)'
+    );
+    $other->execute([$otherUserId]);
+    $otherOpenId = (int)$db->lastInsertId();
+    bakery_login_audit_close_older_open($db, 'staff', $userId, null, $newId);
+    login_history_assert($db->query('SELECT logout_at FROM login_audit WHERE id = ' . $otherOpenId)->fetchColumn() === null, 'another user\'s open row stays open');
+}
+
+$impersonationOpen = $db->prepare(
+    'INSERT INTO login_audit (auth_type, user_id, principal, outcome, login_at, last_seen_at, logout_at)
+     VALUES (\'staff\', ?, \'Impersonation Probe\', \'success\', NOW(), NOW(), NULL)'
+);
+$impersonationOpen->execute([$userId]);
+$impersonationOpenId = (int)$db->lastInsertId();
+$_SESSION = [];
+bakery_login_audit_start($db, 'staff', [
+    'user_id' => $userId,
+    'principal' => 'Impersonation Start',
+    'credential_code' => '',
+    'impersonated_by_user_id' => $userId,
+    'impersonated_by' => 'SFAdmin',
+]);
+$impersonationNewId = bakery_login_audit_current_id();
+login_history_assert($db->query('SELECT logout_at FROM login_audit WHERE id = ' . $impersonationOpenId)->fetchColumn() === null, 'close_older_open does nothing when impersonating');
+
+$db->prepare('UPDATE login_audit SET logout_at = last_seen_at WHERE id = ?')->execute([$newId]);
+$_SESSION['login_audit_id'] = $newId;
+bakery_login_audit_touch($db, ['event_type' => 'heartbeat']);
+login_history_assert($db->query('SELECT logout_at FROM login_audit WHERE id = ' . $newId)->fetchColumn() === null, 'a row closed by close_stale reopens after a touch');
+
+$db->prepare('UPDATE login_audit SET logout_at = last_seen_at WHERE id = ?')->execute([$newId]);
+$_SESSION['login_audit_id'] = $newId;
+bakery_login_usage_record_client($db, ['page_path' => 'driver.php', 'action' => 'open_route', 'outcome' => 'started']);
+login_history_assert($db->query('SELECT logout_at FROM login_audit WHERE id = ' . $newId)->fetchColumn() === null, 'a row closed by close_stale reopens after a usage post');
+
+$cleanupIds = array_values(array_filter([$staleId, $freshId, $newId, $otherOpenId, $impersonationOpenId, $impersonationNewId]));
+if ($cleanupIds !== []) {
+    $marks = implode(',', array_fill(0, count($cleanupIds), '?'));
+    $db->prepare("DELETE FROM login_audit_activity WHERE login_audit_id IN ($marks)")->execute($cleanupIds);
+    if (table_exists($db, 'login_audit_actions')) {
+        $db->prepare("DELETE FROM login_audit_actions WHERE login_audit_id IN ($marks)")->execute($cleanupIds);
+    }
+    $db->prepare("DELETE FROM login_audit WHERE id IN ($marks) OR principal IN ('Retention Probe', 'Stale Probe', 'Fresh Probe', 'Start Probe', 'Other Probe', 'Impersonation Probe', 'Impersonation Start')")->execute($cleanupIds);
+}
 if (table_exists($db, 'client_errors')) {
     $db->exec("DELETE FROM client_errors WHERE message = 'retention-batch-probe'");
 }

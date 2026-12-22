@@ -49,12 +49,14 @@ if ($authUser && in_array((string)$authRoleSlug, ['administrator', 'manager', 'd
         $capturedHealHtml = ob_get_clean();
         if (trim((string)$capturedHealHtml) !== '') {
             $selfHealBeaconHtml = $capturedHealHtml;
-            $selfHealReopenSession = session_status() !== PHP_SESSION_ACTIVE;
-            if ($selfHealReopenSession) {
-                session_start();
+            $selfHealStartedSession = false;
+            if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
+                $selfHealStartedSession = session_start();
             }
-            bakery_self_heal_beacon_mark_fired($selfHealDay);
-            if ($selfHealReopenSession) {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                bakery_self_heal_beacon_mark_fired($selfHealDay);
+            }
+            if ($selfHealStartedSession) {
                 session_write_close();
             }
         }

@@ -133,6 +133,40 @@ if ($windowOpen) {
     $assert(empty($early['generation']), 'before 3 AM the header does not load daily_order_generation.php');
     $assert(empty($early['beacon']), 'before 3 AM the beacon does not print');
 }
+if ($windowOpen) {
+    $closedCode = '<?php
+define("ACCESS_ALLOWED", true);
+$root = ' . var_export($root, true) . ';
+require_once $root . "/includes/config.php";
+require_once $root . "/includes/database.php";
+require_once $root . "/includes/auth.php";
+require_once $root . "/includes/self_heal_day.php";
+if (session_status() !== PHP_SESSION_ACTIVE) { session_start(); }
+$_SESSION["user_id"] = ' . (int)$probeUserId . ';
+$_SESSION["user_role_slug"] = "administrator";
+$_SESSION["user_display_name"] = "Self Heal";
+$_SESSION["auth_login_at"] = time();
+$_SESSION["auth_last_activity"] = time();
+$_SESSION["last_regeneration"] = time();
+unset($_SESSION["bakery_self_heal_beacon_day"]);
+session_write_close();
+ob_start();
+require $root . "/includes/header.php";
+$html = ob_get_clean();
+session_start();
+echo json_encode([
+    "beacon" => strpos($html, "demand_self_heal.php") !== false,
+    "fired" => (string)($_SESSION["bakery_self_heal_beacon_day"] ?? ""),
+    "warning" => strpos($html, "session_start()") !== false,
+]);
+';
+    $closedTmp = tempnam(sys_get_temp_dir(), 'wb11c');
+    file_put_contents($closedTmp, $closedCode);
+    $closedOut = json_decode((string)shell_exec('php ' . escapeshellarg($closedTmp)), true);
+    @unlink($closedTmp);
+    $assert(is_array($closedOut) && !empty($closedOut['beacon']), 'a page that closed the session first still prints the beacon');
+    $assert(is_array($closedOut) && ($closedOut['fired'] ?? '') !== '', 'a page that closed the session first still saves the beacon day');
+}
 foreach (['daily_run.php', 'manager.php', 'driver.php', 'driver_assignment.php', 'index.php', 'sales_home.php'] as $page) {
     $src = (string)file_get_contents($root . '/' . $page);
     $assert(strpos($src, 'includes/header.php') !== false, $page . ' uses the staff header');

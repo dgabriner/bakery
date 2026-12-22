@@ -72,6 +72,8 @@ try {
         ['survey_interactions', 'referer'],
         ['login_audit', 'request_uri'],
         ['login_audit', 'referer'],
+        ['login_audit_activity', 'page_path'],
+        ['client_errors', 'page_href'],
     ];
     $rows = [];
     foreach ($targets as [$table, $column]) {
@@ -104,6 +106,7 @@ try {
     }
     exit(0);
 } catch (Throwable $e) {
-    fwrite(STDERR, "scrub_log_tokens failed\n");
+    $sqlState = ($e instanceof PDOException && isset($e->errorInfo[0])) ? (string)$e->errorInfo[0] : '';
+    fwrite(STDERR, get_class($e) . ($sqlState !== '' ? ' SQLSTATE ' . $sqlState : '') . ' ' . $e->getMessage() . "\n");
     exit(1);
 }

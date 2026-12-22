@@ -11,7 +11,9 @@
  * DreamHost:
  *   /usr/local/bin/php /home/dh_dp755h/bakery.sourflour.org/bake/scripts/log_retention.php --apply
  */
-define('ACCESS_ALLOWED', true);
+if (!defined('ACCESS_ALLOWED')) {
+    define('ACCESS_ALLOWED', true);
+}
 
 if (PHP_SAPI !== 'cli') {
     fwrite(STDERR, "CLI only\n");
@@ -34,8 +36,8 @@ require_once $root . '/includes/config.php';
 require_once $root . '/includes/database.php';
 require_once $root . '/includes/login_audit.php';
 
-$apply = in_array('--apply', $argv, true);
-$json = in_array('--json', $argv, true);
+$apply = in_array('--apply', isset($argv) && is_array($argv) ? $argv : [], true);
+$json = in_array('--json', isset($argv) && is_array($argv) ? $argv : [], true);
 
 /**
  * @return array{table:string,days:int,column:string,matched:int,deleted:int,skipped:bool,reason:string}
@@ -54,6 +56,11 @@ function bakery_log_retention_table(PDO $db, string $table, string $column, int 
     if ($days <= 0) {
         $out['skipped'] = true;
         $out['reason'] = 'off';
+        return $out;
+    }
+    if ($days < 30) {
+        $out['skipped'] = true;
+        $out['reason'] = 'too_low';
         return $out;
     }
     if (!function_exists('table_exists') || !table_exists($db, $table)) {
@@ -77,6 +84,10 @@ function bakery_log_retention_table(PDO $db, string $table, string $column, int 
     } while ($n >= BAKERY_LOG_RETENTION_BATCH);
     $out['deleted'] = $deleted;
     return $out;
+}
+
+if (defined('BAKERY_LOG_RETENTION_NO_RUN') && BAKERY_LOG_RETENTION_NO_RUN) {
+    return;
 }
 
 try {
@@ -141,6 +152,7 @@ try {
     }
     exit(0);
 } catch (Throwable $e) {
-    fwrite(STDERR, "log_retention failed\n");
+    $sqlState = ($e instanceof PDOException && isset($e->errorInfo[0])) ? (string)$e->errorInfo[0] : '';
+    fwrite(STDERR, get_class($e) . ($sqlState !== '' ? ' SQLSTATE ' . $sqlState : '') . ' ' . $e->getMessage() . "\n");
     exit(1);
 }

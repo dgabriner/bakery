@@ -249,10 +249,11 @@ Shipped in the December 2026 startup-and-logs loop (schema `132_driver_photo_dat
 - Staff pages load `includes/self_heal_day.php` for the beacon day. `daily_order_generation.php` loads only when the beacon will actually print.
 - `bakery_client_build_id()` is cached in `tmp/client_build_id` for 60 seconds. A failed write falls back to the disk scan. The 5-minute `build_id.php` poll still sees a deploy within a minute.
 - `driver_photos` gains `idx_driver_photos_delivery_date` and `idx_driver_photos_customer_date`. Existing indexes stay.
-- Each response `Server-Timing` header now carries `oc;desc="1"` or `oc;desc="0"` so the owner can see whether the host runs OPcache.
-- `scripts/log_retention.php` is dry-run by default. `--apply` prunes `client_errors` (180 days), `login_audit_activity` then `login_audit` (400 days), in batches of 2,000, and closes stale open sessions. `field_audit` and `operational_events` stay off.
-- A new sign-in closes that person's older open `login_audit` rows (`logout_at = last_seen_at`).
-- `scripts/scrub_log_tokens.php` is dry-run by default and prints counts only. The owner runs it per host.
+- Each response `Server-Timing` header now carries `oc;desc="1"`, `oc;desc="0"`, or `oc;desc="?"` when OPcache status cannot be read.
+- `scripts/log_retention.php` is dry-run by default. `--apply` prunes `client_errors` (180 days), `login_audit_activity` then `login_audit` (400 days), in batches of 2,000, and closes stale open sessions. `field_audit` and `operational_events` stay off. A retention value from 1 to 29 days is refused as `too_low`.
+- A new sign-in closes that person's older open `login_audit` rows (`logout_at = last_seen_at`), except when the sign-in is an impersonation. The close runs after the administrator sign-in alert, and a close failure does not skip that alert.
+- If a later page view, heartbeat, or usage post arrives for a row that was closed automatically, the row opens again (`logout_at` is cleared) so Login History and last-seen keep recording. A real sign-out still writes the real logout time, even if the row was already closed.
+- `scripts/scrub_log_tokens.php` is dry-run by default and prints counts only. The owner runs it per host. New `client_errors.page_href` values are redacted on insert.
 - `120_request_log.sql` comment says 120 days; `includes/request_log.php` prunes at 90. This note is the doc fix. The schema file was not edited.
 
 Left open:
@@ -260,7 +261,7 @@ Left open:
 1. **Migrations 117 and 120 on Staging and Live.** Neither has a `schema_migrations` row on Live yet. In-page steps (117) and the request log (120) start recording only after they exist.
 2. **Retention for `field_audit` and `operational_events`.** Both stay off (`0` days) in `scripts/log_retention.php` until the owner picks a limit, such as 12 months, or leaves them forever.
 3. **Old tokens.** `scripts/scrub_log_tokens.php` can redact the survey `t=` values and QR tokens. Whether to run `--apply` on Live is an owner decision. Dry-run first.
-4. **`credential_suffix`.** Keep storing the last 2 of 4 sign-in digits (1,348 rows)? It halves the guessing space for anyone who can read Login History. This loop did not change that.
+4. **A short credential fragment.** Keep storing a short credential fragment on sign-in rows? This loop did not change that.
 5. **Automatic high-accuracy GPS on every session.** It costs battery on older phones and was denied on 293 of 635 sessions in 30 days. Keep it, make it low-accuracy, or ask drivers only?
 6. **Google Analytics and Ads on staff pages.** The tag loads on every staff page and every driver load. Keep it on staff pages, or limit it to public pages?
 7. **Bot and synthetic tagging.** Mark the SF Baker impersonation sessions as bot, and move bots 104 and 105 off the manager role? Role changes are not done in SQL.

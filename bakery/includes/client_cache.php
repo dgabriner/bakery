@@ -74,7 +74,8 @@ function bakery_client_build_id() {
     $ttl = bakery_client_build_id_ttl();
     if (is_file($cachePath)) {
         $mtime = @filemtime($cachePath);
-        if ($mtime !== false && (time() - (int)$mtime) < $ttl) {
+        $age = $mtime !== false ? (time() - (int)$mtime) : -1;
+        if ($age >= 0 && $age < $ttl) {
             $cached = trim((string)@file_get_contents($cachePath));
             if ($cached !== '' && ctype_digit($cached)) {
                 $id = $cached;
@@ -89,7 +90,7 @@ function bakery_client_build_id() {
         @mkdir($dir, 0775, true);
     }
     if (is_dir($dir) && is_writable($dir)) {
-        $tmp = $cachePath . '.tmp';
+        $tmp = $cachePath . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(4));
         $written = @file_put_contents($tmp, $id . "\n", LOCK_EX);
         if ($written === false || !@rename($tmp, $cachePath)) {
             @unlink($tmp);

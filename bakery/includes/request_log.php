@@ -81,14 +81,20 @@ function bakery_request_log_token(): string
     return (string)$state['token'];
 }
 
-/** 1 when this process has OPcache on, otherwise 0. Visible on Server-Timing. */
+/** 1 when this process has OPcache on, 0 when it is off, ? when status is blocked. */
 function bakery_request_log_opcache_token(): string
 {
     if (!function_exists('opcache_get_status')) {
         return '0';
     }
     $status = @opcache_get_status(false);
-    return (is_array($status) && !empty($status['opcache_enabled'])) ? '1' : '0';
+    if (is_array($status)) {
+        return !empty($status['opcache_enabled']) ? '1' : '0';
+    }
+    $enabled = PHP_SAPI === 'cli'
+        ? filter_var(ini_get('opcache.enable_cli'), FILTER_VALIDATE_BOOLEAN)
+        : filter_var(ini_get('opcache.enable'), FILTER_VALIDATE_BOOLEAN);
+    return $enabled ? '?' : '0';
 }
 
 /** Do not log this request (for example a file download that streams). */

@@ -49,19 +49,32 @@ $ttlMiss = trim((string)shell_exec('php -r ' . escapeshellarg(
 cache_assert('expired cache file is ignored and the disk is scanned again', $ttlMiss !== $freshId && ctype_digit($ttlMiss));
 cache_assert('a successful scan rewrites the cache file', is_file($cachePath) && trim((string)file_get_contents($cachePath)) === $ttlMiss);
 
-$fallback = trim((string)shell_exec('php -r ' . escapeshellarg(
+$fallbackRaw = trim((string)shell_exec('php -r ' . escapeshellarg(
     'define("ACCESS_ALLOWED", true); require ' . var_export($root . '/includes/client_cache.php', true) . ';
      $path = bakery_client_build_id_cache_path();
      @unlink($path);
      $dir = dirname($path);
      $mode = fileperms($dir) & 0777;
      chmod($dir, 0555);
+     clearstatcache(true, $dir);
      $id = bakery_client_build_id();
+     $left = is_file($path) ? "1" : "0";
      chmod($dir, $mode);
-     echo $id;'
+     echo $id . " " . $left;'
 )));
+$fallbackParts = preg_split('/\s+/', $fallbackRaw) ?: [];
+$fallback = (string)($fallbackParts[0] ?? '');
 cache_assert('unwritable cache directory falls back to the disk scan', ctype_digit($fallback) && $fallback !== '');
+cache_assert('unwritable cache directory leaves no cache file', ($fallbackParts[1] ?? '') === '0');
 @chmod(dirname($cachePath), 0775);
+
+file_put_contents($cachePath, $freshId . "\n");
+touch($cachePath, time() + 120);
+$futureHit = trim((string)shell_exec('php -r ' . escapeshellarg(
+    'define("ACCESS_ALLOWED", true); require ' . var_export($root . '/includes/client_cache.php', true) . '; echo bakery_client_build_id();'
+)));
+cache_assert('a cache file dated in the future is not treated as fresh', $futureHit !== $freshId && ctype_digit($futureHit));
+@unlink($cachePath);
 
 $csrfUrl = bakery_asset_url('includes/csrf.js');
 cache_assert('csrf.js URL includes query version', strpos($csrfUrl, '?v=') !== false);
