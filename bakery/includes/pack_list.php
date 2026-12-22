@@ -945,6 +945,7 @@ function bakery_pack_line_truth_chips_html(int $customerId, int $productId, arra
 
 /**
  * Keep the sheet-change banner on the stores and products this Pack List is showing.
+ * Count-only changes with no product stay when the store is on the filtered list.
  *
  * @param array<string,mixed> $sheet
  * @param array<int,true>|null $customerIds Null means every customer
@@ -966,7 +967,9 @@ function bakery_pack_sheet_changes_for_page(array $sheet, ?array $customerIds, ?
         if ($customerIds !== null && ($customerId <= 0 || !isset($customerIds[$customerId]))) {
             continue;
         }
-        if ($productIds !== null && ($productId <= 0 || !isset($productIds[$productId]))) {
+        // Count-only rows such as a portal skip have no product. Keep them when
+        // the store belongs on this filtered list.
+        if ($productIds !== null && $productId > 0 && !isset($productIds[$productId])) {
             continue;
         }
         $kept[] = $change;

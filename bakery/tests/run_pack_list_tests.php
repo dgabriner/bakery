@@ -408,6 +408,26 @@ try {
     $assert((int)$pageOff['total_units'] === $shownUnits, 'page total equals the quantities shown on the pack lines');
     $assert((int)$pageOff['total_units'] >= 15, 'page total still includes the off-route 9 with the on-route 6');
     $assert(strpos($pageOff['html'], bakery_t('pack_list.not_on_route')) !== false, 'off-route chip uses the localized label');
+    $assert($pageOff['total_units'] !== null, 'pack list render returns the page total_units');
+
+    $sheetForFilter = [
+        'count' => 3,
+        'late_count' => 0,
+        'changes' => [
+            ['customer_id' => $onRoute, 'product_id' => $productId, 'pieces_delta' => 2, 'late' => false],
+            ['customer_id' => $offRoute, 'product_id' => $productId, 'pieces_delta' => -9, 'late' => false],
+            ['customer_id' => $onRoute, 'product_id' => 0, 'pieces_delta' => 0, 'late' => false, 'event_type' => 'portal_delivery_skipped'],
+        ],
+        'net_by_line' => [],
+    ];
+    $driverFiltered = bakery_pack_sheet_changes_for_page($sheetForFilter, [$onRoute => true], null);
+    $assert((int)$driverFiltered['count'] === 2, 'driver filter keeps the on-page store and its count-only portal skip');
+    $assert((int)$driverFiltered['count'] === count($driverFiltered['changes']), 'driver filter count equals the listed changes');
+    $bakerFiltered = bakery_pack_sheet_changes_for_page($sheetForFilter, null, [$productId => true]);
+    $assert((int)$bakerFiltered['count'] === 3, 'baker product filter keeps count-only portal skip rows');
+    $otherProduct = bakery_pack_sheet_changes_for_page($sheetForFilter, null, [($productId + 999) => true]);
+    $assert((int)$otherProduct['count'] === 1, 'baker product filter drops other products and keeps the count-only skip');
+    $assert((int)$otherProduct['count'] === count($otherProduct['changes']), 'baker filter count equals the listed changes');
 
     $wipeTruth();
     $insertCustomer->execute(['__pack_truth_standing_on', 'Truth', 'pack-truth-stand-on@example.test', 'signature']);

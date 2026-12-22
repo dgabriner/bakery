@@ -279,10 +279,16 @@ try {
                 $pageCustomerIds[(int)$pageLine['customer_id']] = true;
                 $pageProductIds[(int)$pageLine['product_id']] = true;
             }
+            if ($packForDriver) {
+                // A skip can drop the store off the lines. Keep that driver's
+                // routed stores so the banner still names the change.
+                foreach ($customerRouteById as $routeCustomerId => $route) {
+                    $pageCustomerIds[(int)$routeCustomerId] = true;
+                }
+                $pageProductIds = null;
+            }
             if ($isBaker && is_array($bakerProductIds)) {
                 $pageProductIds = array_fill_keys(array_map('intval', $bakerProductIds), true);
-            }
-            if (!$packForDriver) {
                 $pageCustomerIds = null;
             }
         }
