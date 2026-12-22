@@ -29,6 +29,7 @@ if (!defined('ACCESS_ALLOWED')) {
 </script>
 <script src="<?php echo bakery_asset_href('includes/csrf.js'); ?>"></script>
 <script defer src="<?php echo bakery_asset_href('includes/login_audit.js'); ?>"></script>
+<script defer src="<?php echo bakery_asset_href('includes/portal_error_beacon.js'); ?>"></script>
 <style>
   :root {
     --ink: var(--sf-portal-ink, #37241b);
@@ -563,4 +564,59 @@ if (!defined('ACCESS_ALLOWED')) {
   .section-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
   .section-status { color: var(--green); font-size: .82rem; min-height: 1.2em; }
   .section-status.is-error { color: #b32518; }
+
+  /* ── Call / text the bakery ── */
+  .portal-top__contacts {
+    display: flex;
+    flex-shrink: 0;
+    gap: 4px;
+  }
+  .portal-top__contact {
+    align-items: center;
+    color: var(--terracotta);
+    display: inline-flex;
+    flex-shrink: 0;
+    font-size: .78rem;
+    font-weight: 600;
+    justify-content: center;
+    min-height: var(--sf-touch-min, 44px);
+    min-width: var(--sf-touch-min, 44px);
+    padding: 6px 8px;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  @media (max-width: 420px) {
+    .portal-top { flex-wrap: wrap; }
+    .portal-top__contacts {
+      flex: 1 0 100%;
+      order: 5;
+    }
+    .portal-top__contact { flex: 1; }
+  }
+  .portal-contact-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 12px 0 0;
+  }
+  .portal-contact-links a {
+    align-items: center;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: var(--ink);
+    display: inline-flex;
+    font-size: 1rem;
+    font-weight: 600;
+    justify-content: center;
+    min-height: 48px;
+    padding: 10px 16px;
+    text-decoration: none;
+  }
+  .portal-contact-links--prominent a {
+    background: var(--terracotta);
+    border-color: var(--terracotta);
+    color: #fff;
+    flex: 1 1 140px;
+  }
 </style>

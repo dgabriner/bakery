@@ -8,12 +8,19 @@ require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/customer_delivery_issues.php';
 require_once __DIR__ . '/includes/operational_exceptions.php';
+require_once __DIR__ . '/includes/ui.php';
 
 bakery_require_role(['administrator', 'manager']);
 
 $page_title = bakery_t('page.service_issues');
+$view = trim((string)($_GET['view'] ?? 'issues'));
+if (!in_array($view, ['issues', 'requests', 'stops'], true)) {
+    $view = 'issues';
+}
 $statusFilter = trim((string)($_GET['status'] ?? 'open'));
 $issueId = (int)($_GET['id'] ?? 0);
+$requestId = (int)($_GET['request_id'] ?? 0);
+$stopOrderId = (int)($_GET['order_id'] ?? 0);
 $customerFilterId = max(0, (int)($_GET['customer_id'] ?? 0));
 $flash = trim((string)($_GET['flash'] ?? ''));
 $returnTarget = bakery_ops_return_resolve($_GET['return'] ?? null, date('Y-m-d'));
@@ -30,6 +37,15 @@ if ($customerFilterId > 0) {
     $queueFilters['customer_id'] = $customerFilterId;
 }
 $queue = bakery_delivery_issues_manager_queue($db, $queueFilters);
+$requestFilters = [
+    'status' => $statusFilter === 'all' ? 'all' : 'open',
+    'limit' => 100,
+];
+if ($customerFilterId > 0) {
+    $requestFilters['customer_id'] = $customerFilterId;
+}
+$requestQueue = bakery_change_requests_manager_list($db, $requestFilters);
+$skipStops = bakery_portal_skip_stops_still_on_route($db);
 $filterCustomerName = '';
 if ($customerFilterId > 0) {
     try {
@@ -46,6 +62,23 @@ if ($issueId > 0) {
         $detail = bakery_delivery_issue_get_manager($db, $issueId);
     } catch (Throwable $e) {
         $detail = null;
+    }
+}
+$requestDetail = null;
+if ($requestId > 0) {
+    try {
+        $requestDetail = bakery_change_request_get_manager($db, $requestId);
+    } catch (Throwable $e) {
+        $requestDetail = null;
+    }
+}
+$stopDetail = null;
+if ($stopOrderId > 0) {
+    foreach ($skipStops as $stopRow) {
+        if ((int)$stopRow['daily_order_id'] === $stopOrderId) {
+            $stopDetail = $stopRow;
+            break;
+        }
     }
 }
 
@@ -67,6 +100,16 @@ require_once __DIR__ . '/includes/nav.php';
 .flash-ok { background: #e7f5ed; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; }
 .flash-error { background: #fde8e7; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; }
 .credit-note { background: #fff8de; border: 1px solid #e9d7b4; padding: 10px 14px; border-radius: 8px; font-size: .88rem; margin: 12px 0; }
+.service-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.service-tabs a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; border: 1px solid var(--border, #e8dcc5); border-radius: 999px; text-decoration: none; color: inherit; font-size: 16px; }
+.service-tabs a.is-active { border-color: #c84d42; background: #fdf8f6; font-weight: 600; }
+.issue-resolve-form textarea, .issue-resolve-form input, .issue-resolve-form select,
+.request-form textarea { font-size: 16px; min-height: 44px; }
+.issue-resolve-form button, .request-form button, .stop-remove-form button { min-height: 44px; font-size: 16px; }
+.service-issues .btn { background: #c84d42; border: 0; border-radius: 8px; color: #fff; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 10px 16px; text-decoration: none; }
+.service-issues .btn-secondary { background: #fff; border: 1px solid #e8dcc5; color: #37241b; }
+.request-actions { display: grid; gap: 16px; margin-top: 16px; }
+.skip-stop-card { border: 1px solid #e9d7b4; background: #fff8de; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
 </style>
 
 <div class="service-issues">
@@ -78,9 +121,128 @@ require_once __DIR__ . '/includes/nav.php';
 
   <?php if ($flash === 'resolved'): ?>
     <div class="flash-ok"><?php bakery_te('issue.manager_resolved_flash'); ?></div>
+  <?php elseif ($flash === 'request_done'): ?>
+    <div class="flash-ok"><?php bakery_te('issue.request_done_flash'); ?></div>
+  <?php elseif ($flash === 'request_declined'): ?>
+    <div class="flash-ok"><?php bakery_te('issue.request_declined_flash'); ?></div>
+  <?php elseif ($flash === 'stop_removed'): ?>
+    <div class="flash-ok"><?php bakery_te('issue.skip_stop_removed_flash'); ?></div>
   <?php elseif ($flash === 'error'): ?>
     <div class="flash-error"><?php bakery_te('issue.manager_error_flash'); ?></div>
   <?php endif; ?>
+
+  <nav class="service-tabs" aria-label="<?php echo bakery_ui_h(bakery_t('page.service_issues')); ?>">
+    <a href="service_issues.php?view=issues&amp;status=<?php echo urlencode($statusFilter); ?>" class="<?php echo $view === 'issues' ? 'is-active' : ''; ?>"><?php bakery_te('issue.tab_issues'); ?></a>
+    <a href="service_issues.php?view=requests&amp;status=<?php echo urlencode($statusFilter); ?>" class="<?php echo $view === 'requests' ? 'is-active' : ''; ?>"><?php bakery_te('issue.tab_requests'); ?> (<?php echo (int)bakery_change_requests_open_count($db); ?>)</a>
+    <a href="service_issues.php?view=stops" class="<?php echo $view === 'stops' ? 'is-active' : ''; ?>"><?php bakery_te('issue.tab_stops'); ?> (<?php echo count($skipStops); ?>)</a>
+  </nav>
+
+  <?php if ($view === 'requests'): ?>
+  <div class="service-issues__grid">
+    <div>
+      <h2><?php bakery_te('issue.requests_heading'); ?></h2>
+      <p class="issue-meta"><?php bakery_te('issue.requests_intro'); ?></p>
+      <div style="margin:12px 0">
+        <a href="service_issues.php?view=requests&amp;status=open"<?php echo $statusFilter !== 'all' ? ' style="font-weight:600"' : ''; ?>><?php bakery_te('issue.filter_open'); ?></a>
+        &nbsp;|&nbsp;
+        <a href="service_issues.php?view=requests&amp;status=all"<?php echo $statusFilter === 'all' ? ' style="font-weight:600"' : ''; ?>><?php bakery_te('issue.filter_all'); ?></a>
+      </div>
+      <?php if (!$requestQueue): ?>
+        <p class="issue-meta"><?php bakery_te('issue.requests_empty'); ?></p>
+      <?php else: ?>
+        <?php foreach ($requestQueue as $item): ?>
+          <a href="service_issues.php?view=requests&amp;request_id=<?php echo (int)$item['id']; ?>&amp;status=<?php echo urlencode($statusFilter); ?>"
+             class="issue-queue-item<?php echo $requestDetail && (int)$requestDetail['id'] === (int)$item['id'] ? ' is-active' : ''; ?>">
+            <strong><?php echo bakery_ui_h($item['customer_name']); ?></strong>
+            <span class="badge"><?php echo bakery_ui_h($item['status_label']); ?></span>
+            <div class="issue-meta">
+              <?php echo bakery_ui_h(format_date($item['order_date'], 'M j, Y')); ?>
+              · <?php echo bakery_ui_h($item['request_type_label']); ?>
+              · <?php echo bakery_ui_h($item['created_at_label']); ?>
+            </div>
+            <div class="issue-meta"><?php echo bakery_ui_h($item['message']); ?></div>
+          </a>
+        <?php endforeach; ?>
+      <?php endif; ?>
+    </div>
+    <div>
+      <?php if ($requestDetail): ?>
+        <h2><?php bakery_te('issue.request_detail_heading'); ?></h2>
+        <div class="issue-detail">
+          <dl>
+            <dt><?php bakery_te('issue.customer'); ?></dt>
+            <dd><a href="<?php echo bakery_ui_h($requestDetail['customer_url']); ?>"><?php echo bakery_ui_h($requestDetail['customer_name']); ?></a></dd>
+            <dt><?php bakery_te('issue.delivery_date'); ?></dt>
+            <dd><?php echo bakery_ui_h(format_date($requestDetail['order_date'], 'l, M j, Y')); ?></dd>
+            <dt><?php bakery_te('issue.request_asked_label'); ?></dt>
+            <dd><?php echo nl2br(bakery_ui_h($requestDetail['message'])); ?></dd>
+            <dt><?php bakery_te('issue.request_when_label'); ?></dt>
+            <dd><?php echo bakery_ui_h($requestDetail['created_at_label']); ?></dd>
+            <dt><?php bakery_te('issue.status_label'); ?></dt>
+            <dd><?php echo bakery_ui_h($requestDetail['status_label']); ?></dd>
+          </dl>
+        </div>
+        <?php if ($requestDetail['is_open']): ?>
+          <div class="request-actions">
+            <form method="post" action="service_issues_api.php" class="request-form">
+              <input type="hidden" name="csrf_token" value="<?php echo bakery_ui_h(bakery_csrf_token()); ?>">
+              <input type="hidden" name="action" value="request_done">
+              <input type="hidden" name="request_id" value="<?php echo (int)$requestDetail['id']; ?>">
+              <input type="hidden" name="redirect" value="service_issues.php?view=requests&amp;request_id=<?php echo (int)$requestDetail['id']; ?>&amp;flash=request_done">
+              <label><?php bakery_te('issue.request_done_note_label'); ?></label>
+              <textarea name="note" rows="3" style="width:100%;margin:8px 0 10px"></textarea>
+              <button type="submit" class="btn"><?php bakery_te('issue.request_done'); ?></button>
+            </form>
+            <form method="post" action="service_issues_api.php" class="request-form">
+              <input type="hidden" name="csrf_token" value="<?php echo bakery_ui_h(bakery_csrf_token()); ?>">
+              <input type="hidden" name="action" value="request_decline">
+              <input type="hidden" name="request_id" value="<?php echo (int)$requestDetail['id']; ?>">
+              <input type="hidden" name="redirect" value="service_issues.php?view=requests&amp;request_id=<?php echo (int)$requestDetail['id']; ?>&amp;flash=request_declined">
+              <label><?php bakery_te('issue.request_decline_reason_label'); ?></label>
+              <textarea name="reason" required rows="3" style="width:100%;margin:8px 0 10px"></textarea>
+              <button type="submit" class="btn btn-secondary"><?php bakery_te('issue.request_decline'); ?></button>
+            </form>
+          </div>
+        <?php elseif ($requestDetail['staff_note'] !== ''): ?>
+          <p><?php echo nl2br(bakery_ui_h($requestDetail['staff_note'])); ?></p>
+        <?php endif; ?>
+      <?php else: ?>
+        <p class="issue-meta"><?php bakery_te('issue.request_select'); ?></p>
+      <?php endif; ?>
+    </div>
+  </div>
+
+  <?php elseif ($view === 'stops'): ?>
+  <h2><?php bakery_te('issue.stops_heading'); ?></h2>
+  <p class="issue-meta"><?php bakery_te('issue.stops_intro'); ?></p>
+  <?php if (!$skipStops): ?>
+    <p class="issue-meta"><?php bakery_te('issue.stops_empty'); ?></p>
+  <?php else: ?>
+    <?php foreach ($skipStops as $stopRow): ?>
+      <div class="skip-stop-card<?php echo $stopDetail && (int)$stopDetail['daily_order_id'] === (int)$stopRow['daily_order_id'] ? ' is-active' : ''; ?>">
+        <strong><?php echo bakery_ui_h($stopRow['customer_name']); ?></strong>
+        <div class="issue-meta">
+          <?php echo bakery_ui_h(bakery_t(
+              $stopRow['kind'] === 'pause' ? 'issue.stop_pause_detail' : 'issue.stop_skip_detail',
+              [
+                  'store' => $stopRow['customer_name'],
+                  'day' => format_date($stopRow['delivery_date'], 'D, M j'),
+                  'driver' => $stopRow['driver_name'],
+              ]
+          )); ?>
+        </div>
+        <form method="post" action="service_issues_api.php" class="stop-remove-form" style="margin-top:10px">
+          <input type="hidden" name="csrf_token" value="<?php echo bakery_ui_h(bakery_csrf_token()); ?>">
+          <input type="hidden" name="action" value="remove_stop">
+          <input type="hidden" name="daily_order_id" value="<?php echo (int)$stopRow['daily_order_id']; ?>">
+          <input type="hidden" name="redirect" value="service_issues.php?view=stops&amp;flash=stop_removed">
+          <button type="submit" class="btn"><?php bakery_te('issue.remove_stop'); ?></button>
+        </form>
+      </div>
+    <?php endforeach; ?>
+  <?php endif; ?>
+
+  <?php else: ?>
 
   <div style="margin-bottom:16px">
     <?php
@@ -224,6 +386,19 @@ require_once __DIR__ . '/includes/nav.php';
       <?php endif; ?>
     </div>
   </div>
+  <?php endif; ?>
 </div>
+<script>
+(function () {
+  document.querySelectorAll('form.request-form, form.stop-remove-form, form.issue-resolve-form').forEach(function (form) {
+    form.addEventListener('submit', function () {
+      var button = form.querySelector('button[type="submit"]');
+      if (button) {
+        button.disabled = true;
+      }
+    });
+  });
+}());
+</script>
 
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

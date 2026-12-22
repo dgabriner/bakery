@@ -255,6 +255,14 @@ function bakery_staff_alerts_collect(PDO $db, ?array $user, ?string $today = nul
     foreach (bakery_staff_alerts_new_customers_off_route($db, $today) as $routeAlert) {
         $alerts[] = $routeAlert;
     }
+    // 7. A store skipped or paused a date that still has a route stop.
+    foreach (bakery_staff_alerts_portal_skip_stops($db, $today) as $skipAlert) {
+        $alerts[] = $skipAlert;
+    }
+    // 8. Open portal change requests. Loop 01's cut-off narrows this later.
+    foreach (bakery_staff_alerts_change_requests($db, $today) as $requestAlert) {
+        $alerts[] = $requestAlert;
+    }
 
     $result['available'] = $liveByDate !== [];
     $alerts = bakery_staff_alerts_rank($alerts);
@@ -350,6 +358,122 @@ function bakery_staff_alerts_new_customers_off_route(PDO $db, string $today): ar
             'detail' => function_exists('bakery_t') ? (string)bakery_t('signup.alert_route_detail', ['days' => $days]) : 'No driver on ' . $days,
             'count' => null,
             'href' => (defined('BASE_URL') ? BASE_URL : '') . 'customer_record.php?customer_id=' . $id,
+            'stage' => '',
+            'assigned' => false,
+            'acknowledged' => false,
+            'due_at' => '',
+            'due_label' => '',
+        ];
+    }
+    return $alerts;
+}
+
+/**
+ * Portal skip or pause on a date that still has an open route stop.
+ * One query via bakery_portal_skip_stops_still_on_route. Removing the stop
+ * is always a manager tap on Service Issues.
+ *
+ * @return list<array<string, mixed>>
+ */
+function bakery_staff_alerts_portal_skip_stops(PDO $db, string $today): array
+{
+    if (!function_exists('bakery_portal_skip_stops_still_on_route')) {
+        require_once __DIR__ . '/customer_delivery_issues.php';
+    }
+    if (!function_exists('bakery_portal_skip_stops_still_on_route')) {
+        return [];
+    }
+    $alerts = [];
+    foreach (bakery_portal_skip_stops_still_on_route($db, $today) as $row) {
+        $day = function_exists('format_date')
+            ? format_date((string)$row['delivery_date'], 'D')
+            : (string)$row['delivery_date'];
+        $title = function_exists('bakery_t')
+            ? (string)bakery_t(
+                ((string)$row['kind'] === 'pause') ? 'alerts.portal_pause_title' : 'alerts.portal_skip_title',
+                [
+                    'store' => (string)$row['customer_name'],
+                    'day' => $day,
+                    'driver' => (string)$row['driver_name'],
+                ]
+            )
+            : ((string)$row['customer_name'] . ' skipped ' . $day . '; the stop is still on ' . (string)$row['driver_name'] . '\'s route');
+        $alerts[] = [
+            'key' => 'portal_skip_stop:' . (int)$row['daily_order_id'],
+            'type' => 'portal_skip_stop',
+            'date' => (string)$row['delivery_date'],
+            'day_label' => bakery_staff_alerts_day_label((string)$row['delivery_date'], $today),
+            'severity' => 'warning',
+            'title' => $title,
+            'detail' => function_exists('bakery_t')
+                ? (string)bakery_t('alerts.portal_skip_detail')
+                : 'Remove the stop so the driver does not go.',
+            'count' => null,
+            'href' => (defined('BASE_URL') ? BASE_URL : '') . 'service_issues.php?view=stops&order_id=' . (int)$row['daily_order_id'],
+            'stage' => '',
+            'assigned' => false,
+            'acknowledged' => false,
+            'due_at' => '',
+            'due_label' => '',
+            'action' => 'remove_stop',
+            'action_label' => function_exists('bakery_t') ? (string)bakery_t('issue.remove_stop') : 'Remove stop',
+            'daily_order_id' => (int)$row['daily_order_id'],
+        ];
+    }
+    return $alerts;
+}
+
+/**
+ * Open customer change requests. One query. Until a cut-off helper exists,
+ * every pending request alerts.
+ *
+ * @return list<array<string, mixed>>
+ */
+function bakery_staff_alerts_change_requests(PDO $db, string $today): array
+{
+    if (!function_exists('table_exists') || !table_exists($db, 'customer_change_requests')) {
+        return [];
+    }
+    if (!function_exists('bakery_change_request_needs_staff_alert')) {
+        require_once __DIR__ . '/customer_delivery_issues.php';
+    }
+    try {
+        $rows = $db->query(
+            'SELECT r.id, r.customer_id, r.order_date, r.message, r.status, r.created_at, r.request_type,
+                    c.name AS customer_name
+             FROM customer_change_requests r
+             JOIN customers c ON c.id = r.customer_id
+             WHERE r.status = \'pending\'
+             ORDER BY r.created_at DESC, r.id DESC
+             LIMIT 20'
+        )->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        error_log('staff alerts change requests: ' . $e->getMessage());
+        return [];
+    }
+    $alerts = [];
+    foreach ($rows as $row) {
+        if (function_exists('bakery_change_request_needs_staff_alert')
+            && !bakery_change_request_needs_staff_alert($row)) {
+            continue;
+        }
+        $date = (string)$row['order_date'];
+        $alerts[] = [
+            'key' => 'change_request:' . (int)$row['id'],
+            'type' => 'change_request',
+            'date' => $date,
+            'day_label' => bakery_staff_alerts_day_label($date, $today),
+            'severity' => 'warning',
+            'title' => function_exists('bakery_t')
+                ? (string)bakery_t('alerts.change_request_title', ['store' => (string)$row['customer_name']])
+                : ('Change request: ' . (string)$row['customer_name']),
+            'detail' => function_exists('bakery_t')
+                ? (string)bakery_t('alerts.change_request_detail', [
+                    'day' => function_exists('format_date') ? format_date($date, 'D, M j') : $date,
+                ])
+                : ('Asked about ' . $date),
+            'count' => null,
+            'href' => (defined('BASE_URL') ? BASE_URL : '') . 'service_issues.php?view=requests&request_id=' . (int)$row['id'],
             'stage' => '',
             'assigned' => false,
             'acknowledged' => false,

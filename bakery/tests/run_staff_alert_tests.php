@@ -299,5 +299,28 @@ $cleanupCheck = $db->prepare(
 $cleanupCheck->execute([(int)$adminUser['id']]);
 $assert((int)$cleanupCheck->fetchColumn() >= 0, 'Assignment cleanup leaves the ledger consistent');
 
+// ── Portal skip / change-request collectors stay cheap ───────────────────────
+require_once $root . '/includes/customer_delivery_issues.php';
+$alertQuestions = static function (PDO $db): int {
+    $row = $db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM);
+    return (int)($row[1] ?? 0);
+};
+bakery_staff_alerts_collect($db, $adminUser, $today);
+$beforeCollect = $alertQuestions($db);
+bakery_staff_alerts_collect($db, $adminUser, $today);
+$afterCollect = $alertQuestions($db);
+$collectDelta = $afterCollect - $beforeCollect;
+$assert($collectDelta > 0 && $collectDelta <= 120, 'Bell collection stays within the statement budget (delta ' . $collectDelta . ')');
+
+$beforeSkip = $alertQuestions($db);
+bakery_staff_alerts_portal_skip_stops($db, $today);
+$skipDelta = $alertQuestions($db) - $beforeSkip;
+$assert($skipDelta > 0 && $skipDelta <= 8, 'Skip-stop collector stays at one query plus cheap table checks (delta ' . $skipDelta . ')');
+
+$beforeReq = $alertQuestions($db);
+bakery_staff_alerts_change_requests($db, $today);
+$reqDelta = $alertQuestions($db) - $beforeReq;
+$assert($reqDelta > 0 && $reqDelta <= 4, 'Change-request collector stays at one query plus a cheap table check (delta ' . $reqDelta . ')');
+
 echo "\nStaff alert tests: {$pass} passed, {$fail} failed\n";
 exit($fail === 0 ? 0 : 1);

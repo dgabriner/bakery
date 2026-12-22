@@ -6,6 +6,60 @@ if (!defined('ACCESS_ALLOWED')) {
 
 }
 
+/**
+ * Bakery phone stores can call or text. Empty when nothing is configured.
+ */
+function bakery_portal_public_phone(): string
+{
+    if (!defined('TWILIO_FROM_NUMBER')) {
+        $twilio = __DIR__ . '/twilio_config.php';
+        if (is_readable($twilio)) {
+            require_once $twilio;
+        }
+    }
+    $raw = defined('TWILIO_FROM_NUMBER') ? trim((string)TWILIO_FROM_NUMBER) : '';
+    $digits = preg_replace('/\D+/', '', $raw) ?: '';
+    if (strlen($digits) < 10) {
+        return '';
+    }
+    return $raw !== '' ? $raw : $digits;
+}
+
+function bakery_portal_phone_href(string $phone): string
+{
+    $digits = preg_replace('/\D+/', '', $phone) ?: '';
+    if ($digits === '') {
+        return '';
+    }
+    if (strlen($digits) === 10) {
+        $digits = '1' . $digits;
+    }
+    return '+' . $digits;
+}
+
+/**
+ * Call and text links for a failed delivery or any portal surface.
+ * Hidden when no public phone is configured. The server never sends a text.
+ */
+function bakery_portal_contact_links_html(bool $prominent = false): string
+{
+    $phone = bakery_portal_public_phone();
+    $href = bakery_portal_phone_href($phone);
+    if ($phone === '' || $href === '') {
+        return '';
+    }
+    $call = function_exists('bakery_t') ? bakery_t('portal.contact_call') : 'Call us';
+    $text = function_exists('bakery_t') ? bakery_t('portal.contact_text') : 'Text us';
+    $class = 'portal-contact-links' . ($prominent ? ' portal-contact-links--prominent' : '');
+    $esc = static function (string $value): string {
+        return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+    };
+    return '<div class="' . $class . '">'
+        . '<a href="tel:' . $esc($href) . '">' . $esc($call) . '</a>'
+        . '<a href="sms:' . $esc($href) . '">' . $esc($text) . '</a>'
+        . '</div>';
+}
+
 
 
 $portalActivePage = $portalActivePage ?? 'home';
@@ -99,6 +153,17 @@ if (isset($db) && function_exists('bakery_portal_customer_id')) {
   </a>
 
   <h1 class="portal-top__name"><?php echo htmlspecialchars($portalCustomerName); ?></h1>
+
+  <?php
+    $portalContactPhone = bakery_portal_public_phone();
+    $portalContactHref = bakery_portal_phone_href($portalContactPhone);
+    if ($portalContactPhone !== '' && $portalContactHref !== ''):
+  ?>
+  <span class="portal-top__contacts">
+    <a class="portal-top__contact" href="tel:<?php echo htmlspecialchars($portalContactHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('portal.contact_call'); ?></a>
+    <a class="portal-top__contact" href="sms:<?php echo htmlspecialchars($portalContactHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('portal.contact_text'); ?></a>
+  </span>
+  <?php endif; ?>
 
   <button type="button" class="portal-top__more" id="portalMoreBtn" aria-expanded="false" aria-controls="portalMoreSheet" aria-label="<?php bakery_te('portal.nav_more'); ?>">
 
