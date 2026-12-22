@@ -13,6 +13,9 @@
     if (!toast) return;
     toast.textContent = msg;
     toast.className = 'toast' + (isError ? ' error' : '');
+    if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+      window.BakeryUI.enhanceToast(toast);
+    }
     toast.style.display = 'block';
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toast.style.display = 'none'; }, 2800);

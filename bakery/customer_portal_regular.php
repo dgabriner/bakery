@@ -324,6 +324,7 @@ $portalCustomerName = $customer['name'];
 
   </script>
 
+  <?php require_once __DIR__ . '/includes/ui.php'; echo bakery_ui_script_tag(); ?>
   <script src="<?php echo bakery_asset_href('includes/portal_orders.js'); ?>"></script>
 
   <?php require __DIR__ . '/includes/portal_nav.php'; ?>
