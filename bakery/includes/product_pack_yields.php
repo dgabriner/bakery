@@ -740,6 +740,13 @@ function bakery_pack_parse_kitchen_note(PDO $db, string $text): array
             $name = trim($m[2]);
         }
 
+        $trailingPieces = false;
+        if (($qty === null || $name === '') && preg_match('/^(.+?)\s+(\d+)$/u', $line, $m)) {
+            $name = trim($m[1]);
+            $qty = (float)$m[2];
+            $trailingPieces = true;
+        }
+
         if ($qty === null || $name === '') {
             $unknown[] = $line;
             $linesOut[] = ['raw' => $line, 'kind' => 'unknown', 'note' => 'Could not parse'];
@@ -813,8 +820,8 @@ function bakery_pack_parse_kitchen_note(PDO $db, string $text): array
             continue;
         }
 
-        $unit = bakery_pack_infer_kitchen_unit($db, $productId, $nameKey, $qty);
-        $pieces = bakery_pack_to_pieces($db, $productId, $qty, $unit);
+        $unit = $trailingPieces ? 'piece' : bakery_pack_infer_kitchen_unit($db, $productId, $nameKey, $qty);
+        $pieces = $trailingPieces ? (int)$qty : bakery_pack_to_pieces($db, $productId, $qty, $unit);
         $addPieces($productId, $pieces);
         $linesOut[] = [
             'raw' => $line,
@@ -861,38 +868,15 @@ function bakery_pack_infer_kitchen_unit(PDO $db, int $productId, string $nameKey
 }
 
 /**
- * Pack-yield label. Uses lang keys when present; otherwise English or Spanish
- * from the fallbacks so a Spanish page does not print gal/tray/pcs.
- *
- * @param array<string, scalar|null> $params
- */
-function bakery_pack_label_text(string $key, array $params, string $en, string $es): string
-{
-    $locale = function_exists('bakery_locale') ? bakery_locale() : 'en';
-    if (function_exists('bakery_i18n_catalog')) {
-        $catalog = bakery_i18n_catalog();
-        if (isset($catalog[$key]) && is_string($catalog[$key]) && $catalog[$key] !== '') {
-            return bakery_t($key, $params);
-        }
-    }
-    $text = $locale === 'es' ? $es : $en;
-    foreach ($params as $name => $value) {
-        $token = ltrim((string)$name, ':');
-        if ($token === '') {
-            continue;
-        }
-        $text = str_replace(':' . $token, (string)$value, $text);
-    }
-    return $text;
-}
-
-/**
  * Reverse a planned piece count into kitchen batch language (gal / trays / pcs).
  */
 function bakery_pack_batch_label(PDO $db, int $productId, int $pieces): string
 {
     if ($pieces <= 0 || $productId <= 0) {
         return '';
+    }
+    if (!function_exists('bakery_t')) {
+        require_once __DIR__ . '/i18n.php';
     }
     $yield = bakery_pack_product_yield($db, $productId);
     $unit = strtolower((string)($yield['input_unit'] ?? ''));
@@ -903,12 +887,7 @@ function bakery_pack_batch_label(PDO $db, int $productId, int $pieces): string
     };
     $pcs = number_format($pieces);
     $galPcs = static function (string $gals) use ($pcs): string {
-        return bakery_pack_label_text(
-            'pack_yield.gal_pcs',
-            ['gal' => $gals, 'pcs' => $pcs],
-            ':gal gal · :pcs pcs',
-            ':gal gal · :pcs pzas'
-        );
+        return bakery_t('pack_yield.gal_pcs', ['gal' => $gals, 'pcs' => $pcs]);
     };
 
     if ($unit === 'gallon' && $yield && $yield['pieces_per_input'] !== null && (float)$yield['pieces_per_input'] > 0
@@ -921,27 +900,12 @@ function bakery_pack_batch_label(PDO $db, int $productId, int $pieces): string
         if ($ppt > 0) {
             $trays = intdiv($pieces, $ppt);
             $loose = $pieces % $ppt;
-            $trayWord = bakery_pack_label_text(
-                $trays === 1 ? 'pack_yield.tray_one' : 'pack_yield.tray_many',
-                ['count' => (string)$trays],
-                $trays === 1 ? ':count tray' : ':count trays',
-                $trays === 1 ? ':count charola' : ':count charolas'
-            );
+            $trayWord = bakery_t($trays === 1 ? 'pack_yield.tray_one' : 'pack_yield.tray_many', ['count' => (string)$trays]);
             $label = $trayWord;
             if ($loose > 0) {
-                $label .= bakery_pack_label_text(
-                    'pack_yield.plus_pcs',
-                    ['pcs' => (string)$loose],
-                    ' + :pcs pcs',
-                    ' + :pcs pzas'
-                );
+                $label .= bakery_t('pack_yield.plus_pcs', ['pcs' => (string)$loose]);
             }
-            return $label . bakery_pack_label_text(
-                'pack_yield.pcs_suffix',
-                ['pcs' => $pcs],
-                ' · :pcs pcs',
-                ' · :pcs pzas'
-            );
+            return $label . bakery_t('pack_yield.pcs_suffix', ['pcs' => $pcs]);
         }
     }
     if ($unit === 'gallon' && $yield && $yield['trays_per_gallon'] !== null && (int)($yield['pieces_per_tray'] ?? 0) > 0) {
@@ -951,12 +915,7 @@ function bakery_pack_batch_label(PDO $db, int $productId, int $pieces): string
         }
     }
     if ($unit === 'barra') {
-        return bakery_pack_label_text(
-            'pack_yield.barras',
-            ['pcs' => $pcs],
-            ':pcs barras',
-            ':pcs barras'
-        );
+        return bakery_t('pack_yield.barras', ['pcs' => $pcs]);
     }
 
     $doughTypeId = bakery_pack_product_dough_type_id($db, $productId);
@@ -968,12 +927,7 @@ function bakery_pack_batch_label(PDO $db, int $productId, int $pieces): string
         }
     }
 
-    return bakery_pack_label_text(
-        'pack_yield.pcs_only',
-        ['pcs' => $pcs],
-        ':pcs pcs',
-        ':pcs pzas'
-    );
+    return bakery_t('pack_yield.pcs_only', ['pcs' => $pcs]);
 }
 
 /**
@@ -993,6 +947,9 @@ function bakery_pack_batch_label(PDO $db, int $productId, int $pieces): string
 function bakery_pack_count_breakdown(PDO $db, int $productId, int $pieces): array
 {
     $pieces = max(0, $pieces);
+    if (!function_exists('bakery_t')) {
+        require_once __DIR__ . '/i18n.php';
+    }
     $out = [
         'pieces' => $pieces,
         'pieces_per_tray' => null,
@@ -1001,12 +958,7 @@ function bakery_pack_count_breakdown(PDO $db, int $productId, int $pieces): arra
         'pieces_per_box' => null,
         'boxes' => 0,
         'box_remainder' => $pieces,
-        'label' => $pieces > 0 ? bakery_pack_label_text(
-            'pack_yield.pcs_only',
-            ['pcs' => number_format($pieces)],
-            ':pcs pcs',
-            ':pcs pzas'
-        ) : '',
+        'label' => $pieces > 0 ? bakery_t('pack_yield.pcs_only', ['pcs' => number_format($pieces)]) : '',
     ];
     if ($productId <= 0) {
         return $out;
@@ -1049,55 +1001,20 @@ function bakery_pack_count_breakdown(PDO $db, int $productId, int $pieces): arra
         return $out;
     }
 
-    $parts = [bakery_pack_label_text(
-        'pack_yield.pcs_only',
-        ['pcs' => number_format($pieces)],
-        ':pcs pcs',
-        ':pcs pzas'
-    )];
+    $parts = [bakery_t('pack_yield.pcs_only', ['pcs' => number_format($pieces)])];
     if ($out['pieces_per_tray'] && ($out['trays'] > 0 || $out['tray_remainder'] !== $pieces)) {
-        $trayBit = bakery_pack_label_text(
-            $out['trays'] === 1 ? 'pack_yield.tray_one' : 'pack_yield.tray_many',
-            ['count' => (string)$out['trays']],
-            $out['trays'] === 1 ? ':count tray' : ':count trays',
-            $out['trays'] === 1 ? ':count charola' : ':count charolas'
-        );
+        $trayBit = bakery_t($out['trays'] === 1 ? 'pack_yield.tray_one' : 'pack_yield.tray_many', ['count' => (string)$out['trays']]);
         if ($out['tray_remainder'] > 0) {
-            $trayBit .= bakery_pack_label_text(
-                'pack_yield.plus_pcs',
-                ['pcs' => (string)$out['tray_remainder']],
-                ' + :pcs pcs',
-                ' + :pcs pzas'
-            );
+            $trayBit .= bakery_t('pack_yield.plus_pcs', ['pcs' => (string)$out['tray_remainder']]);
         }
-        $parts[] = $trayBit . ' (' . bakery_pack_label_text(
-            'pack_yield.per_tray',
-            ['count' => (string)$out['pieces_per_tray']],
-            ':count/tray',
-            ':count/charola'
-        ) . ')';
+        $parts[] = $trayBit . ' (' . bakery_t('pack_yield.per_tray', ['count' => (string)$out['pieces_per_tray']]) . ')';
     }
     if ($out['pieces_per_box'] && $out['boxes'] > 0) {
-        $boxBit = bakery_pack_label_text(
-            $out['boxes'] === 1 ? 'pack_yield.box_one' : 'pack_yield.box_many',
-            ['count' => (string)$out['boxes']],
-            $out['boxes'] === 1 ? ':count box' : ':count boxes',
-            $out['boxes'] === 1 ? ':count caja' : ':count cajas'
-        );
+        $boxBit = bakery_t($out['boxes'] === 1 ? 'pack_yield.box_one' : 'pack_yield.box_many', ['count' => (string)$out['boxes']]);
         if ($out['box_remainder'] > 0) {
-            $boxBit .= bakery_pack_label_text(
-                'pack_yield.plus_pcs',
-                ['pcs' => (string)$out['box_remainder']],
-                ' + :pcs pcs',
-                ' + :pcs pzas'
-            );
+            $boxBit .= bakery_t('pack_yield.plus_pcs', ['pcs' => (string)$out['box_remainder']]);
         }
-        $parts[] = $boxBit . ' (' . bakery_pack_label_text(
-            'pack_yield.per_box',
-            ['count' => (string)$out['pieces_per_box']],
-            ':count/box',
-            ':count/caja'
-        ) . ')';
+        $parts[] = $boxBit . ' (' . bakery_t('pack_yield.per_box', ['count' => (string)$out['pieces_per_box']]) . ')';
     }
     $out['label'] = implode(' · ', $parts);
     return $out;

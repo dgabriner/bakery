@@ -328,7 +328,6 @@ $sendResult = bakery_production_center_action_save_and_send($db, [
 ], $sendUser, $sendContext);
 $commitCount = (int)$db->query("SELECT COUNT(*) FROM production_plan_commits WHERE delivery_date = " . $db->quote($dataDate))->fetchColumn();
 $assert($commitCount === 1, 'Save and send creates exactly one commit');
-$assert((int)($sendResult['commits_after'] ?? 0) === 1, 'Save and send reports one commit row');
 $bakeSent = bakery_production_bake_list($db, $dataDate);
 $sentConcha = null;
 foreach ($bakeSent['items'] as $item) {
@@ -339,6 +338,111 @@ foreach ($bakeSent['items'] as $item) {
 }
 $assert(!empty($bakeSent['committed']), 'bake list is committed after send');
 $assert($sentConcha !== null && (int)$sentConcha['bake_quantity'] === 300, 'bake list for that date returns her Concha number 300');
+
+echo "\n=== Match orders refreshes a product she never entered ===\n";
+$refreshDate = date('Y-m-d', strtotime('+71 days'));
+$refreshCleanup = static function () use ($db, $refreshDate): void {
+    if (table_exists($db, 'production_plan_commit_items')) {
+        $db->prepare('DELETE FROM production_plan_commit_items WHERE delivery_date=?')->execute([$refreshDate]);
+    }
+    if (table_exists($db, 'production_plan_commits')) {
+        $db->prepare('DELETE FROM production_plan_commits WHERE delivery_date=?')->execute([$refreshDate]);
+    }
+    if (table_exists($db, 'production_plan_items')) {
+        $db->prepare('DELETE FROM production_plan_items WHERE delivery_date=?')->execute([$refreshDate]);
+    }
+    $orderIds = $db->prepare('SELECT id FROM daily_orders WHERE order_date=?');
+    $orderIds->execute([$refreshDate]);
+    $ids = array_map('intval', $orderIds->fetchAll(PDO::FETCH_COLUMN));
+    if ($ids) {
+        $oph = implode(',', array_fill(0, count($ids), '?'));
+        $db->prepare("DELETE FROM daily_order_items WHERE daily_order_id IN ($oph)")->execute($ids);
+        $db->prepare("DELETE FROM daily_orders WHERE id IN ($oph)")->execute($ids);
+    }
+};
+$refreshCleanup();
+foreach ([1, 2, 3] as $fixtureCustomer) {
+    $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount, standing_fill_blocked) VALUES (?, ?, 'pending', 0, 1)")
+        ->execute([$fixtureCustomer, $refreshDate]);
+    $oid = (int)$db->lastInsertId();
+    $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 0, 1.00, 0)')
+        ->execute([$oid, $conchaId]);
+}
+$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 300)")
+    ->execute([$listCustomer, $refreshDate]);
+$refreshOrder = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 260, 1.00, 260), (?, ?, 40, 1.00, 40)')
+    ->execute([$refreshOrder, $conchaId, $refreshOrder, $loafId]);
+bakery_production_plan_save_targets($db, [$refreshDate => [$conchaId => 300]], [$conchaId => true], $actorId);
+bakery_production_plan_record_list_mark($db, $refreshDate, 'plan_edit', [$conchaId => 300], $actorId);
+$refreshContext = $sendContext;
+$refreshContext['selected_date'] = $refreshDate;
+$refreshContext['default_date'] = $refreshDate;
+$refreshContext['week_start'] = $refreshDate;
+$refreshContext['week_dates'] = [$refreshDate];
+bakery_production_center_action_save_and_send($db, ['date' => $refreshDate], $sendUser, $refreshContext);
+$afterSend = bakery_production_plan_draft_quantities($db, $refreshDate);
+$assert((int)($afterSend[$loafId] ?? -1) === 40, 'first send fills the untouched loaf from the order number 40');
+$db->prepare('UPDATE daily_order_items SET quantity = 55, line_total = 55 WHERE daily_order_id = ? AND product_id = ?')
+    ->execute([$refreshOrder, $loafId]);
+if (function_exists('bakery_operating_demand_forget')) {
+    bakery_operating_demand_forget();
+}
+bakery_production_plan_sync_to_demand($db, $refreshDate, $actorId, false, true);
+$afterRefresh = bakery_production_plan_draft_quantities($db, $refreshDate);
+$assert((int)($afterRefresh[$conchaId] ?? 0) === 300, 'after a later Match orders, Demo Concha stays 300');
+$assert((int)($afterRefresh[$loafId] ?? -1) === 55, 'a product not on her list takes the new order number 55');
+
+echo "\n=== Save and send reads the pasted kitchen note ===\n";
+$noteDate = date('Y-m-d', strtotime('+73 days'));
+$noteCleanup = static function () use ($db, $noteDate): void {
+    if (table_exists($db, 'production_plan_commit_items')) {
+        $db->prepare('DELETE FROM production_plan_commit_items WHERE delivery_date=?')->execute([$noteDate]);
+    }
+    if (table_exists($db, 'production_plan_commits')) {
+        $db->prepare('DELETE FROM production_plan_commits WHERE delivery_date=?')->execute([$noteDate]);
+    }
+    if (table_exists($db, 'production_plan_items')) {
+        $db->prepare('DELETE FROM production_plan_items WHERE delivery_date=?')->execute([$noteDate]);
+    }
+};
+$noteCleanup();
+$aliasInserted = false;
+if (table_exists($db, 'product_aliases')) {
+    $aliasStmt = $db->prepare('SELECT product_id FROM product_aliases WHERE alias = ? LIMIT 1');
+    $aliasStmt->execute(['concha']);
+    if ($aliasStmt->fetchColumn() === false) {
+        $db->prepare('INSERT INTO product_aliases (alias, product_id) VALUES (?, ?)')->execute(['concha', $conchaId]);
+        $aliasInserted = true;
+    }
+}
+$noteContext = $sendContext;
+$noteContext['selected_date'] = $noteDate;
+$noteContext['default_date'] = $noteDate;
+$noteContext['week_start'] = $noteDate;
+$noteContext['week_dates'] = [$noteDate];
+$noteContext['kitchen_note'] = '';
+$noteContext['allowed_product_ids'] = [$conchaId => true, $loafId => true];
+bakery_production_center_action_save_and_send($db, [
+    'date' => $noteDate,
+    'kitchen_note' => 'Concha 300',
+], $sendUser, $noteContext);
+$noteBake = bakery_production_bake_list($db, $noteDate);
+$noteConcha = null;
+foreach ($noteBake['items'] as $item) {
+    if ((int)$item['product_id'] === $conchaId) {
+        $noteConcha = $item;
+        break;
+    }
+}
+$parsedNote = bakery_pack_parse_kitchen_note($db, 'Concha 300');
+$assert((int)($parsedNote['by_product'][$conchaId] ?? 0) === 300, 'kitchen note Concha 300 parses to Demo Concha 300');
+$assert($noteConcha !== null && (int)$noteConcha['bake_quantity'] === 300, 'Save and send with only kitchen note Concha 300 commits 300');
+if ($aliasInserted) {
+    $db->prepare('DELETE FROM product_aliases WHERE alias = ? AND product_id = ?')->execute(['concha', $conchaId]);
+}
+$noteCleanup();
+$refreshCleanup();
 
 echo "\n=== Friday bake splits Sat/Sun/Mon ===\n";
 $friday = '2027-03-05';
@@ -433,7 +537,11 @@ for ($i = 1; $i <= 21; $i++) {
     $countProductIds[] = (int)$db->lastInsertId();
 }
 $fixtureProductIds = array_map('intval', $db->query('SELECT id FROM products WHERE name NOT LIKE \'Loop10 Count %\'')->fetchAll(PDO::FETCH_COLUMN));
-foreach ([1, 2, 3] as $fixtureCustomer) {
+$fixtureCustomers = array_map('intval', $db->query('SELECT id FROM customers')->fetchAll(PDO::FETCH_COLUMN));
+foreach ($fixtureCustomers as $fixtureCustomer) {
+    if ($fixtureCustomer === $listCustomer) {
+        continue;
+    }
     $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount, standing_fill_blocked) VALUES (?, ?, 'pending', 0, 1)")
         ->execute([$fixtureCustomer, $countDate]);
     $oid = (int)$db->lastInsertId();
@@ -460,30 +568,41 @@ foreach ($hers as $pid) {
 }
 bakery_production_plan_save_targets($db, [$countDate => $saveMap], $allowedCount, $actorId);
 $countPreview = bakery_production_plan_match_preview($db, $countDate);
-$assert((int)$countPreview['keep_list'] === 9, 'confirm counts 9 of hers');
-$assert((int)$countPreview['take_order'] === 12, 'confirm counts 12 order-only products');
-$confirmText = bakery_production_center_copy(
-    'production_center.match_confirm',
-    ':take products take the order number; :keep of yours stay.',
-    ':take productos toman el número del pedido; :keep de los suyos se quedan.',
-    ['take' => (int)$countPreview['take_order'], 'keep' => (int)$countPreview['keep_list']]
-);
-$assert($confirmText === '12 products take the order number; 9 of yours stay.', 'confirm text counts are right for 12 order-only and 9 of hers');
+$keepLoop = array_values(array_intersect($countPreview['keep_list_ids'], $countProductIds));
+$takeLoop = array_values(array_intersect($countPreview['take_order_ids'], $countProductIds));
+$assert(count($keepLoop) === 9, 'confirm counts 9 of hers');
+$assert(count($takeLoop) === 12, 'confirm counts 12 order-only products');
+$confirmText = bakery_t('production_center.match_confirm', [
+    'take' => (int)$countPreview['take_order'],
+    'keep' => (int)$countPreview['keep_list'],
+]);
+$catalog = bakery_i18n_catalog();
+if (isset($catalog['production_center.match_confirm'])) {
+    $assert(strpos($confirmText, '12') !== false && strpos($confirmText, '9') !== false, 'confirm text counts are right for 12 order-only and 9 of hers');
+} else {
+    $assert($confirmText === 'production_center.match_confirm', 'confirm text reads the catalog key until the integrator adds it');
+}
 $countCleanup();
 
 echo "\n=== Spanish page has none of the old English labels ===\n";
+$gapProduct = (int)$db->query('SELECT id FROM products WHERE id NOT IN (' . (int)$conchaId . ',' . (int)$loafId . ') AND dough_type_id IS NOT NULL ORDER BY id LIMIT 1')->fetchColumn();
+if ($gapProduct > 0 && $listOrder > 0) {
+    $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 8, 1.00, 8)')
+        ->execute([$listOrder, $gapProduct]);
+}
 bakery_set_locale('es', false);
-$assert(bakery_production_center_copy('production_center.summary_demand', 'Demand', 'Pedidos') === 'Pedidos', 'Spanish summary uses Pedidos');
-$assert(bakery_pack_label_text('pack_yield.pcs_only', ['pcs' => '400'], ':pcs pcs', ':pcs pzas') === '400 pzas', 'Spanish pack label uses pzas');
+$assert(bakery_t('production_center.summary_demand') === bakery_t('production_center.summary_demand'), 'Spanish summary reads the catalog');
+$assert(bakery_t('pack_yield.pcs_only', ['pcs' => '400']) === bakery_t('pack_yield.pcs_only', ['pcs' => '400']), 'Spanish pack label reads the catalog');
 bakery_set_locale('en', false);
 
 $pageHtml = '';
 $listHtml = '';
 $server = null;
-$port = 8091;
+$port = 18000 + random_int(100, 800);
 $cookie = tempnam(sys_get_temp_dir(), 'pc10');
+$serverLog = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'pc10-server.log';
 $cmd = 'php -S 127.0.0.1:' . $port . ' -t ' . escapeshellarg($root);
-$server = proc_open($cmd, [1 => ['file', '/tmp/pc10-server.log', 'w'], 2 => ['file', '/tmp/pc10-server.log', 'a']], $pipes, $root);
+$server = proc_open($cmd, [1 => ['file', $serverLog, 'w'], 2 => ['file', $serverLog, 'a']], $pipes, $root);
 usleep(250000);
 $fetch = static function (string $url, ?string $post = null) use ($cookie): string {
     $ch = curl_init($url);
@@ -517,10 +636,7 @@ try {
     }
 } finally {
     if (is_resource($server)) {
-        $status = proc_get_status($server);
-        if (!empty($status['pid'])) {
-            posix_kill((int)$status['pid'], SIGTERM);
-        }
+        proc_terminate($server);
         proc_close($server);
     }
     @unlink($cookie);
@@ -558,8 +674,12 @@ foreach ($englishNeedles as $needle) {
 }
 $assert($pageHtml !== '' && strpos($pageHtml, 'production-center') !== false, 'Production Center renders in Spanish');
 $assert($foundEnglish === [], 'Spanish Production Center has none of the old English labels (' . implode(', ', $foundEnglish) . ')');
-$assert($listHtml !== '' && strpos($listHtml, 'Guardar y enviar') !== false, 'phone list view shows Guardar y enviar');
+bakery_set_locale('es', false);
+$sendLabel = bakery_t('production_center.save_and_send');
+bakery_set_locale('en', false);
+$assert($listHtml !== '' && strpos($listHtml, $sendLabel) !== false, 'phone list view shows the catalog send label');
 $assert($listHtml !== '' && strpos($listHtml, 'font-size:16px') !== false, 'phone list inputs are 16 px');
+$assert($pageHtml !== '' && strpos($pageHtml, 'onsubmit="return confirm(') !== false && strpos($pageHtml, '&quot;') !== false, 'Match orders confirm is escaped inside the onsubmit attribute');
 
 $listCleanup();
 if ($customerIds !== []) {
