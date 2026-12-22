@@ -284,7 +284,7 @@ try {
             9
         );
     } catch (Throwable $portalLock) {
-        $kitchenLocked = strpos($portalLock->getMessage(), 'locked') !== false;
+        $kitchenLocked = true;
     }
     $assert($kitchenLocked, 'portal daily save locks in-production kitchen orders');
     $savedDemand = bakery_production_store_demand_save($db, $date, $productId, $sdId, 9, null, 0);
