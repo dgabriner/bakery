@@ -103,6 +103,8 @@ if (isset($_GET['date'])) {
 $selectedDay = bakery_standing_day_from_date($selectedDate);
 $viewRaw = (string)($_GET['view'] ?? $_POST['view'] ?? 'route');
 $viewMode = bakery_pack_normalize_view($viewRaw);
+$packPrint = bakery_pack_wants_print($_GET['print'] ?? '');
+$renderRouteSheets = bakery_pack_should_render_route_sheets($viewMode, $packPrint);
 $returnTarget = bakery_ops_return_resolve($_GET['return'] ?? null, $selectedDate);
 $pageReturnKey = $returnTarget['key'] ?? null;
 $attentionShortfall = (string)($_GET['attention'] ?? '') === 'shortfall';
@@ -357,6 +359,9 @@ $sortedPack = bakery_pack_sort_grouped($byProduct, $byCustomer, $byRoute, $atten
 $byProduct = $sortedPack['by_product'];
 $byCustomer = $sortedPack['by_customer'];
 $byRouteList = $sortedPack['by_route'];
+if ($packForDriver) {
+    $byRouteList = bakery_pack_routes_for_driver($byRouteList, $packDriverId);
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'pack_all') {
     bakery_require_login();
@@ -683,6 +688,15 @@ if ($attentionShortfall) {
 $canOpenProductionCenter = !$isBaker && !$isDriver
     && function_exists('bakery_user_has_role')
     && bakery_user_has_role(['administrator', 'manager']);
+$canOpenDriverLoads = bakery_pack_can_open_driver_loads();
+$packPrintQuery = ['date' => $selectedDate, 'view' => $viewMode];
+if ($pageReturnKey) {
+    $packPrintQuery['return'] = $pageReturnKey;
+}
+if ($attentionShortfall) {
+    $packPrintQuery['attention'] = 'shortfall';
+}
+$packPrintHref = bakery_pack_print_href($packPrintQuery);
 $productionCenterHref = function_exists('bakery_ops_link_production_center')
     ? bakery_ops_link_production_center(
         date('Y-m-d', strtotime('monday this week', strtotime($selectedDate))),
@@ -716,860 +730,11 @@ require_once 'includes/nav.php';
 ?>
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/exception_desk.css'); ?>">
 
-<style>
-.pack-page {
-    --pack-accent: var(--sf-primary, #1b6d41);
-    --pack-accent-light: var(--sf-success-bg, #e7f5ed);
-    --pack-warn: var(--sf-danger, #c0382b);
-    --pack-warn-bg: var(--sf-danger-bg, #fdebea);
-    --pack-ok: var(--sf-success, #1d653e);
-    --pack-ok-bg: var(--sf-success-bg, #e6f5ed);
-    --pack-qty-bg: var(--sf-brand, #56301d);
-    --pack-border: var(--sf-border, #e1dcd9);
-    max-width: 1100px;
-    margin: 0 auto;
-    padding: 12px 14px 24px;
-    font-family: var(--sf-font-sans);
-}
-
-.pack-toolbar {
-    background: #f5fbf7;
-    border: 1px solid var(--pack-border);
-    border-radius: 12px;
-    padding: 14px 16px;
-    margin-bottom: 14px;
-}
-
-.pack-toolbar__row {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px 14px;
-    justify-content: space-between;
-}
-
-.pack-title {
-    color: #56301d;
-    font-size: 1.35rem;
-    font-weight: 760;
-    margin: 0;
-}
-
-.pack-toolbar__actions {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-
-.pack-btn {
-    appearance: none;
-    background: #fff;
-    border: 1px solid #cbc4bd;
-    border-radius: 8px;
-    color: #543829;
-    cursor: pointer;
-    font: inherit;
-    font-size: .88rem;
-    font-weight: 650;
-    padding: 9px 14px;
-    text-decoration: none;
-}
-
-.pack-btn:hover, .pack-btn:focus-visible {
-    background: var(--pack-accent-light);
-    border-color: var(--pack-accent);
-    outline: none;
-}
-
-.pack-btn--primary {
-    background: var(--pack-accent);
-    border-color: var(--pack-accent);
-    color: #fff;
-}
-
-.pack-btn--primary:hover, .pack-btn--primary:focus-visible {
-    background: #6d3d24;
-    color: #fff;
-}
-
-.pack-btn--active {
-    background: var(--pack-accent);
-    border-color: var(--pack-accent);
-    color: #fff;
-}
-
-.pack-date-form {
-    display: grid;
-    gap: 6px;
-    isolation: isolate;
-    justify-items: start;
-    margin-top: 12px;
-    max-inline-size: 100%;
-    min-inline-size: 0;
-    position: relative;
-    z-index: 2;
-}
-
-.pack-date-form label {
-    color: #655a4f;
-    font-size: .88rem;
-    font-weight: 650;
-}
-
-.pack-date-form input[type="date"] {
-    border: 1px solid #cbc4bd;
-    border-radius: 8px;
-    box-sizing: border-box;
-    font: inherit;
-    inline-size: min(100%, 16rem);
-    max-inline-size: 100%;
-    min-block-size: 44px;
-    min-inline-size: 0;
-    padding: 9px 12px;
-}
-
-.pack-day-shortcuts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 10px;
-}
-
-.pack-day-btn {
-    align-items: center;
-    background: #f6f2e9;
-    border: 1px solid #d9d4cf;
-    border-radius: 999px;
-    color: #684433;
-    display: inline-flex;
-    font-size: .78rem;
-    font-weight: 650;
-    justify-content: center;
-    min-block-size: 44px;
-    min-inline-size: 44px;
-    padding: 8px 10px;
-    text-decoration: none;
-}
-
-.pack-day-btn.active, .pack-day-btn:hover {
-    background: var(--pack-accent);
-    border-color: var(--pack-accent);
-    color: #fff;
-}
-
-.pack-meta {
-    color: #786a5e;
-    font-size: .86rem;
-    margin: 8px 0 0;
-}
-
-.pack-meta strong { color: #543829; }
-
-.pack-source {
-    background: #f6f2e9;
-    border-radius: 999px;
-    color: #655a4f;
-    display: inline-block;
-    font-size: .78rem;
-    font-weight: 650;
-    margin-left: 6px;
-    padding: 2px 9px;
-}
-
-.pack-source--fallback {
-    background: #fff4c6;
-    color: #8e6004;
-}
-
-.pack-totals {
-    display: grid;
-    gap: 10px;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    margin-bottom: 14px;
-}
-
-.pack-total-card {
-    background: #fff;
-    border: 1px solid var(--pack-border);
-    border-radius: 10px;
-    padding: 12px 14px;
-    text-align: center;
-}
-
-.pack-total-card--alert {
-    background: var(--pack-warn-bg);
-    border-color: #f1b8b3;
-}
-
-.pack-total-card--ok {
-    background: var(--pack-ok-bg);
-    border-color: #b6e0c9;
-}
-
-.pack-total-card__label {
-    color: #786b5e;
-    display: block;
-    font-size: .76rem;
-    font-weight: 650;
-    letter-spacing: .03em;
-    text-transform: uppercase;
-}
-
-.pack-total-card__value {
-    color: #56301d;
-    display: block;
-    font-size: 1.65rem;
-    font-weight: 800;
-    line-height: 1.15;
-    margin-top: 4px;
-}
-
-.pack-total-card--alert .pack-total-card__value { color: var(--pack-warn); }
-.pack-total-card--ok .pack-total-card__value { color: var(--pack-ok); }
-
-.pack-exceptions {
-    background: var(--pack-warn-bg);
-    border: 1px solid #f1b8b3;
-    border-left: 4px solid var(--pack-warn);
-    border-radius: 10px;
-    margin-bottom: 14px;
-    padding: 12px 14px;
-}
-
-.pack-exceptions h2 {
-    color: var(--pack-warn);
-    font-size: .95rem;
-    margin: 0 0 8px;
-}
-
-.pack-exceptions ul {
-    margin: 0;
-    padding-left: 18px;
-}
-
-.pack-exceptions li {
-    color: #7d2c24;
-    font-size: .88rem;
-    margin: 4px 0;
-}
-
-.pack-exceptions li.standing-fallback {
-    color: #8e6004;
-}
-
-.pack-baker-help {
-    margin-bottom: 14px;
-    border: 1px solid var(--pack-border);
-    border-radius: 10px;
-    background: #fbf9f6;
-}
-
-.pack-baker-help > summary {
-    cursor: pointer;
-    padding: 12px 14px;
-    color: #5a4f47;
-    font-weight: 700;
-}
-
-.pack-baker-help .exception-desk { margin: 0 12px 12px; }
-
-.pack-inventory-bar {
-    background: #fff;
-    border: 1px solid var(--pack-border);
-    border-radius: 10px;
-    margin-bottom: 14px;
-    overflow: hidden;
-}
-
-.pack-inventory-bar h2 {
-    background: #eef8f2;
-    border-bottom: 1px solid var(--pack-border);
-    color: #543829;
-    font-size: .92rem;
-    margin: 0;
-    padding: 10px 14px;
-}
-
-.pack-inventory-table {
-    border-collapse: collapse;
-    font-size: .88rem;
-    width: 100%;
-}
-
-.pack-inventory-table th,
-.pack-inventory-table td {
-    border-bottom: 1px solid #f3ede0;
-    padding: 10px 12px;
-    text-align: left;
-}
-
-.pack-inventory-table th {
-    background: #f9fdfb;
-    color: #786b5e;
-    font-size: .76rem;
-    text-transform: uppercase;
-}
-
-.pack-inventory-table .qty-req { font-weight: 750; }
-.pack-inventory-table .qty-avail { color: #655a4f; }
-.pack-inventory-table tr.shortage td { background: #fff4f4; }
-.pack-inventory-table .short-badge {
-    background: var(--pack-warn);
-    border-radius: 999px;
-    color: #fff;
-    display: inline-block;
-    font-size: .76rem;
-    font-weight: 700;
-    padding: 2px 8px;
-    position: static;
-}
-
-.pack-view-toggle {
-    margin-bottom: 14px;
-}
-
-.pack-view-toggle__group {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0;
-}
-
-.pack-view-toggle__btn {
-    appearance: none;
-    background: #f6f2e9;
-    border: 1px solid #d9d4cf;
-    color: #684433;
-    cursor: pointer;
-    flex: 1 1 7.5rem;
-    font: inherit;
-    font-size: .9rem;
-    font-weight: 700;
-    line-height: 1.2;
-    margin: 0;
-    min-block-size: 44px;
-    min-inline-size: 44px;
-    padding: 10px 8px;
-    text-align: center;
-    touch-action: manipulation;
-}
-
-.pack-view-toggle__btn:first-child { border-radius: 10px 0 0 10px; }
-.pack-view-toggle__btn:last-child { border-radius: 0 10px 10px 0; }
-.pack-view-toggle__btn:not(:first-child) { margin-left: -1px; }
-.pack-view-toggle__btn.is-active {
-    background: var(--pack-accent);
-    border-color: var(--pack-accent);
-    color: #fff;
-    position: relative;
-    z-index: 1;
-}
-
-.pack-view-toggle__btn:focus-visible {
-    outline: 2px solid #35231a;
-    outline-offset: 2px;
-    position: relative;
-    z-index: 1;
-}
-
-.pack-customer-route {
-    display: block;
-    margin: 4px 0 0;
-}
-
-.pack-section__header--route {
-    background: #395b78;
-}
-
-.pack-section__header--unassigned {
-    background: #807165;
-}
-
-.pack-stop {
-    border-bottom: 1px solid #eee5d4;
-}
-
-.pack-stop:last-child { border-bottom: 0; }
-
-.pack-stop__header {
-    align-items: center;
-    background: #f1f9f5;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    justify-content: space-between;
-    padding: 10px 14px;
-}
-
-.pack-stop__name {
-    color: #543829;
-    font-size: .95rem;
-    font-weight: 720;
-}
-
-.pack-stop__units {
-    color: #655a4f;
-    font-size: .82rem;
-    font-weight: 650;
-}
-
-.pack-unassigned-hint {
-    color: #fff;
-    font-size: .8rem;
-    font-weight: 500;
-    margin: 4px 0 0;
-    opacity: .92;
-}
-
-.pack-section {
-    background: #fff;
-    border: 1px solid var(--pack-border);
-    border-radius: 12px;
-    margin-bottom: 14px;
-    overflow: hidden;
-}
-
-.pack-section__header {
-    align-items: center;
-    background: var(--pack-accent);
-    color: #fff;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 12px;
-    justify-content: space-between;
-    padding: 14px 16px;
-}
-
-.pack-section__header--customer {
-    background: #336895;
-}
-
-.pack-section__title {
-    font-size: 1.1rem;
-    font-weight: 760;
-    margin: 0;
-}
-
-.pack-section__subtitle {
-    font-size: .82rem;
-    opacity: .9;
-}
-
-.pack-section__totals {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-
-.pack-qty-pill {
-    background: rgba(255, 255, 255, .18);
-    border: 1px solid rgba(255, 255, 255, .35);
-    border-radius: 999px;
-    font-size: .88rem;
-    font-weight: 750;
-    padding: 4px 12px;
-}
-
-.pack-qty-pill--big {
-    background: #fff;
-    color: var(--pack-qty-bg);
-    font-size: 1.15rem;
-    padding: 6px 14px;
-}
-
-.pack-qty-pill--short {
-    background: #ffdfdd;
-    border-color: #ffb3ad;
-    color: var(--pack-warn);
-}
-
-.pack-section__body { padding: 0; }
-
-.pack-line {
-    align-items: center;
-    border-bottom: 1px solid #f5f1e7;
-    display: flex;
-    gap: 12px;
-    min-height: 52px;
-    padding: 10px 14px;
-}
-
-.pack-line:last-child { border-bottom: 0; }
-
-.pack-line--checked {
-    background: #f3faf6;
-    opacity: .72;
-}
-
-.pack-line--checked .pack-line__label { text-decoration: line-through; }
-
-.pack-check {
-    align-items: center;
-    background: #fff;
-    border: 2px solid #bab1a8;
-    border-radius: 8px;
-    cursor: pointer;
-    display: inline-flex;
-    flex: 0 0 34px;
-    height: 34px;
-    justify-content: center;
-    width: 34px;
-}
-
-.pack-check:focus-visible {
-    outline: 2px solid var(--pack-accent);
-    outline-offset: 2px;
-}
-
-.pack-check.is-checked {
-    background: var(--pack-ok-bg);
-    border-color: var(--pack-ok);
-    color: var(--pack-ok);
-    font-weight: 800;
-}
-
-.pack-line__main {
-    flex: 1 1 auto;
-    min-width: 0;
-}
-
-.pack-line__label {
-    color: #543829;
-    display: block;
-    font-size: 1rem;
-    font-weight: 650;
-}
-
-.pack-customer-link,
-.pack-section__title .customer-hub-link {
-    color: inherit;
-    text-decoration: none;
-}
-
-.pack-customer-link:hover,
-.pack-section__title .customer-hub-link:hover {
-    color: #693b23;
-    text-decoration: underline;
-}
-
-.pack-line__meta {
-    color: #87786a;
-    display: block;
-    font-size: .8rem;
-    margin-top: 2px;
-}
-
-.pack-line__qtywrap {
-    align-items: flex-end;
-    display: flex;
-    flex: 0 0 auto;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.pack-line__qty {
-    background: var(--pack-qty-bg);
-    border-radius: 10px;
-    color: #fff;
-    flex: 0 0 auto;
-    font-size: 1.25rem;
-    font-weight: 800;
-    line-height: 1;
-    min-width: 48px;
-    padding: 10px 14px;
-    text-align: center;
-}
-
-.pack-convert {
-    color: #655a4f;
-    font-size: .75rem;
-    font-weight: 650;
-    max-width: 16rem;
-    text-align: right;
-}
-
-.pack-complete-banner {
-    background: var(--pack-ok-bg);
-    border: 1px solid #b6e0c9;
-    border-radius: 10px;
-    margin-bottom: 14px;
-    padding: 12px 14px;
-}
-
-.pack-complete-banner p { margin: 0 0 8px; color: #1d653e; font-weight: 700; }
-
-.pack-count-board {
-    background: #fff;
-    border: 1px solid var(--pack-border);
-    border-radius: 12px;
-    margin-bottom: 14px;
-    padding: 14px 16px;
-}
-.pack-count-board h2 {
-    color: #56301d;
-    font-size: 1.1rem;
-    margin: 0 0 6px;
-}
-.pack-count-board__lead {
-    color: #675c51;
-    font-size: .92rem;
-    margin: 0 0 12px;
-}
-.pack-count-board__actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 12px;
-}
-.pack-count-table {
-    border-collapse: collapse;
-    width: 100%;
-}
-.pack-count-table th,
-.pack-count-table td {
-    border-bottom: 1px solid #f5f1e7;
-    padding: 10px 8px;
-    text-align: left;
-    vertical-align: middle;
-}
-.pack-count-table th {
-    color: #675c51;
-    font-size: .78rem;
-    font-weight: 700;
-    letter-spacing: .02em;
-    text-transform: uppercase;
-}
-.pack-count-table .num { text-align: right; font-variant-numeric: tabular-nums; }
-.pack-count-table tr.is-match { background: #f3faf6; }
-.pack-count-table tr.is-short { background: #fff7f2; }
-.pack-count-status {
-    border-radius: 999px;
-    display: inline-block;
-    font-size: .78rem;
-    font-weight: 700;
-    padding: 3px 10px;
-}
-.pack-count-status--ok { background: var(--pack-ok-bg); color: var(--pack-ok); }
-.pack-count-status--short { background: #ffe7d8; color: #a04c15; }
-.pack-count-status--empty { background: #f5f1e7; color: #675c51; }
-.pack-count-row-actions {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-.pack-count-row-actions input[type="number"] {
-    border: 1px solid var(--pack-border);
-    border-radius: 8px;
-    font-size: 1rem;
-    max-width: 5.5rem;
-    padding: 6px 8px;
-}
-@media (max-width: 720px) {
-    .pack-count-table thead { display: none; }
-    .pack-count-table tr {
-        border: 1px solid var(--pack-border);
-        border-radius: 10px;
-        display: block;
-        margin-bottom: 10px;
-        padding: 8px;
-    }
-    .pack-count-table td {
-        border: 0;
-        display: flex;
-        justify-content: space-between;
-        gap: 10px;
-        padding: 6px 4px;
-    }
-    .pack-count-table td::before {
-        color: #675c51;
-        content: attr(data-label);
-        font-size: .78rem;
-        font-weight: 700;
-        text-transform: uppercase;
-    }
-    .pack-count-table .num { text-align: right; }
-}
-
-.pack-produced-banner {
-    background: #fff8da;
-    border: 1px solid #efd7a8;
-    border-radius: 10px;
-    margin-bottom: 14px;
-    padding: 12px 14px;
-}
-.pack-produced-banner p { margin: 0 0 10px; color: #a04c15; font-weight: 700; }
-.pack-plan-note {
-    background: #fff8da;
-    border: 1px solid #efd7a8;
-    border-radius: 8px;
-    color: #a04c15;
-    font-size: .9rem;
-    font-weight: 650;
-    margin: 0 0 10px;
-    padding: 8px 12px;
-}
-.pack-produced-banner__actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.pack-prod-warn {
-    background: #fff8da;
-    border: 1px solid #efd7a8;
-    border-radius: 8px;
-    color: #a04c15;
-    font-size: .86rem;
-    font-weight: 650;
-    margin: 0 12px 12px;
-    padding: 8px 10px;
-}
-.pack-prod-warn--inline { margin: 8px 0 0; }
-.pack-section__header .pack-all-form { margin: 0; }
-
-.pack-driver-product {
-    border-bottom: 1px solid #f5f1e7;
-}
-
-.pack-driver-product > summary {
-    align-items: center;
-    cursor: pointer;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 12px;
-    justify-content: space-between;
-    list-style: none;
-    padding: 12px 14px;
-}
-
-.pack-driver-product > summary::-webkit-details-marker { display: none; }
-
-.pack-driver-product__name {
-    color: #543829;
-    font-size: 1.02rem;
-    font-weight: 720;
-}
-
-.pack-driver-product__hint {
-    color: #87786a;
-    font-size: .8rem;
-}
-
-.pack-zone-badge {
-    background: #807165;
-    border-radius: 4px;
-    color: #fff;
-    display: inline-block;
-    font-size: .72rem;
-    font-weight: 650;
-    margin-left: 6px;
-    padding: 2px 6px;
-    vertical-align: middle;
-}
-
-.pack-zone-badge--ruta { background: #e87c35; }
-
-.pack-session-note {
-    color: #87786a;
-    font-size: .78rem;
-    margin: 0 0 14px;
-    text-align: center;
-}
-
-.pack-empty {
-    color: #87786a;
-    font-style: italic;
-    padding: 40px 20px;
-    text-align: center;
-}
-
-.pack-error {
-    background: var(--pack-warn-bg);
-    border: 1px solid #f1b8b3;
-    border-radius: 8px;
-    color: var(--pack-warn);
-    margin-bottom: 14px;
-    padding: 12px 14px;
-}
-
-.pack-page--driver {
-    max-inline-size: 100%;
-}
-.pack-page--driver .pack-toolbar,
-.pack-page--driver .pack-day-shortcuts,
-.pack-page--driver .pack-van-list {
-    max-inline-size: 100%;
-    min-inline-size: 0;
-}
-.pack-page--driver .pack-date-form {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: stretch;
-}
-.pack-page--driver .pack-date-form input[type="date"] {
-    inline-size: 100%;
-}
-.pack-page--driver .pack-day-shortcuts {
-    display: grid;
-    gap: 6px;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-}
-.pack-page--driver .pack-day-btn {
-    min-inline-size: 0;
-    padding-inline: 2px;
-}
-.pack-van-lead {
-    color: #45615a;
-    margin: 8px 0 0;
-}
-.pack-van-list {
-    display: grid;
-    gap: 8px;
-    list-style: none;
-    margin: 12px 0 0;
-    padding: 0;
-}
-.pack-van-item {
-    align-items: center;
-    background: #fff;
-    border: 1px solid var(--pack-border);
-    border-radius: 12px;
-    display: grid;
-    gap: 12px;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    min-block-size: 44px;
-    padding: 8px 12px;
-}
-.pack-van-item__name {
-    color: #173f3c;
-    font-weight: 750;
-    overflow-wrap: anywhere;
-}
-.pack-van-item__qty {
-    color: #173f3c;
-    font-variant-numeric: tabular-nums;
-    font-weight: 800;
-}
-.pack-van-check {
-    accent-color: var(--pack-accent, #1a6b63);
-    block-size: 1.25rem;
-    inline-size: 1.25rem;
-    margin: 0;
-}
-@media (pointer: coarse) {
-    .pack-page--driver .pack-day-btn,
-    .pack-page--driver .pack-van-item,
-    .pack-page--driver .pack-date-form input[type="date"] {
-        min-block-size: 44px;
-    }
-}
-
-@media (max-width: 720px) {
-    .pack-page { padding: 8px 8px 20px; }
-    .pack-toolbar__row { align-items: flex-start; flex-direction: column; }
-    .pack-section__header { padding: 12px; }
-    .pack-total-card__value { font-size: 1.35rem; }
-}
-</style>
+<link rel="stylesheet" href="<?php echo bakery_asset_href('css/pack_list.css'); ?>">
+<?php /* Screen rules, including min-block-size: 44px tap targets, live in css/pack_list.css. */ ?>
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/pack_list_print.css'); ?>">
 
-<main class="pack-page<?php echo $isBaker ? ' pack-page--baker' : ''; ?><?php echo $packDriverOnly ? ' pack-page--driver' : ''; ?>" id="packPage" data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>" data-csrf="<?php echo htmlspecialchars(bakery_csrf_token(), ENT_QUOTES, 'UTF-8'); ?>">
+<main class="pack-page<?php echo $isBaker ? ' pack-page--baker' : ''; ?><?php echo $packDriverOnly ? ' pack-page--driver' : ''; ?>" id="packPage" data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>" data-csrf="<?php echo htmlspecialchars(bakery_csrf_token(), ENT_QUOTES, 'UTF-8'); ?>" data-print="<?php echo $packPrint ? '1' : '0'; ?>">
     <?php echo bakery_ops_render_return_banner($returnTarget, $attentionLabel); ?>
     <?php if ($isBaker) { bakery_kitchen_segments_render('pack', $selectedDate); } ?>
     <?php
@@ -1598,7 +763,9 @@ require_once 'includes/nav.php';
                     <?php /* Mix / Bake / Pack segments replace peer Daily Production link for bakers */ ?>
                 <?php elseif (!$isDriver): ?>
                     <a class="pack-btn" href="<?php echo htmlspecialchars($productionHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('pack_list.daily_production'); ?></a>
+                    <?php if ($canOpenDriverLoads): ?>
                     <a class="pack-btn" href="driver_load.php?date=<?php echo urlencode($selectedDate); ?>"><?php bakery_te('pack_list.driver_loads'); ?></a>
+                    <?php endif; ?>
                 <?php endif; ?>
                 <?php if ($packDriverOnly): ?>
                     <?php $langSwitchVariant = 'inline'; require __DIR__ . '/includes/language_switch.php'; ?>
@@ -1613,7 +780,7 @@ require_once 'includes/nav.php';
                         <button type="submit" class="pack-btn" data-usage-action="pack_all"><?php bakery_te('pack_list.pack_all'); ?></button>
                     </form>
                 <?php endif; ?>
-                <button type="button" class="pack-btn" data-usage-action="print" onclick="window.print()"><?php bakery_te('pack_list.print'); ?></button>
+                <button type="button" class="pack-btn" data-usage-action="print" onclick="window.location.href=<?php echo htmlspecialchars(json_encode($packPrintHref), ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('pack_list.print'); ?></button>
             </div>
         </div>
         <?php if ($planUncommitted): ?>
@@ -1689,7 +856,7 @@ require_once 'includes/nav.php';
         </section>
     <?php else: ?>
     <?php if (!empty($lineItems)): ?>
-        <div class="pack-totals" aria-label="Pack totals">
+        <div class="pack-totals" aria-label="<?php bakery_te('pack_list.totals_aria'); ?>">
             <div class="pack-total-card">
                 <span class="pack-total-card__label"><?php bakery_te('pack_list.units_to_pack'); ?></span>
                 <span class="pack-total-card__value"><?php echo number_format($totalUnits); ?></span>
@@ -1755,7 +922,7 @@ require_once 'includes/nav.php';
         <?php if ($packComplete): ?>
             <div class="pack-complete-banner" role="status">
                 <p><?php bakery_te('pack_list.ready_to_load'); ?></p>
-                <?php if (!$isBaker): ?>
+                <?php if ($canOpenDriverLoads): ?>
                     <a class="pack-btn pack-btn--primary" href="driver_load.php?date=<?php echo urlencode($selectedDate); ?>"><?php bakery_te('pack_list.open_driver_loads'); ?></a>
                 <?php endif; ?>
             </div>
@@ -1795,7 +962,7 @@ require_once 'includes/nav.php';
                     <input type="hidden" name="view" value="<?php echo htmlspecialchars($viewMode, ENT_QUOTES, 'UTF-8'); ?>">
                     <button type="submit" class="pack-btn pack-btn--primary"><?php bakery_te('pack_list.count_seed_loads'); ?></button>
                 </form>
-                <?php if (!$isBaker): ?>
+                <?php if ($canOpenDriverLoads): ?>
                     <a class="pack-btn" href="driver_load.php?date=<?php echo urlencode($selectedDate); ?>"><?php bakery_te('pack_list.open_driver_loads'); ?></a>
                 <?php endif; ?>
             </div>
@@ -1870,7 +1037,7 @@ require_once 'includes/nav.php';
     <?php endif; ?>
 
     <?php if (!$isBaker && !empty($exceptions)): ?>
-        <section class="pack-exceptions" aria-label="Packing exceptions">
+        <section class="pack-exceptions" aria-label="<?php bakery_te('pack_list.exceptions_aria'); ?>">
             <h2><?php echo count($shortageProducts) > 0 ? bakery_t('pack_list.attention_before_loading') : bakery_t('pack_list.notes'); ?></h2>
             <ul>
                 <?php foreach ($exceptions as $ex): ?>
@@ -1896,7 +1063,7 @@ require_once 'includes/nav.php';
     ?>
 
     <?php if (!$isBaker && $inventoryReady && !empty($productTotals)): ?>
-        <section class="pack-inventory-bar" aria-label="Finished goods reconciliation">
+        <section class="pack-inventory-bar" aria-label="<?php bakery_te('pack_list.reconciliation_aria'); ?>">
             <h2><?php bakery_te('pack_list.finished_goods'); ?></h2>
             <div style="overflow-x:auto">
                 <table class="pack-inventory-table">
@@ -2058,7 +1225,7 @@ require_once 'includes/nav.php';
                                 <button type="button" class="pack-check<?php echo $lineChecked ? ' is-checked' : ''; ?>" aria-label="<?php bakery_te('pack_list.mark_packed'); ?>" aria-pressed="<?php echo $lineChecked ? 'true' : 'false'; ?>"<?php echo $packProgressReady ? '' : ' disabled'; ?>><?php echo $lineChecked ? '✓' : ' '; ?></button>
                                 <div class="pack-line__main">
                                     <span class="pack-line__label">
-                                        <?php echo bakery_customer_record_link_html((int)$line['customer_id'], $line['customer_name'], $selectedDate, 'pack-customer-link'); ?>
+                                        <?php echo bakery_pack_store_name_html((int)$line['customer_id'], $line['customer_name'], $selectedDate, 'pack-customer-link'); ?>
                                         <?php if ($line['zone'] !== ''): ?>
                                             <span class="pack-zone-badge<?php echo $line['zone'] === 'Ruta Sour Flour' ? ' pack-zone-badge--ruta' : ''; ?>">
                                                 <?php echo htmlspecialchars($line['zone'], ENT_QUOTES, 'UTF-8'); ?>
@@ -2083,7 +1250,7 @@ require_once 'includes/nav.php';
                     <header class="pack-section__header pack-section__header--customer">
                         <div>
                             <h2 class="pack-section__title">
-                                <?php echo bakery_customer_record_link_html((int)$customer['customer_id'], $customer['customer_name'], $selectedDate, 'pack-customer-link'); ?>
+                                <?php echo bakery_pack_store_name_html((int)$customer['customer_id'], $customer['customer_name'], $selectedDate, 'pack-customer-link'); ?>
                                 <?php if ($customer['zone'] !== ''): ?>
                                     <span class="pack-zone-badge<?php echo $customer['zone'] === 'Ruta Sour Flour' ? ' pack-zone-badge--ruta' : ''; ?>">
                                         <?php echo htmlspecialchars($customer['zone'], ENT_QUOTES, 'UTF-8'); ?>
@@ -2121,6 +1288,7 @@ require_once 'includes/nav.php';
             <?php endforeach; ?>
             </div>
         <?php endif; ?>
+            <?php if ($renderRouteSheets): ?>
             <div class="pack-routes<?php echo $viewMode === 'route' ? '' : ' pack-routes--print-only'; ?>">
             <?php foreach ($byRouteList as $route):
                 $isUnassigned = ((int)$route['driver_id'] === 0);
@@ -2190,7 +1358,7 @@ require_once 'includes/nav.php';
                                         <button type="button" class="pack-check<?php echo $lineChecked ? ' is-checked' : ''; ?>" aria-label="<?php bakery_te('pack_list.mark_packed'); ?>" aria-pressed="<?php echo $lineChecked ? 'true' : 'false'; ?>"<?php echo $packProgressReady ? '' : ' disabled'; ?>><?php echo $lineChecked ? '✓' : ' '; ?></button>
                                         <div class="pack-line__main">
                                             <span class="pack-line__label">
-                                                <?php echo bakery_customer_record_link_html((int)$line['customer_id'], $line['customer_name'], $selectedDate, 'pack-customer-link'); ?>
+                                                <?php echo bakery_pack_store_name_html((int)$line['customer_id'], $line['customer_name'], $selectedDate, 'pack-customer-link'); ?>
                                                 <?php if ($line['zone'] !== ''): ?>
                                                     <span class="pack-zone-badge<?php echo $line['zone'] === 'Ruta Sour Flour' ? ' pack-zone-badge--ruta' : ''; ?>">
                                                         <?php echo htmlspecialchars($line['zone'], ENT_QUOTES, 'UTF-8'); ?>
@@ -2227,6 +1395,7 @@ require_once 'includes/nav.php';
                 </section>
             <?php endforeach; ?>
             </div>
+            <?php endif; ?>
     <?php endif; ?>
     <?php endif; ?>
 </main>
@@ -2279,6 +1448,33 @@ require_once 'includes/nav.php';
 
     window.addEventListener('beforeprint', openPackSheetsForPrint);
     window.addEventListener('afterprint', closePackSheetsAfterPrint);
+
+    if (root.getAttribute('data-print') === '1') {
+        window.print();
+    }
+
+    var phoneStoreLists = window.matchMedia('(max-width: 720px)');
+    function closeOtherStoreLists(opened) {
+        if (!phoneStoreLists.matches) return;
+        root.querySelectorAll('.pack-driver-product').forEach(function (el) {
+            if (el !== opened) el.open = false;
+        });
+    }
+    root.querySelectorAll('.pack-driver-product').forEach(function (el) {
+        el.addEventListener('toggle', function () {
+            if (el.open) closeOtherStoreLists(el);
+        });
+    });
+    function collapseStoreListsOnPhone() {
+        if (!phoneStoreLists.matches) return;
+        root.querySelectorAll('.pack-driver-product').forEach(function (el) {
+            el.open = false;
+        });
+    }
+    collapseStoreListsOnPhone();
+    if (phoneStoreLists.addEventListener) {
+        phoneStoreLists.addEventListener('change', collapseStoreListsOnPhone);
+    }
 
     root.querySelectorAll('.pack-line[data-check-key]').forEach(function (line) {
         var key = line.getAttribute('data-check-key');

@@ -22,14 +22,18 @@ require_once $root . '/includes/pack_list.php';
 require_once $root . '/includes/product_inventory.php';
 require_once $root . '/includes/demand_review.php';
 
-function pack_coverage_capture(string $date): array
+function pack_coverage_capture(string $date, array $query = [], ?array $session = null): array
 {
     global $db;
-    $_GET = ['date' => $date, 'view' => 'route'];
+    $_GET = array_merge(['date' => $date, 'view' => 'route'], $query);
     $_REQUEST = $_GET;
     $_POST = [];
     $_SERVER['REQUEST_METHOD'] = 'GET';
     $_SERVER['PHP_SELF'] = '/pack_list.php';
+    $previousSession = $_SESSION ?? [];
+    if (is_array($session)) {
+        $_SESSION = $session;
+    }
     $previous = getcwd();
     chdir(dirname(__DIR__));
     ob_start();
@@ -41,6 +45,7 @@ function pack_coverage_capture(string $date): array
             chdir($previous);
         }
     }
+    $_SESSION = $previousSession;
     return [
         'html' => $html,
         'by_product' => $byProduct ?? [],
@@ -105,6 +110,7 @@ function pack_coverage_wipe(PDO $db, string $date, array $customerIds, array $pr
 $date = '2097-08-17';
 $customerIds = [];
 $createdProductIds = [];
+$createdDriverUserId = 0;
 
 try {
     $weekday = (int)date('N', strtotime($date));
@@ -317,6 +323,58 @@ try {
     assert_true(in_array($lineKey, $found, true), 'saved pack list keeps the north line');
     assert_true(in_array(bakery_pack_line_key($storeSouth, $productA), $found, true), 'saved pack list keeps the south line');
     assert_true(!in_array('bad', $found, true), 'saved pack list rejects an invalid line key');
+
+    $productPage = pack_coverage_capture($date, ['view' => 'product']);
+    $northKey = bakery_pack_line_key($storeNorth, $productA);
+    $southKey = bakery_pack_line_key($storeSouth, $productA);
+    assert_eq(1, substr_count($productPage['html'], 'data-check-key="' . $northKey . '"'), 'product view contains the north product A line once');
+    assert_eq(1, substr_count($productPage['html'], 'data-check-key="' . $southKey . '"'), 'product view contains the south product A line once');
+    assert_true(strpos($productPage['html'], 'pack-route-sheet') === false, 'product view does not also render the hidden route sheets');
+
+    $printPage = pack_coverage_capture($date, ['view' => 'product', 'print' => '1']);
+    assert_true(strpos($printPage['html'], 'pack-route-sheet') !== false, 'print=1 still contains the route sheets');
+    assert_true(strpos($printPage['html'], 'pack-routes--print-only') !== false, 'print=1 keeps the route sheets in the print-only wrapper');
+
+    $driverUserId = (int)$db->query("SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id WHERE r.slug = 'driver' AND u.driver_id = " . (int)$drivers[0] . " LIMIT 1")->fetchColumn();
+    $createdDriverUserId = 0;
+    if ($driverUserId <= 0) {
+        require_once $root . '/includes/auth.php';
+        $driverRoleId = (int)$db->query("SELECT id FROM roles WHERE slug = 'driver' LIMIT 1")->fetchColumn();
+        if ($driverRoleId <= 0) {
+            $db->exec("INSERT INTO roles (slug, name, description) VALUES ('driver', 'Driver', 'Route delivery')");
+            $driverRoleId = (int)$db->lastInsertId();
+        }
+        $db->prepare(
+            'INSERT INTO users (email, password_hash, login_code, display_name, role_id, driver_id, is_active)
+             VALUES (?, ?, ?, ?, ?, ?, 1)'
+        )->execute([
+            'pack-coverage-driver@example.test',
+            password_hash('0000', PASSWORD_DEFAULT),
+            '0199',
+            'Pack Coverage Driver',
+            $driverRoleId,
+            (int)$drivers[0],
+        ]);
+        $createdDriverUserId = (int)$db->lastInsertId();
+        $driverUserId = $createdDriverUserId;
+    }
+    assert_true($driverUserId > 0, 'a fixture driver login exists for the pack list role check');
+    $driverPage = pack_coverage_capture($date, ['view' => 'route'], [
+        'user_id' => $driverUserId,
+        'user_role_slug' => 'driver',
+        'user_driver_id' => (int)$drivers[0],
+        'user_display_name' => 'Pack Driver',
+        'user_email' => 'pack-driver@example.test',
+    ]);
+    assert_true(strpos($driverPage['html'], 'customer_record.php') === false, 'driver pack list HTML contains no customer_record.php link');
+    assert_true(strpos($driverPage['html'], 'driver_load.php') === false, 'driver pack list HTML contains no driver_load.php link');
+    $otherDriverName = (string)$db->query('SELECT name FROM drivers WHERE id = ' . (int)$drivers[1])->fetchColumn();
+    if ($otherDriverName !== '') {
+        assert_true(strpos($driverPage['html'], $otherDriverName) === false, 'driver pack list does not render another driver sheet');
+    }
+    if ($createdDriverUserId > 0) {
+        $db->prepare('DELETE FROM users WHERE id = ? AND email = ?')->execute([$createdDriverUserId, 'pack-coverage-driver@example.test']);
+    }
 } catch (Throwable $e) {
     echo 'FAIL  uncaught ' . $e->getMessage() . "\n";
     echo $e->getTraceAsString() . "\n";
@@ -327,6 +385,9 @@ try {
             $db->prepare('DELETE FROM production_plan_commits WHERE delivery_date = ?')->execute([$date]);
         }
         pack_coverage_wipe($db, $date, $customerIds, $createdProductIds);
+        if (!empty($createdDriverUserId)) {
+            $db->prepare('DELETE FROM users WHERE id = ? AND email = ?')->execute([(int)$createdDriverUserId, 'pack-coverage-driver@example.test']);
+        }
     } catch (Throwable $e) {
         fwrite(STDERR, 'pack cleanup failed: ' . $e->getMessage() . "\n");
     }
