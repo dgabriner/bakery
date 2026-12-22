@@ -405,12 +405,18 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
         return [];
     }
     $cache = &bakery_production_make_ahead_cache();
-    if (isset($cache['ahead'][$bakeDate])) {
+    if (!function_exists('bakery_demand_review_memo_enabled')) {
+        require_once __DIR__ . '/demand_review.php';
+    }
+    $memoOn = bakery_demand_review_memo_enabled();
+    if ($memoOn && isset($cache['ahead'][$bakeDate])) {
         return $cache['ahead'][$bakeDate];
     }
     $daysMap = bakery_production_make_ahead_days_map($db);
     if ($daysMap === []) {
-        $cache['ahead'][$bakeDate] = [];
+        if ($memoOn) {
+            $cache['ahead'][$bakeDate] = [];
+        }
         return [];
     }
     if (!function_exists('bakery_operating_demand_by_product')) {
@@ -434,16 +440,22 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
         }
     }
     if ($windows === []) {
-        $cache['ahead'][$bakeDate] = [];
+        if ($memoOn) {
+            $cache['ahead'][$bakeDate] = [];
+        }
         return [];
     }
 
     $demandByDate = [];
     foreach (array_keys($neededDates) as $coverDate) {
-        if (!isset($cache['demand'][$coverDate])) {
-            $cache['demand'][$coverDate] = bakery_operating_demand_by_product($db, $coverDate);
+        if ($memoOn && isset($cache['demand'][$coverDate])) {
+            $demandByDate[$coverDate] = $cache['demand'][$coverDate];
+            continue;
         }
-        $demandByDate[$coverDate] = $cache['demand'][$coverDate];
+        $demandByDate[$coverDate] = bakery_operating_demand_by_product($db, $coverDate);
+        if ($memoOn) {
+            $cache['demand'][$coverDate] = $demandByDate[$coverDate];
+        }
     }
 
     $out = [];
@@ -464,7 +476,9 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
             'by_date' => $byDate,
         ];
     }
-    $cache['ahead'][$bakeDate] = $out;
+    if ($memoOn) {
+        $cache['ahead'][$bakeDate] = $out;
+    }
     return $out;
 }
 

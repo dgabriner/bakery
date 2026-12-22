@@ -27,8 +27,9 @@ if (file_exists(__DIR__ . '/schema_sql.php')) {
 /**
  * Per-request bake list and commit header. Keyed by delivery date.
  * Plan writers clear this so a save in the same request is visible.
+ * Reads use the cache only while the demand memo is on (GET/HEAD).
  *
- * @return array{commit:array<string,?array>,committed_qty:array<string,?array>,bake:array<string,array>}
+ * @return array{commit:array<string,?array>,committed_qty:array<string,?array>,bake:array<string,array>,draft:array<string,array>,summary:array<string,array>}
  */
 function &bakery_production_plan_read_cache(): array
 {
@@ -37,10 +38,14 @@ function &bakery_production_plan_read_cache(): array
         'committed_qty' => [],
         'bake' => [],
         'draft' => [],
-        'changes' => [],
         'summary' => [],
     ];
     return $cache;
+}
+
+function bakery_production_plan_read_memo_on(): bool
+{
+    return function_exists('bakery_demand_review_memo_enabled') && bakery_demand_review_memo_enabled();
 }
 
 function bakery_production_plan_read_forget(?string $date = null): void
@@ -51,16 +56,10 @@ function bakery_production_plan_read_forget(?string $date = null): void
         $cache['committed_qty'] = [];
         $cache['bake'] = [];
         $cache['draft'] = [];
-        $cache['changes'] = [];
         $cache['summary'] = [];
         return;
     }
     unset($cache['commit'][$date], $cache['committed_qty'][$date], $cache['bake'][$date], $cache['draft'][$date]);
-    foreach (array_keys($cache['changes']) as $changeKey) {
-        if (str_starts_with((string)$changeKey, $date . '|')) {
-            unset($cache['changes'][$changeKey]);
-        }
-    }
     foreach (array_keys($cache['summary']) as $summaryKey) {
         if (str_starts_with((string)$summaryKey, $date . '|')) {
             unset($cache['summary'][$summaryKey]);
@@ -134,7 +133,8 @@ function bakery_production_plan_commits_ensure(PDO $db): void
 function bakery_production_plan_commit_get(PDO $db, string $date): ?array
 {
     $cache = &bakery_production_plan_read_cache();
-    if (!empty($cache['commit'][$date])) {
+    $memoOn = bakery_production_plan_read_memo_on();
+    if ($memoOn && !empty($cache['commit'][$date])) {
         return $cache['commit'][$date];
     }
     if (!bakery_production_plan_commits_ready($db)) {
@@ -149,8 +149,11 @@ function bakery_production_plan_commit_get(PDO $db, string $date): ?array
     ');
     $stmt->execute([$date]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
-    $cache['commit'][$date] = $row ?: null;
-    return $cache['commit'][$date];
+    $commit = $row ?: null;
+    if ($memoOn) {
+        $cache['commit'][$date] = $commit;
+    }
+    return $commit;
 }
 
 /**
@@ -319,11 +322,14 @@ function bakery_production_plan_save_target_cas(
 function bakery_production_plan_draft_quantities(PDO $db, string $date): array
 {
     $cache = &bakery_production_plan_read_cache();
-    if (isset($cache['draft'][$date])) {
+    $memoOn = bakery_production_plan_read_memo_on();
+    if ($memoOn && isset($cache['draft'][$date])) {
         return $cache['draft'][$date];
     }
     if (!table_exists($db, 'production_plan_items')) {
-        $cache['draft'][$date] = [];
+        if ($memoOn) {
+            $cache['draft'][$date] = [];
+        }
         return [];
     }
     $stmt = $db->prepare('
@@ -336,7 +342,9 @@ function bakery_production_plan_draft_quantities(PDO $db, string $date): array
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $out[(int)$row['product_id']] = (int)$row['planned_quantity'];
     }
-    $cache['draft'][$date] = $out;
+    if ($memoOn) {
+        $cache['draft'][$date] = $out;
+    }
     return $out;
 }
 
@@ -348,7 +356,8 @@ function bakery_production_plan_draft_quantities(PDO $db, string $date): array
 function bakery_production_plan_committed_quantities(PDO $db, string $date, ?array $knownCommit = null): ?array
 {
     $cache = &bakery_production_plan_read_cache();
-    if (array_key_exists($date, $cache['committed_qty'])) {
+    $memoOn = bakery_production_plan_read_memo_on();
+    if ($memoOn && array_key_exists($date, $cache['committed_qty'])) {
         return $cache['committed_qty'][$date];
     }
     $commit = $knownCommit ?? bakery_production_plan_commit_get($db, $date);
@@ -366,12 +375,16 @@ function bakery_production_plan_committed_quantities(PDO $db, string $date, ?arr
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $out[(int)$row['product_id']] = (int)$row['committed_quantity'];
         }
-        $cache['committed_qty'][$date] = $out;
+        if ($memoOn) {
+            $cache['committed_qty'][$date] = $out;
+        }
         return $out;
     }
     // Header exists but snapshot table is missing — use current saved items.
     $draft = bakery_production_plan_draft_quantities($db, $date);
-    $cache['committed_qty'][$date] = $draft;
+    if ($memoOn) {
+        $cache['committed_qty'][$date] = $draft;
+    }
     return $draft;
 }
 
@@ -726,15 +739,20 @@ function bakery_production_plan_commits_for_dates(PDO $db, array $dates): array
     $stmt->execute(array_values($dates));
     $out = [];
     $cache = &bakery_production_plan_read_cache();
+    $memoOn = bakery_production_plan_read_memo_on();
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $day = (string)$row['delivery_date'];
         $out[$day] = $row;
-        $cache['commit'][$day] = $row;
+        if ($memoOn) {
+            $cache['commit'][$day] = $row;
+        }
     }
-    foreach ($dates as $day) {
-        $day = (string)$day;
-        if (!array_key_exists($day, $cache['commit'])) {
-            $cache['commit'][$day] = null;
+    if ($memoOn) {
+        foreach ($dates as $day) {
+            $day = (string)$day;
+            if (!array_key_exists($day, $cache['commit'])) {
+                $cache['commit'][$day] = null;
+            }
         }
     }
     return $out;
