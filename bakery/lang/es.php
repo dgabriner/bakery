@@ -5508,7 +5508,7 @@ return [
     'billing.cod_day_date' => 'Fecha de entrega',
     'billing.cod_day_show' => 'Ver el día',
     'billing.cod_day_empty' => 'No hay paradas COD en este día.',
-    'billing.cod_driver' => 'Conductor',
+    'billing.cod_driver' => 'Repartidor',
     'billing.cod_stops' => 'Paradas',
     'billing.cod_expected' => 'Esperado',
     'billing.cod_collected' => 'Cobrado',

@@ -535,6 +535,19 @@ function bakery_stop_closeout_fail(PDO $db, int $assignmentId, array $input): ar
     ];
 }
 
+/** A carry target date as the manager reads it (weekday and date), or the raw value if it does not parse. */
+function bakery_stop_closeout_date_label(string $date): string
+{
+    if ($date === '' || !function_exists('bakery_localized_date_label')) {
+        return $date;
+    }
+    try {
+        return bakery_localized_date_label(new DateTimeImmutable($date), false, true);
+    } catch (Throwable $e) {
+        return $date;
+    }
+}
+
 /**
  * Place a pan dulce carry at once so an old request cannot expire overnight.
  *
@@ -580,6 +593,16 @@ function bakery_stop_closeout_carry(PDO $db, int $assignmentId, ?int $userId = n
             'carry_request_id' => (int)($request['id'] ?? 0),
         ];
         $placed = bakery_pan_carry_place($db, $placeStop, $targetDate);
+        // Check the outcome before committing, so a carry the target day refused leaves no
+        // request row behind (a saved non-request row would block every later carry).
+        $outcome = (string)($placed['outcome'] ?? 'skipped');
+        if (!in_array($outcome, ['carried', 'restored', 'deduped'], true)) {
+            throw new RuntimeException(bakery_stop_closeout_text(
+                'stop_closeout.carry_failed',
+                [],
+                'That stop could not be carried.'
+            ));
+        }
         if ($ownTransaction) {
             $db->commit();
         }
@@ -588,14 +611,6 @@ function bakery_stop_closeout_carry(PDO $db, int $assignmentId, ?int $userId = n
             $db->rollBack();
         }
         throw $e;
-    }
-    $outcome = (string)($placed['outcome'] ?? 'skipped');
-    if (!in_array($outcome, ['carried', 'restored', 'deduped'], true)) {
-        throw new RuntimeException(bakery_stop_closeout_text(
-            'stop_closeout.carry_failed',
-            [],
-            'That stop could not be carried.'
-        ));
     }
     return [
         'outcome' => $outcome,
@@ -661,7 +676,7 @@ function bakery_stop_closeout_handle_post(PDO $db, array $post): string
         } else {
             $flash['message'] = bakery_stop_closeout_text(
                 'stop_closeout.carried_done',
-                ['store' => $flash['customer_name'], 'date' => (string)($result['target_date'] ?? '')],
+                ['store' => $flash['customer_name'], 'date' => bakery_stop_closeout_date_label((string)($result['target_date'] ?? ''))],
                 $flash['customer_name'] . ' carried to ' . (string)($result['target_date'] ?? '') . '.'
             );
         }
