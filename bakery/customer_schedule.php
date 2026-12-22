@@ -103,6 +103,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $stmt = $db->prepare("INSERT INTO standing_routes (customer_id, driver_id, day_of_week) VALUES (?, ?, ?)");
                 $stmt->execute([$customerId, $driverId, $dayOfWeek]);
             }
+            // A new route day starts from the store's regular order.
+            require_once __DIR__ . '/includes/customer_order_mutations.php';
+            bakery_customer_seed_route_day_standing($db, (int)$customerId, (int)$dayOfWeek);
         }
         
         echo json_encode(['success' => true]);

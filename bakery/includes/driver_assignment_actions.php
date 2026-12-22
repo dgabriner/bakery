@@ -320,6 +320,9 @@ function bakery_driver_assignment_action_save_standing_route(PDO $db, array $inp
         if ($driverId > 0) {
             $stmt = $db->prepare('INSERT INTO standing_routes (driver_id, customer_id, day_of_week) VALUES (?, ?, ?)');
             $stmt->execute([$driverId, $customerId, $dayOfWeek]);
+            // A new route day starts from the store's regular order.
+            require_once __DIR__ . '/customer_order_mutations.php';
+            bakery_customer_seed_route_day_standing($db, $customerId, $dayOfWeek);
         }
         if ($own) {
             $db->commit();

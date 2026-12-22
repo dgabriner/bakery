@@ -637,8 +637,162 @@ function bakery_customer_weekday_has_standing(PDO $db, int $customerId, string $
 }
 
 /**
+ * The customer's regular order, read from their other standing days.
+ *
+ * Picks the order most of their days share. A tie goes to the day with more
+ * products, then the smaller total (never over-order a new day), then the
+ * earlier weekday. Returns [] when the customer has no standing anywhere
+ * except $excludeDay.
+ *
+ * @return array{day:int, lines:array<int,array{product_id:int,quantity:int}>}|array{}
+ */
+function bakery_customer_regular_standing_day(PDO $db, int $customerId, int $excludeDay = 0): array
+{
+    $excludeDay = $excludeDay > 0 ? bakery_normalize_standing_day($excludeDay) : 0;
+    $byDay = [];
+    foreach (bakery_customer_standing_lines($db, $customerId) as $line) {
+        $day = (int)$line['day_of_week'];
+        $qty = (int)$line['quantity'];
+        if ($day === $excludeDay || $qty <= 0) {
+            continue;
+        }
+        $byDay[$day][(int)$line['product_id']] = $qty;
+    }
+    if ($byDay === []) {
+        return [];
+    }
+
+    $groups = [];
+    foreach ($byDay as $day => $qtyByProduct) {
+        ksort($qtyByProduct);
+        $key = json_encode($qtyByProduct);
+        if (!isset($groups[$key])) {
+            $groups[$key] = [
+                'days' => 0,
+                'first_day' => $day,
+                'products' => count($qtyByProduct),
+                'total' => array_sum($qtyByProduct),
+                'lines' => $qtyByProduct,
+            ];
+        }
+        $groups[$key]['days']++;
+        $groups[$key]['first_day'] = min($groups[$key]['first_day'], $day);
+    }
+    usort($groups, static function (array $a, array $b): int {
+        return [$b['days'], $b['products'], $a['total'], $a['first_day']]
+            <=> [$a['days'], $a['products'], $b['total'], $b['first_day']];
+    });
+    $best = $groups[0];
+    $lines = [];
+    foreach ($best['lines'] as $productId => $qty) {
+        $lines[] = ['product_id' => (int)$productId, 'quantity' => (int)$qty];
+    }
+    return ['day' => (int)$best['first_day'], 'lines' => $lines];
+}
+
+/**
+ * A Pan Dulce store: a store Pan Dulce price above zero, Pan Dulce in its
+ * standing order, or Pan Dulce on a dated order in the last 90 days.
+ */
+function bakery_customer_is_pan_dulce_store(PDO $db, int $customerId): bool
+{
+    if ($customerId <= 0) {
+        return false;
+    }
+    if (function_exists('column_exists') && column_exists($db, 'customers', 'default_pan_dulce_price')) {
+        $priceStmt = $db->prepare('SELECT default_pan_dulce_price FROM customers WHERE id = ?');
+        $priceStmt->execute([$customerId]);
+        $raw = $priceStmt->fetchColumn();
+        if ($raw !== false && $raw !== null && is_numeric($raw) && (float)$raw > 0) {
+            return true;
+        }
+    }
+    $panDulceProduct = "
+        JOIN products p ON p.id = x.product_id
+        JOIN dough_types dt ON dt.id = p.dough_type_id
+        JOIN product_lines pl ON pl.id = dt.product_line_id AND pl.name = 'Pan Dulce'";
+    $standing = $db->prepare(
+        "SELECT 1 FROM standing_orders x {$panDulceProduct}
+         WHERE x.customer_id = ? AND x.quantity > 0 LIMIT 1"
+    );
+    $standing->execute([$customerId]);
+    if ($standing->fetchColumn()) {
+        return true;
+    }
+    $dated = $db->prepare(
+        "SELECT 1 FROM daily_order_items x {$panDulceProduct}
+         JOIN daily_orders do ON do.id = x.daily_order_id
+         WHERE do.customer_id = ? AND x.quantity > 0 AND do.order_date >= ?
+         LIMIT 1"
+    );
+    $dated->execute([$customerId, date('Y-m-d', strtotime('-90 days'))]);
+    return (bool)$dated->fetchColumn();
+}
+
+/**
+ * Starting order for a store put on a route day that has no standing order:
+ * its regular order from other days, else the 1× Pan Dulce standard for a
+ * Pan Dulce store, else nothing (the manager enters it).
+ *
+ * @return array{source:string, from_day:int, lines:array<int,array{product_id:int,quantity:int}>}
+ *   source: regular_day | pan_dulce_1x | none
+ */
+function bakery_customer_route_day_starting_lines(PDO $db, int $customerId, int $dayOfWeek): array
+{
+    $regular = bakery_customer_regular_standing_day($db, $customerId, $dayOfWeek);
+    if ($regular !== []) {
+        return ['source' => 'regular_day', 'from_day' => $regular['day'], 'lines' => $regular['lines']];
+    }
+    if (bakery_customer_is_pan_dulce_store($db, $customerId)) {
+        require_once __DIR__ . '/pan_dulce_standards.php';
+        $lines = [];
+        foreach (bakery_pan_dulce_standard_demand_lines($db, 1.0) as $line) {
+            $lines[] = ['product_id' => (int)$line['product_id'], 'quantity' => (int)$line['quantity']];
+        }
+        if ($lines !== []) {
+            return ['source' => 'pan_dulce_1x', 'from_day' => 0, 'lines' => $lines];
+        }
+    }
+    return ['source' => 'none', 'from_day' => 0, 'lines' => []];
+}
+
+/**
+ * A store was just put on a route for this weekday. If that weekday has no
+ * standing order, write its starting order (see
+ * bakery_customer_route_day_starting_lines) as the weekday's standing order.
+ * Never changes a weekday that already has standing quantities.
+ *
+ * @return array{source:string, from_day:int, lines_written:int}
+ *   source: existing | regular_day | pan_dulce_1x | none
+ */
+function bakery_customer_seed_route_day_standing(PDO $db, int $customerId, int $dayOfWeek): array
+{
+    $dayOfWeek = bakery_normalize_standing_day($dayOfWeek);
+    $result = ['source' => 'none', 'from_day' => 0, 'lines_written' => 0];
+    if ($customerId <= 0 || $dayOfWeek < 1 || $dayOfWeek > 7) {
+        return $result;
+    }
+    foreach (bakery_customer_standing_lines($db, $customerId, $dayOfWeek) as $line) {
+        if ((int)($line['quantity'] ?? 0) > 0) {
+            $result['source'] = 'existing';
+            return $result;
+        }
+    }
+    $start = bakery_customer_route_day_starting_lines($db, $customerId, $dayOfWeek);
+    $result['source'] = $start['source'];
+    $result['from_day'] = $start['from_day'];
+    foreach ($start['lines'] as $line) {
+        bakery_standing_order_upsert($db, $customerId, (int)$line['product_id'], $dayOfWeek, (int)$line['quantity']);
+        $result['lines_written']++;
+    }
+    return $result;
+}
+
+/**
  * If this weekday has no standing demand and the dated order is empty, fill
- * the dated order with the standard 1× Pan Dulce mix. Never writes standing.
+ * the dated order with the store's regular order from its other standing days,
+ * or the standard 1× Pan Dulce mix for a Pan Dulce store. A store with neither
+ * stays empty for the manager to enter. Never writes standing.
  *
  * @param array<string,mixed>|null $customer
  * @return array{filled:bool,source:string,item_count:int}
@@ -681,6 +835,43 @@ function bakery_customer_fill_empty_dated_order_from_standard(
     }
     if (bakery_customer_weekday_has_standing($db, $customerId, $date)) {
         $result['source'] = 'standing';
+        return $result;
+    }
+
+    $regular = bakery_customer_regular_standing_day($db, $customerId, bakery_standing_day_from_date($date));
+    if ($regular !== []) {
+        if (!$customer || !isset($customer['pricing_tier'])) {
+            $custStmt = $db->prepare('SELECT * FROM customers WHERE id = ?');
+            $custStmt->execute([$customerId]);
+            $customer = $custStmt->fetch(PDO::FETCH_ASSOC) ?: ['id' => $customerId];
+        }
+        $ins = $db->prepare(
+            'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
+             VALUES (?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE quantity = VALUES(quantity), unit_price = VALUES(unit_price),
+                 line_total = VALUES(line_total)'
+        );
+        $written = 0;
+        foreach ($regular['lines'] as $line) {
+            $product = bakery_customer_product_row($db, (int)$line['product_id']);
+            if (!$product) {
+                continue;
+            }
+            $qty = (int)$line['quantity'];
+            $unitPrice = bakery_resolve_customer_price($db, $customer, $product);
+            $ins->execute([$dailyOrderId, (int)$line['product_id'], $qty, $unitPrice, round($qty * $unitPrice, 2)]);
+            $written++;
+        }
+        bakery_customer_update_daily_total($db, $dailyOrderId);
+        if ($written > 0) {
+            $result['filled'] = true;
+            $result['source'] = 'regular_day';
+            $result['item_count'] = $written;
+            return $result;
+        }
+    }
+
+    if (!bakery_customer_is_pan_dulce_store($db, $customerId)) {
         return $result;
     }
 
