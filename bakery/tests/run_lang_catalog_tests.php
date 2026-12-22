@@ -118,5 +118,26 @@ lang_catalog_assert(
     $missingEs === [] && $missingEn === []
 );
 
+$standingKeys = [
+    'daily_orders.visit_use_standing' => 'Fijo',
+    'daily_orders.visit_col_standing' => 'Fijo (:day)',
+    'distribution.source_badge_standing' => 'Fijo',
+    'distribution.origin_standing' => 'Fijo :count',
+    'route_manager.pickup_standing' => 'fijo :n',
+];
+foreach ($standingKeys as $standingKey => $standingEs) {
+    lang_catalog_assert(
+        $standingKey . ' Spanish uses Fijo',
+        isset($en[$standingKey], $es[$standingKey])
+            && $es[$standingKey] === $standingEs
+            && $es[$standingKey] !== $en[$standingKey]
+    );
+}
+lang_catalog_assert(
+    'sfb.community_category_formula Spanish is Fórmula',
+    ($es['sfb.community_category_formula'] ?? '') === 'Fórmula'
+        && ($en['sfb.community_category_formula'] ?? '') === 'Formula'
+);
+
 echo $failures . " failed\n";
 exit($failures === 0 ? 0 : 1);

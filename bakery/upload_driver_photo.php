@@ -19,7 +19,7 @@ ini_set('display_errors', 0);
 
 try {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        throw new Exception('POST required');
+        throw new Exception(bakery_t('driver.photo_post_required'));
     }
 
     $action = isset($_POST['action']) ? trim((string)$_POST['action']) : 'upload';
@@ -44,7 +44,7 @@ try {
             break;
 
         default:
-            throw new Exception('Unknown action');
+            throw new Exception(bakery_t('driver.unknown_action'));
     }
 } catch (Throwable $e) {
     if (!headers_sent()) {
@@ -97,7 +97,7 @@ function bakery_resolve_store_photo_driver_id(PDO $db, int $requestedDriverId, i
     }
 
     if (!$isStaffSupervisor) {
-        throw new Exception('driver_id is required');
+        throw new Exception(bakery_t('driver.photo_driver_required'));
     }
 
     if (function_exists('bakery_get_selected_driver_id')) {
@@ -149,7 +149,7 @@ function bakery_resolve_store_photo_driver_id(PDO $db, int $requestedDriverId, i
         $fallbackId = (int)$db->query('SELECT id FROM drivers ORDER BY id ASC LIMIT 1')->fetchColumn();
     }
     if ($fallbackId <= 0) {
-        throw new Exception('No driver profile available to record store photo');
+        throw new Exception(bakery_t('driver.photo_no_driver_profile'));
     }
     return $fallbackId;
 }
@@ -160,10 +160,10 @@ function bakery_require_photo_ids() {
     $date = isset($_POST['date']) ? trim((string)$_POST['date']) : date('Y-m-d');
 
     if ($driverId <= 0 || $customerId <= 0) {
-        throw new Exception('driver_id and customer_id are required');
+        throw new Exception(bakery_t('driver.photo_driver_customer_required'));
     }
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
-        throw new Exception('Invalid date format');
+        throw new Exception(bakery_t('driver.photo_invalid_date'));
     }
 
     return [$driverId, $customerId, $date];
@@ -179,10 +179,10 @@ function bakery_list_driver_photos(PDO $db, PhotoHandler $photoHandler) {
     $canViewAllStorePhotos = in_array($role, ['administrator', 'manager'], true);
 
     if ($customerId <= 0) {
-        throw new Exception('customer_id is required');
+        throw new Exception(bakery_t('driver.photo_customer_required'));
     }
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
-        throw new Exception('Invalid date format');
+        throw new Exception(bakery_t('driver.photo_invalid_date'));
     }
 
     if (($allDrivers || $driverId <= 0) && $canViewAllStorePhotos) {
@@ -218,7 +218,7 @@ function bakery_delete_driver_photo(PDO $db, PhotoHandler $photoHandler) {
     $driverId = isset($_POST['driver_id']) ? (int)$_POST['driver_id'] : 0;
     $photoId = isset($_POST['photo_id']) ? (int)$_POST['photo_id'] : 0;
     if ($photoId <= 0) {
-        throw new Exception('photo_id is required');
+        throw new Exception(bakery_t('driver.photo_id_required'));
     }
     $isSupervisor = function_exists('bakery_user_has_role') && bakery_user_has_role(['administrator', 'manager']);
     if ($driverId <= 0 && $isSupervisor) {
@@ -226,13 +226,13 @@ function bakery_delete_driver_photo(PDO $db, PhotoHandler $photoHandler) {
         $ownerStmt->execute([$photoId]);
         $ownerRow = $ownerStmt->fetch(PDO::FETCH_ASSOC);
         if (!$ownerRow) {
-            throw new Exception('Photo not found');
+            throw new Exception(bakery_t('driver.photo_not_found'));
         }
         $driverId = (int)$ownerRow['driver_id'];
         $deliveryDate = (string)$ownerRow['delivery_date'];
     } else {
         if ($driverId <= 0) {
-            throw new Exception('driver_id and photo_id are required');
+            throw new Exception(bakery_t('driver.photo_driver_and_photo_required'));
         }
         $photoDate = $db->prepare('SELECT delivery_date FROM driver_photos WHERE id = ? AND driver_id = ? LIMIT 1');
         $photoDate->execute([$photoId, $driverId]);
@@ -248,7 +248,7 @@ function bakery_delete_driver_photo(PDO $db, PhotoHandler $photoHandler) {
                 }
             }
             if ($deliveryDate === '') {
-                throw new Exception('Photo not found');
+                throw new Exception(bakery_t('driver.photo_not_found'));
             }
         }
     }
@@ -256,12 +256,12 @@ function bakery_delete_driver_photo(PDO $db, PhotoHandler $photoHandler) {
 
     $result = $photoHandler->deletePhoto($db, $photoId, $driverId);
     if (empty($result['success'])) {
-        throw new Exception($result['error'] ?? 'Delete failed');
+        throw new Exception($result['error'] ?? bakery_t('driver.photo_delete_failed'));
     }
 
     return [
         'success' => true,
-        'message' => 'Photo removed',
+        'message' => bakery_t('driver.photo_removed'),
         'photo_id' => $photoId,
     ];
 }
@@ -279,10 +279,10 @@ function bakery_upload_driver_photo(PDO $db, PhotoHandler $photoHandler) {
     $clientRequestId = bakery_normalize_client_request_id($_POST['client_request_id'] ?? '');
 
     if ($customerId <= 0) {
-        throw new Exception('customer_id is required');
+        throw new Exception(bakery_t('driver.photo_customer_required'));
     }
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
-        throw new Exception('Invalid date format');
+        throw new Exception(bakery_t('driver.photo_invalid_date'));
     }
 
     $user = function_exists('bakery_current_user') ? bakery_current_user() : null;
@@ -290,7 +290,7 @@ function bakery_upload_driver_photo(PDO $db, PhotoHandler $photoHandler) {
     $isStaffSupervisor = in_array($role, ['administrator', 'manager'], true);
 
     if (!$storeVisit && !$isStaffSupervisor && ($requestedDriverId <= 0 || $dailyOrderId <= 0)) {
-        throw new Exception('driver_id, customer_id, and daily_order_id are required');
+        throw new Exception(bakery_t('driver.photo_driver_customer_order_required'));
     }
 
     $driverId = bakery_resolve_store_photo_driver_id($db, $requestedDriverId, $customerId, $dailyOrderId, $date);
@@ -335,13 +335,13 @@ function bakery_upload_driver_photo(PDO $db, PhotoHandler $photoHandler) {
 
     if (!$assignment) {
         if (!$storeVisit && !$isStaffSupervisor) {
-            throw new Exception('No delivery assignment found for this stop on the selected date');
+            throw new Exception(bakery_t('driver.photo_no_assignment'));
         }
         $custStmt = $db->prepare('SELECT id, name FROM customers WHERE id = ? LIMIT 1');
         $custStmt->execute([$customerId]);
         $customerRow = $custStmt->fetch(PDO::FETCH_ASSOC);
         if (!$customerRow) {
-            throw new Exception('Store not found');
+            throw new Exception(bakery_t('driver.photo_store_not_found'));
         }
 
         $stopStmt = $db->prepare(
@@ -395,7 +395,7 @@ function bakery_upload_driver_photo(PDO $db, PhotoHandler $photoHandler) {
     }
 
     if (!isset($_FILES['photo']) || !is_array($_FILES['photo'])) {
-        throw new Exception('Photo file is required');
+        throw new Exception(bakery_t('driver.photo_file_required'));
     }
 
     $uploadResult = $photoHandler->processUpload(
@@ -409,7 +409,7 @@ function bakery_upload_driver_photo(PDO $db, PhotoHandler $photoHandler) {
     );
 
     if (empty($uploadResult['success'])) {
-        throw new Exception($uploadResult['error'] ?? 'Photo upload failed');
+        throw new Exception($uploadResult['error'] ?? bakery_t('driver.photo_upload_failed'));
     }
 
     $photoData = $uploadResult['data'];
@@ -453,7 +453,7 @@ function bakery_upload_driver_photo(PDO $db, PhotoHandler $photoHandler) {
                 return $response;
             }
         }
-        throw new Exception($saveResult['error'] ?? 'Failed to save photo metadata');
+        throw new Exception($saveResult['error'] ?? bakery_t('driver.photo_save_failed'));
     }
 
     $response = $photoHandler->buildUploadSuccessResponse($assignment, $photoData, $saveResult['photo_id']);
