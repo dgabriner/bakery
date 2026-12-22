@@ -12,12 +12,12 @@ require_once __DIR__ . '/ui.php';
 
 function bakery_baker_stock_tab_open(): bool
 {
-    return (string)($_GET['inventory'] ?? $_POST['inventory'] ?? '') === '1';
+    return (string)($_GET['stage'] ?? $_POST['stage'] ?? '') === 'inventory';
 }
 
 function bakery_baker_stock_href(string $date): string
 {
-    return 'baker_day.php?' . http_build_query(['date' => $date, 'inventory' => '1']);
+    return 'baker_day.php?' . http_build_query(['stage' => 'inventory', 'date' => $date]);
 }
 
 function bakery_baker_stock_render_tab_button(string $date): void
@@ -36,11 +36,11 @@ function bakery_baker_stock_render_tab_button(string $date): void
 function bakery_baker_stock_render_panel(PDO $db, ?array $user, $bakerLineIds, string $date): void
 {
     $open = bakery_baker_stock_tab_open();
-    $css = function_exists('bakery_asset_href') ? bakery_asset_href('css/baker_stock.css') : 'css/baker_stock.css';
-    echo '<link rel="stylesheet" href="' . bakery_ui_h($css) . '">';
     if (!$open) {
         return;
     }
+    $css = function_exists('bakery_asset_href') ? bakery_asset_href('css/baker_stock.css') : 'css/baker_stock.css';
+    echo '<link rel="stylesheet" href="' . bakery_ui_h($css) . '">';
 
     $userId = (int)($user['id'] ?? 0);
     $rows = bakery_ingredient_stock_list($db, [
@@ -153,11 +153,13 @@ function bakery_baker_stock_render_item(array $item): void
     }
     echo '</div>';
     echo '<p class="bs-meta">';
+    echo '<span class="bs-counted">';
     if ($item['counted_label'] !== '') {
         echo bakery_ui_h($item['counted_label']);
     } else {
         echo bakery_ui_h(bakery_t('ingredient_stock.not_counted'));
     }
+    echo '</span>';
     if (!empty($item['package_label'])) {
         echo ' · ' . bakery_ui_h((string)$item['package_label']);
     }
@@ -262,6 +264,6 @@ function bakery_baker_stock_handle_post(PDO $db, ?array $user, bool $wantsJson):
         exit;
     }
     $date = (string)($_POST['date'] ?? date('Y-m-d'));
-    header('Location: baker_day.php?' . http_build_query(['date' => $date, 'inventory' => '1']));
+    header('Location: baker_day.php?' . http_build_query(['stage' => 'inventory', 'date' => $date]));
     exit;
 }

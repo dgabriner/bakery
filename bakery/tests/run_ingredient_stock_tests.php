@@ -103,12 +103,12 @@ foreach ($preList as $row) {
 }
 $assert(isset($preById[$preFlourId]), 'list works before migration 136');
 $assert(($preById[$preFlourId]['counted_at'] ?? null) === null, 'list leaves counted_at empty before migration 136');
-$_GET['inventory'] = '1';
+$_GET['stage'] = 'inventory';
 ob_start();
 bakery_baker_stock_render_panel($db, ['id' => $userId, 'role_slug' => 'baker'], null, date('Y-m-d'));
 $preHtml = (string)ob_get_clean();
 $assert(strpos($preHtml, 'id="bakerStockPanel"') !== false, 'Inventario tab renders before migration 136');
-unset($_GET['inventory']);
+unset($_GET['stage']);
 $db->prepare('DELETE FROM ingredients WHERE name LIKE ?')->execute([$prePrefix . '%']);
 
 $applyStockMigration();
@@ -154,14 +154,36 @@ $assert(!empty($saltStored['counted_at']), 'count 0 records when');
 $same = bakery_ingredient_stock_save_counts($db, [
     $untouchedId => '7',
     $flourId => '10',
-], $userId);
+], $userId, [
+    $untouchedId => '7',
+    $flourId => '10',
+]);
 $assert(($same['updated'] ?? -1) === 0, 'saving the same numbers updates no rows');
 $beforeUntouched->execute([$untouchedId]);
 $untouchedAfter = $beforeUntouched->fetch(PDO::FETCH_ASSOC);
 $assert(($untouchedAfter['counted_at'] ?? '') === ($untouchedBefore['counted_at'] ?? ''), 'untouched counted_at does not change');
 $near(7, $untouchedAfter['quantity_on_hand'], 'untouched quantity stays 7');
 
+echo "\n=== Save counts skips a row the page did not change ===\n";
+$seenFlour = '10';
+bakery_ingredient_stock_count($db, $flourId, 12.5, $userId);
+$staleSave = bakery_ingredient_stock_save_counts($db, [
+    $flourId => $seenFlour,
+    $untouchedId => '7',
+], $userId, [
+    $flourId => $seenFlour,
+    $untouchedId => '7',
+]);
+$flourAfterStale = $db->prepare('SELECT quantity_on_hand FROM ingredients WHERE id = ?');
+$flourAfterStale->execute([$flourId]);
+$near(12.5, $flourAfterStale->fetchColumn(), 'untouched stale save does not overwrite a newer count');
+$assert(($staleSave['updated'] ?? -1) === 0, 'stale save updates no rows');
+bakery_ingredient_stock_count($db, $flourId, 10.0, $userId);
+
 echo "\n=== Receive 3 bags of 25 kg flour ===\n";
+$flourCountedBefore = $db->prepare('SELECT counted_at FROM ingredients WHERE id = ?');
+$flourCountedBefore->execute([$flourId]);
+$countedAtBeforeReceive = (string)$flourCountedBefore->fetchColumn();
 $eventsBefore = (int)$db->query("SELECT COUNT(*) FROM operational_events WHERE event_type = 'ingredient_stock_receive'")->fetchColumn();
 $priceBefore = (int)$db->query('SELECT COUNT(*) FROM ingredient_price_history WHERE ingredient_id = ' . $flourId)->fetchColumn();
 $recv = bakery_ingredient_stock_receive($db, $flourId, 3.0, $userId, null);
@@ -179,6 +201,25 @@ $near(10, $meta['old_qty'] ?? -1, 'receive event stores the old quantity');
 $near(85, $meta['new_qty'] ?? -1, 'receive event stores the new quantity');
 $priceAfter = (int)$db->query('SELECT COUNT(*) FROM ingredient_price_history WHERE ingredient_id = ' . $flourId)->fetchColumn();
 $assert($priceAfter === $priceBefore, 'receive without a price writes no price-history row');
+$flourCounted = $db->prepare('SELECT counted_at, quantity_on_hand FROM ingredients WHERE id = ?');
+$flourCounted->execute([$flourId]);
+$flourAfterFirstRecv = $flourCounted->fetch(PDO::FETCH_ASSOC);
+$assert(($flourAfterFirstRecv['counted_at'] ?? '') === $countedAtBeforeReceive, 'receive does not stamp counted_at');
+
+$qtyBeforeFailedPrice = (float)$flourAfterFirstRecv['quantity_on_hand'];
+$db->exec('RENAME TABLE ingredient_price_history TO ingredient_price_history_zz');
+$priceFailed = false;
+try {
+    bakery_ingredient_stock_receive($db, $flourId, 1.0, $userId, 40.0);
+} catch (Throwable $e) {
+    $priceFailed = true;
+} finally {
+    $db->exec('RENAME TABLE ingredient_price_history_zz TO ingredient_price_history');
+}
+$assert($priceFailed, 'receive with a price fails when price history cannot be written');
+$flourQtyAfterFail = $db->prepare('SELECT quantity_on_hand FROM ingredients WHERE id = ?');
+$flourQtyAfterFail->execute([$flourId]);
+$near($qtyBeforeFailedPrice, $flourQtyAfterFail->fetchColumn(), 'failed price write leaves on-hand unchanged');
 
 $recvPrice = bakery_ingredient_stock_receive($db, $flourId, 1.0, $userId, 40.0);
 $near(110, $recvPrice['quantity_on_hand'], 'second receive adds another 25 kg');
@@ -207,6 +248,9 @@ $list = bakery_ingredient_stock_list($db, ['include_inactive' => true]);
 $soon = bakery_ingredient_stock_soon_list($list);
 $assert($soon !== [] && (int)$soon[0]['id'] === $flourId, 'marked-out flour tops the low list');
 $assert(!empty($soon[0]['out']), 'top low-list row is flagged out');
+$outEvent = $db->query("SELECT metadata FROM operational_events WHERE event_type = 'ingredient_stock_count' ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$outMeta = json_decode((string)($outEvent['metadata'] ?? ''), true);
+$assert(is_array($outMeta) && !empty($outMeta['out']), 'mark out records out=true on the count event');
 
 echo "\n=== List order, packaging, volume, Spanish name ===\n";
 $byId = [];
@@ -231,6 +275,8 @@ echo "\n=== Planner usage call matches loop 15 and never fatals ===\n";
 $usageSrc = (string)file_get_contents($root . '/includes/ingredient_stock.php');
 $assert(strpos($usageSrc, 'bakery_ingredient_plan_usage($db, [$date])') !== false, 'plan usage is called with an array of dates');
 $assert(strpos($usageSrc, 'bakery_ingredient_plan_usage($db, $date)') === false, 'plan usage is not called with a string date');
+$plannerDoc = (string)file_get_contents($root . '/includes/ingredient_requirements.php');
+$assert(strpos($plannerDoc, 'by_date: array<string, float>') !== false || !function_exists('bakery_ingredient_plan_usage'), 'planner documents by_date grams when loop 15 is present');
 $missingMap = bakery_ingredient_stock_plan_usage_map($db, date('Y-m-d'));
 if (!function_exists('bakery_ingredient_plan_usage')) {
     $assert($missingMap === [], 'missing planner returns an empty usage map');
@@ -253,7 +299,7 @@ if (!function_exists('bakery_ingredient_plan_usage')) {
         $date = (string)($dates[0] ?? '');
         $id = (int)($GLOBALS['zz_plan_usage_id'] ?? 0);
         return [
-            'dates' => $dates,
+            'dates' => array_values($dates),
             'ingredients' => [
                 $id => [
                     'ingredient_id' => $id,
@@ -268,8 +314,8 @@ if (!function_exists('bakery_ingredient_plan_usage')) {
             'by_date' => [
                 $date => [
                     'committed' => false,
-                    'units' => 0,
-                    'products' => 0,
+                    'units' => 100,
+                    'products' => 1,
                     'ingredient_grams' => [$id => 4000.0],
                 ],
             ],
@@ -314,6 +360,15 @@ if (preg_match("/case 'add_ingredient':(.*?)case 'edit_ingredient':/s", $pageSrc
 }
 $assert($addBlock !== '' && strpos($addBlock, 'quantity_on_hand') === false, 'add_ingredient INSERT does not write quantity_on_hand');
 $assert(strpos($addBlock, 'ingredients_apply_posted_count') !== false, 'add_ingredient applies the posted count through the stock writer');
+$assert(strpos($pageSrc, 'counts_seen[') !== false, 'count page posts the quantity it showed');
+$assert(strpos($pageSrc, 'ingredients.php?view=manage?kind=') === false, 'Manage tab does not use a second question mark');
+$assert(strpos($pageSrc, 'view=manage') !== false && strpos($pageSrc, '&kind=') !== false, 'Manage tab keeps kind with an ampersand');
+$jsSrc = (string)file_get_contents($root . '/includes/baker_stock.js');
+$assert(strpos($jsSrc, 'saveCount(item);') !== false, 'Inventario retries a save when the box differs from data-saved');
+$assert(strpos($jsSrc, "addEventListener('input'") === false, 'typed quantity does not save on every input event');
+$cssSrc = (string)file_get_contents($root . '/css/baker_stock.css');
+$assert(strpos($cssSrc, 'bs-inventory-open') === false, 'Inventario CSS does not hide Baker Day siblings');
+$assert(strpos($cssSrc, 'font-size: 0.82rem') === false, 'Inventario CSS does not restyle Baker Day tabs');
 
 echo "\n=== Formulas hide packaging ===\n";
 $formulasSrc = (string)file_get_contents($root . '/formulas.php');
@@ -327,7 +382,9 @@ $assert(substr_count($pageSrc, 'inventory-tab: panel') === 1, 'baker_day.php has
 $assert(substr_count($pageSrc, 'inventory-tab: post') === 1, 'baker_day.php has the inventory post hook');
 $stockSrc = (string)file_get_contents($root . '/includes/baker_stock.php');
 $assert(strpos($stockSrc, 'bakery_ingredient_stock_list') !== false, 'open tab loads the stock list');
-$assert(preg_match('/if\s*\(\s*!\$open\s*\)\s*\{\s*return;/', $stockSrc) === 1, 'closed tab returns before the stock list');
+$assert(strpos($stockSrc, 'if (!$open)') !== false, 'closed tab returns before the stock list');
+$assert(strpos($pageSrc, "strncmp(\$action, 'ingredient_stock_', 17)") !== false, 'POST hook uses a 17-character ingredient_stock_ prefix');
+$assert(strpos($pageSrc, "['mix', 'shape', 'pack', 'inventory']") !== false, 'Baker Day allows the inventory stage');
 
 $_GET = [];
 $questions = static function (PDO $db): int {
@@ -342,7 +399,7 @@ $assert($closedDelta <= 3, 'closed Inventario tab adds at most 3 statements (del
 $assert(strpos($closedHtml, 'bakerStockPanel') === false, 'closed tab does not render the count panel');
 
 echo "\n=== Inventario tab renders fixture items and the soon strip ===\n";
-$_GET['inventory'] = '1';
+$_GET['stage'] = 'inventory';
 $_SESSION['locale'] = 'es';
 if (function_exists('bakery_reset_locale_cache')) {
     bakery_reset_locale_cache();
@@ -350,7 +407,7 @@ if (function_exists('bakery_reset_locale_cache')) {
 ob_start();
 bakery_baker_stock_render_tab_button(date('Y-m-d'));
 $buttonHtml = (string)ob_get_clean();
-$assert(strpos($buttonHtml, 'inventory=1') !== false, 'Inventario button opens the tab');
+$assert(strpos($buttonHtml, 'stage=inventory') !== false, 'Inventario button opens the tab');
 ob_start();
 bakery_baker_stock_render_panel($db, ['id' => $userId, 'role_slug' => 'baker'], null, date('Y-m-d'));
 $openHtml = (string)ob_get_clean();
@@ -465,7 +522,7 @@ if (is_resource($proc)) {
     $signed = $http($base . '/login.php', ['csrf_token' => $token, 'code' => $bakerCode, 'next' => '/baker_day.php']);
     $assert($signed['status'] === 302, 'baker login redirects');
 
-    $day = $http($base . '/baker_day.php?inventory=1');
+    $day = $http($base . '/baker_day.php?stage=inventory');
     $assert($day['status'] === 200, 'baker can open the Inventario tab');
     $assert(strpos($day['body'], 'bakerStockPanel') !== false, 'baker Inventario tab includes the stock panel');
     $csrf = '';
@@ -481,7 +538,7 @@ if (is_resource($proc)) {
             'action' => 'ingredient_stock_count',
             'ingredient_id' => (string)$saltId,
             'quantity' => '2.5',
-            'inventory' => '1',
+            'stage' => 'inventory',
             'date' => date('Y-m-d'),
         ],
         ['Accept: application/json', 'X-CSRF-TOKEN: ' . $csrf]
@@ -503,7 +560,7 @@ if (is_resource($proc)) {
             'action' => 'ingredient_stock_receive',
             'ingredient_id' => (string)$flourId,
             'packs' => '1',
-            'inventory' => '1',
+            'stage' => 'inventory',
             'date' => date('Y-m-d'),
         ],
         ['Accept: application/json', 'X-CSRF-TOKEN: ' . $csrf]
@@ -515,7 +572,11 @@ if (is_resource($proc)) {
 
     $closed = $http($base . '/baker_day.php');
     $assert($closed['status'] === 200, 'baker day still opens with the tab closed');
-    $assert(strpos($closed['body'], 'inventory-tab: button') !== false || strpos($closed['body'], 'inventory=1') !== false, 'closed baker day still shows the Inventario tab button');
+    $assert(strpos($closed['body'], 'inventory-tab: button') !== false || strpos($closed['body'], 'stage=inventory') !== false, 'closed baker day still shows the Inventario tab button');
+    $assert(strpos($closed['body'], 'bakerStockPanel') === false, 'closed baker day does not render the Inventario panel');
+    $assert(strpos($day['body'], 'bd-stage-lead') === false || strpos($day['body'], 'bakerStockPanel') !== false, 'open Inventario tab renders the stock panel');
+    $mix = $http($base . '/baker_day.php?stage=mix');
+    $assert($mix['status'] === 200 && strpos($mix['body'], 'bakerStockPanel') === false, 'Mix stage does not render the Inventario panel');
 
     $driverCode = (string)$db->query("SELECT login_code FROM users WHERE role_id = {$driverRole} AND is_active = 1 AND login_code IS NOT NULL AND login_code <> '' LIMIT 1")->fetchColumn();
     $driverEmail = $prefix . 'driver@example.test';

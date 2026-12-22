@@ -61,6 +61,19 @@ function ingredients_apply_posted_count(PDO $db, int $id): void
     }
     $userId = function_exists('bakery_current_user') ? (int)(bakery_current_user()['id'] ?? 0) : 0;
     $raw = $_POST['quantity_on_hand'];
+    if (array_key_exists('quantity_seen', $_POST)) {
+        $seen = $_POST['quantity_seen'];
+        $postedEmpty = $raw === null || $raw === '';
+        $seenEmpty = $seen === null || $seen === '';
+        if ($postedEmpty && $seenEmpty) {
+            return;
+        }
+        if (!$postedEmpty && !$seenEmpty && is_numeric($raw) && is_numeric($seen)
+            && bakery_ingredient_stock_qty_equal($raw, $seen)
+        ) {
+            return;
+        }
+    }
     if ($raw === null || $raw === '') {
         bakery_ingredient_stock_clear($db, $id, $userId);
         return;
@@ -91,7 +104,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         throw new InvalidArgumentException(bakery_t('ingredient_stock.error_qty'));
                     }
                     $userId = function_exists('bakery_current_user') ? (int)(bakery_current_user()['id'] ?? 0) : 0;
-                    bakery_ingredient_stock_save_counts($db, $counts, $userId);
+                    $seen = $_POST['counts_seen'] ?? [];
+                    bakery_ingredient_stock_save_counts($db, $counts, $userId, is_array($seen) ? $seen : []);
                     ingredients_redirect([
                         'success' => 'counts_saved',
                         'view' => $_POST['return_view'] ?? 'count',
@@ -1024,7 +1038,7 @@ function ingredients_format_cost($value) {
 
     <nav class="view-tabs" aria-label="Ingredients views">
         <a class="view-tab<?php echo $active_view === 'count' ? ' active' : ''; ?>" href="ingredients.php?view=count<?php echo $search_query !== '' ? '&q=' . urlencode($search_query) : ''; ?><?php echo $kind_filter !== '' ? '&kind=' . urlencode($kind_filter) : ''; ?>"><?php bakery_te('ingredient_stock.tab_count'); ?></a>
-        <a class="view-tab<?php echo $active_view === 'manage' ? ' active' : ''; ?>" href="ingredients.php?view=manage<?php echo $kind_filter !== '' ? '?kind=' . urlencode($kind_filter) : ''; ?>"><?php bakery_te('ingredient_stock.tab_manage'); ?></a>
+        <a class="view-tab<?php echo $active_view === 'manage' ? ' active' : ''; ?>" href="ingredients.php?view=manage<?php echo $kind_filter !== '' ? '&kind=' . urlencode($kind_filter) : ''; ?>"><?php bakery_te('ingredient_stock.tab_manage'); ?></a>
         <a class="view-tab<?php echo $active_view === 'prices' ? ' active' : ''; ?>" href="ingredients.php?view=prices"><?php bakery_te('ingredient_prices.tab_prices'); ?></a>
         <a class="view-tab<?php echo $active_view === 'po' ? ' active' : ''; ?>" href="ingredients.php?view=po"><?php bakery_te('ingredient_prices.tab_po'); ?></a>
     </nav>
@@ -1287,6 +1301,7 @@ function ingredients_format_cost($value) {
                         <div class="qty-row">
                             <div class="qty-stepper">
                                 <button type="button" class="qty-btn" data-step="-1" aria-label="<?php bakery_te('baker_stock.minus'); ?>">−</button>
+                                <input type="hidden" form="inventoryForm" name="counts_seen[<?php echo (int)$ingredient['id']; ?>]" value="<?php echo htmlspecialchars($qtyValue); ?>">
                                 <input
                                     type="number"
                                     class="qty-input"
@@ -1531,6 +1546,7 @@ function ingredients_format_cost($value) {
             <?php echo bakery_csrf_field(); ?>
             <input type="hidden" name="action" value="edit_ingredient">
             <input type="hidden" name="id" id="edit_id">
+            <input type="hidden" name="quantity_seen" id="edit_quantity_seen" value="">
 
             <div class="form-group">
                 <label for="edit_name"><?php bakery_te('common.name'); ?></label>
@@ -1665,6 +1681,10 @@ function showEditModal(ingredient) {
     document.getElementById('edit_id').value = ingredient.id;
     document.getElementById('edit_name').value = ingredient.name;
     document.getElementById('edit_unit').value = ingredient.unit;
+    const seenQty = document.getElementById('edit_quantity_seen');
+    if (seenQty) {
+        seenQty.value = ingredient.quantity_on_hand ?? '';
+    }
     const fields = [
         ['edit_quantity_on_hand', 'quantity_on_hand'],
         ['edit_reorder_level', 'reorder_level'],

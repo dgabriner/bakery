@@ -3,14 +3,7 @@
 
   var panel = document.getElementById('bakerStockPanel');
   if (!panel) {
-    document.documentElement.classList.remove('bs-inventory-open');
     return;
-  }
-
-  document.documentElement.classList.add('bs-inventory-open');
-  var screen = document.querySelector('.bd-screen');
-  if (screen) {
-    screen.classList.add('bs-inventory-open');
   }
 
   var strings = window.__BAKER_STOCK__ || {};
@@ -38,7 +31,7 @@
     });
     body.set('csrf_token', csrf);
     body.set('date', dateVal);
-    body.set('inventory', '1');
+    body.set('stage', 'inventory');
     return fetch('baker_day.php', {
       method: 'POST',
       headers: {
@@ -70,14 +63,15 @@
     input.value = value;
   }
 
+  function qtyText(item) {
+    var input = item.querySelector('.bs-qty');
+    return input ? String(input.value).trim() : '';
+  }
+
   function saveCount(item) {
     var id = item.getAttribute('data-id');
-    var input = item.querySelector('.bs-qty');
-    if (!id || !input) {
-      return;
-    }
-    var raw = String(input.value).trim();
-    if (raw === '') {
+    var raw = qtyText(item);
+    if (!id || raw === '') {
       return;
     }
     if (raw === item.getAttribute('data-saved')) {
@@ -97,9 +91,9 @@
       var shown = data.quantity_on_hand == null ? '' : String(data.quantity_on_hand);
       item.setAttribute('data-saved', shown);
       if (data.counted_label) {
-        var meta = item.querySelector('.bs-meta');
-        if (meta) {
-          meta.textContent = data.counted_label;
+        var counted = item.querySelector('.bs-counted');
+        if (counted) {
+          counted.textContent = data.counted_label;
         }
       }
       toast(data.message || strings.saved || 'Saved', false);
@@ -108,6 +102,9 @@
     }).finally(function () {
       pending[id] = false;
       item.classList.remove('is-saving');
+      if (qtyText(item) !== '' && qtyText(item) !== item.getAttribute('data-saved')) {
+        saveCount(item);
+      }
     });
   }
 
@@ -121,7 +118,7 @@
     }
     timers[id] = window.setTimeout(function () {
       saveCount(item);
-    }, 450);
+    }, 800);
   }
 
   panel.querySelectorAll('.bs-item').forEach(function (item) {
@@ -140,11 +137,11 @@
       });
     });
     if (input) {
-      input.addEventListener('input', function () {
-        scheduleSave(item);
-      });
       input.addEventListener('change', function () {
-        scheduleSave(item);
+        saveCount(item);
+      });
+      input.addEventListener('blur', function () {
+        saveCount(item);
       });
     }
   });

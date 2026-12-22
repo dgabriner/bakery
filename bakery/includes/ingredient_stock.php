@@ -169,7 +169,7 @@ function bakery_ingredient_stock_record_event(
 /**
  * @return array{ok:bool, changed:bool, quantity_on_hand:?float, counted_at:?string, row:array<string,mixed>}
  */
-function bakery_ingredient_stock_count(PDO $db, int $ingredientId, float $qtyInBaseUnit, int $userId): array
+function bakery_ingredient_stock_count(PDO $db, int $ingredientId, float $qtyInBaseUnit, int $userId, array $extra = []): array
 {
     if (!function_exists('bakery_ingredients_inventory_ready') || !bakery_ingredients_inventory_ready($db)) {
         throw new RuntimeException(bakery_t('ingredient_stock.error_not_ready'));
@@ -213,7 +213,8 @@ function bakery_ingredient_stock_count(PDO $db, int $ingredientId, float $qtyInB
         (string)$row['name'],
         $old,
         $qty,
-        $userId
+        $userId,
+        $extra
     );
 
     $fresh = bakery_ingredient_stock_load($db, $ingredientId);
@@ -291,12 +292,9 @@ function bakery_ingredient_stock_pack_grams(array $row): ?float
     $size = (float)$package;
     $unit = (string)($row['unit'] ?? '');
     if (function_exists('bakery_ingredient_unit_to_grams')) {
-        $grams = bakery_ingredient_unit_to_grams($size, $unit);
-        if ($grams !== null) {
-            return $grams;
-        }
+        return bakery_ingredient_unit_to_grams($size, $unit);
     }
-    return $size;
+    return null;
 }
 
 function bakery_ingredient_stock_tick_purchase_note(PDO $db, int $ingredientId, int $userId, string $bakeDate): bool
@@ -340,74 +338,91 @@ function bakery_ingredient_stock_receive(
     if ($packs <= 0) {
         throw new InvalidArgumentException(bakery_t('ingredient_stock.error_packs'));
     }
+    if ($pricePerPack !== null && $pricePerPack < 0) {
+        throw new InvalidArgumentException(bakery_t('ingredient_stock.error_price'));
+    }
     $row = bakery_ingredient_stock_load($db, $ingredientId);
     $package = $row['package_size'] ?? null;
     if ($package === null || $package === '' || (float)$package <= 0) {
         throw new RuntimeException(bakery_t('ingredient_stock.error_package_size'));
     }
     $added = round($packs * (float)$package, 3);
-    $old = $row['quantity_on_hand'];
-    $base = ($old === null || $old === '') ? 0.0 : (float)$old;
-    $newQty = round($base + $added, 3);
+    $packGrams = bakery_ingredient_stock_pack_grams($row);
+    $writePrice = $pricePerPack !== null && $packGrams !== null && $packGrams > 0;
+    if ($writePrice && !function_exists('bakery_ingredient_price_from_receive')) {
+        require_once __DIR__ . '/ingredient_prices.php';
+    }
 
-    $fieldsReady = bakery_ingredient_stock_fields_ready($db);
-    if ($fieldsReady) {
+    $startedTx = false;
+    if (!$db->inTransaction()) {
+        $db->beginTransaction();
+        $startedTx = true;
+    }
+    try {
+        $lock = $db->prepare('SELECT quantity_on_hand, name FROM ingredients WHERE id = ? LIMIT 1 FOR UPDATE');
+        $lock->execute([$ingredientId]);
+        $locked = $lock->fetch(PDO::FETCH_ASSOC);
+        if (!$locked) {
+            throw new InvalidArgumentException(bakery_t('ingredient_stock.error_item'));
+        }
+        $old = $locked['quantity_on_hand'];
         $stmt = $db->prepare(
             'UPDATE ingredients
-             SET quantity_on_hand = ?, counted_at = NOW(), counted_by_user_id = ?
+             SET quantity_on_hand = ROUND(COALESCE(quantity_on_hand, 0) + ?, 3)
              WHERE id = ?'
         );
-        $stmt->execute([$newQty, $userId > 0 ? $userId : null, $ingredientId]);
-    } else {
-        $stmt = $db->prepare('UPDATE ingredients SET quantity_on_hand = ? WHERE id = ?');
-        $stmt->execute([$newQty, $ingredientId]);
-    }
+        $stmt->execute([$added, $ingredientId]);
 
-    $priceRow = null;
-    if ($pricePerPack !== null) {
-        if ($pricePerPack < 0) {
-            throw new InvalidArgumentException(bakery_t('ingredient_stock.error_price'));
+        $priceRow = null;
+        if ($writePrice) {
+            $priceResult = bakery_ingredient_price_from_receive(
+                $db,
+                $ingredientId,
+                $pricePerPack,
+                $userId,
+                $packGrams
+            );
+            if (!($priceResult['ok'] ?? false)) {
+                throw new RuntimeException(bakery_t((string)($priceResult['error'] ?? 'ingredient_prices.invalid_ingredient')));
+            }
+            $priceRow = $priceResult['row'] ?? null;
         }
-        if (!function_exists('bakery_ingredient_price_from_receive')) {
-            require_once __DIR__ . '/ingredient_prices.php';
-        }
-        $priceResult = bakery_ingredient_price_from_receive(
+
+        $noteDate = date('Y-m-d');
+        $noteTicked = bakery_ingredient_stock_tick_purchase_note($db, $ingredientId, $userId, $noteDate);
+
+        $fresh = bakery_ingredient_stock_load($db, $ingredientId);
+        $newQty = (float)$fresh['quantity_on_hand'];
+        $eventType = defined('BAKERY_OP_INGREDIENT_STOCK_RECEIVE')
+            ? BAKERY_OP_INGREDIENT_STOCK_RECEIVE
+            : 'ingredient_stock_receive';
+        bakery_ingredient_stock_record_event(
             $db,
+            $eventType,
             $ingredientId,
-            $pricePerPack,
+            (string)($locked['name'] ?? $row['name']),
+            $old,
+            $newQty,
             $userId,
-            bakery_ingredient_stock_pack_grams($row)
+            ['packs' => $packs, 'package_size' => (float)$package, 'added' => $added]
         );
-        if (!($priceResult['ok'] ?? false)) {
-            throw new RuntimeException(bakery_t((string)($priceResult['error'] ?? 'ingredient_prices.invalid_ingredient')));
+        if ($startedTx) {
+            $db->commit();
         }
-        $priceRow = $priceResult['row'] ?? null;
+    } catch (Throwable $e) {
+        if ($startedTx && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
     }
-
-    $noteDate = date('Y-m-d');
-    $noteTicked = bakery_ingredient_stock_tick_purchase_note($db, $ingredientId, $userId, $noteDate);
-
-    $eventType = defined('BAKERY_OP_INGREDIENT_STOCK_RECEIVE')
-        ? BAKERY_OP_INGREDIENT_STOCK_RECEIVE
-        : 'ingredient_stock_receive';
-    bakery_ingredient_stock_record_event(
-        $db,
-        $eventType,
-        $ingredientId,
-        (string)$row['name'],
-        $old,
-        $newQty,
-        $userId,
-        ['packs' => $packs, 'package_size' => (float)$package, 'added' => $added]
-    );
 
     $fresh = bakery_ingredient_stock_load($db, $ingredientId);
     return [
         'ok' => true,
         'quantity_on_hand' => (float)$fresh['quantity_on_hand'],
         'added' => $added,
-        'price_row' => $priceRow,
-        'note_ticked' => $noteTicked,
+        'price_row' => $priceRow ?? null,
+        'note_ticked' => $noteTicked ?? false,
         'row' => $fresh,
     ];
 }
@@ -417,7 +432,7 @@ function bakery_ingredient_stock_receive(
  */
 function bakery_ingredient_stock_mark_out(PDO $db, int $ingredientId, int $userId): array
 {
-    $result = bakery_ingredient_stock_count($db, $ingredientId, 0.0, $userId);
+    $result = bakery_ingredient_stock_count($db, $ingredientId, 0.0, $userId, ['out' => true]);
     $result['quantity_on_hand'] = 0.0;
     return $result;
 }
@@ -427,6 +442,7 @@ function bakery_ingredient_stock_mark_out(PDO $db, int $ingredientId, int $userI
  * Empty when loop 15 is missing, returns nothing, or the call fails.
  *
  * Loop 15 documents bakery_ingredient_plan_usage(PDO $db, array $dates).
+ * by_date keys are the bake-list dates passed in.
  *
  * @return array<int, float>
  */
@@ -631,7 +647,7 @@ function bakery_ingredient_stock_list(PDO $db, array $opts = []): array
         } elseif ($bakerIngredientIds !== [] && isset($bakerIngredientIds[$id])) {
             $group = 'mine';
         } elseif ($bakerIngredientIds === []) {
-            $group = 'mine';
+            $group = 'rest';
         }
         $out[] = [
             'id' => $id,
@@ -710,11 +726,14 @@ function bakery_ingredient_stock_soon_list(array $rows): array
 
 /**
  * Save a posted count map. Empty means not counted. Unchanged rows are skipped.
+ * When $seen is given, a row is also skipped if the posted value still matches
+ * the quantity the page showed, so a later count is not overwritten.
  *
  * @param array<int|string, mixed> $counts
+ * @param array<int|string, mixed> $seen
  * @return array{updated:int, skipped:int}
  */
-function bakery_ingredient_stock_save_counts(PDO $db, array $counts, int $userId): array
+function bakery_ingredient_stock_save_counts(PDO $db, array $counts, int $userId, array $seen = []): array
 {
     $updated = 0;
     $skipped = 0;
@@ -722,6 +741,21 @@ function bakery_ingredient_stock_save_counts(PDO $db, array $counts, int $userId
         $id = (int)$id;
         if ($id <= 0) {
             continue;
+        }
+        if ($seen !== [] && array_key_exists($id, $seen)) {
+            $shown = $seen[$id];
+            $postedEmpty = $qty === null || $qty === '';
+            $shownEmpty = $shown === null || $shown === '';
+            if ($postedEmpty && $shownEmpty) {
+                $skipped++;
+                continue;
+            }
+            if (!$postedEmpty && !$shownEmpty && is_numeric($qty) && is_numeric($shown)
+                && bakery_ingredient_stock_qty_equal($qty, $shown)
+            ) {
+                $skipped++;
+                continue;
+            }
         }
         if ($qty === null || $qty === '') {
             $result = bakery_ingredient_stock_clear($db, $id, $userId);

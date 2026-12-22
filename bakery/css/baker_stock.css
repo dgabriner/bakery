@@ -2,16 +2,6 @@
     grid-template-columns: repeat(4, 1fr);
 }
 
-.bd-stages__link {
-    font-size: 0.82rem;
-    padding: 0 4px;
-    text-align: center;
-}
-
-.bd-screen.bs-inventory-open > :not(.bd-header):not(.bd-stages):not(.bs-panel):not(link):not(script) {
-    display: none;
-}
-
 .bs-panel {
     margin: 0 0 5rem;
 }

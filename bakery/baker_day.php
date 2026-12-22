@@ -37,7 +37,7 @@ $bakerLineIds = $isBaker ? bakery_baker_product_ids($db) : null;
 $useDraftOverlay = !$isBaker;
 
 $stage = (string)($_GET['stage'] ?? $_POST['stage'] ?? 'mix');
-if (!in_array($stage, ['mix', 'shape', 'pack'], true)) {
+if (!in_array($stage, ['mix', 'shape', 'pack', 'inventory'], true)) {
     $stage = 'mix';
 }
 $packView = (string)($_GET['pack'] ?? $_POST['pack'] ?? 'product');
@@ -54,7 +54,7 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
     $action = (string)($_POST['action'] ?? '');
     $postDate = bakery_staff_selected_date($_POST['date'] ?? null, $selectedDate);
     $postStage = (string)($_POST['stage'] ?? $stage);
-    if (!in_array($postStage, ['mix', 'shape', 'pack'], true)) {
+    if (!in_array($postStage, ['mix', 'shape', 'pack', 'inventory'], true)) {
         $postStage = 'mix';
     }
     $postPack = (string)($_POST['pack'] ?? $packView);
@@ -65,11 +65,6 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
     $userId = $userId > 0 ? $userId : null;
 
     try {
-        // inventory-tab: post
-        if (strncmp($action, 'ingredient_stock_', 16) === 0) {
-            require_once __DIR__ . '/includes/baker_stock.php';
-            bakery_baker_stock_handle_post($db, $craftUser, !empty($wantsJson));
-        }
         if ($action === 'confirm_product') {
             $productId = (int)($_POST['product_id'] ?? 0);
             $qty = filter_var($_POST['quantity'] ?? 0, FILTER_VALIDATE_INT);
@@ -227,6 +222,10 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
         } elseif ($action === 'add_dough') {
             bakery_baker_day_add_dough($db, $postDate, (int)($_POST['dough_type_id'] ?? 0), $userId, $bakerLineIds);
             $noticeCode = 'saved';
+        // inventory-tab: post
+        } elseif (strncmp($action, 'ingredient_stock_', 17) === 0) {
+            require_once __DIR__ . '/includes/baker_stock.php';
+            bakery_baker_stock_handle_post($db, $craftUser, !empty($wantsJson));
         } elseif ($action === 'set_classic') {
             if ($craftRole !== 'administrator') {
                 throw new RuntimeException(bakery_t('baker_day.forbidden'));
@@ -465,8 +464,6 @@ require_once 'includes/nav.php';
             <?php // inventory-tab: button
             require_once __DIR__ . '/includes/baker_stock.php'; bakery_baker_stock_render_tab_button($selectedDate); ?>
         </nav>
-        <?php // inventory-tab: panel
-        bakery_baker_stock_render_panel($db, $craftUser, $bakerLineIds, $selectedDate); ?>
 
         <?php if ((int)$progress['target_units'] > 0): ?>
             <div class="bd-progress<?php echo !empty($progress['all_complete']) ? ' is-complete' : ''; ?>" id="bdProgressBox" aria-live="polite">
@@ -996,7 +993,7 @@ require_once 'includes/nav.php';
             </article>
         <?php endforeach; ?>
 
-    <?php else: ?>
+    <?php elseif ($stage === 'pack'): ?>
         <?php
         $packById = [];
         $totalOrderedUnits = 0;
@@ -1406,8 +1403,10 @@ require_once 'includes/nav.php';
             <?php endforeach; ?>
         <?php endif; ?>
     <?php endif; ?>
+    <?php // inventory-tab: panel
+    bakery_baker_stock_render_panel($db, $craftUser, $bakerLineIds, $selectedDate); ?>
 
-    <?php if ($craftRole === 'administrator' && $stage !== 'pack' && $view['addable'] !== []): ?>
+    <?php if ($craftRole === 'administrator' && $stage !== 'pack' && $stage !== 'inventory' && $view['addable'] !== []): ?>
         <form method="post" action="baker_day.php" class="bd-add">
             <?php echo bakery_csrf_field(); ?>
             <input type="hidden" name="action" value="add_dough">
@@ -1423,7 +1422,7 @@ require_once 'includes/nav.php';
         </form>
     <?php endif; ?>
 
-    <?php if ($craftRole === 'administrator'): ?>
+    <?php if ($craftRole === 'administrator' && $stage !== 'inventory'): ?>
         <form method="post" action="baker_day.php" class="bd-publish">
             <?php echo bakery_csrf_field(); ?>
             <input type="hidden" name="action" value="publish">
