@@ -1037,6 +1037,29 @@ tc_assert(
     'a 22:00 clock-in is not an earlier operating day at 02:00'
 );
 
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$autoUser]);
+$missingColsNow = strtotime('2026-12-16 16:00:00');
+$missingColsId = $insertOpen($autoUser, '2026-12-15 06:00:00');
+$db->exec('ALTER TABLE time_clock_punches DROP COLUMN override_note');
+tc_assert(!bakery_time_clock_overrides_ready($db), 'the test can hide the review columns');
+$missingColsOut = bakery_time_clock_out($db, $autoUser, '2026-12-15 14:30:00', $missingColsNow);
+$missingColsStmt = $db->prepare('SELECT clock_out_at FROM time_clock_punches WHERE id = ?');
+$missingColsStmt->execute([$missingColsId]);
+$missingColsClockOut = $missingColsStmt->fetchColumn();
+tc_assert(
+    empty($missingColsOut['ok']) && ($missingColsOut['error'] ?? '') === 'not_ready',
+    'a stale leave time returns not_ready when the review columns are missing'
+);
+tc_assert(
+    $missingColsClockOut === null || $missingColsClockOut === false || $missingColsClockOut === '',
+    'the punch stays open when a leave time cannot be marked for review'
+);
+foreach (bakery_parse_sql_file($root . '/database/schema/092_time_clock_overrides.sql') as $statement) {
+    bakery_hosted_migration_exec_statement($db, $statement);
+}
+tc_assert(bakery_time_clock_overrides_ready($db), 'the review columns are restored after the missing-column check');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$autoUser]);
+
 $csvUser = $autoOther;
 $db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?, ?, ?)')->execute([$autoUser, $csvUser, $driverId, $managerId]);
 $db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
@@ -1238,21 +1261,54 @@ tc_assert(BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS === BAKERY_TIME_CLOCK_LONG_SHIFT
 tc_assert(!bakery_time_clock_shift_is_long(12 * 3600), 'an exactly 12 hour shift is not long');
 tc_assert(bakery_time_clock_shift_is_long(12 * 3600 + 1), 'a shift one second past 12 hours is long');
 tc_assert(!in_array('long', bakery_time_clock_flags(['clock_in_at' => '2026-12-14 06:00:00', 'clock_out_at' => '2026-12-14 18:00:00']), true), 'a closed 12 hour shift is not flagged long');
-tc_assert(strpos($clockSrc, 'function bakery_time_clock_fallback_strings') === false, 'the clock does not keep a second string catalog');
-tc_assert(strpos($clockPage, "bakery_t('time_clock.review_help_held')") !== false, 'the review help uses the new held-hours key');
+tc_assert(strpos($clockSrc, 'function bakery_time_clock_fallback_strings') !== false, 'the clock keeps the English and Spanish fallbacks');
+tc_assert(strpos($clockSrc, 'function bakery_time_clock_t(') !== false, 'missing clock strings go through the fallback translator');
+tc_assert(strpos($clockPage, "bakery_time_clock_t('time_clock.review_help_held')") !== false, 'the review help uses the new held-hours key');
+tc_assert(strpos($clockPage, "bakery_t('time_clock.review_help')") === false, 'the page does not reuse the existing review_help key');
+tc_assert(strpos($clockPage, "bakery_time_clock_t('time_clock.when_left')") !== false, 'the leave-time form uses the fallback translator');
 tc_assert(strpos($clockSrc, "\$markReview && !bakery_time_clock_overrides_ready") !== false, 'a stale leave time is refused when the review columns are missing');
+tc_assert(
+    strpos($clockSrc, "if (\$markReview && !bakery_time_clock_overrides_ready(\$db)) {\n        return ['ok' => false, 'error' => 'not_ready'];") !== false,
+    'missing review columns return not_ready before a stale punch is closed'
+);
 $_SESSION['locale'] = 'es';
 if (function_exists('bakery_locale')) {
     bakery_locale(true);
 }
-$esWhen = bakery_t('time_clock.when_left');
-tc_assert($esWhen === 'time_clock.when_left' || $esWhen === '¿A qué hora saliste?', 'Spanish leave-time label is the key until merge, or the Spanish sentence');
+tc_assert(bakery_time_clock_t('time_clock.when_left') === '¿A qué hora saliste?', 'Spanish leave-time label is a sentence, not the key');
+tc_assert(bakery_time_clock_t('time_clock.leave_save') === 'Guardar hora de salida', 'Spanish save leave time is a sentence, not the key');
+tc_assert(bakery_time_clock_t('time_clock.export_csv') === 'Descargar nómina de la semana', 'Spanish payroll CSV label is a sentence, not the key');
+tc_assert(strpos(bakery_time_clock_t('time_clock.when_left'), 'time_clock.') === false, 'a missing clock key does not stay on screen as the key');
+tc_assert(strpos(bakery_time_clock_t('time_clock.review_help_held'), 'time_clock.') === false, 'held review help is a sentence, not the key');
 $_SESSION['locale'] = 'en';
 if (function_exists('bakery_locale')) {
     bakery_locale(true);
 }
-$enWhen = bakery_t('time_clock.when_left');
-tc_assert($enWhen === 'time_clock.when_left' || $enWhen === 'When did you leave?', 'English leave-time label is the key until merge, or the English sentence');
+tc_assert(bakery_time_clock_t('time_clock.when_left') === 'When did you leave?', 'English leave-time label is a sentence, not the key');
+tc_assert(bakery_time_clock_t('time_clock.review_help_held') !== bakery_t('time_clock.review_help'), 'held review help is not the existing review_help sentence');
+$fallbackPacks = bakery_time_clock_fallback_strings();
+tc_assert(isset($fallbackPacks['en']['time_clock.review_help_held'], $fallbackPacks['es']['time_clock.review_help_held']), 'held review help has English and Spanish fallbacks');
+foreach (['en', 'es'] as $fallbackLocale) {
+    $_SESSION['locale'] = $fallbackLocale;
+    if (function_exists('bakery_locale')) {
+        bakery_locale(true);
+    }
+    foreach (array_keys($fallbackPacks[$fallbackLocale]) as $fallbackKey) {
+        $shown = bakery_time_clock_t($fallbackKey);
+        tc_assert(
+            $shown !== $fallbackKey && strpos($shown, 'time_clock.') === false,
+            $fallbackLocale . ' fallback for ' . $fallbackKey . ' is a sentence, not the key'
+        );
+        tc_assert(
+            bakery_t($fallbackKey) === $fallbackKey,
+            $fallbackKey . ' is still absent from the lang catalog'
+        );
+    }
+}
+$_SESSION['locale'] = 'en';
+if (function_exists('bakery_locale')) {
+    bakery_locale(true);
+}
 
 $db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $autoOther]);
 
