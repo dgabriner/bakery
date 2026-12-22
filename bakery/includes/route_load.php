@@ -24,6 +24,7 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/audit_log.php';
+require_once __DIR__ . '/ui.php';
 
 /**
  * @return array{
@@ -748,7 +749,7 @@ function bakery_route_load_report(PDO $db, string $date, int $onlyDriverId = 0):
 
 function bakery_route_load_h(string $value): string
 {
-    return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+    return bakery_ui_h($value);
 }
 
 /**

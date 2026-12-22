@@ -8,6 +8,7 @@ if (!defined('ACCESS_ALLOWED')) {
 
 require_once __DIR__ . '/formula_structure.php';
 require_once __DIR__ . '/formula_readout.php';
+require_once __DIR__ . '/ui.php';
 
 /**
  * @param list<array<string, mixed>> $ingredients
@@ -47,7 +48,7 @@ function bakery_formula_structure_render_card(
 
 function bakery_formula_structure_h(string $key): string
 {
-    return htmlspecialchars(bakery_t($key), ENT_QUOTES, 'UTF-8');
+    return bakery_ui_h(bakery_t($key));
 }
 
 /**
@@ -395,7 +396,7 @@ function bakery_formula_structure_line_fields(array $catalogue, bool $starter): 
  */
 function bakery_formula_readout_h(string $key, array $params = []): string
 {
-    return htmlspecialchars(bakery_t($key, $params), ENT_QUOTES, 'UTF-8');
+    return bakery_ui_h(bakery_t($key, $params));
 }
 
 function bakery_formula_readout_num(float $number, int $decimals): string

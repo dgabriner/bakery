@@ -507,6 +507,9 @@ function showMessage(message, type) {
     messageText.textContent = message;
     messageBar.className = 'message-bar ' + type;
     messageBar.style.display = 'block';
+    if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+        window.BakeryUI.enhanceToast(messageBar);
+    }
     
     // Auto-hide after 2 seconds for faster workflow
     setTimeout(() => {

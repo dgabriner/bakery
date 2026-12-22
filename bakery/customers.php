@@ -592,6 +592,7 @@ if (!$salesReadOnly) {
     </div>
     <?php endif; ?>
 
+    <?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
     <script>
         let editMode = false;
         const zones = <?php echo json_encode($zones); ?>;
@@ -1320,6 +1321,9 @@ if (!$salesReadOnly) {
             messageDiv.className = `temp-message ${type}`;
             messageDiv.textContent = message;
             messageDiv.style.display = 'block';
+            if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+                window.BakeryUI.enhanceToast(messageDiv);
+            }
             
             // Auto-hide after 3 seconds
             setTimeout(() => {

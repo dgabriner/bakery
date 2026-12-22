@@ -1213,6 +1213,7 @@ require_once 'includes/nav.php';
     <span id="messageText"></span>
 </div>
 
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script>
 let currentDriverAssignment = null;
 
@@ -1479,6 +1480,9 @@ function showMessage(message, type) {
     messageText.textContent = message;
     messageBar.className = 'message-bar ' + type;
     messageBar.style.display = 'block';
+    if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+        window.BakeryUI.enhanceToast(messageBar);
+    }
     
     // Auto-hide after 3 seconds
     setTimeout(() => {
