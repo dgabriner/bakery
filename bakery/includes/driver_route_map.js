@@ -694,12 +694,46 @@
    */
   function suggestOrder() {
     return new Promise(function (resolve, reject) {
-      if (!map || !directionsService || typeof google === 'undefined') {
+      if (!map || typeof google === 'undefined') {
         reject(new Error('maps_unavailable'));
         return;
       }
       var remaining = mapped(remainingStops(readStops()));
       if (remaining.length < 3 || remaining.length > 25) {
+        reject(new Error('maps_unavailable'));
+        return;
+      }
+      // A route whose remaining stops all have a deliver-by time can be ordered
+      // from those clocks. Waiting on Google would not use the deadlines.
+      var deadlines = remaining.map(function (stop) { return String(stop.deliverBy || ''); });
+      var everyDeadline = deadlines.every(function (value) { return value !== ''; });
+      var distinctDeadlines = everyDeadline && deadlines.filter(function (value, index) {
+        return deadlines.indexOf(value) === index;
+      }).length === deadlines.length;
+      // Shared deadlines still need the driving order. Use the clocks alone
+      // only when every deadline is different, or Directions is not available.
+      var deadlineOnly = everyDeadline && (distinctDeadlines || !directionsService);
+      if (deadlineOnly) {
+        var currentIds = remaining.map(function (stop) { return stop.id; });
+        var ordered = remaining.slice().sort(function (a, b) {
+          var by = String(a.deliverBy).localeCompare(String(b.deliverBy));
+          if (by !== 0) return by;
+          return currentIds.indexOf(a.id) - currentIds.indexOf(b.id);
+        });
+        var moves = 0;
+        ordered.forEach(function (stop, index) {
+          if (currentIds[index] !== stop.id) moves += 1;
+        });
+        var unmappedDeadline = remainingStops(readStops()).filter(function (stop) { return stop.lat == null || stop.lng == null; });
+        resolve({
+          orderIds: ordered.map(function (stop) { return stop.id; }).concat(unmappedDeadline.map(function (stop) { return stop.id; })),
+          moves: moves,
+          savedSeconds: null,
+          windowNames: []
+        });
+        return;
+      }
+      if (!directionsService) {
         reject(new Error('maps_unavailable'));
         return;
       }
@@ -1256,6 +1290,14 @@
     },
     setViewMode: setViewMode,
     suggestOrder: suggestOrder,
+    deadlineOnly: function (stops, directionsReady) {
+      var deadlines = (stops || []).map(function (stop) { return String((stop && stop.deliverBy) || ''); });
+      var everyDeadline = deadlines.length > 0 && deadlines.every(function (value) { return value !== ''; });
+      var distinct = everyDeadline && deadlines.filter(function (value, index) {
+        return deadlines.indexOf(value) === index;
+      }).length === deadlines.length;
+      return everyDeadline && (distinct || !directionsReady);
+    },
     isReady: function () { return !!map; },
     fail: function () {
       window.__driverMapScriptPending = false;

@@ -1699,6 +1699,53 @@
     });
   }
 
+  function applyLoadedPhotos() {
+    syncPhoto2Pending();
+    renderPhotos();
+    updatePhotoWorkflowUi(true);
+    resumeAfterSavedArrival();
+    syncSecondPhotoFromList();
+    if (state.currentStep === 'delivery' && !state.proofState && state.photos.length > 0) {
+      setProofState('saved', thumbUrl(state.photos[0]));
+    }
+    syncInlineTakePhotoBtn();
+    if (state.photos.length > 0) {
+      maybeEnableGpsTracking();
+    }
+    rememberStopPhotos();
+  }
+
+  function rememberStopPhotos() {
+    var encoded = JSON.stringify(state.photos || []);
+    var stop = document.querySelector('.stop-item[data-daily-order-id="' + String(state.dailyOrderId || 0) + '"]');
+    if (stop) stop.setAttribute('data-photos', encoded);
+  }
+
+  function invalidateStopPhotos(dailyOrderId, customerId) {
+    var orderId = String(dailyOrderId || '');
+    var storeId = String(customerId || '');
+    document.querySelectorAll('.stop-item').forEach(function (stop) {
+      var sameOrder = orderId !== '' && orderId !== '0' && String(stop.getAttribute('data-daily-order-id') || '') === orderId;
+      var sameStore = storeId !== '' && storeId !== '0' && String(stop.getAttribute('data-customer-id') || '') === storeId;
+      if (sameOrder || sameStore) stop.removeAttribute('data-photos');
+    });
+  }
+
+  window.invalidateStopPhotos = invalidateStopPhotos;
+
+  function seedPhotosFromPage() {
+    var stop = document.querySelector('.stop-item[data-daily-order-id="' + String(state.dailyOrderId || 0) + '"]');
+    if (!stop || !stop.hasAttribute('data-photos')) return false;
+    try {
+      var photos = JSON.parse(stop.getAttribute('data-photos') || '[]');
+      state.photos = Array.isArray(photos) ? photos : [];
+    } catch (err) {
+      return false;
+    }
+    applyLoadedPhotos();
+    return true;
+  }
+
   async function loadPhotos() {
     var grid = $('deliveryPhotosGrid');
     var requestCustomerId = state.customerId;
@@ -1728,18 +1775,7 @@
       }
       if (requestCustomerId !== state.customerId || requestDate !== state.date) return;
       state.photos = data.photos || [];
-      syncPhoto2Pending();
-      renderPhotos();
-      updatePhotoWorkflowUi(true);
-      resumeAfterSavedArrival();
-      syncSecondPhotoFromList();
-      if (state.currentStep === 'delivery' && !state.proofState && state.photos.length > 0) {
-        setProofState('saved', thumbUrl(state.photos[0]));
-      }
-      syncInlineTakePhotoBtn();
-      if (state.photos.length > 0) {
-        maybeEnableGpsTracking();
-      }
+      applyLoadedPhotos();
     } catch (err) {
       if (requestCustomerId !== state.customerId || requestDate !== state.date) return;
       if (grid) {
@@ -1778,6 +1814,7 @@
       });
       renderPhotos();
       updatePhotoWorkflowUi(true);
+      rememberStopPhotos();
 
       if (!options.silent) {
         setStatus(i18n('photo_removed'), 'success');
@@ -3810,12 +3847,15 @@
       }
     }
     var openedOrderId = state.dailyOrderId;
+    var seededPhotos = seedPhotosFromPage();
     refreshRouteSession().then(function () {
       if (openedOrderId !== state.dailyOrderId) return;
       if (opts.expandOrders) {
         loadModalOrderDetails();
       }
-      loadPhotos();
+      if (!seededPhotos) {
+        loadPhotos();
+      }
       loadDeliverySummary();
     }).catch(function (err) {
       if (openedOrderId !== state.dailyOrderId) return;
@@ -4409,12 +4449,6 @@
         }
       });
     }
-    document.addEventListener('bakery:store-photo-saved', function (ev) {
-      var detail = ev && ev.detail ? ev.detail : {};
-      if (state.customerId && String(detail.customerId || '') === String(state.customerId)) {
-        loadPhotos();
-      }
-    });
     $('deliveryGalleryPickerBtn').addEventListener('click', function () {
       $('deliveryGalleryInput').click();
     });
@@ -4475,6 +4509,22 @@
     var modal = $('deliveryPhotoModal');
     return !!modal && modal.getAttribute('aria-hidden') === 'false';
   }
+
+  document.addEventListener('bakery:store-photo-saved', function (ev) {
+    var detail = ev && ev.detail ? ev.detail : {};
+    invalidateStopPhotos(detail.dailyOrderId, detail.customerId);
+    if (state.customerId && String(detail.customerId || '') === String(state.customerId) && deliveryModalIsOpen()) {
+      loadPhotos();
+    }
+  });
+  window.addEventListener('bakery-outbox', function (event) {
+    var detail = (event && event.detail) || {};
+    if (detail.status !== 'synced' || detail.kind !== 'photo') return;
+    invalidateStopPhotos(detail.dailyOrderId, detail.customerId);
+    if (deliveryModalIsOpen() && state.dailyOrderId && String(detail.dailyOrderId || '') === String(state.dailyOrderId)) {
+      loadPhotos();
+    }
+  });
 
   window.bakeryParseDeliveryCount = bakeryParseDeliveryCount;
   window.bakeryCreditsBackSuffix = bakeryCreditsBackSuffix;
