@@ -652,5 +652,99 @@ try {
     $db->prepare('DELETE FROM drivers WHERE id IN (?, ?)')->execute([$restoreDriverId, $restoreArchivedDriverId]);
 }
 
+echo "\n=== Existing archived-driver stop still needs a real driver ===\n";
+$archivedStopDate = '2099-12-19'; // Saturday
+$archivedStopWeekday = bakery_standing_day_from_date($archivedStopDate);
+$archivedStopDriver = $db->prepare('INSERT INTO drivers (name, archived) VALUES (?, 1)');
+$archivedStopDriver->execute(['Self Heal Archived Driver']);
+$archivedStopDriverId = (int)$db->lastInsertId();
+$activeStopDriver = $db->prepare('INSERT INTO drivers (name) VALUES (?)');
+$activeStopDriver->execute(['Self Heal Active Driver']);
+$activeStopDriverId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO customers (name, address, is_active' . $originSql . ') VALUES (?, ?, 1' . $originVal . ')'
+)->execute(['Self Heal Archived Stop Store', '14 Restore Way']);
+$archivedStopCustomerId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO customers (name, address, is_active' . $originSql . ') VALUES (?, ?, 1' . $originVal . ')'
+)->execute(['Self Heal Active Stop Store', '15 Restore Way']);
+$activeStopCustomerId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, 3)'
+)->execute([$archivedStopCustomerId, $productId, $archivedStopWeekday]);
+$db->prepare(
+    'INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, 3)'
+)->execute([$activeStopCustomerId, $productId, $archivedStopWeekday]);
+$db->prepare(
+    'INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, 1)'
+)->execute([$archivedStopWeekday, $archivedStopDriverId, $archivedStopCustomerId]);
+$db->prepare(
+    'INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, 1)'
+)->execute([$archivedStopWeekday, $activeStopDriverId, $activeStopCustomerId]);
+$archivedStopCleanup = static function () use (
+    $db,
+    $archivedStopCustomerId,
+    $activeStopCustomerId,
+    $archivedStopDriverId,
+    $activeStopDriverId,
+    $archivedStopDate
+): void {
+    $ids = [$archivedStopCustomerId, $activeStopCustomerId];
+    $ph = implode(',', array_fill(0, count($ids), '?'));
+    $orderIds = $db->prepare("SELECT id FROM daily_orders WHERE customer_id IN ($ph) AND order_date = ?");
+    $orderIds->execute([...$ids, $archivedStopDate]);
+    $found = array_map('intval', $orderIds->fetchAll(PDO::FETCH_COLUMN));
+    if ($found !== []) {
+        $orderPh = implode(',', array_fill(0, count($found), '?'));
+        $db->prepare("DELETE FROM daily_order_items WHERE daily_order_id IN ($orderPh)")->execute($found);
+        $db->prepare("DELETE FROM daily_order_assignments WHERE daily_order_id IN ($orderPh)")->execute($found);
+        $db->prepare("DELETE FROM daily_orders WHERE id IN ($orderPh)")->execute($found);
+    }
+    $db->prepare("DELETE FROM standing_orders WHERE customer_id IN ($ph)")->execute($ids);
+    $db->prepare("DELETE FROM standing_routes WHERE customer_id IN ($ph)")->execute($ids);
+    $db->prepare("DELETE FROM customers WHERE id IN ($ph)")->execute($ids);
+    $db->prepare('DELETE FROM drivers WHERE id IN (?, ?)')->execute([$archivedStopDriverId, $activeStopDriverId]);
+};
+try {
+    $archivedOrderId = bakery_daily_order_find_or_create($db, $archivedStopCustomerId, $archivedStopDate);
+    $activeOrderId = bakery_daily_order_find_or_create($db, $activeStopCustomerId, $archivedStopDate);
+    $db->prepare(
+        'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, 1, \'pending\')'
+    )->execute([$archivedOrderId, $archivedStopDriverId, $archivedStopDate]);
+    $db->prepare(
+        'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, 1, \'pending\')'
+    )->execute([$activeOrderId, $activeStopDriverId, $archivedStopDate]);
+    $gapIds = array_map(
+        static fn(array $row): int => (int)($row['id'] ?? 0),
+        bakery_unassigned_for_date($db, $archivedStopDate)
+    );
+    $assert(in_array($archivedStopCustomerId, $gapIds, true), 'self-heal unassigned list treats an archived-driver stop as needing a driver');
+    $assert(!in_array($activeStopCustomerId, $gapIds, true), 'a stop on an active driver stays assigned');
+    bakery_ensure_daily_orders_for_date($db, $archivedStopDate, [
+        'record_event' => false,
+        'assign_routes' => true,
+        'skip_if_closed' => false,
+    ]);
+    $keptStmt = $db->prepare(
+        'SELECT driver_id FROM daily_order_assignments WHERE daily_order_id = ? AND delivery_date = ?'
+    );
+    $keptStmt->execute([$archivedOrderId, $archivedStopDate]);
+    $assert((int)$keptStmt->fetchColumn() === $archivedStopDriverId, 'self-heal leaves the archived-driver stop in place');
+    $keptStmt->execute([$activeOrderId, $archivedStopDate]);
+    $assert((int)$keptStmt->fetchColumn() === $activeStopDriverId, 'self-heal leaves the active-driver stop in place');
+    $gapIdsAfter = array_map(
+        static fn(array $row): int => (int)($row['id'] ?? 0),
+        bakery_unassigned_for_date($db, $archivedStopDate)
+    );
+    $assert(in_array($archivedStopCustomerId, $gapIdsAfter, true), 'after self-heal the archived-driver store still needs a real driver');
+    $assert(!in_array($activeStopCustomerId, $gapIdsAfter, true), 'after self-heal the active-driver store stays assigned');
+} catch (Throwable $e) {
+    $assert(false, 'archived-driver self-heal scenario threw: ' . $e->getMessage());
+} finally {
+    $archivedStopCleanup();
+}
+
 echo "\nPassed: $pass\nFailed: $fail\n";
 exit($fail > 0 ? 1 : 0);

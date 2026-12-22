@@ -464,5 +464,75 @@ if (table_exists($db, 'dated_route_removals')) {
 }
 $db->exec("DELETE FROM customers WHERE id IN ($cleanupIn)");
 
+echo "\n=== Archived-driver dated stop still needs a real driver ===\n";
+$archivedGapDate = $friday->modify('+35 days')->format('Y-m-d');
+$archivedGapWeekday = bakery_standing_day_from_date($archivedGapDate);
+$insertArchivedDriver = $db->prepare('INSERT INTO drivers (name, archived) VALUES (?, 1)');
+$insertArchivedDriver->execute([$prefix . ' Archived']);
+$archivedGapDriverId = (int)$db->lastInsertId();
+$insertCustomer->execute([$prefix . ' ArchivedGap', '11 Integrity Way']);
+$archivedGapId = (int)$db->lastInsertId();
+$insertCustomer->execute([$prefix . ' ActiveGap', '12 Integrity Way']);
+$activeGapId = (int)$db->lastInsertId();
+standing_save($db, $archivedGapId, $productId, $archivedGapWeekday, 2);
+standing_save($db, $activeGapId, $productId, $archivedGapWeekday, 2);
+$db->prepare(
+    'INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, 1)'
+)->execute([$archivedGapWeekday, $archivedGapDriverId, $archivedGapId]);
+$db->prepare(
+    'INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, 1)'
+)->execute([$archivedGapWeekday, $driverId, $activeGapId]);
+$archivedGapOrder = route_integrity_order($db, $archivedGapId, $archivedGapDate);
+$activeGapOrder = route_integrity_order($db, $activeGapId, $archivedGapDate);
+$db->prepare(
+    'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+     VALUES (?, ?, ?, 1, \'pending\')'
+)->execute([$archivedGapOrder, $archivedGapDriverId, $archivedGapDate]);
+$db->prepare(
+    'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+     VALUES (?, ?, ?, 1, \'pending\')'
+)->execute([$activeGapOrder, $driverId, $archivedGapDate]);
+$gapIds = array_map(
+    static fn(array $row): int => (int)($row['id'] ?? 0),
+    bakery_unassigned_for_date($db, $archivedGapDate)
+);
+assert_true(in_array($archivedGapId, $gapIds, true), 'unassigned list treats an archived-driver stop as needing a real driver');
+assert_true(!in_array($activeGapId, $gapIds, true), 'unassigned list leaves a real-driver stop assigned');
+$keptArchived = $db->prepare(
+    'SELECT driver_id FROM daily_order_assignments WHERE daily_order_id = ? AND delivery_date = ?'
+);
+$keptArchived->execute([$archivedGapOrder, $archivedGapDate]);
+assert_eq($archivedGapDriverId, (int)$keptArchived->fetchColumn(), 'the archived-driver stop is not moved');
+bakery_generate_daily_orders_from_standing($db, $archivedGapDate, [
+    'overwrite_changed' => false,
+    'record_event' => false,
+    'assign_routes' => true,
+    'only_customer_id' => $archivedGapId,
+]);
+$keptArchived->execute([$archivedGapOrder, $archivedGapDate]);
+assert_eq($archivedGapDriverId, (int)$keptArchived->fetchColumn(), 'generation leaves the archived-driver stop in place');
+$gapIdsAfter = array_map(
+    static fn(array $row): int => (int)($row['id'] ?? 0),
+    bakery_unassigned_for_date($db, $archivedGapDate)
+);
+assert_true(in_array($archivedGapId, $gapIdsAfter, true), 'after generation the archived-driver store still needs a real driver');
+$gapCleanupIds = [$archivedGapId, $activeGapId];
+$gapCleanupIn = implode(',', array_map('intval', $gapCleanupIds));
+$db->exec(
+    "DELETE doa FROM daily_order_assignments doa
+     JOIN daily_orders do ON do.id = doa.daily_order_id
+     WHERE do.customer_id IN ($gapCleanupIn)"
+);
+$db->exec(
+    "DELETE doi FROM daily_order_items doi
+     JOIN daily_orders do ON do.id = doi.daily_order_id
+     WHERE do.customer_id IN ($gapCleanupIn)"
+);
+$db->exec("DELETE FROM daily_orders WHERE customer_id IN ($gapCleanupIn)");
+$db->exec("DELETE FROM standing_routes WHERE customer_id IN ($gapCleanupIn)");
+$db->exec("DELETE FROM standing_orders WHERE customer_id IN ($gapCleanupIn)");
+$db->exec("DELETE FROM customers WHERE id IN ($gapCleanupIn)");
+$db->exec('DELETE FROM drivers WHERE id = ' . (int)$archivedGapDriverId);
+
 echo "\n" . $GLOBALS['TEST_PASS'] . " passed, " . $GLOBALS['TEST_FAIL'] . " failed\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);

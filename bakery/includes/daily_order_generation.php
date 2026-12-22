@@ -129,6 +129,35 @@ function bakery_date_has_unassigned_standing_route_stops(PDO $db, string $date):
 }
 
 /**
+ * True when this dated driver cannot take a real route stop.
+ * Generation leaves the existing assignment in place and reports the store
+ * as needing a real driver.
+ *
+ * @param array<int,bool> $archivedByDriverId
+ */
+function bakery_generation_dated_driver_is_archived(PDO $db, int $driverId, array &$archivedByDriverId): bool
+{
+    if ($driverId <= 0) {
+        return false;
+    }
+    if (array_key_exists($driverId, $archivedByDriverId)) {
+        return $archivedByDriverId[$driverId];
+    }
+    if (!table_exists($db, 'drivers')
+        || !function_exists('bakery_drivers_support_archive_column')
+        || !bakery_drivers_support_archive_column($db)
+    ) {
+        $archivedByDriverId[$driverId] = false;
+        return false;
+    }
+    $stmt = $db->prepare('SELECT COALESCE(archived, 0) FROM drivers WHERE id = ? LIMIT 1');
+    $stmt->execute([$driverId]);
+    $archived = $stmt->fetchColumn();
+    $archivedByDriverId[$driverId] = $archived !== false && (int)$archived === 1;
+    return $archivedByDriverId[$driverId];
+}
+
+/**
  * Create the dated-removal table when this database has not migrated yet.
  * Call this before opening a transaction. DDL commits an open transaction.
  */
@@ -624,6 +653,7 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
         $routesPreserved = 0;
         $ordersWithoutRoute = 0;
         $ordersWithoutRouteIds = [];
+        $archivedByDriverId = [];
         $standingRoutePlaced = [];
         $maxRouteOrderByDriver = [];
         $usedRouteOrdersByDriver = [];
@@ -776,6 +806,14 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
                             $updateLegacyDriverStmt->execute([$datedDriverId, $dailyOrderId]);
                             $routesPreserved++;
                             $standingRoutePlaced[(int)$customerId] = true;
+                            // Keep the dated stop. An archived driver is not a
+                            // real assignment, so the store still needs a driver.
+                            if (bakery_generation_dated_driver_is_archived($db, $datedDriverId, $archivedByDriverId)
+                                && !isset($ordersWithoutRouteIds[(int)$customerId])
+                            ) {
+                                $ordersWithoutRoute++;
+                                $ordersWithoutRouteIds[(int)$customerId] = true;
+                            }
                             continue;
                         }
                         if (isset($removedCustomerIds[(int)$customerId])) {
@@ -865,6 +903,12 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
                     $datedDriverId = (int)$existingAssignments[0]['driver_id'];
                     $updateLegacyDriverStmt->execute([$datedDriverId, $dailyOrderId]);
                     $routesPreserved++;
+                    if (bakery_generation_dated_driver_is_archived($db, $datedDriverId, $archivedByDriverId)
+                        && !isset($ordersWithoutRouteIds[$routeCustomerId])
+                    ) {
+                        $ordersWithoutRoute++;
+                        $ordersWithoutRouteIds[$routeCustomerId] = true;
+                    }
                     continue;
                 }
 
@@ -935,6 +979,14 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
                     $datedDriverId = (int)$archivedAssignments[0]['driver_id'];
                     $updateLegacyDriverStmt->execute([$datedDriverId, $archivedOrderId]);
                     $routesPreserved++;
+                    // Dated beats standing. A real driver keeps the stop.
+                    // An archived dated driver still needs a real driver.
+                    if (bakery_generation_dated_driver_is_archived($db, $datedDriverId, $archivedByDriverId)
+                        && !isset($ordersWithoutRouteIds[$archivedCustomerId])
+                    ) {
+                        $ordersWithoutRoute++;
+                        $ordersWithoutRouteIds[$archivedCustomerId] = true;
+                    }
                     continue;
                 }
                 if (!isset($ordersWithoutRouteIds[$archivedCustomerId])) {

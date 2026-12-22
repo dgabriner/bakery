@@ -883,6 +883,58 @@ try {
     $assignCountStmt->execute([$hygieneCustomerId, $hygieneDate]);
     $assert((int)$assignCountStmt->fetchColumn() === 0, 'self-heal does not place the archived-driver store on a route');
     unset($ensured);
+    $gapIdsAfterGenerate = array_map(
+        static fn(array $row): int => (int)($row['id'] ?? 0),
+        bakery_unassigned_for_date($db, $hygieneDate)
+    );
+    $assert(in_array($hygieneCustomerId, $gapIdsAfterGenerate, true), 'unassigned list names the archived-driver store with no stop');
+
+    $hygieneOrderIdStmt = $db->prepare('SELECT id FROM daily_orders WHERE customer_id = ? AND order_date = ? LIMIT 1');
+    $hygieneOrderIdStmt->execute([$hygieneCustomerId, $hygieneDate]);
+    $hygieneOrderId = (int)$hygieneOrderIdStmt->fetchColumn();
+    $assert($hygieneOrderId > 0, 'archived-driver store has a dated order before the existing-stop check');
+    $db->prepare(
+        'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, 1, \'pending\')'
+    )->execute([$hygieneOrderId, $hygieneDriverId, $hygieneDate]);
+    $db->prepare('UPDATE daily_orders SET driver_id = ? WHERE id = ?')->execute([$hygieneDriverId, $hygieneOrderId]);
+    $gapIdsExisting = array_map(
+        static fn(array $row): int => (int)($row['id'] ?? 0),
+        bakery_unassigned_for_date($db, $hygieneDate)
+    );
+    $assert(in_array($hygieneCustomerId, $gapIdsExisting, true), 'an existing stop on an archived driver still needs a real driver');
+    $keptDriverStmt = $db->prepare(
+        'SELECT doa.driver_id FROM daily_order_assignments doa WHERE doa.daily_order_id = ? AND doa.delivery_date = ?'
+    );
+    $keptDriverStmt->execute([$hygieneOrderId, $hygieneDate]);
+    $assert((int)$keptDriverStmt->fetchColumn() === $hygieneDriverId, 'the archived-driver stop stays on that driver');
+    $hygieneAgain = bakery_generate_daily_orders_from_standing($db, $hygieneDate, [
+        'overwrite_changed' => false,
+        'record_event' => true,
+        'assign_routes' => true,
+        'only_customer_id' => $hygieneCustomerId,
+    ]);
+    $keptDriverStmt->execute([$hygieneOrderId, $hygieneDate]);
+    $assert((int)$keptDriverStmt->fetchColumn() === $hygieneDriverId, 'generation does not move the archived-driver stop');
+    $assert((int)($hygieneAgain['orders_without_route'] ?? 0) === 1, 'generation counts the existing archived-driver stop as without a route');
+    $againGapIds = array_map(
+        static fn(array $row): int => (int)($row['customer_id'] ?? 0),
+        is_array($hygieneAgain['orders_without_route_stores'] ?? null) ? $hygieneAgain['orders_without_route_stores'] : []
+    );
+    $assert(in_array($hygieneCustomerId, $againGapIds, true), 'generation names the store whose dated driver is archived');
+    $ensuredExisting = bakery_ensure_daily_orders_for_date($db, $hygieneDate, [
+        'record_event' => false,
+        'assign_routes' => true,
+        'skip_if_closed' => false,
+    ]);
+    unset($ensuredExisting);
+    $keptDriverStmt->execute([$hygieneOrderId, $hygieneDate]);
+    $assert((int)$keptDriverStmt->fetchColumn() === $hygieneDriverId, 'self-heal does not move the archived-driver stop');
+    $gapIdsAfterHeal = array_map(
+        static fn(array $row): int => (int)($row['id'] ?? 0),
+        bakery_unassigned_for_date($db, $hygieneDate)
+    );
+    $assert(in_array($hygieneCustomerId, $gapIdsAfterHeal, true), 'after self-heal the archived-driver stop still needs a real driver');
 } catch (Throwable $e) {
     $assert(false, 'archived-driver generation threw: ' . $e->getMessage());
 } finally {

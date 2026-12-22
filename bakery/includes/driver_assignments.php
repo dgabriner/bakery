@@ -2311,7 +2311,8 @@ function bakery_driver_plan_text(string $key, array $params = [], string $fallba
 }
 
 /**
- * Dated orders with no driver for this delivery date.
+ * Dated orders with no real driver for this delivery date.
+ * A stop sitting on an archived driver still needs a real driver.
  * Survey Center and Driver Assignment both use this list.
  *
  * @return list<array{id:int,name:string,zone:string,address:string,daily_order_id:int,pieces:int}>
@@ -2332,11 +2333,23 @@ function bakery_unassigned_for_date(PDO $db, string $date): array
     }
     $assignmentGuard = '';
     if (table_exists($db, 'daily_order_assignments')) {
+        // An archived driver is not a real driver. The dated stop stays put;
+        // this list only reports that the store still needs someone.
+        $realDriverSql = 'doa.driver_id <> 0';
+        $driverJoin = '';
+        if (table_exists($db, 'drivers')
+            && function_exists('bakery_drivers_support_archive_column')
+            && bakery_drivers_support_archive_column($db)
+        ) {
+            $driverJoin = ' LEFT JOIN drivers d ON d.id = doa.driver_id';
+            $realDriverSql .= ' AND COALESCE(d.archived, 0) = 0';
+        }
         $assignmentGuard = ' AND NOT EXISTS (
             SELECT 1 FROM daily_order_assignments doa
+            ' . $driverJoin . '
             WHERE doa.daily_order_id = do.id
               AND doa.delivery_date = do.order_date
-              AND doa.driver_id <> 0
+              AND ' . $realDriverSql . '
         )';
     }
     $sql = "SELECT c.id AS id, c.name AS name, COALESCE(c.zone, '') AS zone,
