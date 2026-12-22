@@ -3,7 +3,8 @@
  * Light morning brief for the owner and the manager.
  *
  * Read-only. About ten queries, none inside a loop. Does not build Daily Run
- * or the demand review. Yesterday is the Pacific operating date before $date.
+ * or the demand review. Yesterday is the Pacific operating day before today.
+ * Screens call this with no date. A date argument is for tests only.
  *
  * Owner decisions stay constants:
  *   BAKERY_MORNING_BRIEF_LAPSE_DAYS: standing-order store with no confirmed
@@ -69,6 +70,35 @@ function bakery_morning_brief_base(): string
 }
 
 /**
+ * Weekday label for yesterday. Same shape as the Manager Kitchen day label,
+ * kept here so the dashboard does not load the manager phone include.
+ */
+function bakery_morning_brief_day_label(string $date): string
+{
+    if (function_exists('bakery_manager_phone_day_label')) {
+        return bakery_manager_phone_day_label($date);
+    }
+    $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+    if (!$dt) {
+        return $date;
+    }
+    $es = function_exists('bakery_locale') && bakery_locale() === 'es';
+    if (class_exists('IntlDateFormatter')) {
+        $fmt = new IntlDateFormatter($es ? 'es_MX' : 'en_US', IntlDateFormatter::NONE, IntlDateFormatter::NONE, null, null, $es ? 'EEE d MMM' : 'EEE MMM d');
+        $label = $fmt ? $fmt->format($dt) : false;
+        if (is_string($label) && $label !== '') {
+            return str_replace('.', '', $label);
+        }
+    }
+    if ($es) {
+        $days = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+        $months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+        return $days[(int)$dt->format('N') - 1] . ' ' . $dt->format('j') . ' ' . $months[(int)$dt->format('n') - 1];
+    }
+    return $dt->format('D M j');
+}
+
+/**
  * @return array<string,mixed>
  */
 function bakery_morning_brief_shell(string $date, string $yesterday): array
@@ -101,7 +131,8 @@ function bakery_morning_brief_shell(string $date, string $yesterday): array
             'days' => BAKERY_MORNING_BRIEF_LAPSE_DAYS,
             'stores' => [],
             'count' => 0,
-            'href' => bakery_morning_brief_base() . 'account_health.php?status=lapsed',
+            'href' => bakery_morning_brief_base() . 'customers.php',
+            'differs_from_account_health' => true,
         ],
         'bake' => [
             'available' => false,
@@ -119,10 +150,17 @@ function bakery_morning_brief_shell(string $date, string $yesterday): array
  *
  * @return array<string,mixed>
  */
-function bakery_morning_brief(PDO $db, string $date): array
+function bakery_morning_brief(PDO $db, ?string $date = null): array
 {
-    $valid = bakery_operating_valid_date($date);
-    $date = $valid ?? bakery_operating_today_date();
+    // Screens never pass the page date. Tests may pin the operating day.
+    $today = bakery_operating_today_date();
+    if (is_string($date) && $date !== '') {
+        $valid = bakery_operating_valid_date($date);
+        if ($valid !== null) {
+            $today = $valid;
+        }
+    }
+    $date = $today;
     $yesterdayDt = DateTimeImmutable::createFromFormat('!Y-m-d', $date, bakery_operating_timezone());
     $yesterday = $yesterdayDt ? $yesterdayDt->modify('-1 day')->format('Y-m-d') : $date;
     $brief = bakery_morning_brief_shell($date, $yesterday);
@@ -313,12 +351,9 @@ function bakery_morning_brief_prepaid_exclude_sql(PDO $db): string
  */
 function bakery_morning_brief_cash_from_money_day(PDO $db, string $yesterday): ?array
 {
-    if (!function_exists('bakery_money_day')) {
-        $path = __DIR__ . '/money_day.php';
-        if (is_file($path)) {
-            require_once $path;
-        }
-    }
+    // TODO(loop 06): bakery_money_day() returns collected_recorded per driver.
+    // The brief needs that recorded COD total for the day, under collected_recorded
+    // (a day number, or the sum of each driver's collected_recorded).
     if (!function_exists('bakery_money_day')) {
         return null;
     }
@@ -349,20 +384,23 @@ function bakery_morning_brief_cash_from_money_day(PDO $db, string $yesterday): ?
  */
 function bakery_morning_brief_money_day_amount(array $money): ?float
 {
-    foreach (['recorded_cash', 'cash_recorded', 'cod_recorded', 'recorded'] as $key) {
-        if (isset($money[$key]) && is_numeric($money[$key])) {
-            return (float)$money[$key];
-        }
+    if (isset($money['collected_recorded']) && is_numeric($money['collected_recorded'])) {
+        return (float)$money['collected_recorded'];
     }
-    $cash = $money['cash'] ?? null;
-    if (is_array($cash)) {
-        foreach (['recorded', 'recorded_cash', 'amount'] as $key) {
-            if (isset($cash[$key]) && is_numeric($cash[$key])) {
-                return (float)$cash[$key];
-            }
-        }
+    $rows = $money['drivers'] ?? $money['by_driver'] ?? null;
+    if (!is_array($rows)) {
+        return null;
     }
-    return null;
+    $sum = 0.0;
+    $seen = false;
+    foreach ($rows as $row) {
+        if (!is_array($row) || !isset($row['collected_recorded']) || !is_numeric($row['collected_recorded'])) {
+            continue;
+        }
+        $sum += (float)$row['collected_recorded'];
+        $seen = true;
+    }
+    return $seen ? $sum : null;
 }
 
 /**
@@ -393,6 +431,13 @@ function bakery_morning_brief_clock(PDO $db, string $date): array
     );
     $stmt->execute([$yesterdayStart, $yesterdayStart]);
     $now = bakery_operating_now();
+    if ($date !== bakery_operating_today_date()) {
+        // A pinned test day measures open punches at 8:00 that morning.
+        $pinned = DateTimeImmutable::createFromFormat('!Y-m-d', $date, $tz);
+        if ($pinned) {
+            $now = $pinned->setTime(8, 0);
+        }
+    }
     $openEarlier = [];
     $longShifts = [];
     $longSeconds = BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS * 3600;
@@ -423,17 +468,20 @@ function bakery_morning_brief_clock(PDO $db, string $date): array
                 'hours' => $hours,
             ];
         }
-        $touchesYesterday = $inDay === $dayStart->modify('-1 day')->format('Y-m-d')
-            || (!$open && $end->format('Y-m-d') === $dayStart->modify('-1 day')->format('Y-m-d'))
-            || $open;
+        // Open punches stay in open_earlier only, even when they have already run long.
+        if ($open) {
+            continue;
+        }
+        $yesterday = $dayStart->modify('-1 day')->format('Y-m-d');
+        $touchesYesterday = $inDay === $yesterday || $end->format('Y-m-d') === $yesterday;
         if ($seconds >= $longSeconds && $touchesYesterday) {
             $longShifts[] = [
                 'user_id' => (int)($row['user_id'] ?? 0),
                 'name' => $name,
                 'clock_in_at' => $inRaw,
-                'clock_out_at' => $open ? null : (string)$outRaw,
+                'clock_out_at' => (string)$outRaw,
                 'hours' => $hours,
-                'open' => $open,
+                'open' => false,
             ];
         }
     }
@@ -463,6 +511,9 @@ function bakery_morning_brief_lapsed(PDO $db, string $date): array
     }
     $since = $end->modify('-' . BAKERY_MORNING_BRIEF_LAPSE_DAYS . ' days')->format('Y-m-d');
     $origin = bakery_sfb_ops_origin_clause('c', $db);
+    $archivedSql = (function_exists('column_exists') && column_exists($db, 'customers', 'archived_at'))
+        ? ' AND c.archived_at IS NULL'
+        : '';
     $hasConfirmed = function_exists('column_exists') && column_exists($db, 'daily_orders', 'delivery_confirmed_at');
     $confirmedSql = $hasConfirmed
         ? "(done.status IN ('delivered', 'invoiced') OR done.delivery_confirmed_at IS NOT NULL)"
@@ -470,6 +521,7 @@ function bakery_morning_brief_lapsed(PDO $db, string $date): array
     $sql = "SELECT c.id, c.name
             FROM customers c
             WHERE c.is_active = 1
+              {$archivedSql}
               {$origin}
               AND EXISTS (
                   SELECT 1 FROM standing_orders so
@@ -497,7 +549,8 @@ function bakery_morning_brief_lapsed(PDO $db, string $date): array
         'days' => BAKERY_MORNING_BRIEF_LAPSE_DAYS,
         'stores' => $stores,
         'count' => count($stores),
-        'href' => bakery_morning_brief_base() . 'account_health.php?status=lapsed',
+        'href' => bakery_morning_brief_base() . 'customers.php',
+        'differs_from_account_health' => true,
     ];
 }
 
@@ -522,7 +575,7 @@ function bakery_morning_brief_bake(PDO $db, string $date): array
     if ($recordedStmt->fetchColumn() === false) {
         $bake['state'] = 'not_recorded';
         $bake['baked'] = null;
-        $bake['ordered'] = bakery_morning_brief_ordered($db, $date);
+        $bake['ordered'] = null;
         return $bake;
     }
     $baked = 0;
@@ -546,12 +599,23 @@ function bakery_morning_brief_ordered(PDO $db, string $date): ?int
     }
     $origin = bakery_sfb_ops_origin_clause('c', $db);
     $goods = bakery_order_goods_only_sql($db, 'doi');
+    // Same cancelled filter as bakery_operating_today: a skipped stop is cancelled.
+    $skipSql = '';
+    if (table_exists($db, 'daily_order_assignments')) {
+        $skipSql = " AND NOT EXISTS (
+            SELECT 1 FROM daily_order_assignments skip_doa
+            WHERE skip_doa.daily_order_id = do.id
+              AND skip_doa.delivery_date = do.order_date
+              AND COALESCE(skip_doa.delivery_status, 'pending') = 'cancelled'
+        )";
+    }
     $sql = "SELECT COALESCE(SUM(doi.quantity), 0)
             FROM daily_order_items doi
             JOIN daily_orders do ON do.id = doi.daily_order_id
             JOIN customers c ON c.id = do.customer_id
             WHERE do.order_date = ?
               AND doi.quantity > 0
+              {$skipSql}
               {$goods}
               {$origin}";
     $stmt = $db->prepare($sql);
@@ -583,9 +647,10 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
         $html .= '<link rel="stylesheet" href="' . $h(bakery_asset_href('css/manager_phone.css')) . '">';
     }
     $yesterday = (string)($brief['yesterday'] ?? '');
+    $yesterdayLabel = bakery_morning_brief_day_label($yesterday);
     $html .= '<section class="morning-brief" data-morning-brief data-yesterday="' . $h($yesterday) . '">';
     $html .= '<h2 class="morning-brief__title">' . $h(bakery_morning_brief_t('morning_brief.title')) . '</h2>';
-    $html .= '<p class="morning-brief__when">' . $h(bakery_morning_brief_t('morning_brief.yesterday', ['date' => $yesterday])) . '</p>';
+    $html .= '<p class="morning-brief__when">' . $h(bakery_morning_brief_t('morning_brief.yesterday', ['date' => $yesterdayLabel])) . '</p>';
 
     $stops = is_array($brief['stops'] ?? null) ? $brief['stops'] : [];
     $html .= '<a class="morning-brief__row" data-brief-stops href="' . $h((string)($stops['href'] ?? '#')) . '">';
@@ -639,8 +704,12 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
         } else {
             $html .= '<ul class="morning-brief__list">';
             foreach ($open as $row) {
-                $html .= '<li data-clock-open="' . $h((string)($row['name'] ?? '')) . '">'
-                    . $h(bakery_morning_brief_t('morning_brief.clock_open', ['name' => (string)($row['name'] ?? '')]))
+                $html .= '<li data-clock-open="' . $h((string)($row['name'] ?? '')) . '" data-hours="'
+                    . $h((string)($row['hours'] ?? '')) . '">'
+                    . $h(bakery_morning_brief_t('morning_brief.clock_open', [
+                        'name' => (string)($row['name'] ?? ''),
+                        'hours' => (string)($row['hours'] ?? ''),
+                    ]))
                     . '</li>';
             }
             foreach ($long as $row) {
@@ -658,9 +727,9 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
     $html .= '</a>';
 
     $lapsed = is_array($brief['lapsed'] ?? null) ? $brief['lapsed'] : [];
-    $html .= '<a class="morning-brief__row" data-brief-lapsed data-lapsed-count="' . (int)($lapsed['count'] ?? 0) . '" href="'
-        . $h((string)($lapsed['href'] ?? '#')) . '">';
+    $html .= '<div class="morning-brief__row" data-brief-lapsed data-lapsed-count="' . (int)($lapsed['count'] ?? 0) . '">';
     $html .= '<span>' . $h(bakery_morning_brief_t('morning_brief.lapsed', ['days' => (string)($lapsed['days'] ?? BAKERY_MORNING_BRIEF_LAPSE_DAYS)])) . '</span>';
+    $html .= '<p class="morning-brief__note">' . $h(bakery_morning_brief_t('morning_brief.lapsed_differs')) . '</p>';
     if (empty($lapsed['available'])) {
         $html .= '<strong>' . $h(bakery_morning_brief_t('ux.manager.unavailable')) . '</strong>';
     } elseif ((int)($lapsed['count'] ?? 0) <= 0) {
@@ -671,17 +740,25 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
         ])) . '</strong>';
         $html .= '<ul class="morning-brief__list">';
         $shown = 0;
-        foreach ((array)($lapsed['stores'] ?? []) as $store) {
+        $stores = (array)($lapsed['stores'] ?? []);
+        foreach ($stores as $store) {
             if ($shown >= 8) {
                 break;
             }
-            $html .= '<li data-lapsed-store="' . $h((string)($store['name'] ?? '')) . '">'
-                . $h((string)($store['name'] ?? '')) . '</li>';
+            $href = bakery_morning_brief_base() . 'customer_record.php?customer_id=' . (int)($store['customer_id'] ?? 0);
+            $html .= '<li data-lapsed-store="' . $h((string)($store['name'] ?? '')) . '"><a href="' . $h($href) . '">'
+                . $h((string)($store['name'] ?? '')) . '</a></li>';
             $shown++;
+        }
+        $more = count($stores) - $shown;
+        if ($more > 0) {
+            $html .= '<li data-lapsed-more="' . $more . '">'
+                . $h(bakery_morning_brief_t('morning_brief.lapsed_more', ['count' => (string)$more]))
+                . '</li>';
         }
         $html .= '</ul>';
     }
-    $html .= '</a>';
+    $html .= '</div>';
 
     $bake = is_array($brief['bake'] ?? null) ? $brief['bake'] : [];
     $html .= '<a class="morning-brief__row" data-brief-bake data-bake-state="' . $h((string)($bake['state'] ?? '')) . '" href="'
@@ -716,9 +793,8 @@ function bakery_morning_brief_card(array $ctx, array $v): void
     $brief = is_array($ctx['morning_brief'] ?? null) ? $ctx['morning_brief'] : null;
     if ($brief === null) {
         $db = $ctx['db'] ?? null;
-        $date = (string)($ctx['date'] ?? ($v['date'] ?? ''));
-        if ($db instanceof PDO && $date !== '') {
-            $brief = bakery_morning_brief($db, $date);
+        if ($db instanceof PDO) {
+            $brief = bakery_morning_brief($db);
         }
     }
     if (!is_array($brief)) {
@@ -730,7 +806,7 @@ function bakery_morning_brief_card(array $ctx, array $v): void
 /**
  * One call for the Operations Dashboard. Managers and administrators only.
  */
-function bakery_morning_brief_print(?PDO $db = null, ?string $date = null): void
+function bakery_morning_brief_print(?PDO $db = null): void
 {
     $user = function_exists('bakery_current_user') ? bakery_current_user() : null;
     $role = (string)($user['role_slug'] ?? '');
@@ -743,6 +819,5 @@ function bakery_morning_brief_print(?PDO $db = null, ?string $date = null): void
     if (!$db instanceof PDO) {
         return;
     }
-    $date = $date !== null && $date !== '' ? $date : bakery_operating_today_date();
-    echo bakery_morning_brief_html(bakery_morning_brief($db, $date), true);
+    echo bakery_morning_brief_html(bakery_morning_brief($db), true);
 }

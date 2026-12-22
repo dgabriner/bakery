@@ -1546,7 +1546,7 @@ foreach (array_merge(bakery_manager_card_personal_ids('manager'), bakery_manager
     $p8LabelKey = 'ux.manager.card_' . $p8Id;
     $p8En = (string)($en[$p8LabelKey] ?? '');
     $p8Es = (string)($es[$p8LabelKey] ?? '');
-    if ($p8Id === 'morning_brief' && ($p8En === '' || $p8Es === '')) {
+    if ($p8Id === 'morning_brief' && $p8En === '' && $p8Es === '') {
         manager_phone_assert(true, $p8LabelKey . ' waits for the language loop');
         continue;
     }

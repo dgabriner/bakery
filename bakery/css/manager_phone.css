@@ -745,11 +745,18 @@ body.workspace-manager {
   margin: 0;
   font-size: 1.15rem;
 }
-.morning-brief__when {
+.morning-brief__when,
+.morning-brief__note {
   margin: 0;
   color: var(--sf-text-secondary, #685c52);
   font-size: 0.85rem;
   font-weight: 700;
+}
+.morning-brief__list a {
+  color: inherit;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
 }
 .morning-brief__row {
   display: grid;
