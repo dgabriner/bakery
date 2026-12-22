@@ -403,8 +403,7 @@ $customers = $db->query(
 
 if (count($customers) < 2) {
     echo "SKIP  Need at least two customers with confirmed deliveries\n";
-    exit(0);
-}
+} else {
 
 $customerA = (int)$customers[0];
 $customerB = (int)$customers[1];
@@ -443,7 +442,7 @@ if ($ownInvoice) {
         );
     }
     assert_true(
-        in_array($label['key'], ['cod_collected', 'cod_expected', 'invoice_issued', 'delivered'], true),
+        in_array($label['key'], ['paid', 'pay_now', 'cod_collected', 'cod_due', 'being_checked', 'delivered'], true),
         'Payment label uses customer-safe key'
     );
 }
@@ -472,11 +471,203 @@ foreach ($lineRows as $row) {
     assert_true(!array_key_exists('memo', $row), 'Line CSV excludes internal memo');
 }
 
+}
+
 $deliveryUrl = bakery_portal_delivery_url('2024-06-15', 42);
 assert_true(
     strpos($deliveryUrl, 'customer_portal_delivery.php?id=42') !== false,
     'Delivery URL uses portal delivery page with order id'
 );
+
+// ── Loop 02: what do I owe ──────────────────────────────────────────────────
+bakery_set_locale('en', false);
+$oweCustomerIds = [];
+$oweOrderIds = [];
+$oweProductIds = [];
+try {
+    bakery_square_ensure_schema($db);
+
+    $mkCustomer = static function (PDO $db, $name, $terms) use (&$oweCustomerIds) {
+        $collection = $terms === 'cod' ? 'cod' : 'signature';
+        $db->prepare('INSERT INTO customers (name, zone, payment_collection, payment_terms, is_active, portal_enabled) VALUES (?, ?, ?, ?, 1, 1)')
+            ->execute([$name, 'Test Zone', $collection, $terms]);
+        $id = (int)$db->lastInsertId();
+        $oweCustomerIds[] = $id;
+        return $id;
+    };
+
+    $db->prepare('INSERT INTO products (name, price) VALUES (?, ?)')->execute(['Portal Billing Loaf', 9.99]);
+    $productId = (int)$db->lastInsertId();
+    $oweProductIds[] = $productId;
+
+    $mkOrder = static function (
+        PDO $db,
+        $customerId,
+        $orderDate,
+        $snapshot,
+        $collected,
+        $squareStatus,
+        $squareUrl,
+        $unitPrice,
+        $qty
+    ) use ($productId, &$oweOrderIds) {
+        $cols = 'customer_id, order_date, status, total_amount, delivery_order_total, delivery_pricing_label, delivered_pieces, delivery_confirmed_at';
+        $marks = '?, ?, ?, ?, ?, ?, ?, ?';
+        $params = [$customerId, $orderDate, 'delivered', $snapshot, $snapshot, 'portal billing snapshot', $qty, $orderDate . ' 09:00:00'];
+        if ($collected !== null) {
+            $cols .= ', amount_collected';
+            $marks .= ', ?';
+            $params[] = $collected;
+        }
+        if ($squareStatus !== null && column_exists($db, 'daily_orders', 'square_status')) {
+            $cols .= ', square_status, square_public_url, square_invoice_id';
+            $marks .= ', ?, ?, ?';
+            $params[] = $squareStatus;
+            $params[] = $squareUrl;
+            $params[] = 'sqinv_' . uniqid();
+        }
+        $db->prepare("INSERT INTO daily_orders ($cols) VALUES ($marks)")->execute($params);
+        $orderId = (int)$db->lastInsertId();
+        $oweOrderIds[] = $orderId;
+        $db->prepare(
+            'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, delivered_quantity, unit_price, line_total)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([$orderId, $productId, $qty, $qty, $unitPrice, round($unitPrice * $qty, 2)]);
+        return $orderId;
+    };
+
+    $codCustomer = $mkCustomer($db, '__portal_cod_' . uniqid(), 'cod');
+    $invoiceCustomer = $mkCustomer($db, '__portal_inv_' . uniqid(), 'invoice');
+    $codDate = (new DateTimeImmutable('-3 days'))->format('Y-m-d');
+    $dueDate = (new DateTimeImmutable('-2 days'))->format('Y-m-d');
+    $monthStartDt = new DateTimeImmutable('first day of last month');
+    $monthStart = $monthStartDt->format('Y-m-d');
+    $monthEnd = $monthStartDt->format('Y-m-t');
+    $d1 = $monthStartDt->format('Y-m-d');
+    $d2 = $monthStartDt->modify('+1 day')->format('Y-m-d');
+    $d3 = $monthStartDt->modify('+2 days')->format('Y-m-d');
+
+    $codCollectedId = $mkOrder($db, $codCustomer, $codDate, 42.50, 42.50, null, null, 8.50, 5);
+    $codDueId = $mkOrder($db, $codCustomer, $dueDate, 42.50, null, null, null, 8.50, 5);
+
+    $codAccount = bakery_portal_billing_account($db, $codCustomer, $codDate, $dueDate);
+    $byId = [];
+    foreach ($codAccount['invoices'] as $inv) {
+        $byId[(int)$inv['id']] = $inv;
+    }
+    assert_true(isset($byId[$codCollectedId]), 'COD collected delivery stays on the billing list');
+    assert_true(
+        ($byId[$codCollectedId]['customer_payment']['label'] ?? '') === 'COD collected $42.50',
+        'COD collected $42.50 label'
+    );
+    assert_true(abs((float)$byId[$codCollectedId]['display_total'] - 42.50) < 0.001, 'COD collected row uses snapshot 42.50');
+    assert_true(isset($byId[$codDueId]), 'COD due delivery stays on the billing list');
+    assert_true(
+        strpos((string)($byId[$codDueId]['customer_payment']['label'] ?? ''), 'COD due') !== false,
+        'COD with nothing recorded shows COD due'
+    );
+    assert_true(
+        strpos((string)($byId[$codDueId]['customer_payment']['label'] ?? ''), '42.50') !== false,
+        'COD due label includes the snapshot total 42.50'
+    );
+
+    $db->prepare('UPDATE products SET price = 99.00 WHERE id = ?')->execute([$productId]);
+    $afterCatalog = bakery_portal_billing_account($db, $codCustomer, $codDate, $codDate);
+    assert_true(
+        abs((float)$afterCatalog['invoices'][0]['display_total'] - 42.50) < 0.001,
+        'Changing today catalog price does not reprice a delivered snapshot'
+    );
+
+    $paidId = $mkOrder($db, $invoiceCustomer, $d1, 10.00, null, 'PAID', 'https://squareup.com/pay/PAID', 10.00, 1);
+    $unpaidId = $mkOrder($db, $invoiceCustomer, $d2, 20.00, null, 'UNPAID', 'https://squareup.com/pay/UNPAID', 20.00, 1);
+    $codMonthId = $mkOrder($db, $invoiceCustomer, $d3, 30.00, 30.00, null, null, 30.00, 1);
+    // The mixed-month customer is invoice-path; force the $30 row to read as COD collected.
+    $db->prepare('UPDATE customers SET payment_terms = ?, payment_collection = ? WHERE id = ?')
+        ->execute(['cod', 'cod', $invoiceCustomer]);
+
+    $mixed = bakery_portal_billing_account($db, $invoiceCustomer, $monthStart, $monthEnd);
+    $mixedById = [];
+    foreach ($mixed['invoices'] as $inv) {
+        $mixedById[(int)$inv['id']] = $inv;
+    }
+    assert_true(($mixedById[$paidId]['customer_payment']['key'] ?? '') === 'paid', 'Paid Square invoice shows Paid');
+    assert_true(($mixedById[$paidId]['customer_payment']['label'] ?? '') === 'Paid', 'Paid Square invoice label is Paid');
+    assert_true(($mixedById[$unpaidId]['customer_payment']['key'] ?? '') === 'pay_now', 'Unpaid Square invoice shows Pay now');
+    assert_true(
+        ($mixedById[$unpaidId]['customer_payment']['pay_url'] ?? '') === 'https://squareup.com/pay/UNPAID',
+        'Unpaid Square invoice keeps the existing pay link'
+    );
+    assert_true((int)$mixed['open_invoice_count'] === 1, 'Open invoices counts the unpaid Square invoice once');
+    $paidCounted = 0;
+    foreach ($mixed['invoices'] as $inv) {
+        if (!empty($inv['customer_payment']['open_invoice']) && (int)$inv['id'] === $paidId) {
+            $paidCounted++;
+        }
+    }
+    assert_true($paidCounted === 0, 'Paid Square invoice is not counted in Open invoices');
+
+    $statement = bakery_portal_billing_statement($db, $invoiceCustomer, $monthStart, $monthEnd, $monthEnd);
+    assert_true(abs((float)$statement['delivered_total'] - 60.00) < 0.001, 'Statement delivered total is 60.00');
+    assert_true(abs((float)$statement['collected_total'] - 40.00) < 0.001, 'Statement collected total is 40.00');
+    assert_true(abs((float)$statement['open_total'] - 20.00) < 0.001, 'Statement open total is 20.00');
+    assert_true(
+        abs(((float)$statement['collected_total'] + (float)$statement['open_total']) - (float)$statement['delivered_total']) < 0.001,
+        'Statement delivered equals collected plus open'
+    );
+
+    $zeroCustomer = $mkCustomer($db, '__portal_zero_' . uniqid(), 'invoice');
+    $zeroDate = (new DateTimeImmutable('-4 days'))->format('Y-m-d');
+    $zeroId = $mkOrder($db, $zeroCustomer, $zeroDate, 0.00, null, null, null, 0.00, 2);
+    $issueDate = (new DateTimeImmutable('-5 days'))->format('Y-m-d');
+    $issueId = $mkOrder($db, $zeroCustomer, $issueDate, 12.00, null, null, null, 0.00, 2);
+    $zeroAccount = bakery_portal_billing_account($db, $zeroCustomer, $issueDate, $zeroDate);
+    $zeroById = [];
+    foreach ($zeroAccount['invoices'] as $inv) {
+        $zeroById[(int)$inv['id']] = $inv;
+    }
+    assert_true(isset($zeroById[$zeroId]), '$0 delivery stays on the billing list');
+    assert_true(($zeroById[$zeroId]['customer_payment']['label'] ?? '') === 'Being checked', '$0 line shows Being checked');
+    assert_true(isset($zeroById[$issueId]), 'Pricing-issue delivery stays on the billing list');
+    assert_true(($zeroById[$issueId]['customer_payment']['label'] ?? '') === 'Being checked', 'Pricing-issue line shows Being checked');
+
+    bakery_set_locale('es', false);
+    $esLabel = bakery_portal_billing_payment_label($mixedById[$paidId], ['payment_terms' => 'invoice']);
+    assert_true($esLabel['label'] === 'Pagado', 'Spanish Paid label');
+    $esDate = bakery_portal_format_date($d1, true);
+    foreach (['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] as $enMonth) {
+        assert_true(preg_match('/\b' . $enMonth . '\b/', $esDate) !== 1, 'Spanish date has no English month ' . $enMonth);
+    }
+    assert_true(strpos($esDate, ' de ') !== false, 'Spanish date uses day de month wording');
+    bakery_set_locale('en', false);
+} catch (Throwable $e) {
+    assert_true(false, 'Portal owe fixture: ' . $e->getMessage());
+} finally {
+    if ($oweOrderIds) {
+        $in = implode(',', array_map('intval', $oweOrderIds));
+        $db->exec('DELETE FROM daily_order_items WHERE daily_order_id IN (' . $in . ')');
+        $db->exec('DELETE FROM daily_orders WHERE id IN (' . $in . ')');
+    }
+    if ($oweCustomerIds) {
+        $inC = implode(',', array_map('intval', $oweCustomerIds));
+        $db->exec('DELETE FROM daily_orders WHERE customer_id IN (' . $inC . ')');
+        $db->exec('DELETE FROM customers WHERE id IN (' . $inC . ')');
+    }
+    if ($oweProductIds) {
+        $inP = implode(',', array_map('intval', $oweProductIds));
+        $db->exec('DELETE FROM daily_order_items WHERE product_id IN (' . $inP . ')');
+        $db->exec('DELETE FROM products WHERE id IN (' . $inP . ')');
+    }
+}
+
+$billingPageSrc = (string)file_get_contents($root . '/customer_portal_billing.php');
+assert_true(strpos($billingPageSrc, 'htmlspecialchars($e->getMessage())') === false, 'Billing page does not print raw exceptions');
+assert_true(strpos($billingPageSrc, "date('M j") === false, 'Billing page does not use English date(M j)');
+$statementPageSrc = (string)file_get_contents($root . '/customer_portal_statement.php');
+assert_true(strpos($statementPageSrc, 'htmlspecialchars($e->getMessage())') === false, 'Statement page does not print raw exceptions');
+assert_true(strpos($statementPageSrc, 'bakery_portal_billing_statement') !== false, 'Statement page uses portal statement helper');
+$historyPageSrc = (string)file_get_contents($root . '/customer_portal_history.php');
+assert_true(strpos($historyPageSrc, 'bakery_portal_format_date') !== false, 'History page translates dates');
+assert_true(strpos($historyPageSrc, 'bakery_portal_history_proof_photos') !== false, 'History page loads proof photos only when files exist');
 
 echo "\nPassed: {$GLOBALS['TEST_PASS']}  Failed: {$GLOBALS['TEST_FAIL']}\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);
