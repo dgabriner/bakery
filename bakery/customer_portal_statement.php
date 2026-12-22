@@ -22,7 +22,12 @@ try {
     $statement = bakery_portal_billing_statement($db, $customerId, $startDate, $endDate, $statementDate);
 } catch (Throwable $e) {
     error_log('customer_portal_statement: ' . $e->getMessage());
-    $loadError = bakery_t('portal.statement_load_error');
+    $loadError = bakery_portal_copy(
+        'portal.statement_load_error',
+        [],
+        'We could not load this statement right now. Please try again.',
+        'No pudimos cargar este estado de cuenta. Inténtelo de nuevo.'
+    );
 }
 
 if ($statement && $record) {
@@ -52,7 +57,7 @@ if ($statement && $record) {
 }
 
 $customerRow = $statement['customer'] ?? $customer;
-$pageTitle = bakery_t('portal.statement_title');
+$pageTitle = bakery_portal_copy('portal.statement_title', [], 'Statement', 'Estado de cuenta');
 ?>
 <!DOCTYPE html>
 <html lang="<?php echo bakery_ui_h($currentLocale); ?>">
@@ -91,12 +96,12 @@ $pageTitle = bakery_t('portal.statement_title');
 </head>
 <body>
   <div class="toolbar">
-    <button type="button" class="primary" onclick="window.print()"><?php echo bakery_ui_h(bakery_t('portal.statement_print')); ?></button>
-    <a href="customer_portal_billing.php"><?php echo bakery_ui_h(bakery_t('portal.statement_back')); ?></a>
+    <button type="button" class="primary" onclick="window.print()"><?php echo bakery_ui_h(bakery_portal_copy('portal.statement_print', [], 'Print / Save PDF', 'Imprimir / Guardar PDF')); ?></button>
+    <a href="customer_portal_billing.php"><?php echo bakery_ui_h(bakery_portal_copy('portal.statement_back', [], 'Back to billing', 'Volver a facturación')); ?></a>
   </div>
 
   <?php if ($loadError !== '' || !$statement): ?>
-    <p><?php echo bakery_ui_h($loadError !== '' ? $loadError : bakery_t('portal.statement_load_error')); ?></p>
+    <p><?php echo bakery_ui_h($loadError !== '' ? $loadError : bakery_portal_copy('portal.statement_load_error', [], 'We could not load this statement right now. Please try again.', 'No pudimos cargar este estado de cuenta. Inténtelo de nuevo.')); ?></p>
   <?php else: ?>
   <header class="header">
     <div>
@@ -104,14 +109,14 @@ $pageTitle = bakery_t('portal.statement_title');
       <p class="tagline"><?php echo bakery_ui_h($statement['company']['tagline']); ?></p>
     </div>
     <div class="stmt-meta">
-      <h1><?php echo bakery_ui_h(bakery_t('portal.statement_heading')); ?></h1>
-      <div><?php echo bakery_ui_h(bakery_t('portal.statement_date_label')); ?>: <?php echo bakery_ui_h(bakery_portal_format_date($statementDate, true)); ?></div>
-      <div><?php echo bakery_ui_h(bakery_t('portal.statement_period_label')); ?>: <?php echo bakery_ui_h(bakery_portal_format_date($startDate, true)); ?> <?php echo bakery_ui_h(bakery_locale_range_word()); ?> <?php echo bakery_ui_h(bakery_portal_format_date($endDate, true)); ?></div>
+      <h1><?php echo bakery_ui_h(bakery_portal_copy('portal.statement_heading', [], 'STATEMENT', 'ESTADO DE CUENTA')); ?></h1>
+      <div><?php echo bakery_ui_h(bakery_portal_copy('portal.statement_date_label', [], 'Statement date', 'Fecha del estado')); ?>: <?php echo bakery_ui_h(bakery_portal_format_date($statementDate, true)); ?></div>
+      <div><?php echo bakery_ui_h(bakery_portal_copy('portal.statement_period_label', [], 'Period', 'Período')); ?>: <?php echo bakery_ui_h(bakery_portal_format_date($startDate, true)); ?> <?php echo bakery_ui_h(bakery_locale_range_word()); ?> <?php echo bakery_ui_h(bakery_portal_format_date($endDate, true)); ?></div>
     </div>
   </header>
 
   <section class="bill-to">
-    <h2><?php echo bakery_ui_h(bakery_t('portal.statement_account')); ?></h2>
+    <h2><?php echo bakery_ui_h(bakery_portal_copy('portal.statement_account', [], 'Account', 'Cuenta')); ?></h2>
     <strong><?php echo bakery_ui_h($customerRow['name']); ?></strong><br>
     <?php if (!empty($customerRow['address'])): ?>
       <?php echo nl2br(bakery_ui_h($customerRow['address'])); ?><br>
@@ -125,15 +130,15 @@ $pageTitle = bakery_t('portal.statement_title');
   </section>
 
   <?php if (!$statement['invoices']): ?>
-    <p><?php echo bakery_ui_h(bakery_t('portal.statement_empty')); ?></p>
+    <p><?php echo bakery_ui_h(bakery_portal_copy('portal.statement_empty', [], 'No confirmed delivery invoices in this period. Go back to billing and choose another month.', 'No hay facturas de entregas confirmadas en este período. Vuelva a facturación y elija otro mes.')); ?></p>
   <?php else: ?>
     <table>
       <thead>
         <tr>
-          <th><?php echo bakery_ui_h(bakery_t('portal.billing_invoice_number')); ?></th>
-          <th><?php echo bakery_ui_h(bakery_t('portal.billing_delivery_date')); ?></th>
-          <th><?php echo bakery_ui_h(bakery_t('portal.billing_status')); ?></th>
-          <th class="num"><?php echo bakery_ui_h(bakery_t('portal.billing_amount')); ?></th>
+          <th><?php echo bakery_ui_h(bakery_portal_copy('portal.billing_invoice_number', [], 'Invoice #', 'Factura #')); ?></th>
+          <th><?php echo bakery_ui_h(bakery_portal_copy('portal.billing_delivery_date', [], 'Delivery', 'Entrega')); ?></th>
+          <th><?php echo bakery_ui_h(bakery_portal_copy('portal.billing_status', [], 'Status', 'Estado')); ?></th>
+          <th class="num"><?php echo bakery_ui_h(bakery_portal_copy('portal.billing_amount', [], 'Amount', 'Importe')); ?></th>
         </tr>
       </thead>
       <tbody>
@@ -164,9 +169,9 @@ $pageTitle = bakery_t('portal.statement_title');
       </tbody>
     </table>
     <div class="totals">
-      <div><span><?php echo bakery_ui_h(bakery_t('portal.statement_delivered')); ?></span><strong>$<?php echo number_format((float)$statement['delivered_total'], 2); ?></strong></div>
-      <div><span><?php echo bakery_ui_h(bakery_t('portal.statement_collected')); ?></span><strong>$<?php echo number_format((float)$statement['collected_total'], 2); ?></strong></div>
-      <div><span><?php echo bakery_ui_h(bakery_t('portal.statement_open')); ?></span><strong>$<?php echo number_format((float)$statement['open_total'], 2); ?></strong></div>
+      <div><span><?php echo bakery_ui_h(bakery_portal_copy('portal.statement_delivered', [], 'Delivered', 'Entregado')); ?></span><strong>$<?php echo number_format((float)$statement['delivered_total'], 2); ?></strong></div>
+      <div><span><?php echo bakery_ui_h(bakery_portal_copy('portal.statement_collected', [], 'Collected', 'Cobrado')); ?></span><strong>$<?php echo number_format((float)$statement['collected_total'], 2); ?></strong></div>
+      <div><span><?php echo bakery_ui_h(bakery_portal_copy('portal.statement_open', [], 'Open', 'Pendiente')); ?></span><strong>$<?php echo number_format((float)$statement['open_total'], 2); ?></strong></div>
     </div>
   <?php endif; ?>
 

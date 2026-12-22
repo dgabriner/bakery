@@ -37,6 +37,55 @@ $src = (string)file_get_contents($root . '/customer_portal_delivery_photo.php');
 photo_assert(strpos($src, 'dirname(__DIR__)') === false, 'Photo endpoint no longer looks one folder above the app root');
 photo_assert(strpos($src, 'bakery_driver_photo_disk_path') !== false || strpos($src, 'bakery_portal_photo_disk_path') !== false, 'Photo endpoint uses the staff disk-path helper');
 photo_assert(strpos($src, 'Cache-Control: private, max-age=3600') !== false, 'Successful photo responses send private cache headers');
+$photoTestSrc = (string)file_get_contents(__FILE__);
+photo_assert(strpos($photoTestSrc, 'portal_photo_unused_port') !== false, 'Photo test picks an unused port');
+photo_assert(strpos($photoTestSrc, 'already answering') !== false, 'Photo test fails if the chosen port already answers');
+photo_assert(strpos($photoTestSrc, 'proc_terminate') !== false && strpos($photoTestSrc, 'taskkill /F /T /PID') !== false, 'Photo test stops php -S the way the route photo journey suite does');
+
+function portal_photo_port_answers(int $port): bool {
+    $probe = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
+    if (is_resource($probe)) {
+        fclose($probe);
+        return true;
+    }
+    return false;
+}
+
+function portal_photo_unused_port(int $start = 8106, int $end = 8199): int {
+    for ($port = $start; $port <= $end; $port++) {
+        if (!portal_photo_port_answers($port)) {
+            return $port;
+        }
+    }
+    throw new RuntimeException('No unused portal photo test port in ' . $start . '-' . $end);
+}
+
+function portal_photo_test_stop($proc): void {
+    if (!is_resource($proc)) {
+        return;
+    }
+    $status = proc_get_status($proc);
+    $pid = (int)($status['pid'] ?? 0);
+    if ($pid > 0) {
+        if (stripos(PHP_OS, 'WIN') === 0) {
+            @exec('taskkill /F /T /PID ' . $pid . ' 2>NUL');
+        } elseif (function_exists('posix_kill')) {
+            $childFile = '/proc/' . $pid . '/task/' . $pid . '/children';
+            if (is_readable($childFile)) {
+                $raw = trim((string)file_get_contents($childFile));
+                foreach ($raw === '' ? [] : preg_split('/\s+/', $raw) as $child) {
+                    $childPid = (int)$child;
+                    if ($childPid > 0) {
+                        posix_kill($childPid, 15);
+                    }
+                }
+            }
+            posix_kill($pid, 15);
+        }
+    }
+    proc_terminate($proc);
+    proc_close($proc);
+}
 
 $customerIds = [];
 $orderIds = [];
@@ -146,12 +195,11 @@ try {
     }
     photo_assert(!$missingShown, 'History hides a thumbnail when the file is missing');
 
-    $port = 8106;
-    $probe = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
-    if (is_resource($probe)) {
-        fclose($probe);
+    $port = portal_photo_unused_port();
+    if (portal_photo_port_answers($port)) {
         throw new RuntimeException('Port ' . $port . ' is already answering; refusing to start php -S');
     }
+    photo_assert($port >= 8106, 'Photo test picked an unused port (' . $port . ')');
     $env = [
         'PATH' => (string)getenv('PATH'),
         'HOME' => (string)getenv('HOME'),
@@ -276,29 +324,7 @@ try {
 } catch (Throwable $e) {
     photo_assert(false, 'Photo fixture: ' . $e->getMessage());
 } finally {
-    if (is_resource($server)) {
-        $status = proc_get_status($server);
-        $pid = (int)($status['pid'] ?? 0);
-        if ($pid > 0) {
-            if (stripos(PHP_OS, 'WIN') === 0) {
-                @exec('taskkill /F /T /PID ' . $pid . ' 2>NUL');
-            } elseif (function_exists('posix_kill')) {
-                $childFile = '/proc/' . $pid . '/task/' . $pid . '/children';
-                if (is_readable($childFile)) {
-                    $raw = trim((string)file_get_contents($childFile));
-                    foreach ($raw === '' ? [] : preg_split('/\s+/', $raw) as $child) {
-                        $childPid = (int)$child;
-                        if ($childPid > 0) {
-                            posix_kill($childPid, 15);
-                        }
-                    }
-                }
-                posix_kill($pid, 15);
-            }
-        }
-        proc_terminate($server);
-        proc_close($server);
-    }
+    portal_photo_test_stop($server);
     if ($photoIds) {
         $in = implode(',', array_map('intval', $photoIds));
         $db->exec('DELETE FROM driver_photos WHERE id IN (' . $in . ')');

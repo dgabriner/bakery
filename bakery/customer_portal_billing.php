@@ -31,7 +31,12 @@ try {
     $account = bakery_portal_billing_account($db, $customerId, $startDate, $endDate, $searchQ);
 } catch (Throwable $e) {
     error_log('customer_portal_billing: ' . $e->getMessage());
-    $loadError = bakery_t('portal.billing_load_error');
+    $loadError = bakery_portal_copy(
+        'portal.billing_load_error',
+        [],
+        'We could not load your billing right now. Please try again.',
+        'No pudimos cargar su facturación. Inténtelo de nuevo.'
+    );
     $account = [
         'invoices' => [],
         'invoice_count' => 0,
@@ -112,7 +117,7 @@ $portalCustomerName = $customer['name'];
 
       <div class="metrics">
         <div class="metric"><strong><?php echo number_format((int)$account['invoice_count']); ?></strong><span><?php bakery_te('portal.billing_invoices'); ?></span></div>
-        <div class="metric"><strong><?php echo number_format((int)$account['open_invoice_count']); ?></strong><span><?php bakery_te('portal.billing_open_invoices'); ?></span></div>
+        <div class="metric"><strong><?php echo number_format((int)$account['open_invoice_count']); ?></strong><span><?php echo bakery_ui_h(bakery_portal_copy('portal.billing_open_invoices', [], 'Open invoices', 'Facturas pendientes')); ?></span></div>
         <div class="metric"><strong>$<?php echo number_format((float)$account['delivered_total'], 2); ?></strong><span><?php bakery_te('portal.billing_period_total'); ?></span></div>
       </div>
     </section>
@@ -120,7 +125,7 @@ $portalCustomerName = $customer['name'];
     <section class="card">
       <h2><?php bakery_te('portal.billing_invoices_heading'); ?></h2>
       <?php if (!$account['invoices']): ?>
-        <p class="empty"><?php bakery_te('portal.billing_no_invoices'); ?></p>
+        <p class="empty"><?php echo bakery_ui_h(bakery_portal_copy('portal.billing_no_invoices', [], 'No confirmed invoices in this period. Choose another month, or check back after the next delivery.', 'No hay facturas confirmadas en este período. Elija otro mes o vuelva después de la próxima entrega.')); ?></p>
       <?php else: ?>
         <div class="invoice-cards">
           <?php foreach ($account['invoices'] as $inv): ?>

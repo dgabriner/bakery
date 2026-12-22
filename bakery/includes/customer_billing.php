@@ -16,6 +16,28 @@ require_once __DIR__ . '/photo_handler.php';
 require_once __DIR__ . '/ui.php';
 
 /**
+ * Catalog string when the integrator has added the key; otherwise the
+ * English or Spanish fallback so the portal stays readable before merge.
+ *
+ * @param array<string, scalar|null> $params
+ */
+function bakery_portal_copy(string $key, array $params, string $en, string $es): string {
+    $text = function_exists('bakery_t') ? bakery_t($key, $params) : $key;
+    if ($text !== $key) {
+        return $text;
+    }
+    $text = (function_exists('bakery_locale') && bakery_locale() === 'es') ? $es : $en;
+    foreach ($params as $name => $value) {
+        $token = ltrim((string)$name, ':');
+        if ($token === '') {
+            continue;
+        }
+        $text = str_replace(':' . $token, (string)$value, $text);
+    }
+    return $text;
+}
+
+/**
  * Localized calendar date for portal billing, history, and statements.
  */
 function bakery_portal_format_date($ymd, bool $withYear = true, bool $withWeekday = false): string {
@@ -97,8 +119,13 @@ function bakery_portal_billing_payment_label(array $order, array $customer = [])
     if ($squareStatus === 'PAID') {
         return [
             'key' => 'paid',
-            'label' => bakery_t('portal.billing_status_paid'),
-            'detail' => bakery_t('portal.billing_status_paid_detail'),
+            'label' => bakery_portal_copy('portal.billing_status_paid', [], 'Paid', 'Pagado'),
+            'detail' => bakery_portal_copy(
+                'portal.billing_status_paid_detail',
+                [],
+                'This invoice is paid.',
+                'Esta factura está pagada.'
+            ),
             'pay_url' => '',
             'open_invoice' => false,
         ];
@@ -107,8 +134,13 @@ function bakery_portal_billing_payment_label(array $order, array $customer = [])
     if (in_array($squareStatus, bakery_portal_billing_square_unpaid_statuses(), true)) {
         return [
             'key' => 'pay_now',
-            'label' => bakery_t('portal.billing_status_pay_now'),
-            'detail' => bakery_t('portal.billing_status_pay_now_detail'),
+            'label' => bakery_portal_copy('portal.billing_status_pay_now', [], 'Pay now', 'Pagar ahora'),
+            'detail' => bakery_portal_copy(
+                'portal.billing_status_pay_now_detail',
+                [],
+                'Open the payment link to pay this invoice.',
+                'Abra el enlace de pago para pagar esta factura.'
+            ),
             'pay_url' => preg_match('#^https://#i', $payUrl) ? $payUrl : '',
             'open_invoice' => true,
         ];
@@ -118,8 +150,18 @@ function bakery_portal_billing_payment_label(array $order, array $customer = [])
     if ($beingChecked) {
         return [
             'key' => 'being_checked',
-            'label' => bakery_t('portal.billing_status_being_checked'),
-            'detail' => bakery_t('portal.billing_status_being_checked_detail'),
+            'label' => bakery_portal_copy(
+                'portal.billing_status_being_checked',
+                [],
+                'Being checked',
+                'En revisión'
+            ),
+            'detail' => bakery_portal_copy(
+                'portal.billing_status_being_checked_detail',
+                [],
+                'The bakery is checking this delivery before it is billed.',
+                'La panadería está revisando esta entrega antes de cobrarla.'
+            ),
             'pay_url' => '',
             'open_invoice' => false,
         ];
@@ -127,16 +169,24 @@ function bakery_portal_billing_payment_label(array $order, array $customer = [])
 
     if (bakery_portal_billing_is_cod($order, $customer) && !empty($order['delivery_confirmed_at'])) {
         if ($collected !== null && $collected > 0 && $openBalance > 0.005) {
+            $params = [
+                'collected' => bakery_portal_billing_money($collected),
+                'due' => bakery_portal_billing_money($openBalance),
+            ];
             return [
                 'key' => 'cod_partial',
-                'label' => bakery_t('portal.billing_status_cod_partial', [
-                    'collected' => bakery_portal_billing_money($collected),
-                    'due' => bakery_portal_billing_money($openBalance),
-                ]),
-                'detail' => bakery_t('portal.billing_status_cod_partial_detail', [
-                    'collected' => bakery_portal_billing_money($collected),
-                    'due' => bakery_portal_billing_money($openBalance),
-                ]),
+                'label' => bakery_portal_copy(
+                    'portal.billing_status_cod_partial',
+                    $params,
+                    'Collected :collected, due :due',
+                    'Cobrado :collected, pendiente :due'
+                ),
+                'detail' => bakery_portal_copy(
+                    'portal.billing_status_cod_partial_detail',
+                    $params,
+                    'The driver recorded :collected. :due is still due.',
+                    'El repartidor registró :collected. Aún se deben :due.'
+                ),
                 'pay_url' => '',
                 'open_invoice' => false,
             ];
@@ -145,8 +195,18 @@ function bakery_portal_billing_payment_label(array $order, array $customer = [])
             $amount = bakery_portal_billing_money($collected);
             return [
                 'key' => 'cod_collected',
-                'label' => bakery_t('portal.billing_status_cod_collected', ['amount' => $amount]),
-                'detail' => bakery_t('portal.billing_status_cod_collected_detail', ['amount' => $amount]),
+                'label' => bakery_portal_copy(
+                    'portal.billing_status_cod_collected',
+                    ['amount' => $amount],
+                    'COD collected :amount',
+                    'Cobrado en entrega :amount'
+                ),
+                'detail' => bakery_portal_copy(
+                    'portal.billing_status_cod_collected_detail',
+                    ['amount' => $amount],
+                    'The driver recorded :amount at delivery.',
+                    'El repartidor registró :amount en la entrega.'
+                ),
                 'pay_url' => '',
                 'open_invoice' => false,
             ];
@@ -154,8 +214,18 @@ function bakery_portal_billing_payment_label(array $order, array $customer = [])
         $due = bakery_portal_billing_money($openBalance > 0 ? $openBalance : $snapshot);
         return [
             'key' => 'cod_due',
-            'label' => bakery_t('portal.billing_status_cod_due', ['amount' => $due]),
-            'detail' => bakery_t('portal.billing_status_cod_due_detail', ['amount' => $due]),
+            'label' => bakery_portal_copy(
+                'portal.billing_status_cod_due',
+                ['amount' => $due],
+                'COD due :amount',
+                'Pago contra entrega :amount'
+            ),
+            'detail' => bakery_portal_copy(
+                'portal.billing_status_cod_due_detail',
+                ['amount' => $due],
+                'This delivery is cash on delivery. :amount is due.',
+                'Esta entrega se paga contra entrega. Se deben :amount.'
+            ),
             'pay_url' => '',
             'open_invoice' => false,
         ];
@@ -163,8 +233,13 @@ function bakery_portal_billing_payment_label(array $order, array $customer = [])
 
     return [
         'key' => 'delivered',
-        'label' => bakery_t('portal.billing_status_delivered'),
-        'detail' => bakery_t('portal.billing_status_delivered_detail'),
+        'label' => bakery_portal_copy('portal.billing_status_delivered', [], 'Delivered', 'Entregado'),
+        'detail' => bakery_portal_copy(
+            'portal.billing_status_delivered_detail',
+            [],
+            'This delivery is on your account.',
+            'Esta entrega está en su cuenta.'
+        ),
         'pay_url' => '',
         'open_invoice' => false,
     ];
@@ -300,14 +375,19 @@ function bakery_portal_billing_account(PDO $db, $customerId, $startDate, $endDat
         'end_date' => $endDate,
         'invoices' => $visible,
         'period_total' => round($deliveredTotal, 2),
-        'invoice_count' => count($visible),
+        'invoice_count' => $countedInvoiceCount,
         'counted_invoice_count' => $countedInvoiceCount,
         'open_invoice_count' => $openInvoiceCount,
         'delivered_total' => round($deliveredTotal, 2),
         'collected_total' => round($collectedTotal, 2),
         'open_total' => round($openTotal, 2),
         'statements' => $account['statements'],
-        'payment_note' => bakery_t('portal.billing_payment_note'),
+        'payment_note' => bakery_portal_copy(
+            'portal.billing_payment_note',
+            [],
+            'Amounts come from the confirmed delivery. Pay now opens the existing payment link. Nothing is charged automatically.',
+            'Los importes salen de la entrega confirmada. Pagar ahora abre el enlace de pago existente. No se cobra nada automáticamente.'
+        ),
     ];
 }
 
@@ -363,16 +443,26 @@ function bakery_portal_billing_statement(PDO $db, $customerId, $startDate, $endD
         'period_end' => $endDate,
         'statement_date' => $statementDate ?: date('Y-m-d'),
         'invoices' => $lines,
-        'invoice_count' => (int)$account['counted_invoice_count'],
+        'invoice_count' => (int)$account['invoice_count'],
         'total_amount' => $account['delivered_total'],
         'delivered_total' => $account['delivered_total'],
         'collected_total' => $account['collected_total'],
         'open_total' => $account['open_total'],
         'open_invoice_count' => $account['open_invoice_count'],
-        'balance_note' => bakery_t('portal.statement_balance_note'),
+        'balance_note' => bakery_portal_copy(
+            'portal.statement_balance_note',
+            [],
+            'Delivered, collected, and open amounts cover confirmed deliveries in this period. A running balance for invoice accounts is not shown here.',
+            'Los importes entregados, cobrados y pendientes cubren las entregas confirmadas de este período. Aquí no se muestra un saldo acumulado de las cuentas a factura.'
+        ),
         'company' => [
             'name' => defined('SITE_NAME') ? SITE_NAME : 'Sour Flour Bakery',
-            'tagline' => bakery_t('portal.statement_tagline'),
+            'tagline' => bakery_portal_copy(
+                'portal.statement_tagline',
+                [],
+                'Artisan Breads & Pastries',
+                'Panes y pan dulce artesanales'
+            ),
         ],
     ];
 }
@@ -391,14 +481,14 @@ function bakery_portal_billing_date_preset($preset) {
             return [
                 'start_date' => $start,
                 'end_date' => $end,
-                'label' => bakery_t('portal.billing_prev_month'),
+                'label' => bakery_portal_copy('portal.billing_prev_month', [], 'Previous month', 'Mes anterior'),
             ];
         case 'current_month':
         default:
             return [
                 'start_date' => date('Y-m-01'),
                 'end_date' => $today,
-                'label' => bakery_t('portal.billing_current_month'),
+                'label' => bakery_portal_copy('portal.billing_current_month', [], 'Current month', 'Mes actual'),
             ];
     }
 }
