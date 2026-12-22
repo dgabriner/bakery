@@ -134,7 +134,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $postDate,
                     $userId
                 );
-                $flash['text'] = bakery_dm_t('delivery_manager.flash.assigned', [
+                $flash['text'] = bakery_t('delivery_manager.flash.assigned', [
                     'count' => (int)$assigned['stop_count'],
                     'limit' => (int)$assigned['max_stops'],
                 ]);
@@ -171,12 +171,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $flash = $_SESSION['delivery_manager_flash'] ?? null;
 unset($_SESSION['delivery_manager_flash']);
 
+$loadError = null;
+if ($view === 'today' && (string)($_GET['format'] ?? '') === 'json') {
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+        $driverNames = bakery_dm_all_driver_names($db);
+        $model = bakery_dm_model($db);
+        $standing = bakery_dm_standing_routes($db);
+        $report = bakery_dm_day_report($db, $date, $today, $model, $standing, $driverNames, $nowAt->format('H:i:s'));
+        $dispatch = bakery_dm_dispatch_board($db, $date, $today, $model, $standing, $driverNames, $report, $nowAt->format('H:i:s'));
+        echo json_encode(bakery_dm_dispatch_json($dispatch));
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode(['ok' => false, 'error' => $safeError($e)]);
+    }
+    exit;
+}
+
 $driverNames = bakery_dm_all_driver_names($db);
 $activeDrivers = bakery_dm_active_drivers($db);
 $model = bakery_dm_model($db);
 $standing = bakery_dm_standing_routes($db);
 $customers = $model['customers'];
-$loadError = null;
 
 $liveOnly = false;
 $needsRefresh = false;
@@ -284,17 +300,6 @@ if ($view === 'today') {
     $closedSuggestions = bakery_dm_suggestions_list($db, ['dismissed', 'snoozed']);
 }
 
-if ($view === 'today' && (string)($_GET['format'] ?? '') === 'json') {
-    header('Content-Type: application/json; charset=utf-8');
-    if (!is_array($dispatch)) {
-        http_response_code(500);
-        echo json_encode(['ok' => false, 'error' => $loadError ?? bakery_t('delivery_manager.error.generic')]);
-        exit;
-    }
-    echo json_encode(bakery_dm_dispatch_json($dispatch));
-    exit;
-}
-
 $base = defined('BASE_URL') ? (string)BASE_URL : '';
 $page_title = bakery_t('page.delivery_manager');
 require_once __DIR__ . '/includes/header.php';
@@ -306,10 +311,10 @@ $h = static function ($value): string {
 $t = static function (string $key, array $params = []) use ($h): string {
     $full = 'delivery_manager.' . $key;
     // A string with a count of exactly 1 uses its _one form when there is one.
-    if (isset($params['count']) && (int)$params['count'] === 1 && bakery_dm_t($full . '_one') !== $full . '_one') {
+    if (isset($params['count']) && (int)$params['count'] === 1 && bakery_t($full . '_one') !== $full . '_one') {
         $full .= '_one';
     }
-    return $h(bakery_dm_t($full, $params));
+    return $h(bakery_t($full, $params));
 };
 $csrf = bakery_csrf_field();
 $driverName = static function (int $id) use ($driverNames): string {
@@ -550,6 +555,29 @@ $renderSuggestion = static function (array $s, bool $compact = false) use ($h, $
     <strong class="dm-datebar__label"><?php echo $h(bakery_dm_day_name(bakery_dm_day_of_date($date)) . ' ' . date('n/j/Y', strtotime($date))); ?></strong>
   </section>
 
+  <?php if (is_array($dispatch) && !empty($dispatch['strip']['stages'])):
+    $strip = $dispatch['strip'];
+  ?>
+    <section class="dm-spine" aria-label="<?php echo $t('spine_aria'); ?>">
+      <ol class="dm-spine__list">
+        <?php foreach ($strip['stages'] as $stage):
+          $state = (string)($stage['ui_state'] ?? 'not_started');
+        ?>
+          <li class="dm-spine__stage is-<?php echo $h($state); ?> is-delivery">
+            <a href="<?php echo $h((string)($stage['href'] ?? '#')); ?>">
+              <span class="dm-spine__step"><?php echo (int)($stage['step'] ?? 0); ?></span>
+              <span class="dm-spine__label"><?php echo $h((string)($stage['label'] ?? '')); ?></span>
+              <span class="dm-spine__state"><?php echo $t('stage_state.' . (in_array($state, ['complete', 'empty', 'needs_attention', 'in_progress', 'not_started', 'unavailable'], true) ? $state : 'not_started')); ?></span>
+            </a>
+          </li>
+        <?php endforeach; ?>
+      </ol>
+      <?php if (is_array($strip['next_action'] ?? null) && (string)($strip['next_action']['href'] ?? '') !== ''): ?>
+        <a class="sf-btn sf-btn--primary sf-btn--sm dm-spine__next" href="<?php echo $h((string)$strip['next_action']['href']); ?>"><?php echo $t('next_step', ['step' => (string)($strip['next_action']['label'] ?? '')]); ?></a>
+      <?php endif; ?>
+    </section>
+  <?php endif; ?>
+
   <?php if (is_array($dispatch)):
     $counts = $dispatch['counts'];
   ?>
@@ -564,6 +592,9 @@ $renderSuggestion = static function (array $s, bool $compact = false) use ($h, $
       data-dm-needs-refresh="<?php echo !empty($dispatch['needs_refresh']) || $needsRefresh ? '1' : '0'; ?>"
       data-dm-json="<?php echo $h(bakery_dm_href(['tab' => 'today', 'date' => $date === $today ? null : $date, 'format' => 'json'])); ?>"
       data-dm-csrf="<?php echo $h(bakery_csrf_token()); ?>">
+      <p class="dm-dispatch__changed" data-dm-changed hidden>
+        <button type="button" class="sf-btn sf-btn--outline dm-tap" data-dm-apply-update><?php echo $t('dispatch_changed'); ?></button>
+      </p>
       <div class="dm-section__head">
         <h2><?php echo $t('dispatch_title'); ?></h2>
         <p class="dm-muted"><?php echo $t('dispatch_body'); ?></p>
