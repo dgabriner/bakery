@@ -1170,9 +1170,11 @@
                 return;
             }
             suggestState.orderIds = result.orderIds;
-            var minutes = result.savedSeconds == null ? '?' : Math.round(result.savedSeconds / 60);
+            var previewText = result.savedSeconds == null
+                ? fillTemplate(di.suggest_preview_plain || di.suggest_preview, { moves: result.moves, minutes: '' })
+                : fillTemplate(di.suggest_preview, { moves: result.moves, minutes: Math.round(result.savedSeconds / 60) });
             preview.innerHTML =
-                '<p><strong>' + escapeHtml(fillTemplate(di.suggest_preview, { moves: result.moves, minutes: minutes })) + '</strong></p>' +
+                '<p><strong>' + escapeHtml(previewText) + '</strong></p>' +
                 (result.windowNames && result.windowNames.length
                     ? '<p class="route-suggest-warn">' + escapeHtml(fillTemplate(di.suggest_window_flag, { names: result.windowNames.join(', ') })) + '</p>'
                     : '') +
@@ -2715,10 +2717,17 @@
         var left = list ? list.querySelectorAll('[data-sweep-stop]:not([data-sweep-done="1"])').length : 0;
         var countEl = document.getElementById('driverSweepCount');
         if (countEl) countEl.textContent = String(left);
+        var unrecorded = left === 1
+            ? (di.sweep_unrecorded_one || di.sweep_unrecorded || '')
+            : (di.sweep_unrecorded || '');
+        var titleLabel = document.getElementById('driverSweepUnrecorded');
+        if (titleLabel && unrecorded) titleLabel.textContent = unrecorded;
         var banner = document.getElementById('driverSweepBanner');
         if (banner) {
             var strong = banner.querySelector('strong');
             if (strong) strong.textContent = String(left);
+            var bannerLabel = banner.querySelector('span');
+            if (bannerLabel && unrecorded) bannerLabel.textContent = unrecorded;
             banner.hidden = left === 0;
         }
         var launch = document.getElementById('driverSweepOpen');
@@ -2760,6 +2769,42 @@
         if (clone) box.appendChild(clone);
     }
 
+    function sweepSessionLost(response, raw) {
+        if (response && response.redirected && /login\.php(?:[?#]|$)/i.test(response.url || '')) {
+            return true;
+        }
+        if (response && (response.status === 401 || response.status === 403)) {
+            return true;
+        }
+        if (typeof raw === 'string' && raw !== '') {
+            try {
+                JSON.parse(raw);
+            } catch (err) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function readSweepJson(response) {
+        return response.text().then(function (raw) {
+            if (sweepSessionLost(response, raw)) {
+                var sessionError = new Error(di.session_expired || '');
+                sessionError.sweepSession = true;
+                throw sessionError;
+            }
+            try {
+                return raw ? JSON.parse(raw) : null;
+            } catch (err) {
+                var parseError = new Error(di.session_expired || '');
+                parseError.sweepSession = true;
+                throw parseError;
+            }
+        });
+    }
+
+    window.bakerySweepSessionLost = sweepSessionLost;
+
     function postSweep(row, body, requestId, outcome) {
         var stopId = row.getAttribute('data-order-id');
         var outbox = window.BakeryDriverOutbox;
@@ -2767,6 +2812,9 @@
         sweepLock(row, true);
         sweepError(row, '');
         row.setAttribute('data-sweep-outcome', outcome);
+        if (requestId) {
+            row.setAttribute('data-sweep-request-id', String(requestId));
+        }
 
         function markQueued() {
             if (row.getAttribute('data-sweep-done') === '1') return;
@@ -2803,7 +2851,7 @@
             credentials: 'same-origin',
             body: body
         }).then(function (response) {
-            return response.json();
+            return readSweepJson(response);
         }).then(function (data) {
             if (!data || !data.success) {
                 var serverError = new Error((data && (data.error || data.message)) || di.could_not_complete_delivery || '');
@@ -2812,6 +2860,11 @@
             }
             finishSweepRow(row, outcome, data.message || '');
         }).catch(function (err) {
+            if (err && err.sweepSession) {
+                sweepLock(row, false);
+                sweepError(row, di.session_expired || err.message || '');
+                return;
+            }
             if (err && err.sweepServer) {
                 sweepLock(row, false);
                 sweepError(row, err.message || di.could_not_complete_delivery || '');
@@ -2839,7 +2892,9 @@
         var plan = bakerySweepPlanTap('not_delivered', stop, reason, note);
         if (!plan.posts) return false;
         var officeNote = String(note || '').trim() || stop.reasonLabel;
-        postSweep(row, bakerySweepFailBody(stop, reason, officeNote, ''), '', 'failed');
+        var outbox = window.BakeryDriverOutbox;
+        var requestId = outbox && typeof outbox.newId === 'function' ? outbox.newId('fail') : '';
+        postSweep(row, bakerySweepFailBody(stop, reason, officeNote, ''), requestId, 'failed');
         return true;
     }
 
@@ -2915,7 +2970,9 @@
         window.addEventListener('bakery-outbox', function (event) {
             var detail = (event && event.detail) || {};
             if (detail.status !== 'synced') return;
-            var row = panel.querySelector('[data-sweep-stop][data-order-id="' + String(detail.dailyOrderId || '') + '"]');
+            var requestId = String(detail.id || '');
+            if (!requestId) return;
+            var row = panel.querySelector('[data-sweep-stop][data-sweep-request-id="' + requestId.replace(/"/g, '') + '"]');
             if (!row || row.getAttribute('data-sweep-done') === '1') return;
             if (row.getAttribute('data-sweep-outcome')) {
                 finishSweepRow(row, row.getAttribute('data-sweep-outcome'), di.outbox_synced || '');
@@ -2928,7 +2985,6 @@
             try { seen = window.localStorage.getItem(seenKey) === '1'; } catch (err) { seen = false; }
             if (!seen) {
                 try { window.localStorage.setItem(seenKey, '1'); } catch (err2) {}
-                openDriverSweep();
             }
         }
     }

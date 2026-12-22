@@ -505,6 +505,92 @@ control_assert(true, strpos($routeJs, '(config.load || []).concat(driverControlU
 control_assert(true, strpos($routeJs, 'data-control-step') !== false && strpos($routeJs, 'inputmode="numeric"') !== false, 'each count has − and + and a number keypad');
 control_assert(true, strpos($routeJs, 'function driverControlButtonsHtml(') !== false, 'a stop card redrawn on the phone keeps Move stop and Change quantities');
 
+// ---- Store-credit lines are not products, and sweep cash ignores them --------
+require_once $root . '/includes/order_goods.php';
+$driverPhpForLines = (string)file_get_contents($root . '/driver.php');
+foreach ([
+    'bakery_driver_route_stop_line_rows',
+    'bakery_driver_route_stop_lines',
+    'bakery_driver_route_stop_edit_lines',
+    'bakery_driver_sweep_cash_by_order',
+] as $lineFn) {
+    if (function_exists($lineFn)) {
+        continue;
+    }
+    $fnPos = strpos($driverPhpForLines, 'function ' . $lineFn . '(');
+    if ($fnPos !== false && preg_match('/\r?\n\}\r?\n/', $driverPhpForLines, $fnEndMatch, PREG_OFFSET_CAPTURE, $fnPos) === 1) {
+        $fnEnd = (int)$fnEndMatch[0][1] + strlen($fnEndMatch[0][0]);
+        eval(substr($driverPhpForLines, $fnPos, $fnEnd - $fnPos));
+    }
+}
+$creditProductId = (int)$db->query("SELECT id FROM products WHERE name = 'Store credit' LIMIT 1")->fetchColumn();
+$separateProductId = (int)$db->query('SELECT id FROM products WHERE id <> ' . (int)$productId . ' AND id <> ' . (int)$creditProductId . ' ORDER BY id LIMIT 1')->fetchColumn();
+if ($creditProductId > 0 && $separateProductId > 0 && function_exists('bakery_driver_route_stop_lines') && function_exists('bakery_driver_sweep_cash_by_order') && column_exists($db, 'daily_order_items', 'is_store_credit')) {
+    $hadSeparate = column_exists($db, 'products', 'counted_separately');
+    $separateWas = $hadSeparate
+        ? (int)$db->query('SELECT counted_separately FROM products WHERE id = ' . $separateProductId)->fetchColumn()
+        : 0;
+    if ($hadSeparate) {
+        $db->prepare('UPDATE products SET counted_separately = 1 WHERE id = ?')->execute([$separateProductId]);
+    }
+    if ($hasOrigin) {
+        $insertCustomer->execute(['Control Customer Credit', 'Test', 'human']);
+    } else {
+        $insertCustomer->execute(['Control Customer Credit', 'Test']);
+    }
+    $creditCustomer = (int)$db->lastInsertId();
+    $customerIds[] = $creditCustomer;
+    $db->prepare(
+        'INSERT INTO daily_orders (customer_id, order_date, status, total_amount, credits_taken_back)
+         VALUES (?, ?, \'pending\', 8.00, 2)'
+    )->execute([$creditCustomer, $today]);
+    $creditOrder = (int)$db->lastInsertId();
+    $createdOrders[] = $creditOrder;
+    $db->prepare(
+        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_store_credit)
+         VALUES (?, ?, 6, 2.00, 12.00, 0)'
+    )->execute([$creditOrder, $productId]);
+    $db->prepare(
+        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_store_credit)
+         VALUES (?, ?, 2, 3.00, 6.00, 0)'
+    )->execute([$creditOrder, $separateProductId]);
+    $db->prepare(
+        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_store_credit)
+         VALUES (?, ?, 2, -2.00, -4.00, 1)'
+    )->execute([$creditOrder, $creditProductId]);
+    $db->prepare(
+        'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, 120, \'pending\')'
+    )->execute([$creditOrder, $driverA, $today]);
+
+    $cardLines = bakery_driver_route_stop_lines($db, $driverA, $today);
+    $cardNames = array_map(static function (array $line): string {
+        return (string)$line[0];
+    }, $cardLines[$creditOrder] ?? []);
+    $editLines = bakery_driver_route_stop_edit_lines($db, $driverA, $today);
+    $editNames = array_map(static function (array $line): string {
+        return (string)$line['name'];
+    }, $editLines[$creditOrder] ?? []);
+    control_assert(false, in_array('Store credit', $cardNames, true), 'a door credit is not a product on the stop card');
+    control_assert(false, in_array('Store credit', $editNames, true), 'Change quantities does not offer the store-credit line');
+    control_assert(true, in_array($db->query('SELECT name FROM products WHERE id = ' . (int)$productId)->fetchColumn(), $cardNames, true), 'the goods line stays on the stop card');
+
+    $cash = bakery_driver_sweep_cash_by_order($db, [$creditOrder]);
+    $expectedCash = $hadSeparate ? 18.00 : 12.00;
+    control_assert($expectedCash, round((float)($cash[$creditOrder] ?? 0), 2), 'sweep cash is goods plus the separately counted line, not the header and not the credit');
+    control_assert(false, abs(((float)($cash[$creditOrder] ?? 0)) - 8.00) < 0.001, 'sweep cash is not the stale order header');
+
+    if ($hadSeparate) {
+        $db->prepare('UPDATE products SET counted_separately = ? WHERE id = ?')->execute([$separateWas, $separateProductId]);
+    }
+    $db->prepare('DELETE FROM daily_order_assignments WHERE daily_order_id = ?')->execute([$creditOrder]);
+    $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id = ?')->execute([$creditOrder]);
+    $db->prepare('DELETE FROM daily_orders WHERE id = ?')->execute([$creditOrder]);
+    $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$creditCustomer]);
+} else {
+    control_assert(true, false, 'credit-line fixture needs a Store credit product and the cash helper');
+}
+
 control_assert(true, strpos($driverPhp, 'name="return_view" id="driverControlReturnView"') !== false && strpos($driverPhp, "\$driverControlReturn['view'] = 'route';") !== false && strpos($routeJs, 'returnView.value = currentRouteView();') !== false, 'a save returns to the list it was made from, not to the Now card');
 control_assert(true, strpos($driverPhp, 'class="exception-desk__reported driver-saved-notice"') !== false && preg_match('/body\.driver-workflow-page \.driver-saved-notice \{[^}]*font-weight:\s*750/', $driverCss) === 1, 'the saved confirmation is a readable notice');
 

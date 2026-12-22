@@ -1699,6 +1699,51 @@
     });
   }
 
+  function applyLoadedPhotos() {
+    syncPhoto2Pending();
+    renderPhotos();
+    updatePhotoWorkflowUi(true);
+    resumeAfterSavedArrival();
+    syncSecondPhotoFromList();
+    if (state.currentStep === 'delivery' && !state.proofState && state.photos.length > 0) {
+      setProofState('saved', thumbUrl(state.photos[0]));
+    }
+    syncInlineTakePhotoBtn();
+    if (state.photos.length > 0) {
+      maybeEnableGpsTracking();
+    }
+    rememberStopPhotos();
+  }
+
+  function rememberStopPhotos() {
+    var encoded = JSON.stringify(state.photos || []);
+    var stop = document.querySelector('.stop-item[data-daily-order-id="' + String(state.dailyOrderId || 0) + '"]');
+    if (stop) stop.setAttribute('data-photos', encoded);
+    var card = document.getElementById('nextStopCard');
+    if (card && String(card.getAttribute('data-daily-order-id') || '') === String(state.dailyOrderId || 0)) {
+      card.setAttribute('data-photos', encoded);
+    }
+  }
+
+  function seedPhotosFromPage() {
+    var stop = document.querySelector('.stop-item[data-daily-order-id="' + String(state.dailyOrderId || 0) + '"]');
+    if (!stop || !stop.hasAttribute('data-photos')) {
+      var card = document.getElementById('nextStopCard');
+      if (card && String(card.getAttribute('data-daily-order-id') || '') === String(state.dailyOrderId || 0) && card.hasAttribute('data-photos')) {
+        stop = card;
+      }
+    }
+    if (!stop || !stop.hasAttribute('data-photos')) return false;
+    try {
+      var photos = JSON.parse(stop.getAttribute('data-photos') || '[]');
+      state.photos = Array.isArray(photos) ? photos : [];
+    } catch (err) {
+      return false;
+    }
+    applyLoadedPhotos();
+    return true;
+  }
+
   async function loadPhotos() {
     var grid = $('deliveryPhotosGrid');
     var requestCustomerId = state.customerId;
@@ -1728,18 +1773,7 @@
       }
       if (requestCustomerId !== state.customerId || requestDate !== state.date) return;
       state.photos = data.photos || [];
-      syncPhoto2Pending();
-      renderPhotos();
-      updatePhotoWorkflowUi(true);
-      resumeAfterSavedArrival();
-      syncSecondPhotoFromList();
-      if (state.currentStep === 'delivery' && !state.proofState && state.photos.length > 0) {
-        setProofState('saved', thumbUrl(state.photos[0]));
-      }
-      syncInlineTakePhotoBtn();
-      if (state.photos.length > 0) {
-        maybeEnableGpsTracking();
-      }
+      applyLoadedPhotos();
     } catch (err) {
       if (requestCustomerId !== state.customerId || requestDate !== state.date) return;
       if (grid) {
@@ -1778,6 +1812,8 @@
       });
       renderPhotos();
       updatePhotoWorkflowUi(true);
+      rememberStopPhotos();
+      await loadPhotos();
 
       if (!options.silent) {
         setStatus(i18n('photo_removed'), 'success');
@@ -3815,7 +3851,9 @@
       if (opts.expandOrders) {
         loadModalOrderDetails();
       }
-      loadPhotos();
+      if (!seedPhotosFromPage()) {
+        loadPhotos();
+      }
       loadDeliverySummary();
     }).catch(function (err) {
       if (openedOrderId !== state.dailyOrderId) return;

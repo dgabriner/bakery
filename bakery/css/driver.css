@@ -737,7 +737,7 @@ body.driver-workflow-page .route-change-link {
 }
 
 body.driver-workflow-page .route-day-picker {
-    grid-template-columns: 42px minmax(0, 1fr) 42px;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
     gap: 8px;
     margin-top: 0;
 }
@@ -779,7 +779,8 @@ body.driver-workflow-page .route-day-chip.is-selected .route-day-month {
 }
 
 body.driver-workflow-page .route-day-arrow {
-    min-width: 42px;
+    min-width: 44px;
+    min-height: 44px;
     border-color: var(--driver-line);
     background: #f7fbf9;
     color: var(--driver-teal-dark);
@@ -791,6 +792,12 @@ body.driver-workflow-page .route-date-tools {
 
 body.driver-workflow-page .route-today-link {
     color: var(--driver-teal);
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 10px;
 }
 
 body.driver-workflow-page .route-calendar-label {
@@ -1549,7 +1556,7 @@ body.driver-workflow-page .photo-modal select:focus {
     }
 
     body.driver-workflow-page .route-day-picker {
-        grid-template-columns: 36px minmax(0, 1fr) 36px;
+        grid-template-columns: 44px minmax(0, 1fr) 44px;
         gap: 5px;
     }
 
@@ -1565,7 +1572,8 @@ body.driver-workflow-page .photo-modal select:focus {
     }
 
     body.driver-workflow-page .route-day-arrow {
-        min-width: 36px;
+        min-width: 44px;
+        min-height: 44px;
         font-size: 1.45rem;
     }
 
@@ -3243,7 +3251,7 @@ body.route-day-loading .driver-route {
 
 .route-day-picker {
     display: grid;
-    grid-template-columns: 42px minmax(0, 1fr) 42px;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
     align-items: stretch;
     gap: 6px;
     margin-top: 0;
@@ -3316,7 +3324,8 @@ body.route-day-loading .driver-route {
 }
 
 .route-day-arrow {
-    min-width: 42px;
+    min-width: 44px;
+    min-height: 44px;
     border-radius: 12px;
     border: 1px solid var(--route-border);
     background: #fff;
@@ -3348,7 +3357,11 @@ body.route-day-loading .driver-route {
     font-size: 0.82rem;
     font-weight: 700;
     text-decoration: none;
-    padding: 8px 2px;
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 10px;
 }
 
 .route-calendar-label {
@@ -4911,7 +4924,7 @@ body.photo-mode-open {
     }
 
     .route-day-picker {
-        grid-template-columns: 40px minmax(0, 1fr) 40px;
+        grid-template-columns: 44px minmax(0, 1fr) 44px;
         gap: 4px;
     }
 
@@ -6437,7 +6450,7 @@ body.driver-route-prep.driver-field-mode.driver-workflow-page .driver-route {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 40px;
+    min-height: 44px;
     padding: 6px 10px;
     border-radius: 10px;
     border: 1px solid var(--driver-line, #cde9da);
@@ -8295,6 +8308,20 @@ body.driver-workflow-page .driver-saved-notice {
    aside. It sat under the backdrop but still read as a live button. */
 body.driver-control-open .sf-quick-photo-fab {
     display: none !important;
+}
+
+/* The floating Photo button sits over the top-right of a stop card and can
+   cover Move stop. Keep that control clear on a phone. */
+body.driver-workflow-page .stop-item,
+body.driver-workflow-page .next-stop {
+    padding-right: 4.75rem;
+}
+
+@media (max-width: 400px) {
+    body.driver-workflow-page .stop-item,
+    body.driver-workflow-page .next-stop {
+        padding-right: 5.25rem;
+    }
 }
 
 .driver-control-sheet-bar {

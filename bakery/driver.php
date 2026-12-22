@@ -360,6 +360,67 @@ function bakery_driver_sweep_sends_cash(array $stop): bool
 }
 
 /**
+ * Cash the stop sheet would collect for a planned delivery: goods lines only,
+ * including barras and bolillos, plus any open special-order lines.
+ * The order header ignores store credits and separately counted products.
+ *
+ * @param list<int> $orderIds
+ * @return array<int, float>
+ */
+function bakery_driver_sweep_cash_by_order(PDO $db, array $orderIds): array
+{
+    $orderIds = array_values(array_unique(array_filter(array_map('intval', $orderIds))));
+    $totals = [];
+    foreach ($orderIds as $orderId) {
+        $totals[$orderId] = 0.0;
+    }
+    if ($orderIds === []) {
+        return $totals;
+    }
+    $marks = implode(',', array_fill(0, count($orderIds), '?'));
+    $noChargeSelect = (function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_no_charge'))
+        ? 'doi.is_no_charge'
+        : '0 AS is_no_charge';
+    $stmt = $db->prepare(
+        'SELECT doi.daily_order_id, doi.quantity, doi.unit_price, doi.line_total, ' . $noChargeSelect . '
+         FROM daily_order_items doi
+         WHERE doi.daily_order_id IN (' . $marks . ')' . bakery_order_goods_only_sql($db, 'doi')
+    );
+    $stmt->execute($orderIds);
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $orderId = (int)$row['daily_order_id'];
+        if ((int)($row['is_no_charge'] ?? 0) === 1) {
+            continue;
+        }
+        $quantity = (int)$row['quantity'];
+        if ($row['unit_price'] === null || $row['unit_price'] === '') {
+            $lineTotal = round((float)($row['line_total'] ?? 0), 2);
+        } else {
+            $lineTotal = round($quantity * (float)$row['unit_price'], 2);
+        }
+        $totals[$orderId] = round(($totals[$orderId] ?? 0) + $lineTotal, 2);
+    }
+    $specialInclude = __DIR__ . '/includes/special_orders.php';
+    if (is_file($specialInclude)) {
+        require_once $specialInclude;
+    }
+    if (function_exists('bakery_special_order_lines_for_daily_orders')) {
+        foreach (bakery_special_order_lines_for_daily_orders($db, $orderIds) as $orderId => $lines) {
+            foreach ($lines as $line) {
+                if ((int)($line['is_no_charge'] ?? 0) === 1) {
+                    continue;
+                }
+                $lineTotal = isset($line['line_total']) && $line['line_total'] !== null && $line['line_total'] !== ''
+                    ? round((float)$line['line_total'], 2)
+                    : round(((int)($line['quantity'] ?? 0)) * (float)($line['unit_price'] ?? 0), 2);
+                $totals[(int)$orderId] = round(($totals[(int)$orderId] ?? 0) + $lineTotal, 2);
+            }
+        }
+    }
+    return $totals;
+}
+
+/**
  * Same 16-character route hash the snapshot endpoint uses, from stops already loaded.
  *
  * @param list<array<string,mixed>> $orderedStops
@@ -490,30 +551,54 @@ function bakery_driver_special_lines_for_stop(int $dailyOrderId, string $date): 
 }
 
 /**
- * Product lines (name and quantity) for every stop on one driver's dated route,
- * loaded in a single query so the Now card never fetches per stop.
+ * Goods lines for every stop on one driver's dated route, in one query.
+ * Store-credit lines are money taken back at the door, not products.
  *
- * @return array<int, list<array{0:string,1:int}>>
+ * @return list<array{daily_order_id:int,product_id:int,product_name:string,quantity:int}>
  */
-function bakery_driver_route_stop_lines(PDO $db, int $driverId, string $date): array
+function bakery_driver_route_stop_line_rows(PDO $db, int $driverId, string $date): array
 {
-    $byOrder = [];
     if ($driverId <= 0) {
-        return $byOrder;
+        return [];
     }
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
     $stmt = $db->prepare(
         'SELECT doi.daily_order_id, p.id AS product_id, p.name AS product_name, SUM(doi.quantity) AS quantity
          FROM daily_order_items doi
          INNER JOIN products p ON p.id = doi.product_id
          INNER JOIN daily_orders do ON do.id = doi.daily_order_id
          INNER JOIN daily_order_assignments doa ON doa.daily_order_id = do.id
-         WHERE doa.driver_id = ? AND do.order_date = ?
+         WHERE doa.driver_id = ? AND do.order_date = ?' . $goodsSql . '
          GROUP BY doi.daily_order_id, p.id, p.name
-         HAVING SUM(doi.quantity) > 0
          ORDER BY doi.daily_order_id, p.name'
     );
     $stmt->execute([$driverId, $date]);
+    $rows = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $rows[] = [
+            'daily_order_id' => (int)$row['daily_order_id'],
+            'product_id' => (int)$row['product_id'],
+            'product_name' => (string)$row['product_name'],
+            'quantity' => (int)$row['quantity'],
+        ];
+    }
+    return $rows;
+}
+
+/**
+ * Product lines (name and quantity) for every stop on one driver's dated route,
+ * loaded in a single query so the Now card never fetches per stop.
+ *
+ * @param list<array{daily_order_id:int,product_id:int,product_name:string,quantity:int}>|null $rows
+ * @return array<int, list<array{0:string,1:int}>>
+ */
+function bakery_driver_route_stop_lines(PDO $db, int $driverId, string $date, ?array $rows = null): array
+{
+    $byOrder = [];
+    foreach ($rows ?? bakery_driver_route_stop_line_rows($db, $driverId, $date) as $row) {
+        if ((int)$row['quantity'] <= 0) {
+            continue;
+        }
         $byOrder[(int)$row['daily_order_id']][] = [(string)$row['product_name'], (int)$row['quantity'], (int)$row['product_id']];
     }
     return $byOrder;
@@ -523,26 +608,13 @@ function bakery_driver_route_stop_lines(PDO $db, int $driverId, string $date): a
  * Lines the driver may edit on "Change quantities". Unlike the Now card list,
  * this keeps a line that sits at 0 pieces, so a removed product can be put back.
  *
+ * @param list<array{daily_order_id:int,product_id:int,product_name:string,quantity:int}>|null $rows
  * @return array<int,list<array{product_id:int,name:string,quantity:int}>>
  */
-function bakery_driver_route_stop_edit_lines(PDO $db, int $driverId, string $date): array
+function bakery_driver_route_stop_edit_lines(PDO $db, int $driverId, string $date, ?array $rows = null): array
 {
     $byOrder = [];
-    if ($driverId <= 0) {
-        return $byOrder;
-    }
-    $stmt = $db->prepare(
-        'SELECT doi.daily_order_id, p.id AS product_id, p.name AS product_name, SUM(doi.quantity) AS quantity
-         FROM daily_order_items doi
-         INNER JOIN products p ON p.id = doi.product_id
-         INNER JOIN daily_orders do ON do.id = doi.daily_order_id
-         INNER JOIN daily_order_assignments doa ON doa.daily_order_id = do.id
-         WHERE doa.driver_id = ? AND do.order_date = ?
-         GROUP BY doi.daily_order_id, p.id, p.name
-         ORDER BY doi.daily_order_id, p.name'
-    );
-    $stmt->execute([$driverId, $date]);
-    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    foreach ($rows ?? bakery_driver_route_stop_line_rows($db, $driverId, $date) as $row) {
         $byOrder[(int)$row['daily_order_id']][] = [
             'product_id' => (int)$row['product_id'],
             'name' => (string)$row['product_name'],
@@ -561,24 +633,25 @@ function bakery_driver_route_stop_edit_lines(PDO $db, int $driverId, string $dat
  *
  * @return array<int, list<array{product_id:int,name:string}>> keyed by daily_order_id
  */
-function bakery_driver_route_stop_usual_products(PDO $db, int $driverId, string $date): array
+function bakery_driver_route_stop_usual_products(PDO $db, int $driverId, string $date, array $customerByOrder = []): array
 {
     $byOrder = [];
     if ($driverId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
         return $byOrder;
     }
-    $stopStmt = $db->prepare(
-        'SELECT do.id AS daily_order_id, do.customer_id
-         FROM daily_orders do
-         INNER JOIN daily_order_assignments doa ON doa.daily_order_id = do.id
-         WHERE doa.driver_id = ? AND do.order_date = ?'
-    );
-    $stopStmt->execute([$driverId, $date]);
-    $customerByOrder = [];
-    foreach ($stopStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        $customerId = (int)$row['customer_id'];
-        if ($customerId > 0) {
-            $customerByOrder[(int)$row['daily_order_id']] = $customerId;
+    if ($customerByOrder === []) {
+        $stopStmt = $db->prepare(
+            'SELECT do.id AS daily_order_id, do.customer_id
+             FROM daily_orders do
+             INNER JOIN daily_order_assignments doa ON doa.daily_order_id = do.id
+             WHERE doa.driver_id = ? AND do.order_date = ?'
+        );
+        $stopStmt->execute([$driverId, $date]);
+        foreach ($stopStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $customerId = (int)$row['customer_id'];
+            if ($customerId > 0) {
+                $customerByOrder[(int)$row['daily_order_id']] = $customerId;
+            }
         }
     }
     if ($customerByOrder === []) {
@@ -602,7 +675,8 @@ function bakery_driver_route_stop_usual_products(PDO $db, int $driverId, string 
                 FROM daily_order_items di
                 INNER JOIN daily_orders d ON d.id = di.daily_order_id
                 WHERE d.customer_id IN (' . $marks . ') AND di.quantity > 0
-                  AND d.order_date >= ? AND d.order_date < ?';
+                  AND d.order_date >= ? AND d.order_date < ?'
+                . bakery_order_goods_only_sql($db, 'di');
     $params = array_merge($params, $customerIds, [$sinceDate, $date]);
     $stmt = $db->prepare(
         'SELECT DISTINCT u.customer_id, p.id AS product_id, p.name AS product_name
@@ -787,7 +861,8 @@ function bakery_render_driver_stop_item(
         data-usual-products="<?php echo htmlspecialchars((string)json_encode(array_values($stop['usual_products'] ?? []), JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>"<?php endif; ?>
 
         data-status="<?php echo htmlspecialchars($statusClass, ENT_QUOTES, 'UTF-8'); ?>"
-        data-has-after="<?php echo !empty($stop['has_after_photo']) ? '1' : '0'; ?>">
+        data-has-after="<?php echo !empty($stop['has_after_photo']) ? '1' : '0'; ?>"
+        data-photos="<?php echo htmlspecialchars((string)json_encode(array_values(is_array($stop['photos'] ?? null) ? $stop['photos'] : []), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), ENT_QUOTES, 'UTF-8'); ?>">
         <div class="stop-item-main">
             <span class="stop-item-order" data-visible-number="<?php echo (int)$displayNumber; ?>">#<?php echo $displayNumber > 0 ? (int)$displayNumber : ($stop['route_order'] ?: '&mdash;'); ?></span>
             <span class="stop-item-pick" aria-hidden="true"></span>
@@ -1074,12 +1149,20 @@ if ($selectedDriverId > 0 && $driver) {
 
         $stmt->execute([$selectedDriverId, $selectedDate]);
         $results = $stmt->fetchAll();
-        $routeLinesByOrder = bakery_driver_route_stop_lines($db, (int)$selectedDriverId, $selectedDate);
+        $routeLineRows = bakery_driver_route_stop_line_rows($db, (int)$selectedDriverId, $selectedDate);
+        $routeLinesByOrder = bakery_driver_route_stop_lines($db, (int)$selectedDriverId, $selectedDate, $routeLineRows);
         $routeEditLinesByOrder = $driverControlsShown
-            ? bakery_driver_route_stop_edit_lines($db, (int)$selectedDriverId, $selectedDate)
+            ? bakery_driver_route_stop_edit_lines($db, (int)$selectedDriverId, $selectedDate, $routeLineRows)
             : [];
+        $customerByOrder = [];
+        foreach ($results as $customerRow) {
+            $customerId = (int)($customerRow['customer_id'] ?? 0);
+            if ($customerId > 0) {
+                $customerByOrder[(int)$customerRow['daily_order_id']] = $customerId;
+            }
+        }
         $routeUsualProductsByOrder = $driverControlsShown
-            ? bakery_driver_route_stop_usual_products($db, (int)$selectedDriverId, $selectedDate)
+            ? bakery_driver_route_stop_usual_products($db, (int)$selectedDriverId, $selectedDate, $customerByOrder)
             : [];
         $officeFlaggedOrders = function_exists('bakery_delivery_empty_flagged_order_ids')
             ? bakery_delivery_empty_flagged_order_ids($db, $selectedDate)
@@ -1159,7 +1242,7 @@ if ($selectedDriverId > 0 && $driver) {
 
         $totalAmount = array_sum(array_column($results, 'total_amount'));
     } catch (Exception $e) {
-        $error = 'Error loading driver data: ' . htmlspecialchars($e->getMessage());
+        $error = bakery_t('driver.route_load_error');
     }
 
     // Carryover stops are in $orderedStops, so they count as today's work
@@ -1224,10 +1307,26 @@ if ($driverStopMissing && function_exists('bakery_t')) {
     $routeParamNotices[] = bakery_t('driver.stop_not_found');
 }
 $remainingStops = count($upcomingStops) + ($nextStop ? 1 : 0);
-$sweepStops = ($selectedDate === $todayDate && empty($routePrepMode))
+// Sweep records cash for the signed-in driver's own route today, including
+// staff who drive as themselves. A manager looking at someone else's route
+// does not get the sweep sheet.
+$sweepOwnRoute = (!empty($driverRouteControls) || !empty($staffDrivingAsSelf))
+    && $selectedDate === $todayDate;
+$sweepStops = ($sweepOwnRoute && empty($routePrepMode))
     ? bakery_driver_sweep_open_stops($orderedStops)
     : [];
+$sweepCashByOrder = [];
+if ($sweepStops !== []) {
+    $sweepCashOrderIds = [];
+    foreach ($sweepStops as $sweepCashStop) {
+        if (bakery_driver_sweep_sends_cash($sweepCashStop)) {
+            $sweepCashOrderIds[] = (int)($sweepCashStop['daily_order_id'] ?? 0);
+        }
+    }
+    $sweepCashByOrder = bakery_driver_sweep_cash_by_order($db, $sweepCashOrderIds);
+}
 $sweepCount = count($sweepStops);
+$sweepUnrecordedLabel = bakery_t($sweepCount === 1 ? 'driver.sweep_unrecorded_one' : 'driver.sweep_unrecorded');
 $sweepReminder = $sweepCount > 0 && bakery_driver_route_reminder_due($selectedDate, (int)date('G'), $todayDate);
 $pastStopCount = count($pastStops);
 $prepPieceTotal = 0;
@@ -1513,7 +1612,7 @@ document.body.classList.add('driver-route-prep');
             <?php if ($sweepReminder): ?>
             <button type="button" class="driver-sweep-banner" id="driverSweepBanner">
                 <strong><?php echo (int)$sweepCount; ?></strong>
-                <span><?php bakery_te('driver.sweep_unrecorded'); ?></span>
+                <span><?php echo htmlspecialchars($sweepUnrecordedLabel, ENT_QUOTES, 'UTF-8'); ?></span>
             </button>
             <?php endif; ?>
             <button type="button" class="driver-sweep-launch" id="driverSweepOpen"><?php bakery_te('driver.sweep_finish'); ?></button>
@@ -1595,7 +1694,7 @@ document.body.classList.add('driver-route-prep');
         <?php if (!$routePrepMode): ?>
         <div class="route-primary-column">
             <!-- Next stop (primary on-route view — first on mobile) -->
-            <section class="next-stop route-section-next" id="nextStopCard" <?php echo $heroStop ? '' : 'hidden'; ?> aria-live="polite"<?php if ($heroStop): ?> data-daily-order-id="<?php echo (int)$heroStop['daily_order_id']; ?>" data-assignment-id="<?php echo (int)($heroStop['assignment_id'] ?? 0); ?>" data-customer-name="<?php echo htmlspecialchars($heroStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>"<?php endif; ?>>
+            <section class="next-stop route-section-next" id="nextStopCard" <?php echo $heroStop ? '' : 'hidden'; ?> aria-live="polite"<?php if ($heroStop): ?> data-daily-order-id="<?php echo (int)$heroStop['daily_order_id']; ?>" data-assignment-id="<?php echo (int)($heroStop['assignment_id'] ?? 0); ?>" data-customer-name="<?php echo htmlspecialchars($heroStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>" data-photos="<?php echo htmlspecialchars((string)json_encode(array_values(is_array($heroStop['photos'] ?? null) ? $heroStop['photos'] : []), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), ENT_QUOTES, 'UTF-8'); ?>"<?php endif; ?>>
         <?php if ($heroStop):
             $nextDisplayPhone = bakery_driver_stop_phone($heroStop);
             $phoneHref = preg_replace('/\D+/', '', $nextDisplayPhone);
@@ -1981,13 +2080,17 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
 <div id="driverSweep" class="driver-sweep" data-sf-overlay hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="driverSweepTitle" data-driver-id="<?php echo (int)$selectedDriverId; ?>" data-auto-open="<?php echo $sweepReminder ? '1' : '0'; ?>">
     <div class="driver-sweep-bar">
         <button type="button" class="driver-sweep-back" id="driverSweepBack"><?php bakery_te('driver.back'); ?></button>
-        <h2 id="driverSweepTitle"><span id="driverSweepCount"><?php echo (int)$sweepCount; ?></span> <span><?php bakery_te('driver.sweep_unrecorded'); ?></span></h2>
+        <h2 id="driverSweepTitle"><span id="driverSweepCount"><?php echo (int)$sweepCount; ?></span> <span id="driverSweepUnrecorded"><?php echo htmlspecialchars($sweepUnrecordedLabel, ENT_QUOTES, 'UTF-8'); ?></span></h2>
     </div>
     <div id="driverSweepList">
         <?php foreach ($sweepStops as $sweepStop):
             $sweepPieces = (int)($sweepStop['ordered_pieces'] ?? 0);
-            $sweepTotal = number_format((float)($sweepStop['total_amount'] ?? 0), 2, '.', '');
+            $sweepOrderId = (int)($sweepStop['daily_order_id'] ?? 0);
             $sweepCash = bakery_driver_sweep_sends_cash($sweepStop);
+            $sweepAmount = $sweepCash && array_key_exists($sweepOrderId, $sweepCashByOrder)
+                ? (float)$sweepCashByOrder[$sweepOrderId]
+                : 0.0;
+            $sweepTotal = number_format($sweepAmount, 2, '.', '');
             $sweepProof = !empty($sweepStop['has_proof']);
         ?>
         <article class="driver-sweep-stop" data-sweep-stop
@@ -2726,6 +2829,10 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'take_second_photo' => bakery_t('driver.take_second_photo'),
     'back' => bakery_t('driver.back'),
     'sweep_unrecorded' => bakery_t('driver.sweep_unrecorded'),
+    'sweep_unrecorded_one' => bakery_t('driver.sweep_unrecorded_one'),
+    'suggest_preview_plain' => bakery_t('driver.suggest_preview_plain', ['moves' => ':moves']),
+    'prep_removed' => bakery_t('driver.prep_removed'),
+    'prep_added' => bakery_t('driver.prep_added', ['name' => ':name']),
     'sweep_finish' => bakery_t('driver.sweep_finish'),
     'sweep_delivered' => bakery_t('driver.sweep_delivered'),
     'sweep_not_delivered' => bakery_t('driver.sweep_not_delivered'),

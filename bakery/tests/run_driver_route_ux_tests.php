@@ -1166,6 +1166,123 @@ driver_ux_assert(
         && strpos($styles, 'safe-area-inset-bottom') !== false
 );
 
+$autoOpenAt = strpos($routeJs, "panel.getAttribute('data-auto-open') === '1'");
+$autoOpenBlock = $autoOpenAt === false ? '' : substr($routeJs, $autoOpenAt, 420);
+driver_ux_assert(
+    'the 4 PM reminder keeps the once-a-day key and does not open the sweep or push Back',
+    $autoOpenBlock !== ''
+        && strpos($autoOpenBlock, 'bakerySweepSeen:') !== false
+        && strpos($autoOpenBlock, 'openDriverSweep()') === false
+        && strpos($autoOpenBlock, "pushLayer('sweep')") === false
+);
+driver_ux_assert(
+    'sweep cash comes from the goods total, not the order header',
+    strpos($driverSource, 'bakery_driver_sweep_cash_by_order') !== false
+        && strpos($driverSource, '$sweepCashByOrder') !== false
+        && strpos($driverSource, "\$sweepStop['total_amount']") === false
+);
+driver_ux_assert(
+    'a manager viewing another driver does not get the sweep sheet',
+    strpos($driverSource, '$sweepOwnRoute') !== false
+        && strpos($driverSource, '$driverRouteControls') !== false
+        && strpos($driverSource, '$staffDrivingAsSelf') !== false
+);
+driver_ux_assert(
+    'one leftover stop uses the singular sweep label',
+    strpos($driverSource, 'driver.sweep_unrecorded_one') !== false
+        && strpos($routeJs, 'sweep_unrecorded_one') !== false
+        && strpos($routeJs, 'left === 1') !== false
+);
+driver_ux_assert(
+    'the outbox marks a sweep row done by request id, including a not-delivered tap',
+    strpos($routeJs, 'data-sweep-request-id') !== false
+        && strpos($routeJs, "newId('fail')") !== false
+        && strpos($routeJs, 'detail.id') !== false
+        && strpos($routeJs, 'detail.dailyOrderId') === false
+);
+driver_ux_assert(
+    'day arrows, the today chip, and prep edit links are 44px tap targets',
+    strpos($styles, 'min-width: 44px;') !== false
+        && strpos($styles, 'min-height: 44px;') !== false
+        && preg_match('/body\\.driver-workflow-page \\.route-day-arrow \\{[^}]*min-width:\\s*44px;[^}]*min-height:\\s*44px;/s', $styles) === 1
+        && preg_match('/\\.route-today-link \\{[^}]*min-height:\\s*44px;/s', $styles) === 1
+        && preg_match('/\\.route-prep-edit-link \\{[^}]*min-height:\\s*44px;/s', $styles) === 1
+);
+driver_ux_assert(
+    'the driver photo button no longer covers Move stop',
+    strpos($styles, 'body.driver-workflow-page .stop-item') !== false
+        && strpos($styles, 'padding-right: 4.75rem;') !== false
+);
+driver_ux_assert(
+    'suggest order hides unknown minutes and can sort a deadline-only route without Directions',
+    strpos($routeJs, 'suggest_preview_plain') !== false
+        && strpos($routeJs, "savedSeconds == null ? '?'") === false
+        && strpos($mapJs, 'deadlineOnly') !== false
+);
+driver_ux_assert(
+    'the stop modal seeds photos from the page and the load error is translated',
+    strpos($driverSource, 'data-photos=') !== false
+        && strpos((string)file_get_contents($root . '/includes/driver_delivery.js'), 'seedPhotosFromPage') !== false
+        && strpos($driverSource, "bakery_t('driver.route_load_error')") !== false
+        && strpos($driverSource, 'Error loading driver data:') === false
+        && strpos($driverSource, "'prep_removed'") !== false
+        && strpos($driverSource, "'prep_added'") !== false
+);
+
+$sessionScript = <<<'JS'
+const fs = require('fs');
+const vm = require('vm');
+const sandbox = {
+  window: { __DRIVER_PAGE_I18N__: { session_expired: 'Sign in again' }, __DRIVER_ROUTE_BOOT__: { routeDate: '2026-12-11' } },
+  document: {
+    addEventListener: function () {},
+    getElementById: function () { return null; },
+    querySelector: function () { return null; },
+    querySelectorAll: function () { return []; },
+    documentElement: { classList: { toggle: function () {} } },
+    body: { classList: { add: function () {}, remove: function () {}, contains: function () { return false; }, toggle: function () {} }, style: { setProperty: function () {} } }
+  },
+  history: { replaceState: function () {}, pushState: function () {}, back: function () {}, state: null },
+  location: { search: '', pathname: '/driver.php', hash: '', assign: function () {} },
+  URLSearchParams: URLSearchParams,
+  console: console,
+  navigator: { onLine: true },
+  fetch: function () { return Promise.resolve({ json: function () { return Promise.resolve({}); } }); },
+  setTimeout: function () {},
+  clearTimeout: function () {},
+  localStorage: { getItem: function () { return null; }, setItem: function () {} },
+  sessionStorage: { getItem: function () { return null; }, setItem: function () {} }
+};
+sandbox.window.window = sandbox.window;
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
+const lost = sandbox.window.bakerySweepSessionLost;
+function bad(message) { console.error(message); process.exit(1); }
+if (typeof lost !== 'function') bad('session helper missing');
+if (!lost({ redirected: true, url: 'https://example.test/login.php', status: 200 }, '<html>login</html>')) bad('login redirect');
+if (!lost({ redirected: false, url: 'https://example.test/complete_delivery.php', status: 200 }, '<html>login</html>')) bad('html is not queued');
+if (!lost({ redirected: false, status: 401 }, '{"success":false}')) bad('401');
+if (lost({ redirected: false, url: 'https://example.test/complete_delivery.php', status: 200 }, '{"success":true}')) bad('json stays json');
+JS;
+$sessionFile = tempnam(sys_get_temp_dir(), 'bakery-sweep-session-');
+$sessionOk = false;
+if ($sessionFile !== false) {
+    file_put_contents($sessionFile, $sessionScript);
+    $sessionOut = (string)shell_exec('node ' . escapeshellarg($sessionFile) . ' ' . escapeshellarg($root . '/includes/driver_route.js') . ' 2>&1');
+    $sessionOk = $sessionOut === '';
+    if (!$sessionOk && $sessionOut !== '') {
+        echo $sessionOut;
+    }
+    @unlink($sessionFile);
+}
+driver_ux_assert(
+    'an expired sign-in is not treated as a queued sweep tap',
+    $sessionOk
+        && strpos($routeJs, 'sweepSession') !== false
+        && strpos($routeJs, 'readSweepJson') !== false
+        && strpos($routeJs, 'return response.json();') === false
+);
+
 if ($failures > 0) {
     echo "{$failures} failed\n";
     exit(1);
