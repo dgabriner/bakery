@@ -305,3 +305,80 @@ body.fail-stop-modal-open {
   border-left-color: var(--sf-border-strong, #cac2bc);
   background: var(--sf-surface, #fff);
 }
+
+/* Stops nobody closed: always visible on the Missed tab, phone and desktop. */
+.stop-closeout {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+}
+
+.stop-closeout__title {
+  font-size: 1.15rem;
+  margin: 0;
+}
+
+.stop-closeout__count,
+.stop-closeout__unavailable,
+.stop-closeout__plan,
+.stop-closeout__driver-name {
+  margin: 0;
+  color: var(--sf-text-secondary, #685c52);
+  font-size: 0.92rem;
+}
+
+.stop-closeout__day,
+.stop-closeout__driver,
+.stop-closeout__stop,
+.stop-closeout__result {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.stop-closeout__day h3,
+.stop-closeout__store {
+  margin: 0;
+  font-size: 1.02rem;
+}
+
+.stop-closeout__stop,
+.stop-closeout__result {
+  background: var(--sf-surface, #fff);
+  border: 1px solid var(--sf-border, #e1dcd9);
+  border-left: 5px solid var(--sf-warning, #cf773c);
+  border-radius: 12px;
+  padding: 0.9rem;
+}
+
+.stop-closeout__form {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+}
+
+.stop-closeout__label {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.stop-closeout input[type="number"],
+.stop-closeout textarea {
+  border: 1px solid var(--sf-border-strong, #cac2bc);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 16px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 0.65rem;
+  width: 100%;
+}
+
+.stop-closeout .exception-desk__chip span {
+  min-height: 44px;
+}
+
+.stop-closeout .exception-desk__btn {
+  min-height: 48px;
+}

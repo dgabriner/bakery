@@ -11,6 +11,7 @@ if (!defined('ACCESS_ALLOWED')) {
 require_once __DIR__ . '/manager_mode.php';
 require_once __DIR__ . '/delivery_recovery.php';
 require_once __DIR__ . '/operational_exceptions.php';
+require_once __DIR__ . '/stop_closeout.php';
 
 function bakery_exception_desk_h($value): string
 {
@@ -612,6 +613,7 @@ function bakery_exception_desk_manager_markup(?PDO $db, string $date, array $exc
             </details>
         <?php endif; ?>
     </section>
+    <?php echo bakery_stop_closeout_section_html($db, $date); ?>
     <?php
     return (string)ob_get_clean();
 }

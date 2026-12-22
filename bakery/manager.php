@@ -14,6 +14,7 @@ require_once 'includes/manager_mode.php';
 require_once 'includes/manager_phone.php';
 require_once 'includes/exception_workshop.php';
 require_once 'includes/exception_desk.php';
+require_once 'includes/stop_closeout.php';
 require_once 'includes/demand_review.php';
 require_once 'includes/operational_timeline.php';
 require_once 'includes/staging_live_approval.php';
@@ -283,6 +284,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'delivery_date' => $selectedDate,
             ]);
             $managerNotice = (string)($restored['message'] ?? '');
+        } elseif (in_array($mutation, ['stop_closeout_deliver', 'stop_closeout_fail', 'stop_closeout_carry', 'stop_closeout_undo_carry'], true)) {
+            $managerNotice = bakery_stop_closeout_handle_post($db, $_POST);
         } elseif ($mutation === 'recovery_action') {
             $recoveryAction = (string)($_POST['recovery_action'] ?? '');
             bakery_delivery_recovery_apply($db, (int)($_POST['case_id'] ?? 0), $recoveryAction, $_POST);

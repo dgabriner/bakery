@@ -751,5 +751,68 @@ $assert($sunday['added'] === true && isset($sunday['days'][7]) && !isset($sunday
 $sunday = bakery_customer_overview_store_day($sunday['days'], 7, ['driver_id' => 4, 'driver_name' => 'Canonical']);
 $assert($sunday['added'] === false && (int)$sunday['days'][7]['driver_id'] === 4, 'stored Sunday 7 replaces the legacy row without a second visit');
 
+echo "\n=== Credit lines stay out of a carry ===\n";
+require_once $root . '/includes/order_goods.php';
+$panDough = (int)$db->query('SELECT dough_type_id FROM products WHERE id = ' . (int)$panId)->fetchColumn();
+$db->prepare('INSERT INTO products (name, dough_type_id, price) VALUES (?, ?, ?)')
+    ->execute([$prefix . 'Credit Pan', $panDough, 2.25]);
+$creditPanId = (int)$db->lastInsertId();
+$creditDay = '2026-11-26';
+$creditNext = bakery_pan_carry_next_service_date($db, $creditDay);
+$creditStore = $insertCustomer('Credit Carry');
+$creditStop = $insertStop($creditStore, $creditDay, $driver, 8, $panId, 4, 2.25, 'failed');
+$creditInsert = 'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total';
+$creditValues = 'VALUES (?, ?, ?, ?, ?';
+$creditParams = [(int)$creditStop['order_id'], $creditPanId, 2, 2.25, 4.50];
+if (function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_store_credit')) {
+    $creditInsert .= ', is_store_credit';
+    $creditValues .= ', ?';
+    $creditParams[] = 1;
+}
+$db->prepare($creditInsert . ') ' . $creditValues . ')')->execute($creditParams);
+$creditCounts = bakery_pan_carry_pan_counts($db, (int)$creditStop['order_id']);
+$assert((int)$creditCounts['pan_qty'] === 4, 'pan_qty counts the 4 goods pieces and leaves the credit line out');
+$setCarryRule(true);
+bakery_pan_carry_forward_day($db, $creditDay);
+$assert($assignmentCount($creditStore, $creditNext) === 1, 'the failed pan stop with a credit line still carries');
+$copiedGoods = $db->prepare(
+    'SELECT doi.product_id, doi.quantity, doi.unit_price, COALESCE(doi.is_store_credit, 0) AS is_store_credit
+     FROM daily_order_items doi
+     JOIN daily_orders dor ON dor.id = doi.daily_order_id
+     WHERE dor.customer_id = ? AND dor.order_date = ?'
+);
+$copiedGoods->execute([$creditStore, $creditNext]);
+$copiedRows = $copiedGoods->fetchAll(PDO::FETCH_ASSOC);
+$copiedProductIds = array_map(static fn(array $row): int => (int)$row['product_id'], $copiedRows);
+$assert(in_array($panId, $copiedProductIds, true), 'the carry copies the goods pan line');
+$assert(!in_array($creditPanId, $copiedProductIds, true), 'the carry does not copy the credit line as goods');
+$copiedQty = 0;
+foreach ($copiedRows as $copiedRow) {
+    if ((int)$copiedRow['product_id'] === $panId) {
+        $copiedQty = (int)$copiedRow['quantity'];
+    }
+    $assert((int)$copiedRow['is_store_credit'] === 0, 'every copied carry line is goods');
+}
+$assert($copiedQty === 4, 'the carried goods quantity is 4, not 4 plus the credit');
+$assert($panQty($creditStore, $creditNext) === 4, 'Friday pan quantity is the goods count');
+
+echo "\n=== Manager carry places at once ===\n";
+require_once $root . '/includes/stop_closeout.php';
+$_SESSION['user_role_slug'] = 'manager';
+$_SESSION['user_id'] = 1;
+$placeDay = (new DateTimeImmutable('today'))->modify('-2 days')->format('Y-m-d');
+$placeStore = $insertCustomer('Place Now');
+$placeStop = $insertStop($placeStore, $placeDay, $driver, 21, $panId, 5, 2.25, 'pending');
+$placed = bakery_stop_closeout_carry($db, (int)$placeStop['assignment_id'], 1);
+$placeTarget = (string)($placed['target_date'] ?? '');
+$assert(in_array((string)($placed['outcome'] ?? ''), ['carried', 'restored', 'deduped'], true), 'a manager carry places at once');
+$assert($placeTarget !== '' && $assignmentCount($placeStore, $placeTarget) === 1, 'the carried stop is already on the next service day');
+$placeRow = bakery_pan_carry_find($db, $placeDay, $placeStore);
+$assert(is_array($placeRow) && (string)($placeRow['outcome'] ?? '') !== 'requested', 'the manager request is placed, not left waiting to expire');
+$assert($panQty($placeStore, $placeTarget) === 5, 'the immediate carry copies the 5 planned pan pieces');
+
+$db->prepare('DELETE FROM daily_order_items WHERE product_id = ?')->execute([$creditPanId]);
+$db->prepare('DELETE FROM products WHERE id = ?')->execute([$creditPanId]);
+
 echo "\n=== " . ($fail === 0 ? 'OK' : 'FAILED') . " failures=$fail ===\n";
 exit($fail === 0 ? 0 : 1);
