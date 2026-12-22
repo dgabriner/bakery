@@ -196,6 +196,161 @@ function bakery_order_reprice_authorize(?array $user, bool $requireCsrf): array
     return ['ok' => true, 'error' => null, 'updated' => 0, 'message' => null];
 }
 
+function bakery_order_lock_text(string $key, string $fallback, array $params = []): string
+{
+    if (!function_exists('bakery_t')) {
+        $text = $fallback;
+    } else {
+        $text = bakery_t($key, $params);
+        if ($text === '' || $text === $key) {
+            $text = $fallback;
+        }
+    }
+    foreach ($params as $name => $value) {
+        $token = ltrim((string)$name, ':');
+        if ($token === '') {
+            continue;
+        }
+        $text = str_replace(':' . $token, (string)$value, $text);
+    }
+    return $text;
+}
+
+/**
+ * Delivery snapshot is the billing truth: confirmed-at, a stored snapshot
+ * total, delivered status, or a delivered assignment.
+ */
+function bakery_order_lock_snapshot_exists(array $row): bool
+{
+    if (!empty($row['delivery_confirmed_at'])) {
+        return true;
+    }
+    if (array_key_exists('delivery_order_total', $row)
+        && $row['delivery_order_total'] !== null
+        && $row['delivery_order_total'] !== ''
+    ) {
+        return true;
+    }
+    if ((string)($row['status'] ?? '') === 'delivered') {
+        return true;
+    }
+    return (string)($row['locked_assignment'] ?? '') === 'delivered';
+}
+
+function bakery_order_lock_is_invoiced_row(array $row): bool
+{
+    if ((string)($row['status'] ?? '') === 'invoiced') {
+        return true;
+    }
+    if (trim((string)($row['square_invoice_id'] ?? '')) !== '') {
+        return true;
+    }
+    return (int)($row['invoice_sends'] ?? 0) > 0;
+}
+
+/**
+ * One lock check for Daily Orders writes.
+ *
+ * Invoiced wins over delivered: status invoiced, a Square invoice id, or a
+ * recorded send. Delivered means a delivery snapshot exists.
+ *
+ * @return array{locked:bool, level:'open'|'delivered'|'invoiced', reason:string}
+ */
+function bakery_order_lock_state_from_header(array $row): array
+{
+    if (bakery_order_lock_is_invoiced_row($row)) {
+        return [
+            'locked' => true,
+            'level' => 'invoiced',
+            'reason' => bakery_order_lock_text(
+                'order_lock.invoiced_refused',
+                'This order is invoiced. Request a credit to change it.'
+            ),
+        ];
+    }
+    if (bakery_order_lock_snapshot_exists($row)) {
+        return [
+            'locked' => true,
+            'level' => 'delivered',
+            'reason' => bakery_order_lock_text(
+                'order_lock.delivered_warn',
+                'Delivered: the price stays as delivered.'
+            ),
+        ];
+    }
+    return [
+        'locked' => false,
+        'level' => 'open',
+        'reason' => '',
+    ];
+}
+
+/**
+ * @return array{locked:bool, level:'open'|'delivered'|'invoiced', reason:string}
+ */
+function bakery_order_lock_state(PDO $db, int $orderId): array
+{
+    if ($orderId <= 0) {
+        return [
+            'locked' => true,
+            'level' => 'open',
+            'reason' => bakery_order_lock_text('order_lock.missing', 'Order not found'),
+        ];
+    }
+    $header = bakery_order_reprice_order_header($db, $orderId);
+    if (!$header) {
+        return [
+            'locked' => true,
+            'level' => 'open',
+            'reason' => bakery_order_lock_text('order_lock.missing', 'Order not found'),
+        ];
+    }
+    return bakery_order_lock_state_from_header($header);
+}
+
+/**
+ * @param list<int> $orderIds
+ * @return array<int, array{locked:bool, level:'open'|'delivered'|'invoiced', reason:string}>
+ */
+function bakery_order_lock_states(PDO $db, array $orderIds): array
+{
+    $orderIds = array_values(array_unique(array_filter(array_map('intval', $orderIds))));
+    $out = [];
+    if ($orderIds === []) {
+        return $out;
+    }
+    foreach (bakery_order_reprice_order_headers($db, $orderIds) as $row) {
+        $out[(int)$row['id']] = bakery_order_lock_state_from_header($row);
+    }
+    return $out;
+}
+
+/**
+ * Apply standing, copy yesterday, set dated, and Pan Dulce standard must not
+ * rewrite a delivered or invoiced order.
+ */
+function bakery_order_lock_refuse_closed_demand(PDO $db, ?array $existing): void
+{
+    if (!$existing) {
+        return;
+    }
+    $orderId = (int)($existing['id'] ?? 0);
+    if ($orderId <= 0) {
+        return;
+    }
+    $lock = bakery_order_lock_state($db, $orderId);
+    if ($lock['level'] === 'delivered' || $lock['level'] === 'invoiced') {
+        $reason = $lock['reason'];
+        if ($lock['level'] === 'delivered') {
+            $reason = bakery_order_lock_text(
+                'order_lock.delivered_bulk_refused',
+                'This order is delivered. Apply standing, copy yesterday, and set dated quantities cannot change it.'
+            );
+        }
+        throw new RuntimeException($reason);
+    }
+}
+
 function bakery_order_reprice_block_reason(array $row, string $today): ?string
 {
     $status = (string)($row['status'] ?? '');
@@ -239,6 +394,9 @@ function bakery_order_reprice_flag_sql(PDO $db): array
     $confirmed = column_exists($db, 'daily_orders', 'delivery_confirmed_at')
         ? 'do.delivery_confirmed_at'
         : 'NULL AS delivery_confirmed_at';
+    $snapshot = column_exists($db, 'daily_orders', 'delivery_order_total')
+        ? 'do.delivery_order_total'
+        : 'NULL AS delivery_order_total';
     if (table_exists($db, 'operating_day_closeouts')) {
         $close = 'odc.closed_at, odc.reopened_at';
         $join = 'LEFT JOIN operating_day_closeouts odc ON odc.operating_date = do.order_date';
@@ -254,7 +412,7 @@ function bakery_order_reprice_flag_sql(PDO $db): array
           AND doa.delivery_status IN ('in_transit','delivered','failed','cancelled')
         ORDER BY doa.id DESC LIMIT 1) AS locked_assignment";
     return [
-        'select' => "{$confirmed}, {$square}, {$close}, {$sends}, {$locked}",
+        'select' => "{$confirmed}, {$square}, {$snapshot}, {$close}, {$sends}, {$locked}",
         'join' => $join,
     ];
 }

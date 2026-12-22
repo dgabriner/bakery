@@ -181,6 +181,18 @@ $reopen = bakery_staff_create_dated_order($db, $oneTimeId, $date);
 $assert(empty($reopen['created']), 'second create reopens existing dated order');
 $assert((int)$reopen['daily_order_id'] === (int)$created['daily_order_id'], 'reopen returns the same daily_order_id');
 
+echo "\n=== Delivered and invoiced page contracts ===\n";
+$ordersPage = (string)file_get_contents($root . '/daily_orders.php');
+$actions = (string)file_get_contents($root . '/includes/daily_orders_actions.php');
+$reprice = (string)file_get_contents($root . '/includes/order_reprice.php');
+$assert(strpos($reprice, 'function bakery_order_lock_state') !== false, 'order lock helper lives on the reprice classifier');
+$assert(strpos($ordersPage, 'bakery_order_lock_states') !== false, 'Daily Orders loads lock state in one batch');
+$assert(strpos($ordersPage, 'order_lock.delivered_warn') !== false, 'delivered orders warn that the price stays as delivered');
+$assert(strpos($ordersPage, 'requestOrderCredit') !== false, 'invoiced lines offer Request credit');
+$assert(strpos($ordersPage, 'request_credit') !== false, 'Request credit posts the Daily Orders action');
+$assert(strpos($actions, 'bakery_delivery_issue_submit') !== false, 'Request credit uses the existing service issue function');
+$assert(strpos($actions, 'kept_invoiced') !== false, 'Clear day reports invoiced orders that were kept');
+
 $cleanup();
 
 echo "\n=== daily_orders page characterization: $pass passed, $fail failed ===\n";

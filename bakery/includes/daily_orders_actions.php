@@ -46,9 +46,41 @@ function bakery_order_line_no_charge_select(PDO $db): string
     return '0 AS is_no_charge, NULL AS no_charge_reason';
 }
 
+function bakery_daily_orders_lock_state(PDO $db, int $orderId): array
+{
+    if (!function_exists('bakery_order_lock_state')) {
+        require_once __DIR__ . '/order_reprice.php';
+    }
+    return bakery_order_lock_state($db, $orderId);
+}
+
+function bakery_daily_orders_refuse_if_invoiced(PDO $db, int $orderId): ?array
+{
+    $lock = bakery_daily_orders_lock_state($db, $orderId);
+    if ($lock['level'] === 'invoiced') {
+        return [
+            'success' => false,
+            'error' => $lock['reason'],
+            'lock_level' => 'invoiced',
+        ];
+    }
+    return null;
+}
+
 function bakery_daily_orders_update_order_total(PDO $db, int $orderId): void
 {
-    bakery_daily_order_recompute_total($db, $orderId);
+    $lock = bakery_daily_orders_lock_state($db, $orderId);
+    $allowDelivered = ($lock['level'] === 'delivered');
+    if ($allowDelivered && function_exists('bakery_daily_order_recompute_allow_delivered')) {
+        bakery_daily_order_recompute_allow_delivered(true);
+    }
+    try {
+        bakery_daily_order_recompute_total($db, $orderId);
+    } finally {
+        if ($allowDelivered && function_exists('bakery_daily_order_recompute_allow_delivered')) {
+            bakery_daily_order_recompute_allow_delivered(false);
+        }
+    }
 }
 
 function bakery_daily_orders_validate_date(string $date): void
@@ -178,6 +210,12 @@ function bakery_daily_orders_action_update_quantity(PDO $db, array $input, ?arra
     $itemRow = $stmt->fetch(PDO::FETCH_ASSOC);
 
     $dailyOrderId = $itemRow ? (int)$itemRow['daily_order_id'] : null;
+    if ($dailyOrderId) {
+        $refused = bakery_daily_orders_refuse_if_invoiced($db, $dailyOrderId);
+        if ($refused !== null) {
+            return $refused;
+        }
+    }
     $oldQty = $itemRow ? (int)$itemRow['quantity'] : null;
     $auditBefore = $itemRow ? [
         'id' => $itemId,
@@ -325,6 +363,11 @@ function bakery_daily_orders_action_add_item(PDO $db, array $input, ?array $user
     if (!$orderRow) {
         return ['success' => false, 'error' => 'Order not found'];
     }
+    $refused = bakery_daily_orders_refuse_if_invoiced($db, $orderId);
+    if ($refused !== null) {
+        return $refused;
+    }
+    $lock = bakery_daily_orders_lock_state($db, $orderId);
 
     $productStmt = $db->prepare(
         'SELECT p.id, p.price, p.wholesale_price, pl.name AS product_line_name
@@ -341,6 +384,15 @@ function bakery_daily_orders_action_add_item(PDO $db, array $input, ?array $user
 
     $noCharge = (string)($input['is_no_charge'] ?? '0') === '1';
     $reason = null;
+    if ($noCharge && ($lock['level'] ?? '') === 'delivered') {
+        return [
+            'success' => false,
+            'error' => bakery_order_lock_text(
+                'order_lock.delivered_no_charge',
+                'Delivered: the price stays as delivered.'
+            ),
+        ];
+    }
     if ($noCharge) {
         if (!bakery_order_line_no_charge_ready($db)) {
             return ['success' => false, 'error' => 'No charge is not available'];
@@ -389,15 +441,27 @@ function bakery_daily_orders_action_add_item(PDO $db, array $input, ?array $user
         $stmt->execute([$orderId, $productId, $quantity, $reason]);
     } else {
         $lineTotal = round($quantity * $unitPrice, 2);
-        $stmt = $db->prepare(
-            'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
-             VALUES (?, ?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE
-                quantity = quantity + VALUES(quantity),
-                unit_price = VALUES(unit_price),
-                line_total = quantity * unit_price'
-        );
-        $stmt->execute([$orderId, $productId, $quantity, $unitPrice, $lineTotal]);
+        if (($lock['level'] ?? '') === 'delivered') {
+            // Keep the stored unit price on a line that already left the door.
+            $stmt = $db->prepare(
+                'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE
+                    quantity = quantity + VALUES(quantity),
+                    line_total = quantity * unit_price'
+            );
+            $stmt->execute([$orderId, $productId, $quantity, $unitPrice, $lineTotal]);
+        } else {
+            $stmt = $db->prepare(
+                'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE
+                    quantity = quantity + VALUES(quantity),
+                    unit_price = VALUES(unit_price),
+                    line_total = quantity * unit_price'
+            );
+            $stmt->execute([$orderId, $productId, $quantity, $unitPrice, $lineTotal]);
+        }
     }
 
     bakery_daily_orders_update_order_total($db, $orderId);
@@ -447,6 +511,20 @@ function bakery_daily_orders_action_apply_pan_dulce_standard_to_order(PDO $db, a
 {
     $orderId = (int)($input['order_id'] ?? 0);
     $multiplier = isset($input['multiplier']) ? (float)$input['multiplier'] : 1.0;
+    $refused = bakery_daily_orders_refuse_if_invoiced($db, $orderId);
+    if ($refused !== null) {
+        return $refused;
+    }
+    $lock = bakery_daily_orders_lock_state($db, $orderId);
+    if ($lock['level'] === 'delivered') {
+        return [
+            'success' => false,
+            'error' => bakery_order_lock_text(
+                'order_lock.delivered_bulk_refused',
+                'This order is delivered. Apply standing, copy yesterday, and set dated quantities cannot change it.'
+            ),
+        ];
+    }
 
     $result = bakery_apply_pan_dulce_daily_standard($db, $orderId, $multiplier);
     bakery_daily_orders_update_order_total($db, $orderId);
@@ -471,12 +549,22 @@ function bakery_daily_orders_action_remove_order(PDO $db, array $input, ?array $
     $orderId = (int)($input['order_id'] ?? 0);
     $date = $input['date'] ?? '';
     $confirmed = ($input['confirm_delivered'] ?? '0') === '1';
-    $result = bakery_remove_empty_dated_order($db, $orderId, $date, $confirmed);
+    $reason = trim((string)($input['reason'] ?? $input['delete_reason'] ?? ''));
+    try {
+        $result = bakery_remove_empty_dated_order($db, $orderId, $date, $confirmed, $reason, $user);
+    } catch (RuntimeException $e) {
+        return [
+            'success' => false,
+            'error' => $e->getMessage(),
+        ];
+    }
     if ($result['requires_confirmation']) {
         return [
             'success' => false,
             'requires_delivered_confirmation' => true,
+            'needs_reason' => !empty($result['needs_reason']),
             'status' => $result['status'],
+            'error' => $result['message'] ?? '',
         ];
     }
 
@@ -487,42 +575,120 @@ function bakery_daily_orders_action_clear_day(PDO $db, array $input, ?array $use
 {
     $date = $input['date'] ?? '';
     $confirmed = ($input['confirm_delivered'] ?? '0') === '1';
+    $reason = trim((string)($input['reason'] ?? $input['delete_reason'] ?? ''));
     bakery_daily_orders_validate_date($date);
 
-    $stmt = $db->prepare("SELECT COUNT(*) FROM daily_orders WHERE order_date = ? AND status IN ('delivered', 'invoiced')");
+    $stmt = $db->prepare('SELECT id, customer_id FROM daily_orders WHERE order_date = ?');
     $stmt->execute([$date]);
-    $deliveredCount = (int)$stmt->fetchColumn();
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $ids = array_map(static fn(array $row): int => (int)$row['id'], $rows);
+    $locks = function_exists('bakery_order_lock_states')
+        ? bakery_order_lock_states($db, $ids)
+        : [];
 
-    if ($deliveredCount > 0 && !$confirmed) {
+    $invoicedIds = [];
+    $deliveredIds = [];
+    $openIds = [];
+    $deleteCustomerIds = [];
+    foreach ($rows as $row) {
+        $orderId = (int)$row['id'];
+        $level = $locks[$orderId]['level'] ?? 'open';
+        if ($level === 'invoiced') {
+            $invoicedIds[] = $orderId;
+            continue;
+        }
+        if ($level === 'delivered') {
+            $deliveredIds[] = $orderId;
+        } else {
+            $openIds[] = $orderId;
+        }
+        $deleteCustomerIds[] = (int)$row['customer_id'];
+    }
+
+    $keptInvoiced = count($invoicedIds);
+    $deliveredCount = count($deliveredIds);
+    $role = (string)($user['role_slug'] ?? '');
+    if ($role === '' && function_exists('bakery_current_user')) {
+        $current = bakery_current_user();
+        $role = (string)($current['role_slug'] ?? '');
+    }
+
+    if ($deliveredCount > 0 && $role !== 'administrator') {
+        return [
+            'success' => false,
+            'error' => bakery_order_lock_text(
+                'order_lock.admin_only_delete',
+                'Only an administrator can remove a delivered order.'
+            ),
+            'kept_invoiced' => $keptInvoiced,
+        ];
+    }
+    if ($deliveredCount > 0 && (!$confirmed || $reason === '')) {
         return [
             'success' => false,
             'requires_delivered_confirmation' => true,
+            'needs_reason' => true,
             'delivered_count' => $deliveredCount,
+            'kept_invoiced' => $keptInvoiced,
+            'error' => bakery_order_lock_text(
+                'order_lock.admin_reason_required',
+                'Type a reason to remove this delivered order.'
+            ),
         ];
     }
 
+    $deleteIds = array_merge($openIds, $deliveredIds);
     $db->beginTransaction();
     try {
-        if (table_exists($db, 'driver_photos')) {
-            $stmt = $db->prepare("DELETE FROM driver_photos WHERE delivery_date = ? AND customer_id IN (SELECT customer_id FROM daily_orders WHERE order_date = ?)");
-            $stmt->execute([$date, $date]);
+        $deletedCount = 0;
+        if ($deleteIds !== []) {
+            $placeholders = implode(',', array_fill(0, count($deleteIds), '?'));
+            if (table_exists($db, 'driver_photos') && $deleteCustomerIds !== []) {
+                $customerPlaceholders = implode(',', array_fill(0, count($deleteCustomerIds), '?'));
+                $photoStmt = $db->prepare(
+                    "DELETE FROM driver_photos WHERE delivery_date = ? AND customer_id IN ($customerPlaceholders)"
+                );
+                $photoStmt->execute(array_merge([$date], $deleteCustomerIds));
+            }
+            $del = $db->prepare("DELETE FROM daily_orders WHERE id IN ($placeholders)");
+            $del->execute($deleteIds);
+            $deletedCount = $del->rowCount();
         }
-        $stmt = $db->prepare('DELETE FROM daily_orders WHERE order_date = ?');
-        $stmt->execute([$date]);
-        $deletedCount = $stmt->rowCount();
         $db->commit();
 
         bakery_record_operational_event($db, BAKERY_OP_DAILY_ORDER_CLEARED,
-            'Cleared all daily orders for ' . date('l, F j, Y', strtotime($date)), [
+            'Cleared daily orders for ' . date('l, F j, Y', strtotime($date)), [
             'operational_date' => $date,
+            'actor_user_id' => $user['id'] ?? null,
+            'actor_role' => $role !== '' ? $role : null,
             'metadata' => [
                 'deleted_count' => $deletedCount,
+                'kept_invoiced' => $keptInvoiced,
                 'had_delivered' => $deliveredCount > 0,
                 'confirmed_delivered' => $confirmed,
+                'reason' => $reason !== '' ? $reason : null,
             ],
         ]);
 
-        return ['success' => true, 'deleted_count' => $deletedCount];
+        $message = bakery_order_lock_text(
+            'order_lock.clear_done',
+            'Cleared :deleted daily order(s).',
+            ['deleted' => (string)$deletedCount]
+        );
+        if ($keptInvoiced > 0) {
+            $message .= ' ' . bakery_order_lock_text(
+                'order_lock.kept_invoiced',
+                ':count invoiced orders were kept.',
+                ['count' => (string)$keptInvoiced]
+            );
+        }
+
+        return [
+            'success' => true,
+            'deleted_count' => $deletedCount,
+            'kept_invoiced' => $keptInvoiced,
+            'message' => $message,
+        ];
     } catch (Exception $e) {
         if ($db->inTransaction()) {
             $db->rollBack();
@@ -573,8 +739,12 @@ function bakery_daily_orders_action_set_no_charge(PDO $db, array $input, ?array 
     if (!$row) {
         throw new Exception('Order line not found');
     }
+    $refused = bakery_daily_orders_refuse_if_invoiced($db, (int)$row['daily_order_id']);
+    if ($refused !== null) {
+        throw new RuntimeException($refused['error']);
+    }
     if (!empty($row['delivery_confirmed_at'])) {
-        throw new Exception('This delivery is already confirmed');
+        throw new RuntimeException('This delivery is already confirmed');
     }
 
     $oldPrice = $row['unit_price'] === null ? null : round((float)$row['unit_price'], 2);
@@ -670,9 +840,14 @@ function bakery_daily_orders_action_set_no_charge(PDO $db, array $input, ?array 
 
 function bakery_daily_orders_action_skip_dated_day(PDO $db, array $input, ?array $user = null): array
 {
+    $orderId = (int)($input['order_id'] ?? 0);
+    $lock = bakery_daily_orders_lock_state($db, $orderId);
+    if ($lock['level'] === 'invoiced' || $lock['level'] === 'delivered') {
+        throw new RuntimeException($lock['reason']);
+    }
     return bakery_daily_order_skip(
         $db,
-        (int)($input['order_id'] ?? 0),
+        $orderId,
         (string)($input['date'] ?? ''),
         $user
     );
@@ -696,6 +871,95 @@ function bakery_daily_orders_action_skip_unassigned(PDO $db, array $input, ?arra
         bakery_daily_order_skip_id_list($input['order_ids'] ?? ''),
         $user
     );
+}
+
+function bakery_daily_orders_action_request_credit(PDO $db, array $input, ?array $user = null): array
+{
+    $orderId = (int)($input['order_id'] ?? 0);
+    $productId = (int)($input['product_id'] ?? 0);
+    $creditPieces = (int)($input['credit_pieces'] ?? 0);
+    $description = trim((string)($input['description'] ?? ''));
+    if ($orderId <= 0 || $productId <= 0 || $creditPieces <= 0) {
+        return ['success' => false, 'error' => bakery_order_lock_text(
+            'order_lock.credit_invalid',
+            'Choose a product and how many pieces to credit.'
+        )];
+    }
+
+    $lock = bakery_daily_orders_lock_state($db, $orderId);
+    if ($lock['level'] !== 'invoiced') {
+        return ['success' => false, 'error' => bakery_order_lock_text(
+            'order_lock.credit_invoiced_only',
+            'Request a credit on an invoiced order.'
+        )];
+    }
+
+    $orderStmt = $db->prepare(
+        'SELECT do.id, do.customer_id, do.order_date, do.delivery_confirmed_at,
+                c.id AS customer_row_id, c.name
+         FROM daily_orders do
+         JOIN customers c ON c.id = do.customer_id
+         WHERE do.id = ?'
+    );
+    $orderStmt->execute([$orderId]);
+    $order = $orderStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$order) {
+        return ['success' => false, 'error' => 'Order not found'];
+    }
+
+    $lineStmt = $db->prepare(
+        'SELECT quantity, delivered_quantity FROM daily_order_items
+         WHERE daily_order_id = ? AND product_id = ? LIMIT 1'
+    );
+    $lineStmt->execute([$orderId, $productId]);
+    $line = $lineStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$line) {
+        return ['success' => false, 'error' => bakery_order_lock_text(
+            'order_lock.credit_invalid',
+            'Choose a product and how many pieces to credit.'
+        )];
+    }
+    $deliveredQty = $line['delivered_quantity'] !== null && $line['delivered_quantity'] !== ''
+        ? (int)$line['delivered_quantity']
+        : (int)$line['quantity'];
+    if ($creditPieces > $deliveredQty) {
+        return ['success' => false, 'error' => bakery_order_lock_text(
+            'order_lock.credit_too_many',
+            'Credit pieces cannot be more than the pieces on this line.'
+        )];
+    }
+    $reportedQty = $deliveredQty - $creditPieces;
+    if ($description === '') {
+        $description = bakery_order_lock_text(
+            'order_lock.credit_default_reason',
+            'Staff requested a credit from Daily Orders.'
+        );
+    }
+
+    if (!function_exists('bakery_delivery_issue_submit')) {
+        require_once __DIR__ . '/customer_delivery_issues.php';
+    }
+    $customer = [
+        'id' => (int)$order['customer_id'],
+        'name' => (string)$order['name'],
+    ];
+    $issue = bakery_delivery_issue_submit($db, $customer, $orderId, [
+        'category' => 'billing',
+        'description' => $description,
+        'product_id' => $productId,
+        'customer_reported_quantity' => $reportedQty,
+        'credit_requested' => 1,
+    ]);
+
+    return [
+        'success' => true,
+        'issue_id' => (int)($issue['id'] ?? 0),
+        'credit_pieces' => isset($issue['credit_pieces']) ? (int)$issue['credit_pieces'] : $creditPieces,
+        'message' => bakery_order_lock_text(
+            'order_lock.credit_done',
+            'Credit request saved. The invoice was not changed.'
+        ),
+    ];
 }
 
 function bakery_daily_orders_dispatch(PDO $db, array $input, ?array $user = null): array
@@ -738,7 +1002,9 @@ function bakery_daily_orders_dispatch(PDO $db, array $input, ?array $user = null
             return bakery_daily_orders_action_undo_skip_dated_day($db, $input, $user);
         case 'skip_unassigned_stops':
             return bakery_daily_orders_action_skip_unassigned($db, $input, $user);
+        case 'request_credit':
+            return bakery_daily_orders_action_request_credit($db, $input, $user);
         default:
-            throw new Exception('Unknown action');
+            throw new RuntimeException('Unknown action');
     }
 }

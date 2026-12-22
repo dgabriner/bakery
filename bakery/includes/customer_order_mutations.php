@@ -178,14 +178,36 @@ function bakery_daily_order_find_or_create(PDO $db, int $customerId, string $dat
 
 /**
  * Recompute daily_orders.total_amount from line items; returns the new total.
+ * Daily Orders staff edits may recompute a delivered (not invoiced) header.
+ * Other callers keep the confirmed snapshot frozen.
  */
+function bakery_daily_order_recompute_allow_delivered(?bool $allow = null): bool
+{
+    static $flag = false;
+    if ($allow !== null) {
+        $flag = $allow;
+    }
+    return $flag;
+}
+
 function bakery_daily_order_recompute_total(PDO $db, int $orderId): float
 {
     $orderId = (int)$orderId;
     $get = $db->prepare('SELECT COALESCE(total_amount, 0) FROM daily_orders WHERE id = ? LIMIT 1');
     if (bakery_billing_header_is_historical($db, $orderId)) {
-        $get->execute([$orderId]);
-        return (float)$get->fetchColumn();
+        $allowDelivered = bakery_daily_order_recompute_allow_delivered();
+        $deliveredOpen = false;
+        if ($allowDelivered) {
+            if (!function_exists('bakery_order_lock_state')) {
+                require_once __DIR__ . '/order_reprice.php';
+            }
+            $lock = bakery_order_lock_state($db, $orderId);
+            $deliveredOpen = ($lock['level'] === 'delivered');
+        }
+        if (!$deliveredOpen) {
+            $get->execute([$orderId]);
+            return (float)$get->fetchColumn();
+        }
     }
 
     $sumExpr = bakery_billing_chargeable_line_sum_sql($db);
@@ -214,6 +236,14 @@ function bakery_daily_order_recompute_total(PDO $db, int $orderId): float
             $db->prepare('UPDATE daily_orders SET total_amount = ? WHERE id = ?')
                 ->execute([$panTotal, $orderId]);
         }
+    }
+
+    if (bakery_daily_order_recompute_allow_delivered()
+        && function_exists('column_exists')
+        && column_exists($db, 'daily_orders', 'delivery_order_total')
+    ) {
+        $db->prepare('UPDATE daily_orders SET delivery_order_total = ? WHERE id = ?')
+            ->execute([$panTotal, $orderId]);
     }
 
     return $panTotal;
@@ -977,7 +1007,9 @@ function bakery_remove_empty_dated_order(
     PDO $db,
     int $dailyOrderId,
     string $date,
-    bool $confirmedDelivered = false
+    bool $confirmedDelivered = false,
+    string $reason = '',
+    ?array $actor = null
 ): array {
     bakery_require_role(['administrator', 'manager']);
 
@@ -1010,14 +1042,39 @@ function bakery_remove_empty_dated_order(
     }
 
     $status = (string)$order['status'];
-    if (in_array($status, ['delivered', 'invoiced'], true) && !$confirmedDelivered) {
-        return [
-            'removed' => false,
-            'requires_confirmation' => true,
-            'status' => $status,
-            'customer_name' => (string)$order['customer_name'],
-            'message' => '',
-        ];
+    if (!function_exists('bakery_order_lock_state')) {
+        require_once __DIR__ . '/order_reprice.php';
+    }
+    $lock = bakery_order_lock_state($db, $dailyOrderId);
+    if ($lock['level'] === 'invoiced') {
+        throw new RuntimeException(bakery_order_lock_text(
+            'order_lock.invoiced_kept',
+            'This invoiced order was kept. Request a credit to change it.'
+        ));
+    }
+    if ($lock['level'] === 'delivered' || in_array($status, ['delivered', 'invoiced'], true)) {
+        $user = $actor ?? (function_exists('bakery_current_user') ? bakery_current_user() : null);
+        $role = (string)($user['role_slug'] ?? '');
+        $reason = trim($reason);
+        if ($role !== 'administrator') {
+            throw new RuntimeException(bakery_order_lock_text(
+                'order_lock.admin_only_delete',
+                'Only an administrator can remove a delivered order.'
+            ));
+        }
+        if (!$confirmedDelivered || $reason === '') {
+            return [
+                'removed' => false,
+                'requires_confirmation' => true,
+                'needs_reason' => true,
+                'status' => 'delivered',
+                'customer_name' => (string)$order['customer_name'],
+                'message' => bakery_order_lock_text(
+                    'order_lock.admin_reason_required',
+                    'Type a reason to remove this delivered order.'
+                ),
+            ];
+        }
     }
 
     bakery_ensure_operational_events_schema($db);
@@ -1029,6 +1086,7 @@ function bakery_remove_empty_dated_order(
         }
         // Record while the FK target still exists. ON DELETE SET NULL keeps
         // the audit event after the empty order shell is removed.
+        $removeReason = trim($reason);
         bakery_record_operational_event(
             $db,
             BAKERY_OP_DAILY_ORDER_CLEARED,
@@ -1037,6 +1095,7 @@ function bakery_remove_empty_dated_order(
                 'operational_date' => $date,
                 'customer_id' => (int)$order['customer_id'],
                 'daily_order_id' => $dailyOrderId,
+                'metadata' => $removeReason !== '' ? ['reason' => $removeReason, 'delivered_override' => true] : [],
             ]
         );
         $deleteStmt = $db->prepare('DELETE FROM daily_orders WHERE id = ?');
