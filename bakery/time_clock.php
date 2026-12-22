@@ -209,7 +209,7 @@ $renderFix = static function (array $punch, string $anchor = 'week') use ($h, $w
       <?php if ($flags): ?>
         <ul class="time-clock__flags">
           <?php foreach ($flags as $flag): ?>
-            <li><?php echo $h(bakery_time_clock_t($flagKey((string)$flag))); ?></li>
+            <li><?php echo $h(bakery_t($flagKey((string)$flag))); ?></li>
           <?php endforeach; ?>
         </ul>
         <?php if (in_array('auto_closed', $flags, true)): ?>
@@ -272,7 +272,7 @@ $renderFix = static function (array $punch, string $anchor = 'week') use ($h, $w
   </header>
 
   <?php if ($noticeKey !== ''): ?>
-    <p class="time-clock__notice" role="status"><?php echo $h(bakery_time_clock_t($noticeKey)); ?></p>
+    <p class="time-clock__notice" role="status"><?php echo $h(bakery_t($noticeKey)); ?></p>
   <?php endif; ?>
 
   <?php if (!$ready): ?>
@@ -285,18 +285,18 @@ $renderFix = static function (array $punch, string $anchor = 'week') use ($h, $w
         <p class="time-clock__status"><?php echo $h(bakery_t('time_clock.status_out')); ?></p>
       <?php endif; ?>
       <?php if ($needsLeave): ?>
-        <p class="time-clock__leave-help"><?php echo $h(bakery_time_clock_t('time_clock.leave_help')); ?></p>
+        <p class="time-clock__leave-help"><?php echo $h(bakery_t('time_clock.leave_help')); ?></p>
         <form method="post" action="<?php echo $h(BASE_URL . 'time_clock.php'); ?>" class="time-clock__leave" data-lock-save>
           <?php echo bakery_csrf_field(); ?>
           <input type="hidden" name="action" value="clock_out">
           <?php if ($leaveReturn !== ''): ?>
             <input type="hidden" name="return" value="<?php echo $h($leaveReturn); ?>">
           <?php endif; ?>
-          <label class="time-clock__field"><?php echo $h(bakery_time_clock_t('time_clock.when_left')); ?>
+          <label class="time-clock__field"><?php echo $h(bakery_t('time_clock.when_left')); ?>
             <input type="datetime-local" name="leave_at" required value="<?php echo $h(bakery_time_clock_local_input($leaveEstimate)); ?>">
           </label>
           <button class="time-clock__punch time-clock__punch--out" type="submit">
-            <?php echo $h(bakery_time_clock_t('time_clock.leave_save')); ?>
+            <?php echo $h(bakery_t('time_clock.leave_save')); ?>
           </button>
         </form>
       <?php else: ?>
@@ -315,7 +315,7 @@ $renderFix = static function (array $punch, string $anchor = 'week') use ($h, $w
     <?php if ($ready): ?>
     <section class="time-clock__review" id="time-clock-review" aria-labelledby="time-clock-review-title">
       <h2 id="time-clock-review-title"><?php echo $h(bakery_t('time_clock.review_title')); ?></h2>
-      <p class="time-clock__earlier"><?php echo $h(bakery_time_clock_t('time_clock.review_help_held')); ?></p>
+      <p class="time-clock__earlier"><?php echo $h(bakery_t('time_clock.review_help_held')); ?></p>
       <?php if (!$reviewRows): ?>
         <p class="time-clock__empty"><?php echo $h(bakery_t('time_clock.review_empty')); ?></p>
       <?php else: ?>
@@ -337,7 +337,7 @@ $renderFix = static function (array $punch, string $anchor = 'week') use ($h, $w
                 <?php if ($reviewFlags): ?>
                   <ul class="time-clock__flags">
                     <?php foreach ($reviewFlags as $flag): ?>
-                      <li><?php echo $h(bakery_time_clock_t($flagKey((string)$flag))); ?></li>
+                      <li><?php echo $h(bakery_t($flagKey((string)$flag))); ?></li>
                     <?php endforeach; ?>
                   </ul>
                 <?php endif; ?>
@@ -461,7 +461,7 @@ $renderFix = static function (array $punch, string $anchor = 'week') use ($h, $w
         $weekRange = bakery_time_clock_week_range_parts((string)$week['monday']);
       ?>
       <section class="time-clock__week" id="time-clock-week">
-        <p class="time-clock__export"><a href="<?php echo $h(BASE_URL . 'time_clock.php?export=csv&week=' . rawurlencode((string)$week['monday'])); ?>"><?php echo $h(bakery_time_clock_t('time_clock.export_csv')); ?></a></p>
+        <p class="time-clock__export"><a href="<?php echo $h(BASE_URL . 'time_clock.php?export=csv&week=' . rawurlencode((string)$week['monday'])); ?>"><?php echo $h(bakery_t('time_clock.export_csv')); ?></a></p>
         <div class="time-clock__week-nav">
           <a href="<?php echo $h(BASE_URL . 'time_clock.php?week=' . rawurlencode($prevMonday) . '#time-clock-week'); ?>"><?php echo $h(bakery_t('time_clock.prev_week')); ?></a>
           <div class="time-clock__week-heading">
