@@ -47,14 +47,26 @@ class ProductPhotoHandler {
             return ['success' => false, 'error' => 'Failed to create upload directory'];
         }
 
+        $pixelCheck = $this->rejectOversizedPixels($file['tmp_name']);
+        if ($pixelCheck !== null) {
+            return ['success' => false, 'error' => $pixelCheck];
+        }
+
         $targetPath = $targetDir . $filename;
         if (!$this->storeIncomingFile($file['tmp_name'], $targetPath)) {
             return ['success' => false, 'error' => 'Failed to save uploaded file'];
         }
 
+        $pixelCheck = $this->rejectOversizedPixels($targetPath);
+        if ($pixelCheck !== null) {
+            @unlink($targetPath);
+            return ['success' => false, 'error' => $pixelCheck];
+        }
+
         $processed = $this->writeCatalogSizes($targetPath);
         if (empty($processed['ok'])) {
             @unlink($targetPath);
+            @unlink(bakery_product_photo_small_full_path($targetPath));
             return ['success' => false, 'error' => $processed['error'] ?? 'Could not process photo'];
         }
 
@@ -239,12 +251,31 @@ class ProductPhotoHandler {
         if ($realRoot === false || $realFile === false) {
             return;
         }
-        if (strpos($realFile, $realRoot) !== 0) {
+        if ($relativePath === 'catalog' || strpos($relativePath, 'catalog/') === 0) {
+            return;
+        }
+        $rootPrefix = $realRoot . DIRECTORY_SEPARATOR;
+        if (strpos($realFile, $rootPrefix) !== 0) {
             return;
         }
         if (is_file($realFile)) {
             @unlink($realFile);
         }
+    }
+
+    /**
+     * @return string|null error text when the image is over the pixel cap
+     */
+    private function rejectOversizedPixels($path) {
+        $info = @getimagesize($path);
+        if (!$info) {
+            return null;
+        }
+        $pixels = (int)$info[0] * (int)$info[1];
+        if ($pixels > 40000000) {
+            return 'Photo is too large';
+        }
+        return null;
     }
 
     private function validateFile($file) {
@@ -287,9 +318,17 @@ class ProductPhotoHandler {
      * @return array{ok:bool,error?:string}
      */
     private function writeCatalogSizes($imagePath) {
+        $pixelCheck = $this->rejectOversizedPixels($imagePath);
+        if ($pixelCheck !== null) {
+            return ['ok' => false, 'error' => $pixelCheck];
+        }
         $source = bakery_product_photo_load_gd($imagePath);
         if (!$source) {
             return ['ok' => false, 'error' => 'Could not read photo'];
+        }
+        if ((imagesx($source) * imagesy($source)) > 40000000) {
+            imagedestroy($source);
+            return ['ok' => false, 'error' => 'Photo is too large'];
         }
 
         $square = bakery_product_photo_center_square($source);
@@ -422,17 +461,22 @@ function bakery_product_photo_hash_groups(array $hashes) {
 
 function bakery_product_photo_canonical_catalog_path(array $paths) {
     $catalog = [];
+    $preferred = [];
     foreach ($paths as $path) {
         $normalized = ltrim(str_replace('\\', '/', (string)$path), '/');
         if (strpos($normalized, 'catalog/') === 0 && !bakery_product_photo_is_small_name($normalized)) {
             $catalog[] = $normalized;
+            if (!bakery_product_photo_is_generic_path($normalized)) {
+                $preferred[] = $normalized;
+            }
         }
     }
-    if (!$catalog) {
+    $pick = $preferred ?: $catalog;
+    if (!$pick) {
         return null;
     }
-    sort($catalog, SORT_STRING);
-    return $catalog[0];
+    sort($pick, SORT_STRING);
+    return $pick[0];
 }
 
 /**
@@ -498,6 +542,18 @@ function bakery_product_photo_needs_from_rows(array $rows, $uploadDir, $uploadUr
         }
     }
 
+    $pathCounts = [];
+    foreach ($rows as $row) {
+        $lineName = (string)($row['product_line_name'] ?? $row['line_name'] ?? '');
+        if ($lineName === '' || strcasecmp($lineName, 'Retail') === 0) {
+            continue;
+        }
+        $path = ltrim(str_replace('\\', '/', trim((string)($row['thumb_path'] ?? $row['file_path'] ?? ''))), '/');
+        if ($path !== '') {
+            $pathCounts[$path] = ($pathCounts[$path] ?? 0) + 1;
+        }
+    }
+
     $needed = [];
     $total = 0;
     foreach ($rows as $row) {
@@ -507,16 +563,18 @@ function bakery_product_photo_needs_from_rows(array $rows, $uploadDir, $uploadUr
         }
         $total++;
         $path = trim((string)($row['thumb_path'] ?? $row['file_path'] ?? ''));
+        $normalized = ltrim(str_replace('\\', '/', $path), '/');
         $reason = null;
         if ($path === '') {
             $reason = 'missing';
         } elseif (bakery_product_photo_is_generic_path($path)) {
             $reason = 'generic';
         } else {
-            $normalized = ltrim(str_replace('\\', '/', $path), '/');
             $full = rtrim(str_replace('\\', '/', (string)$uploadDir), '/') . '/' . $normalized;
             if (!is_file($full)) {
                 $reason = 'missing';
+            } elseif (($pathCounts[$normalized] ?? 0) > 1) {
+                $reason = 'duplicate';
             } else {
                 $hash = $hashes[$normalized] ?? @hash_file('sha256', $full);
                 if ($hash && isset($duplicateHashes[$hash])) {

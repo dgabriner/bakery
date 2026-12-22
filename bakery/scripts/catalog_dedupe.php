@@ -30,6 +30,8 @@ foreach ($argv as $arg) {
 }
 
 $db = check_mysql_connection();
+echo 'database: ' . (defined('DB_NAME') ? DB_NAME : '') . "\n";
+echo 'host: ' . (defined('DB_HOST') ? DB_HOST : '') . "\n";
 $plan = bakery_product_photo_dedupe_plan($db, $uploadDir, $apply);
 
 echo $apply ? "APPLY\n" : "DRY-RUN (no rows changed)\n";
@@ -67,7 +69,8 @@ if (!$plan['updates']) {
     foreach ($plan['updates'] as $update) {
         echo '  id=' . (int)$update['id']
             . ' product=' . (int)$update['product_id']
-            . ' ' . $update['from'] . ' -> ' . $update['to']
+            . ' old=' . $update['from']
+            . ' new=' . $update['to']
             . "\n";
     }
 }

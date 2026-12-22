@@ -38,6 +38,21 @@ function photo_test_jpeg($path, $width, $height, $rgb) {
     imagedestroy($im);
 }
 
+function photo_test_inject_gps($path) {
+    $jpeg = (string)file_get_contents($path);
+    if (substr($jpeg, 0, 2) !== "\xFF\xD8") {
+        return;
+    }
+    $payload = "Exif\0\0GPS\0" . str_repeat("\0", 8);
+    $app1 = "\xFF\xE1" . pack('n', strlen($payload) + 2) . $payload;
+    file_put_contents($path, substr($jpeg, 0, 2) . $app1 . substr($jpeg, 2));
+}
+
+function photo_test_huge_jpeg_header($path, $width, $height) {
+    $sof = "\xFF\xC0" . pack('n', 17) . "\x08" . pack('n', $height) . pack('n', $width) . "\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00";
+    file_put_contents($path, "\xFF\xD8" . $sof . "\xFF\xD9");
+}
+
 function photo_test_file_row($tmpPath, $name) {
     return [
         'name' => $name,
@@ -88,8 +103,37 @@ try {
     $smallInfo = getimagesize($smallFull);
     assert_true($mainInfo && $mainInfo[0] === $mainInfo[1], 'main image is square');
     assert_true($smallInfo && $smallInfo[0] === $smallInfo[1], 'small image is square');
-    assert_true($mainInfo && $mainInfo[0] <= 1200, 'main image is at most 1200 px');
-    assert_true($smallInfo && $smallInfo[0] <= 400, 'small image is at most 400 px');
+    assert_eq(900, $mainInfo[0] ?? 0, '1600x900 source keeps its 900 px square, with no upscale');
+    assert_eq(400, $smallInfo[0] ?? 0, '1600x900 source becomes a 400 px small image');
+
+    $bigSrc = $tmpDir . '/big.jpg';
+    photo_test_jpeg($bigSrc, 3000, 2000, [40, 80, 120]);
+    $bigUpload = $handler->processUpload($db, photo_test_file_row($bigSrc, 'big.jpg'), 1, false);
+    assert_true(!empty($bigUpload['success']), '3000x2000 upload succeeds');
+    $bigMain = $uploadRoot . $bigUpload['data']['file_path'];
+    $bigSmall = $uploadRoot . bakery_product_photo_small_relative($bigUpload['data']['file_path']);
+    $createdFiles[] = $bigMain;
+    $createdImageIds[] = (int)$bigUpload['data']['id'];
+    $bigMainInfo = getimagesize($bigMain);
+    $bigSmallInfo = getimagesize($bigSmall);
+    assert_eq(1200, $bigMainInfo[0] ?? 0, '3000x2000 source gives exactly 1200x1200');
+    assert_eq(1200, $bigMainInfo[1] ?? 0, '3000x2000 main image is square');
+    assert_eq(400, $bigSmallInfo[0] ?? 0, '3000x2000 source gives exactly 400x400');
+    assert_eq(400, $bigSmallInfo[1] ?? 0, '3000x2000 small image is square');
+
+    $midSrc = $tmpDir . '/mid.jpg';
+    photo_test_jpeg($midSrc, 700, 700, [90, 40, 40]);
+    $midUpload = $handler->processUpload($db, photo_test_file_row($midSrc, 'mid.jpg'), 1, false);
+    assert_true(!empty($midUpload['success']), '700x700 upload succeeds');
+    $midMain = $uploadRoot . $midUpload['data']['file_path'];
+    $midSmall = $uploadRoot . bakery_product_photo_small_relative($midUpload['data']['file_path']);
+    $createdFiles[] = $midMain;
+    $createdImageIds[] = (int)$midUpload['data']['id'];
+    $midMainInfo = getimagesize($midMain);
+    $midSmallInfo = getimagesize($midSmall);
+    assert_eq(700, $midMainInfo[0] ?? 0, '700x700 source stays 700x700');
+    assert_eq(700, $midMainInfo[1] ?? 0, '700x700 main image is not upscaled');
+    assert_eq(400, $midSmallInfo[0] ?? 0, '700x700 source still writes a 400 px copy');
     assert_eq('image/jpeg', $mainInfo['mime'] ?? '', 'main image is JPEG');
     $row = $db->prepare('SELECT file_path, mime_type FROM product_images WHERE id = ?');
     $row->execute([(int)$upload['data']['id']]);
@@ -151,6 +195,18 @@ try {
     assert_true($report['need'] >= 3, 'needs count includes missing, generic, and duplicate');
     assert_true($report['total'] >= 4, 'orderable total counts demo bakery products');
 
+    $sharedUnique = $uploadRoot . $uniqueUpload['data']['file_path'];
+    $insPrimary->execute([1, basename($uniqueUpload['data']['file_path']), $uniqueUpload['data']['file_path'], 'image/jpeg']);
+    $createdImageIds[] = (int)$db->lastInsertId();
+    $sharedReport = bakery_product_photo_needs_real_report($db, $uploadRoot, '/uploads/product_photos/');
+    $sharedById = [];
+    foreach ($sharedReport['products'] as $item) {
+        $sharedById[(int)$item['id']] = $item['reason'];
+    }
+    assert_eq('duplicate', $sharedById[1] ?? '', 'two products on one path are both flagged duplicate');
+    assert_eq('duplicate', $sharedById[4] ?? '', 'the other product on that same path is flagged duplicate');
+    assert_true(is_file($sharedUnique), 'shared-path check does not delete the photo');
+
     echo "\n=== Dedupe dry-run and apply ===\n";
     $sourceDup = 'catalog/product96-distinct.jpg';
     $copyRel = '2099/12/loop09-dup.jpg';
@@ -182,6 +238,8 @@ try {
         }
     }
     assert_true($plannedTo !== '' && strpos($plannedTo, 'catalog/') === 0, 'dry-run plans to repoint duplicates to one catalog file');
+    assert_true(strpos(basename($plannedTo), '-generic.') === false, 'dry-run does not pick a -generic file for the 30-copy group');
+    assert_eq('catalog/product96-distinct.jpg', $plannedTo, 'dry-run prefers the non-generic catalog file');
     assert_true(is_file($copyFull), 'dry-run leaves the duplicate file on disk');
     assert_true(is_file($uploadRoot . $sourceDup), 'dry-run leaves the catalog files');
 
@@ -195,9 +253,55 @@ try {
     assert_eq($dupAfter, $canonAfter, '--apply points both duplicate rows at one file');
     assert_eq($plannedTo, $dupAfter, '--apply uses the catalog file named in the dry-run');
     assert_true(strpos($dupAfter, 'catalog/') === 0, '--apply keeps the canonical file inside catalog/');
+    assert_true(strpos(basename($dupAfter), '-generic.') === false, '--apply does not repoint the 30-copy group to a -generic file');
+    assert_eq('catalog/product96-distinct.jpg', $dupAfter, '--apply prefers the non-generic catalog file');
     assert_true(is_file($uploadRoot . $dupAfter), '--apply keeps the canonical catalog file');
     assert_true(is_file($copyFull), '--apply does not delete the leftover duplicate file');
     assert_true(in_array($copyRel, $apply['unreferenced'], true), 'leftover copy is listed as unreferenced');
+
+    echo "\n=== Catalog files stay, GPS is stripped, bad files are rejected ===\n";
+    $catalogKeep = 'catalog/product1-distinct.jpg';
+    assert_true(is_file($uploadRoot . $catalogKeep), 'catalog file used for the keep-file test exists');
+    $db->exec('DELETE FROM product_images WHERE product_id IN (1,2,3,4)');
+    $createdImageIds = [];
+    $insPrimary->execute([1, 'product1-distinct.jpg', $catalogKeep, 'image/jpeg']);
+    $catalogRowId = (int)$db->lastInsertId();
+    $delCatalog = $handler->deleteImage($db, 1, $catalogRowId);
+    assert_true(!empty($delCatalog['success']), 'deleting the last row that points at a catalog file succeeds');
+    assert_true(is_file($uploadRoot . $catalogKeep), 'deleting the last catalog row keeps the catalog file');
+
+    $gpsSrc = $tmpDir . '/gps.jpg';
+    photo_test_jpeg($gpsSrc, 800, 600, [10, 10, 10]);
+    photo_test_inject_gps($gpsSrc);
+    assert_true(strpos((string)file_get_contents($gpsSrc), 'GPS') !== false, 'source JPEG carries a GPS EXIF marker');
+    $gpsUpload = $handler->processUpload($db, photo_test_file_row($gpsSrc, 'gps.jpg'), 2, true);
+    assert_true(!empty($gpsUpload['success']), 'GPS source upload succeeds');
+    $gpsMain = $uploadRoot . $gpsUpload['data']['file_path'];
+    $gpsSmall = $uploadRoot . bakery_product_photo_small_relative($gpsUpload['data']['file_path']);
+    $createdFiles[] = $gpsMain;
+    $createdImageIds[] = (int)$gpsUpload['data']['id'];
+    assert_true(strpos((string)file_get_contents($gpsMain), 'GPS') === false, 'main image has no GPS segment');
+    assert_true(strpos((string)file_get_contents($gpsSmall), 'GPS') === false, 'small image has no GPS segment');
+    $gpsExif = function_exists('exif_read_data') ? @exif_read_data($gpsMain) : false;
+    assert_true($gpsExif === false || empty($gpsExif['GPSLatitude']), 'main image EXIF has no GPS latitude');
+
+    $beforeFiles = glob($uploadRoot . date('Y/m') . '/product3_*') ?: [];
+    $phpJpg = $tmpDir . '/not-a-photo.jpg';
+    file_put_contents($phpJpg, "<?php echo 'nope';\n");
+    $bad = $handler->processUpload($db, photo_test_file_row($phpJpg, 'not-a-photo.jpg'), 3, true);
+    assert_true(empty($bad['success']), 'a PHP file named .jpg is rejected');
+    $afterFiles = glob($uploadRoot . date('Y/m') . '/product3_*') ?: [];
+    assert_eq($beforeFiles, $afterFiles, 'rejected upload writes nothing');
+
+    $bomb = $tmpDir . '/bomb.jpg';
+    photo_test_huge_jpeg_header($bomb, 8000, 6000);
+    $bombInfo = @getimagesize($bomb);
+    assert_true($bombInfo && ((int)$bombInfo[0] * (int)$bombInfo[1]) > 40000000, 'bomb header reports more than 40 megapixels');
+    $beforeBomb = glob($uploadRoot . date('Y/m') . '/product4_*') ?: [];
+    $bombUpload = $handler->processUpload($db, photo_test_file_row($bomb, 'bomb.jpg'), 4, true);
+    assert_eq('Photo is too large', $bombUpload['error'] ?? '', 'oversized pixel count is rejected');
+    $afterBomb = glob($uploadRoot . date('Y/m') . '/product4_*') ?: [];
+    assert_eq($beforeBomb, $afterBomb, 'rejected oversized photo writes nothing');
 
     echo "\n=== catalog_sweep refuses placeholders without --force ===\n";
     $sweep = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/scripts/catalog_sweep.php') . ' --import';

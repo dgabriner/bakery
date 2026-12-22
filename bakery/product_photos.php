@@ -852,7 +852,7 @@ require_once __DIR__ . '/includes/nav.php';
   max-width: 100%;
   position: relative;
   touch-action: none;
-  width: min(100%, 280px);
+  width: min(100%, 420px);
 }
 .photo-crop__canvas {
   display: block;
@@ -983,7 +983,8 @@ require_once __DIR__ . '/includes/nav.php';
     startScale: 1,
     startDist: 0,
     saving: false,
-    viewSize: 280
+    viewSize: 280,
+    file: null
   };
 
   function csrfToken() {
@@ -1003,6 +1004,7 @@ require_once __DIR__ . '/includes/nav.php';
   function closeCrop() {
     if (cropOverlay) cropOverlay.hidden = true;
     cropState.image = null;
+    cropState.file = null;
     if (photoCameraInput) photoCameraInput.value = '';
     if (photoLibraryInput) photoLibraryInput.value = '';
   }
@@ -1018,6 +1020,7 @@ require_once __DIR__ . '/includes/nav.php';
     cropCanvas.width = size;
     cropCanvas.height = size;
     var ctx = cropCanvas.getContext('2d');
+    if (!ctx) return;
     ctx.fillStyle = '#2a1c16';
     ctx.fillRect(0, 0, size, size);
     var img = cropState.image;
@@ -1040,52 +1043,92 @@ require_once __DIR__ . '/includes/nav.php';
     if (cropState.offsetY + drawH < size) cropState.offsetY = size - drawH;
   }
 
+  function uploadOriginalOrReject(file) {
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      uploadStatus.textContent = <?php echo json_encode(bakery_t('product_photos.file_too_large')); ?>;
+      return;
+    }
+    uploadFile(file);
+  }
+
   function openCrop(file) {
-    if (!file || !cropOverlay || !cropCanvas) return;
-    var url = URL.createObjectURL(file);
-    var img = new Image();
-    img.onload = function () {
-      URL.revokeObjectURL(url);
-      cropState.image = img;
-      cropOverlay.hidden = false;
-      window.requestAnimationFrame(function () {
-        var size = cropViewSize();
-        cropState.viewSize = size;
-        cropState.minScale = Math.max(size / img.width, size / img.height);
-        cropState.scale = cropState.minScale;
-        cropState.offsetX = (size - img.width * cropState.scale) / 2;
-        cropState.offsetY = (size - img.height * cropState.scale) / 2;
-        clampCrop();
-        drawCrop();
-      });
-    };
-    img.onerror = function () {
-      URL.revokeObjectURL(url);
-      uploadStatus.textContent = <?php echo json_encode(bakery_t('product_photos.upload_failed')); ?>;
-    };
-    img.src = url;
+    if (!file) return;
+    cropState.file = file;
+    if (file.size > 10 * 1024 * 1024) {
+      uploadStatus.textContent = <?php echo json_encode(bakery_t('product_photos.file_too_large')); ?>;
+      return;
+    }
+    if (!cropOverlay || !cropCanvas) {
+      uploadOriginalOrReject(file);
+      return;
+    }
+    try {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        try {
+          cropState.image = img;
+          cropOverlay.hidden = false;
+          window.requestAnimationFrame(function () {
+            try {
+              var size = cropViewSize();
+              cropState.viewSize = size;
+              cropState.minScale = Math.max(size / img.width, size / img.height);
+              cropState.scale = cropState.minScale;
+              cropState.offsetX = (size - img.width * cropState.scale) / 2;
+              cropState.offsetY = (size - img.height * cropState.scale) / 2;
+              clampCrop();
+              drawCrop();
+            } catch (drawErr) {
+              closeCrop();
+              uploadOriginalOrReject(file);
+            }
+          });
+        } catch (openErr) {
+          closeCrop();
+          uploadOriginalOrReject(file);
+        }
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        uploadOriginalOrReject(file);
+      };
+      img.src = url;
+    } catch (cropErr) {
+      uploadOriginalOrReject(file);
+    }
   }
 
   function croppedBlob(done) {
-    if (!cropState.image) {
-      done(null);
-      return;
-    }
-    var size = cropState.viewSize || cropViewSize();
-    var sx = -cropState.offsetX / cropState.scale;
-    var sy = -cropState.offsetY / cropState.scale;
-    var sSide = size / cropState.scale;
-    var out = document.createElement('canvas');
-    var outSide = Math.max(1, Math.round(Math.min(1200, sSide)));
-    out.width = outSide;
-    out.height = outSide;
-    var ctx = out.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, outSide, outSide);
-    ctx.drawImage(cropState.image, sx, sy, sSide, sSide, 0, 0, outSide, outSide);
-    if (out.toBlob) {
-      out.toBlob(function (blob) { done(blob); }, 'image/jpeg', 0.85);
-    } else {
+    try {
+      if (!cropState.image) {
+        done(null);
+        return;
+      }
+      var size = cropState.viewSize || cropViewSize();
+      var sx = -cropState.offsetX / cropState.scale;
+      var sy = -cropState.offsetY / cropState.scale;
+      var sSide = size / cropState.scale;
+      var out = document.createElement('canvas');
+      var outSide = Math.max(1, Math.round(Math.min(1200, sSide)));
+      out.width = outSide;
+      out.height = outSide;
+      var ctx = out.getContext('2d');
+      if (!ctx) {
+        done(null);
+        return;
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, outSide, outSide);
+      ctx.drawImage(cropState.image, sx, sy, sSide, sSide, 0, 0, outSide, outSide);
+      if (out.toBlob) {
+        out.toBlob(function (blob) { done(blob); }, 'image/jpeg', 0.85);
+      } else {
+        done(null);
+      }
+    } catch (cropErr) {
       done(null);
     }
   }
@@ -1119,11 +1162,6 @@ require_once __DIR__ . '/includes/nav.php';
         setSaving(false);
         uploadStatus.textContent = <?php echo json_encode(bakery_t('product_photos.network_error')); ?>;
       });
-  }
-
-  function pointerPos(e) {
-    var t = e.touches && e.touches[0] ? e.touches[0] : e;
-    return { x: t.clientX, y: t.clientY };
   }
 
   if (cropStage) {
@@ -1183,12 +1221,13 @@ require_once __DIR__ . '/includes/nav.php';
     cropUse.addEventListener('click', function () {
       if (cropState.saving) return;
       croppedBlob(function (blob) {
-        if (!blob) {
-          uploadStatus.textContent = <?php echo json_encode(bakery_t('product_photos.upload_failed')); ?>;
+        var original = cropState.file;
+        closeCrop();
+        if (blob) {
+          uploadFile(blob);
           return;
         }
-        closeCrop();
-        uploadFile(blob);
+        uploadOriginalOrReject(original);
       });
     });
   }
