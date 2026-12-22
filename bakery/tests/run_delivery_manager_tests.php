@@ -928,6 +928,7 @@ assert_true(strpos($js, 'window.location.reload()') !== false && strpos($js, 'da
 assert_true(substr_count($js, 'window.location.reload()') === 1, 'the poll itself does not reload the page');
 $phoneSrc = (string)file_get_contents($root . '/includes/manager_phone.php');
 assert_eq(1, substr_count($phoneSrc, 'delivery_manager.php?tab=today'), 'the Routes card keeps one Open dispatch link');
+assert_eq(1, substr_count($phoneSrc, 'delivery_manager.php?'), 'the Routes card has one Delivery Manager link');
 assert_true(strpos($sources . $page, 'bakery_text_send') === false, 'dispatch does not send texts');
 require_once $root . '/includes/manager_phone.php';
 $cardCtx = [

@@ -2014,14 +2014,7 @@ function bakery_manager_phone_card_driver_missions(array $ctx, array $v): void
 {
     ['date' => $date, 'h' => $h, 'driverStops' => $driverStops, 'restoreByDriver' => $restoreByDriver] = $v;
     ?>
-  <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.delivery_manager'); ?></a></p>
-  <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager.php?tab=today&date=' . rawurlencode($date)); ?>"><?php
-    $openDispatchLabel = bakery_t('manager_phone.open_dispatch');
-    if ($openDispatchLabel === 'manager_phone.open_dispatch') {
-        $openDispatchLabel = (function_exists('bakery_locale') && bakery_locale() === 'es') ? 'Abrir despacho' : 'Open dispatch';
-    }
-    echo $h($openDispatchLabel);
-  ?></a></p>
+  <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager.php?tab=today&date=' . rawurlencode($date)); ?>"><?php $openDispatchLabel = bakery_t('manager_phone.open_dispatch'); echo $h($openDispatchLabel === 'manager_phone.open_dispatch' ? ((function_exists('bakery_locale') && bakery_locale() === 'es') ? 'Abrir despacho' : 'Open dispatch') : $openDispatchLabel); ?></a></p>
   <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager_review.php?from=' . rawurlencode($date) . '&to=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.delivery_review'); ?></a></p>
   <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'route_photo_journey.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.journey'); ?></a></p>
   <section class="manager-phone__drivers" aria-label="<?php bakery_te('manager_phone.driver_board'); ?>">
