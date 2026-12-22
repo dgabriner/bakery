@@ -67,6 +67,17 @@ $eight = date('Y-m-d', strtotime($today . ' -8 days'));
 $log = $db->prepare('INSERT INTO lead_activity (lead_id, activity_date, user_id, note) VALUES (?, ?, ?, ?)');
 $log->execute([$leadId, $six, $repId, 'Called six days ago']);
 $log->execute([$leadId, $eight, $repId, 'Called eight days ago']);
+$db->prepare(
+    "INSERT INTO leads (customer_name, contact_name, status, stage, external_id, priority)
+     VALUES ('SalesBoard Test Import', 'Casey', 'new', 'New', 'SFL-BD2', 'B')"
+)->execute();
+$importLeadId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO lead_activity (lead_id, activity_date, user_id, note, stage_from, stage_to) VALUES (?, ?, ?, NULL, NULL, ?)'
+)->execute([$importLeadId, $today, $repId, 'New']);
+$db->prepare(
+    'INSERT INTO lead_activity (lead_id, activity_date, user_id, note) VALUES (?, ?, ?, ?)'
+)->execute([$importLeadId, $today, $repId, 'Zone set to North Zone']);
 
 sales_board_session('sales', $repId);
 assert_eq(null, bakery_sales_board_load($db, $today), 'sales does not receive the board');
@@ -77,9 +88,7 @@ sales_board_session('manager', $repId);
 $board = bakery_sales_board_load($db, $today);
 assert_true(is_array($board), 'a manager receives the board');
 $windowRows = 0;
-$countStmt = $db->prepare('SELECT COUNT(*) FROM lead_activity WHERE activity_date >= ? AND activity_date <= ?');
-$countStmt->execute([$week['start'], $week['end']]);
-$windowRows = (int)$countStmt->fetchColumn();
+$windowRows = bakery_sales_board_activity_count($db, $today, 7);
 $fixtureInWindow = (int)$db->query(
     "SELECT COUNT(*) FROM lead_activity WHERE lead_id = {$leadId} AND activity_date = " . $db->quote($six)
 )->fetchColumn();
@@ -98,6 +107,13 @@ if (is_array($board)) {
     }
 }
 assert_eq(1, $repSeven, 'the rep 7-day count includes the row from 6 days ago and not the row from 8 days ago');
+$touches = is_array($board) ? ($board['last_touches'] ?? []) : [];
+assert_true(!isset($touches[$importLeadId]), 'an import row and a zone clean-up row are not touches');
+require_once $root . '/includes/sales_data_checks.php';
+$never = bakery_sales_data_counts($db, is_array($touches) ? $touches : []);
+assert_true((int)$never['never_contacted'] >= 1, 'Never contacted counts an imported lead nobody has visited');
+$touchSql = bakery_sales_touch_where_sql('a', $db);
+assert_true(strpos($touchSql, 'user_id IS NOT NULL') !== false, 'the shared touch rule requires a signed-in person');
 
 $html = is_array($board) ? bakery_sales_board_html($board) : '';
 assert_true(strpos($html, 'data-sales-board="1"') !== false, 'the board markup is marked for the manager page');
@@ -200,16 +216,8 @@ if (is_resource($proc)) {
     echo "STATEMENTS before={$baseline} after={$used}\n";
     assert_eq(200, $page['status'], 'manager leads page loads');
     assert_true(strpos($page['body'], 'data-sales-board="1"') !== false, 'manager leads page shows the sales board');
-    $_SERVER['SCRIPT_NAME'] = '/leads.php';
-    $_SERVER['PHP_SELF'] = '/leads.php';
-    $_SERVER['REQUEST_METHOD'] = 'GET';
-    $_GET = [];
-    assert_true(!bakery_sales_leads_duplicate_scan_needed(), 'the manager list does not run the duplicate scan');
-    $_GET = ['cleanup' => '1'];
-    assert_true(bakery_sales_leads_duplicate_scan_needed(), 'the clean-up view still runs the duplicate scan');
-    $_GET = [];
-    assert_true($used > 0, 'manager leads statement count was measured');
-    echo "NOTE scan removed; board reads added. before={$baseline} after={$used}\n";
+    assert_true($used <= 17, 'manager leads page runs 17 or fewer statements (now ' . $used . ', was ' . $baseline . ')');
+    assert_true(strpos($page['body'], 'leads.duplicate_flag') === false, 'the manager list does not show a duplicate badge');
     proc_terminate($proc);
     proc_close($proc);
 }

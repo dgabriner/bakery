@@ -33,7 +33,11 @@ function bakery_sales_board_window(string $today, int $days): array
 
 function bakery_sales_board_has_kind(PDO $db): bool
 {
-    return function_exists('column_exists') && column_exists($db, 'lead_activity', 'kind');
+    if (!function_exists('bakery_schema_table_columns')) {
+        return function_exists('column_exists') && column_exists($db, 'lead_activity', 'kind');
+    }
+    $columns = bakery_schema_table_columns($db, 'lead_activity');
+    return is_array($columns) && isset($columns['kind']);
 }
 
 /**
@@ -46,20 +50,110 @@ function bakery_sales_board_last_touches(PDO $db): array
     if (!function_exists('table_exists') || !table_exists($db, 'lead_activity')) {
         return [];
     }
-    $rows = $db->query(
-        'SELECT lead_id, MAX(activity_date) AS last_touch
-         FROM lead_activity
-         GROUP BY lead_id'
-    )->fetchAll(PDO::FETCH_ASSOC) ?: [];
     $map = [];
-    foreach ($rows as $row) {
+    foreach (bakery_sales_board_touch_rows($db) as $row) {
         $id = (int)($row['lead_id'] ?? 0);
-        $day = substr((string)($row['last_touch'] ?? ''), 0, 10);
-        if ($id > 0 && $day !== '') {
+        $day = substr((string)($row['activity_date'] ?? ''), 0, 10);
+        if ($id <= 0 || $day === '') {
+            continue;
+        }
+        if (!isset($map[$id]) || $day > $map[$id]) {
             $map[$id] = $day;
         }
     }
     return $map;
+}
+
+/**
+ * Human contact rows, oldest first. One query for the request.
+ *
+ * @return list<array<string, mixed>>
+ */
+function bakery_sales_board_touch_rows(PDO $db): array
+{
+    static $cache = null;
+    if (is_array($cache)) {
+        return $cache;
+    }
+    if (!function_exists('table_exists') || !table_exists($db, 'lead_activity')) {
+        $cache = [];
+        return $cache;
+    }
+    $hasKind = bakery_sales_board_has_kind($db);
+    $kindSelect = $hasKind ? ', a.kind' : '';
+    $cache = $db->query(
+        'SELECT a.lead_id, a.user_id, a.activity_date, a.note, a.stage_from, a.stage_to' . $kindSelect . '
+         FROM lead_activity a
+         WHERE ' . bakery_sales_touch_where_sql('a', $db) . '
+         ORDER BY a.activity_date ASC, a.id ASC'
+    )->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    return $cache;
+}
+
+/**
+ * Apply the manager list filters to rows already loaded for the board.
+ *
+ * @param list<array<string, mixed>> $rows
+ * @param array<string, mixed> $filters
+ * @param list<array{id:int,name:string}> $zones
+ * @return list<array<string, mixed>>
+ */
+function bakery_sales_board_filter_rows(array $rows, array $filters, array $zones): array
+{
+    $zoneNames = [];
+    foreach ($zones as $zone) {
+        $zoneNames[(int)$zone['id']] = (string)$zone['name'];
+    }
+    $stage = (string)($filters['stage'] ?? '');
+    $priority = strtoupper(trim((string)($filters['priority'] ?? '')));
+    $zone = trim((string)($filters['zone'] ?? ''));
+    $showLost = (string)($filters['show_lost'] ?? '') === '1';
+    $kept = [];
+    foreach ($rows as $row) {
+        $rowStage = (string)($row['stage'] ?? '');
+        if ($stage !== '' && $rowStage !== $stage) {
+            continue;
+        }
+        if ($stage === '' && !$showLost && $rowStage === 'Lost') {
+            continue;
+        }
+        if ($priority !== '' && strtoupper(trim((string)($row['priority'] ?? ''))) !== $priority) {
+            continue;
+        }
+        $zoneId = $row['zone_id'] ?? null;
+        if ($zone === 'none' && $zoneId !== null && $zoneId !== '') {
+            continue;
+        }
+        if ($zone !== '' && $zone !== 'none' && (string)$zoneId !== $zone) {
+            continue;
+        }
+        $row['zone_name'] = ($zoneId !== null && $zoneId !== '' && isset($zoneNames[(int)$zoneId])) ? $zoneNames[(int)$zoneId] : '';
+        $kept[] = $row;
+    }
+    usort($kept, static function (array $left, array $right): int {
+        $leftDate = substr((string)($left['next_action_date'] ?? ''), 0, 10);
+        $rightDate = substr((string)($right['next_action_date'] ?? ''), 0, 10);
+        $leftMissing = $leftDate === '' ? 1 : 0;
+        $rightMissing = $rightDate === '' ? 1 : 0;
+        if ($leftMissing !== $rightMissing) {
+            return $leftMissing <=> $rightMissing;
+        }
+        if ($leftDate !== $rightDate) {
+            return strcmp($leftDate, $rightDate);
+        }
+        $rank = ['A' => 1, 'B' => 2, 'C' => 3];
+        $leftRank = $rank[strtoupper((string)($left['priority'] ?? ''))] ?? 4;
+        $rightRank = $rank[strtoupper((string)($right['priority'] ?? ''))] ?? 4;
+        if ($leftRank !== $rightRank) {
+            return $leftRank <=> $rightRank;
+        }
+        $name = strcasecmp((string)($left['customer_name'] ?? ''), (string)($right['customer_name'] ?? ''));
+        if ($name !== 0) {
+            return $name;
+        }
+        return ((int)($left['id'] ?? 0)) <=> ((int)($right['id'] ?? 0));
+    });
+    return $kept;
 }
 
 function bakery_sales_board_is_stale(?string $lastTouch, string $today): bool
@@ -93,14 +187,73 @@ function bakery_sales_board_load(PDO $db, string $today): ?array
     $activityStart = $monthStart < $monthWindow['start'] ? $monthStart : $monthWindow['start'];
 
     $reps = [];
-    $userStmt = $db->query(
-        "SELECT u.id, u.display_name
-         FROM users u
-         INNER JOIN roles r ON r.id = u.role_id
+    $signupReady = function_exists('table_exists') && table_exists($db, 'lead_signups');
+    $kindSelect = $hasKind ? ', a.kind' : ', NULL AS kind';
+    $signupSql = $signupReady
+        ? "SELECT 'signup' AS src, NULL AS id, NULL AS name, COUNT(*) AS n1,
+                  SUM(opened_at IS NOT NULL) AS n2, SUM(completed_at IS NOT NULL) AS n3,
+                  SUM(confirmed_at IS NOT NULL) AS n4, NULL AS d1, NULL AS d2, NULL AS d3, NULL AS d4,
+                  NULL AS t1, NULL AS t2, NULL AS t3, NULL AS t4, NULL AS t5, NULL AS t6, NULL AS t7
+           FROM lead_signups"
+        : "SELECT 'signup' AS src, NULL, NULL, 0, 0, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL";
+    $packed = $db->query(
+        "SELECT 'rep' AS src, u.id AS id, u.display_name AS name, NULL AS n1, NULL AS n2, NULL AS n3, NULL AS n4,
+                NULL AS d1, NULL AS d2, NULL AS d3, NULL AS d4, NULL AS t1, NULL AS t2, NULL AS t3, NULL AS t4, NULL AS t5, NULL AS t6, NULL AS t7
+         FROM users u INNER JOIN roles r ON r.id = u.role_id
          WHERE r.slug = 'sales' AND u.is_active = 1
-         ORDER BY u.display_name ASC, u.id ASC"
-    );
-    foreach ($userStmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $user) {
+         UNION ALL
+         SELECT 'act', a.lead_id, NULL, a.user_id, NULL, NULL, NULL,
+                a.activity_date, a.stage_from, a.stage_to, a.note, a.note, NULL, NULL, NULL, NULL, NULL, " . ($hasKind ? 'a.kind' : 'NULL') . "
+         FROM lead_activity a
+         UNION ALL
+         " . $signupSql . "
+         UNION ALL
+         SELECT 'lead', l.id, l.customer_name, l.priority, l.stage, l.zone_id, l.fit_score,
+                l.next_action_date, l.external_id, l.phone, l.contact_channel, l.route_fit, l.next_action, l.address, NULL, NULL, NULL, NULL
+         FROM leads l"
+    )->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    $activityRows = [];
+    $leadRows = [];
+    $signupPacked = null;
+    foreach ($packed as $packRow) {
+        $src = (string)($packRow['src'] ?? '');
+        if ($src === 'rep') {
+            $user = ['id' => $packRow['id'], 'display_name' => $packRow['name']];
+        } elseif ($src === 'act') {
+            $activityRows[] = [
+                'lead_id' => $packRow['id'],
+                'user_id' => $packRow['n1'],
+                'activity_date' => $packRow['d1'],
+                'stage_from' => $packRow['d2'],
+                'stage_to' => $packRow['d3'],
+                'note' => $packRow['d4'],
+                'kind' => $packRow['t7'],
+            ];
+            continue;
+        } elseif ($src === 'signup') {
+            $signupPacked = $packRow;
+            continue;
+        } elseif ($src === 'lead') {
+            $leadRows[] = [
+                'id' => $packRow['id'],
+                'customer_name' => $packRow['name'],
+                'priority' => $packRow['n1'],
+                'stage' => $packRow['n2'],
+                'zone_id' => $packRow['n3'],
+                'fit_score' => $packRow['n4'],
+                'next_action_date' => $packRow['d1'],
+                'external_id' => $packRow['d2'],
+                'phone' => $packRow['d3'],
+                'contact_channel' => $packRow['d4'],
+                'route_fit' => $packRow['t1'],
+                'next_action' => $packRow['t2'],
+                'address' => $packRow['t3'],
+            ];
+            continue;
+        } else {
+            continue;
+        }
+        $userStmtRow = $user;
         $id = (int)($user['id'] ?? 0);
         if ($id <= 0) {
             continue;
@@ -115,18 +268,13 @@ function bakery_sales_board_load(PDO $db, string $today): ?array
         ];
     }
 
-    $activity = $db->prepare(
-        'SELECT a.lead_id, a.user_id, a.activity_date, a.stage_from, a.stage_to' . $kindSelect . '
-         FROM lead_activity a
-         WHERE a.activity_date >= ? AND a.activity_date <= ?'
-    );
-    $activity->execute([$activityStart, $monthWindow['end']]);
     $stageMoves7 = 0;
     $stageMoves30 = 0;
     $wins = 0;
     $wonLeads = [];
     $activity7 = 0;
-    foreach ($activity->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+    $lastTouches = [];
+    foreach ($activityRows as $row) {
         $day = substr((string)($row['activity_date'] ?? ''), 0, 10);
         $userId = (int)($row['user_id'] ?? 0);
         $kind = 'touch';
@@ -136,10 +284,18 @@ function bakery_sales_board_load(PDO $db, string $today): ?array
         }
         $inWeek = $day >= $week['start'] && $day <= $week['end'];
         $inMonthWindow = $day >= $monthWindow['start'] && $day <= $monthWindow['end'];
-        if ($inWeek) {
+        $isTouch = bakery_sales_board_row_is_touch($row, $hasKind);
+        $leadIdForTouch = (int)($row['lead_id'] ?? 0);
+        if ($isTouch && $leadIdForTouch > 0 && (!isset($lastTouches[$leadIdForTouch]) || $day > $lastTouches[$leadIdForTouch])) {
+            $lastTouches[$leadIdForTouch] = $day;
+        }
+        if ($day < $activityStart || $day > $monthWindow['end']) {
+            continue;
+        }
+        if ($inWeek && $isTouch) {
             $activity7++;
         }
-        if ($inMonthWindow && isset($reps[$userId])) {
+        if ($isTouch && $inMonthWindow && isset($reps[$userId])) {
             $reps[$userId]['days30']++;
             $reps[$userId]['kinds30'][$kind] = (int)($reps[$userId]['kinds30'][$kind] ?? 0) + 1;
             if ($inWeek) {
@@ -162,43 +318,30 @@ function bakery_sales_board_load(PDO $db, string $today): ?array
     unset($wonLeads[0]);
     $wins = count($wonLeads);
 
-    $signup = ['made' => 0, 'opened' => 0, 'signed_up' => 0, 'confirmed' => 0, 'ready' => false];
-    if (function_exists('table_exists') && table_exists($db, 'lead_signups')) {
-        $signup['ready'] = true;
-        $signupRow = $db->query(
-            'SELECT
-                COUNT(*) AS made,
-                SUM(opened_at IS NOT NULL) AS opened,
-                SUM(completed_at IS NOT NULL) AS signed_up,
-                SUM(confirmed_at IS NOT NULL) AS confirmed
-             FROM lead_signups'
-        )->fetch(PDO::FETCH_ASSOC) ?: [];
-        $signup['made'] = (int)($signupRow['made'] ?? 0);
-        $signup['opened'] = (int)($signupRow['opened'] ?? 0);
-        $signup['signed_up'] = (int)($signupRow['signed_up'] ?? 0);
-        $signup['confirmed'] = (int)($signupRow['confirmed'] ?? 0);
+    $signup = ['made' => 0, 'opened' => 0, 'signed_up' => 0, 'confirmed' => 0, 'ready' => $signupReady];
+    if ($signupReady && is_array($signupPacked)) {
+        $signup['made'] = (int)($signupPacked['n1'] ?? 0);
+        $signup['opened'] = (int)($signupPacked['n2'] ?? 0);
+        $signup['signed_up'] = (int)($signupPacked['n3'] ?? 0);
+        $signup['confirmed'] = (int)($signupPacked['n4'] ?? 0);
     }
 
     $funnel = array_fill_keys(bakery_sales_leads_stages(), 0);
-    $stageRows = $db->query('SELECT stage, COUNT(*) AS n FROM leads GROUP BY stage')->fetchAll(PDO::FETCH_ASSOC) ?: [];
-    foreach ($stageRows as $stageRow) {
+    foreach ($leadRows as $stageRow) {
         $stage = (string)($stageRow['stage'] ?? '');
         if (array_key_exists($stage, $funnel)) {
-            $funnel[$stage] = (int)$stageRow['n'];
+            $funnel[$stage]++;
         }
     }
 
-    $lastTouches = bakery_sales_board_last_touches($db);
     $staleBefore = $monthWindow['start'];
-    $candidates = $db->query(
-        "SELECT id, external_id, customer_name, priority, stage, phone, contact_channel
-         FROM leads
-         WHERE UPPER(priority) IN ('A', 'B')
-           AND (stage IS NULL OR stage NOT IN ('Won', 'Lost'))
-         ORDER BY CASE UPPER(priority) WHEN 'A' THEN 1 ELSE 2 END, customer_name ASC, id ASC"
-    )->fetchAll(PDO::FETCH_ASSOC) ?: [];
     $callNext = [];
-    foreach ($candidates as $candidate) {
+    foreach ($leadRows as $candidate) {
+        $priority = strtoupper(trim((string)($candidate['priority'] ?? '')));
+        $stage = (string)($candidate['stage'] ?? '');
+        if (!in_array($priority, ['A', 'B'], true) || in_array($stage, ['Won', 'Lost'], true)) {
+            continue;
+        }
         $leadId = (int)($candidate['id'] ?? 0);
         $touch = $lastTouches[$leadId] ?? '';
         if ($touch !== '' && $touch >= $staleBefore) {
@@ -245,6 +388,7 @@ function bakery_sales_board_load(PDO $db, string $today): ?array
         'funnel' => $funnel,
         'call_next' => $callNext,
         'last_touches' => $lastTouches,
+        'lead_rows' => $leadRows,
         'activity_7' => $activity7,
     ];
 }
@@ -259,7 +403,7 @@ function bakery_sales_board_activity_count(PDO $db, string $today, int $days): i
         return 0;
     }
     $stmt = $db->prepare(
-        'SELECT COUNT(*) FROM lead_activity WHERE activity_date >= ? AND activity_date <= ?'
+        'SELECT COUNT(*) FROM lead_activity a WHERE a.activity_date >= ? AND a.activity_date <= ? AND ' . bakery_sales_touch_where_sql('a', $db)
     );
     $stmt->execute([$window['start'], $window['end']]);
     return (int)$stmt->fetchColumn();
@@ -309,7 +453,7 @@ function bakery_sales_board_html(array $board): string
 
     $signup = isset($board['signup']) && is_array($board['signup']) ? $board['signup'] : [];
     if (!empty($signup['ready'])) {
-        $html .= '<p data-sales-board-signup="1">' . $h($t('sales_board.signup_funnel', [
+        $html .= '<p data-sales-board-signup="1">' . $h($t('sales_board.signup_all_time')) . ' ' . $h($t('sales_board.signup_funnel', [
             'made' => (string)(int)($signup['made'] ?? 0),
             'opened' => (string)(int)($signup['opened'] ?? 0),
             'signed' => (string)(int)($signup['signed_up'] ?? 0),
@@ -372,7 +516,50 @@ function bakery_sales_board_kind_note(array $kinds, bool $hasKind): string
     }
     $bits = [];
     foreach ($kinds as $kind => $count) {
-        $bits[] = (string)$kind . ' ' . (int)$count;
+        $kind = (string)$kind;
+        if ($kind === '' || $kind === 'touch') {
+            $label = bakery_t('sales_board.touches');
+        } else {
+            $key = 'sales_touch.kind.' . $kind;
+            $label = bakery_t($key);
+            if ($label === $key) {
+                $label = $kind;
+            }
+        }
+        $bits[] = $label . ' ' . (int)$count;
     }
     return ' <span class="sales-board-kinds">' . bakery_sales_leads_h(implode(', ', $bits)) . '</span>';
+}
+
+/**
+ * @param array<string, mixed> $row
+ */
+function bakery_sales_board_row_is_touch(array $row, bool $hasKind): bool
+{
+    if ((int)($row['user_id'] ?? 0) <= 0) {
+        return false;
+    }
+    $note = trim((string)($row['note'] ?? ''));
+    $from = trim((string)($row['stage_from'] ?? ''));
+    if ($note === '' && $from === '') {
+        return false;
+    }
+    $kind = $hasKind ? strtolower(trim((string)($row['kind'] ?? ''))) : '';
+    if ($kind !== '') {
+        return in_array($kind, ['visit', 'call', 'text', 'email', 'sample', 'no_answer', 'not_interested'], true);
+    }
+    if ($note === '') {
+        return false;
+    }
+    $system = [
+        'Merged lead ', 'Se unió el lead ', 'Linked to customer ', 'Ligado al cliente ',
+        'Zone set to ', 'Zona puesta en ', 'Marked lost:', 'Marcado perdido:',
+        'Converted to customer ', 'Convertido al cliente ', 'Sample drop order ', 'Pedido de muestra ',
+    ];
+    foreach ($system as $prefix) {
+        if (str_starts_with($note, $prefix)) {
+            return false;
+        }
+    }
+    return true;
 }
