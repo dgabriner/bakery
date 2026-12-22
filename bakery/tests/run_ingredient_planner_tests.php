@@ -193,9 +193,9 @@ assert_true(!bakery_ingredient_stock_unit_comparable('gal', 'House Glaze'), 'unk
 assert_true(bakery_ingredient_stock_unit_comparable('gal', 'Whole Milk'), 'milk gallons are comparable');
 
 echo "\n=== Demand labels ===\n";
-assert_eq(bakery_t('ingredient_planner.demand_dated'), bakery_ingredient_requirements_demand_mode_label('dated'), 'dated mode uses the dated lang key');
-assert_eq(bakery_t('ingredient_planner.demand_merged'), bakery_ingredient_requirements_demand_mode_label('merged'), 'merged mode uses the merged lang key');
-assert_eq(bakery_t('ingredient_planner.demand_standing'), bakery_ingredient_requirements_demand_mode_label('standing'), 'standing mode uses the standing lang key');
+assert_eq('Dated orders', bakery_ingredient_requirements_demand_mode_label('dated'), 'dated mode label');
+assert_eq('Dated orders and standing forecast', bakery_ingredient_requirements_demand_mode_label('merged'), 'merged mode label');
+assert_eq('Standing forecast', bakery_ingredient_requirements_demand_mode_label('standing'), 'standing mode label');
 assert_true(bakery_ingredient_requirements_demand_mode_label('dated') !== bakery_ingredient_requirements_demand_mode_label('standing'), 'dated and standing labels differ');
 $plannerPage = (string)file_get_contents($root . '/ingredient_requirements.php');
 assert_true(strpos($plannerPage, "demand_mode'] === 'daily_orders'") === false, 'planner no longer tests the unused daily_orders mode');
@@ -429,16 +429,71 @@ assert_float_near(8.6 * BAKERY_GRAMS_PER_LB, (float)$milkRow['on_hand_grams'], '
     $cleanup();
 }
 
-echo "\n=== Planner uses lang keys ===\n";
+echo "\n=== Spanish planner fallbacks ===\n";
 $plannerPage = (string)file_get_contents($root . '/ingredient_requirements.php');
 $includeSrc = (string)file_get_contents($root . '/includes/ingredient_requirements.php');
-assert_true(strpos($includeSrc, 'function bakery_ingredient_planner_fallbacks') === false, 'planner does not keep a second string catalog');
-assert_true(strpos($includeSrc, 'bakery_t(') !== false, 'include reads planner sentences through bakery_t');
-assert_true(strpos($plannerPage, 'bakery_t(') !== false, 'planner page reads sentences through bakery_t');
+assert_true(strpos($includeSrc, 'function bakery_ingredient_planner_fallbacks') !== false, 'include owns the bilingual planner fallbacks');
 assert_true(strpos($plannerPage, 'bakery_ingredient_planner_day_label') !== false, 'horizon headers use the localized day label');
-assert_true(strpos($includeSrc, "date_basis") !== false, 'plan usage documents that dates are delivery dates');
+assert_true(strpos($includeSrc, 'date_basis') !== false, 'plan usage documents that dates are delivery dates');
 $usageDoc = bakery_ingredient_plan_usage($db, ['2026-12-23']);
 assert_eq('delivery', (string)($usageDoc['date_basis'] ?? ''), 'plan usage date basis is delivery');
+
+$fallbacks = bakery_ingredient_planner_fallbacks();
+preg_match_all("/ingredient_planner\\.[a-z0-9_]+/", $plannerPage, $pageKeys);
+$pageKeyList = array_values(array_unique($pageKeys[0]));
+foreach ($pageKeyList as $pageKey) {
+    if ($pageKey === 'ingredient_planner.source_') {
+        continue;
+    }
+    assert_true(isset($fallbacks[$pageKey]['es']) && $fallbacks[$pageKey]['es'] !== '', 'Spanish fallback exists for ' . $pageKey);
+}
+foreach (['bake', 'plan', 'demand', 'to_produce'] as $sourceKey) {
+    assert_true(isset($fallbacks['ingredient_planner.source_' . $sourceKey]['es']), 'Spanish fallback exists for source ' . $sourceKey);
+    assert_true(isset($fallbacks['ingredient_planner.source_' . $sourceKey . '_detail']['es']), 'Spanish fallback exists for source detail ' . $sourceKey);
+}
+
+$previousLocale = $_SESSION['locale'] ?? null;
+$_SESSION['locale'] = 'en';
+if (function_exists('bakery_reset_locale_cache')) {
+    bakery_reset_locale_cache();
+}
+assert_eq('Standing forecast', bakery_ingredient_requirements_demand_mode_label('standing'), 'English standing label stays English');
+assert_eq('Next 7 bake days', bakery_ingredient_planner_text('ingredient_planner.horizon_title', 'Next 7 bake days'), 'English horizon title stays English');
+
+$_SESSION['locale'] = 'es';
+if (function_exists('bakery_reset_locale_cache')) {
+    bakery_reset_locale_cache();
+}
+assert_eq('es', bakery_locale(), 'planner tests can switch locale to Spanish');
+assert_eq('Pronóstico fijo', bakery_ingredient_requirements_demand_mode_label('standing'), 'Spanish standing label');
+assert_eq('Pedidos con fecha', bakery_ingredient_requirements_demand_mode_label('dated'), 'Spanish dated label');
+assert_eq('Pedidos con fecha y pronóstico fijo', bakery_ingredient_requirements_demand_mode_label('merged'), 'Spanish merged label');
+assert_eq('Próximos 7 días de horneado', bakery_ingredient_planner_text('ingredient_planner.horizon_title', 'Next 7 bake days'), 'Spanish horizon title');
+assert_eq('Lo que van a hornear', bakery_ingredient_planner_text('ingredient_planner.source_bake', 'What bakers will make'), 'Spanish bake-list source label');
+assert_eq(
+    'No se puede comparar: lo disponible está en gal y esa unidad no se puede pasar a gramos con honestidad.',
+    bakery_ingredient_planner_text('ingredient_planner.cant_compare_unit', 'Can\'t compare: on hand is in :unit, and that unit has no honest conversion to grams.', ['unit' => 'gal']),
+    'Spanish can\'t-compare sentence keeps the unit token'
+);
+$esPlan = bakery_ingredient_requirements_build($db, date('Y-m-d', strtotime('+1 day')), 'bake');
+assert_true(strpos((string)$esPlan['source_label'], 'hornear') !== false, 'Spanish bake source label is readable');
+assert_true(
+    strpos((string)$esPlan['source_detail'], 'Lista de horneado') !== false
+        || strpos((string)$esPlan['source_detail'], 'confirmada') !== false,
+    'Spanish bake source detail is readable'
+);
+assert_true(strpos((string)$esPlan['yield_note'], 'gramos') !== false, 'Spanish yield note is readable');
+assert_true(strpos((string)$esPlan['unit_note'], 'gramos') !== false, 'Spanish unit note is readable');
+assert_eq('1 pieza de Concha no tiene fórmula', bakery_ingredient_missing_formula_text(1, 'Concha'), 'Spanish missing-formula singular');
+
+if ($previousLocale === null) {
+    unset($_SESSION['locale']);
+} else {
+    $_SESSION['locale'] = $previousLocale;
+}
+if (function_exists('bakery_reset_locale_cache')) {
+    bakery_reset_locale_cache();
+}
 
 echo "\n=== Summary ===\n";
 echo "Passed: {$GLOBALS['TEST_PASS']}\n";
