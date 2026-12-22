@@ -90,7 +90,7 @@ assert_true(function_exists('bakery_order_reprice_apply_product'), 'product repr
 assert_true(function_exists('bakery_order_reprice_apply_order'), 'single-order reprice action exists');
 assert_true(function_exists('bakery_order_reprice_zero_catalog_blocked'), 'zero catalog add guard exists');
 assert_true(function_exists('bakery_order_lock_state'), 'order lock state helper exists');
-assert_true(function_exists('bakery_order_lock_spanish_fallbacks'), 'order lock Spanish fallbacks exist');
+assert_true(!function_exists('bakery_order_lock_spanish_fallbacks'), 'order lock strings come from the language files');
 
 $stamp = 'orp' . bin2hex(random_bytes(3));
 $today = '2098-04-02';
