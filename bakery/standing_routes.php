@@ -6,29 +6,198 @@ define('ACCESS_ALLOWED', true);
 require_once 'includes/config.php';
 require_once 'includes/database.php';
 require_once 'includes/standing_route_analysis.php';
+require_once 'includes/route_load.php';
+
+/*
+ * Standing Routes: the weekly customer-to-driver plan.
+ *   ?view=stores  By store. Standing vs usual driver vs standing orders, one row per store.
+ *   ?view=board   Driver board. Each driver's standing stops by weekday.
+ * Both views write through save_route / apply_suggested below. There is no other write path.
+ */
+
+function bakery_sr_h($value): string
+{
+    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+}
+
+/** Color slot per driver id, so a driver keeps its color when someone else is archived. */
+function bakery_sr_driver_slot(int $driverId): int
+{
+    return $driverId > 0 ? (($driverId - 1) % 8) + 1 : 0;
+}
+
+function bakery_sr_zone_label(string $zone): string
+{
+    return trim($zone) !== '' ? trim($zone) : bakery_t('standing_routes.no_zone');
+}
+
+/** Board order inside a day: by zone, no zone last, then by name. The JS inserts by the same key. */
+function bakery_sr_stop_sort_key(array $customer): string
+{
+    $zone = trim((string)$customer['zone']);
+    return mb_strtolower(($zone === '' ? '~' : $zone) . '|' . (string)$customer['name'], 'UTF-8');
+}
+
+/** One line of history for a day cell: the usual driver, the mix, or the standing-order units. */
+function bakery_sr_cell_evidence(array $cell): string
+{
+    $mix = $cell['mix'] ?? [];
+    usort($mix, static function ($a, $b) {
+        return (int)$b['visits'] <=> (int)$a['visits'];
+    });
+    $total = 0;
+    foreach ($mix as $row) {
+        $total += (int)$row['visits'];
+    }
+    if (!empty($cell['usual_name'])) {
+        return bakery_t(
+            !empty($cell['usual_archived']) ? 'standing_routes.ev_usual_archived' : 'standing_routes.ev_usual',
+            ['driver' => (string)$cell['usual_name'], 'visits' => (int)$cell['usual_visits'], 'total' => $total]
+        );
+    }
+    if ($mix) {
+        $bits = [];
+        foreach ($mix as $row) {
+            $bits[] = $row['name'] . ' ' . (int)$row['visits'];
+        }
+        return implode(' · ', $bits);
+    }
+    if (!empty($cell['has_orders'])) {
+        return bakery_t('standing_routes.ev_orders', ['n' => (int)$cell['order_units']]);
+    }
+    return '';
+}
+
+/** Short visible note for the cells that need a person: [text, tone]. */
+function bakery_sr_cell_note(array $cell, string $suggestName): array
+{
+    $params = $cell['reason_params'] ?? [];
+    switch ((string)($cell['reason_key'] ?? '')) {
+        case 'standing_routes.reason_standing_archived':
+            return [bakery_t('standing_routes.note_archived', ['driver' => (string)($params['driver'] ?? '')]), 'warn'];
+        case 'standing_routes.reason_usual_archived':
+            return [bakery_t('standing_routes.note_archived', ['driver' => (string)($params['driver'] ?? '')]), 'ask'];
+        case 'standing_routes.reason_zone':
+            return !empty($cell['applyable']) && $suggestName !== ''
+                ? [bakery_t('standing_routes.note_zone', ['driver' => $suggestName]), 'muted']
+                : ['', ''];
+        case 'standing_routes.reason_split':
+            return [bakery_t('standing_routes.note_split'), 'ask'];
+        case 'standing_routes.reason_fuzzy':
+            return [bakery_t('standing_routes.note_fuzzy'), 'ask'];
+        case 'standing_routes.reason_fill':
+            return [bakery_t('standing_routes.note_fill'), 'ask'];
+        case 'standing_routes.reason_orders':
+            return [bakery_t('standing_routes.note_orders'), 'danger'];
+    }
+    return ['', ''];
+}
+
+/**
+ * @param array<string,mixed> $store one entry of bakery_standing_route_store_analysis()['stores']
+ * @param array{drivers:list<array<string,mixed>>,driver_names:array<int,string>,day_short:array<int,string>} $ctx
+ */
+function bakery_sr_store_row_html(array $store, array $ctx): string
+{
+    $id = (int)$store['id'];
+    $name = (string)$store['name'];
+    $statuses = [];
+    foreach ($store['days'] as $cell) {
+        $statuses[(string)$cell['status']] = true;
+    }
+    $out = '<tr class="sr-row" data-customer-id="' . $id . '" data-name="' . bakery_sr_h(mb_strtolower($name, 'UTF-8'))
+        . '" data-zone="' . bakery_sr_h(bakery_sr_zone_label((string)$store['zone']))
+        . '" data-statuses=" ' . bakery_sr_h(implode(' ', array_keys($statuses))) . ' ">';
+    $out .= '<th scope="row" class="sr-store">'
+        . '<a class="sr-store-name" href="customer_record.php?customer_id=' . $id . '">' . bakery_sr_h($name) . '</a>'
+        . '<a class="sr-store-sub" href="standing_orders_manager.php?customer_id=' . $id . '&amp;full_week=1">'
+        . bakery_sr_h(bakery_t('standing_routes.orders_link')) . '</a>';
+    if ((int)$store['applyable_count'] > 0) {
+        $out .= '<button type="button" class="sr-btn sr-btn-soft sr-apply-store" data-customer-id="' . $id . '">'
+            . bakery_sr_h(bakery_t('standing_routes.apply_all', ['n' => (int)$store['applyable_count']])) . '</button>';
+    }
+    $out .= '</th>';
+
+    foreach ($ctx['day_short'] as $dow => $dayLabel) {
+        $cell = $store['days'][$dow];
+        $status = (string)$cell['status'];
+        $standingId = (int)($cell['standing_driver_id'] ?? 0);
+        $suggestId = (int)($cell['suggest_driver_id'] ?? 0);
+        $suggestName = $suggestId > 0 ? (string)($ctx['driver_names'][$suggestId] ?? '') : '';
+        $evidence = bakery_sr_cell_evidence($cell);
+        [$note, $tone] = bakery_sr_cell_note($cell, $suggestName);
+        $quiet = $standingId === 0 && $status === 'empty' && $evidence === '';
+        $reason = bakery_t((string)$cell['reason_key'], $cell['reason_params'] ?? []);
+
+        $out .= '<td class="sr-cell is-' . bakery_sr_h($status) . ($quiet ? ' is-quiet' : '') . '" data-status="' . bakery_sr_h($status)
+            . '" data-day="' . (int)$dow . '"' . ($quiet ? '' : ' title="' . bakery_sr_h($reason) . '"') . '>';
+        $out .= '<select class="sr-pill sr-d' . bakery_sr_driver_slot($standingId) . '" data-customer-id="' . $id . '" data-day="' . (int)$dow
+            . '" data-prev="' . $standingId . '" aria-label="' . bakery_sr_h(bakery_t('standing_routes.cell_label', ['store' => $name, 'day' => $dayLabel])) . '">';
+        $out .= '<option value="0">' . bakery_sr_h(bakery_t('standing_routes.no_driver')) . '</option>';
+        if (!empty($cell['standing_archived'])) {
+            $out .= '<option value="' . $standingId . '" selected disabled>'
+                . bakery_sr_h(bakery_t('standing_routes.archived', ['driver' => (string)($ctx['driver_names'][$standingId] ?? ('#' . $standingId))])) . '</option>';
+        }
+        foreach ($ctx['drivers'] as $driver) {
+            $did = (int)$driver['id'];
+            $out .= '<option value="' . $did . '"' . ($did === $standingId ? ' selected' : '') . '>' . bakery_sr_h((string)$driver['name']) . '</option>';
+        }
+        $out .= '</select>';
+        if ($evidence !== '') {
+            $out .= '<div class="sr-ev">' . bakery_sr_h($evidence) . '</div>';
+        }
+        if ($note !== '') {
+            $out .= '<div class="sr-note is-' . bakery_sr_h($tone) . '">' . bakery_sr_h($note) . '</div>';
+        }
+        if (!empty($cell['applyable']) && $suggestName !== '') {
+            $out .= '<button type="button" class="sr-btn sr-btn-soft sr-apply" data-customer-id="' . $id . '" data-day="' . (int)$dow . '">'
+                . bakery_sr_h(bakery_t('standing_routes.apply_to', ['driver' => $suggestName])) . '</button>';
+        }
+        $out .= '</td>';
+    }
+    return $out . '</tr>';
+}
+
+/** Context the row renderer needs, shared by the page and the POST refresh. */
+function bakery_sr_row_context(array $analysis): array
+{
+    return [
+        'drivers' => $analysis['drivers'],
+        'driver_names' => $analysis['driver_names'],
+        'day_short' => bakery_day_names(true),
+    ];
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     header('Content-Type: application/json');
     $action = (string)$_POST['action'];
     try {
+        $customerId = (int)($_POST['customer_id'] ?? 0);
         if ($action === 'save_route') {
             bakery_standing_route_save(
                 $db,
-                (int)$_POST['customer_id'],
+                $customerId,
                 (int)$_POST['driver_id'],
                 (int)$_POST['day_of_week']
             );
-            echo json_encode(['success' => true]);
-            exit;
-        }
-        if ($action === 'apply_suggested') {
+            $result = ['success' => true];
+        } elseif ($action === 'apply_suggested') {
             $dayRaw = $_POST['day_of_week'] ?? '';
             $onlyDay = $dayRaw === '' || $dayRaw === null ? null : (int)$dayRaw;
-            $applied = bakery_standing_route_apply_suggestions($db, (int)$_POST['customer_id'], $onlyDay);
-            echo json_encode(['success' => true, 'applied' => $applied]);
-            exit;
+            $applied = bakery_standing_route_apply_suggestions($db, $customerId, $onlyDay);
+            $result = ['success' => true, 'applied' => $applied];
+        } else {
+            throw new RuntimeException('Unknown standing route action.');
         }
-        throw new RuntimeException('Unknown standing route action.');
+        // By store re-renders just the saved row instead of reloading every store.
+        if ((string)($_POST['render'] ?? '') === 'row') {
+            $one = bakery_standing_route_store_analysis($db, $customerId);
+            $result['row_html'] = $one['stores']
+                ? bakery_sr_store_row_html($one['stores'][0], bakery_sr_row_context($one))
+                : '';
+        }
+        echo json_encode($result);
+        exit;
     } catch (Throwable $e) {
         http_response_code(400);
         echo json_encode(['success' => false, 'error' => $e->getMessage()]);
@@ -43,456 +212,418 @@ require_once 'includes/nav.php';
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/standing_routes.css'); ?>">
 <?php
 
-// Set page title
 $page_title = bakery_t('page.standing_routes');
-
-// Fetch data
-$drivers = [];
-$customers = [];
-$routes = [];
-
-try {
-    // Fetch all drivers with color assignments
-    $driverColors = [
-        '#007bff', '#28a745', '#dc3545', '#fd7e14', '#6f42c1', 
-        '#20c997', '#ffc107', '#e83e8c', '#6c757d', '#17a2b8'
-    ];
-    
-    $driversData = bakery_get_drivers($db);
-    $drivers = [];
-    
-    foreach ($driversData as $index => $driver) {
-        $drivers[$driver['id']] = [
-            'name' => $driver['name'],
-            'color' => $driverColors[$index % count($driverColors)]
-        ];
-    }
-    
-    // Fetch all customers with zone information, grouped by zone
-    $customers = $db->query("
-        SELECT id, name, zone 
-        FROM customers c
-        WHERE 1=1 " . bakery_sfb_ops_origin_clause('c', $db) . "
-        ORDER BY 
-            CASE 
-                WHEN zone IS NULL OR zone = '' THEN 'ZZZ_No Zone'
-                ELSE zone
-            END,
-            name
-    ")->fetchAll();
-    
-    // Group customers by zone
-    $customersByZone = [];
-    foreach ($customers as $customer) {
-        $zone = $customer['zone'] ?: 'No Zone';
-        if (!isset($customersByZone[$zone])) {
-            $customersByZone[$zone] = [];
-        }
-        $customersByZone[$zone][] = $customer;
-    }
-    
-    // Fetch existing routes with customer zone information
-    $routesResult = $db->query("
-        SELECT r.driver_id, r.customer_id, r.day_of_week, c.name as customer_name, c.zone as customer_zone
-        FROM standing_routes r
-        JOIN customers c ON r.customer_id = c.id
-        WHERE 1=1 " . bakery_sfb_ops_origin_clause('c', $db) . "
-        ORDER BY r.day_of_week
-    ")->fetchAll();
-    
-    // Organize routes by day and customer for easy lookup
-    foreach ($routesResult as $route) {
-        $dayOfWeek = (int)$route['day_of_week'];
-        if ($dayOfWeek === 0) {
-            $dayOfWeek = 7;
-        }
-        $routes[$dayOfWeek][$route['customer_id']] = [
-            'driver_id' => $route['driver_id'],
-            'customer_name' => $route['customer_name'],
-            'customer_zone' => $route['customer_zone']
-        ];
-    }
-} catch (Exception $e) {
-    echo '<div class="error">Error loading data: ' . htmlspecialchars($e->getMessage()) . '</div>';
-    exit;
-}
-
-$days = bakery_day_names(false);
 $view = (string)($_GET['view'] ?? 'stores');
 if ($view !== 'board') {
     $view = 'stores';
 }
-$analysis = $view === 'stores' ? bakery_standing_route_store_analysis($db) : null;
+$days = bakery_day_names(false);
 $dayShort = bakery_day_names(true);
+$maxStops = max(1, (int)(bakery_route_load_settings($db)['max_stops'] ?? 15));
+$appUse = bakery_driver_last_app_use($db);
+
+$i18nKeys = [
+    'saved', 'save_failed', 'shown_count', 'board_stops', 'board_stop_one', 'board_over', 'board_remove', 'board_remove_confirm',
+    'board_pool_all', 'board_pool_day', 'board_moved', 'board_removed', 'board_not_moved', 'archived', 'no_driver',
+];
+$i18n = [];
+foreach ($i18nKeys as $key) {
+    $i18n[$key] = bakery_t('standing_routes.' . $key);
+}
+$i18n['stop_limit'] = bakery_t('route_load.stop_limit');
+$i18n['days'] = $days;
+$i18n['days_short'] = $dayShort;
+
+/** @return array{text:string, stale:bool} */
+$appUseLabel = static function (int $driverId) use ($appUse): array {
+    $use = $appUse[$driverId] ?? ['label' => '', 'stale' => true];
+    $label = trim((string)($use['label'] ?? ''));
+    return [
+        'text' => $label !== '' ? $label : bakery_t('standing_routes.load_app_never'),
+        'stale' => !empty($use['stale']),
+    ];
+};
 ?>
 
-<div class="container">
-    <h1><?php echo htmlspecialchars($view === 'stores' ? bakery_t('standing_routes.stores_title') : bakery_t('standing_routes.board_title'), ENT_QUOTES, 'UTF-8'); ?></h1>
-    <div class="sr-view-tabs" role="tablist">
-        <a class="sr-view-tab<?php echo $view === 'stores' ? ' is-active' : ''; ?>" href="standing_routes.php?view=stores"><?php bakery_te('standing_routes.view_stores'); ?></a>
-        <a class="sr-view-tab<?php echo $view === 'board' ? ' is-active' : ''; ?>" href="standing_routes.php?view=board"><?php bakery_te('standing_routes.view_board'); ?></a>
-    </div>
-<?php if ($view === 'stores' && is_array($analysis)): ?>
-    <p class="instruction-text"><?php bakery_te('standing_routes.stores_help'); ?></p>
-    <p class="sr-history-window"><?php bakery_te('standing_routes.history_window', ['from' => $analysis['bounds'][0], 'to' => $analysis['bounds'][1]]); ?></p>
-    <div class="sr-summary">
-        <span><?php bakery_te('standing_routes.summary_stores', ['n' => $analysis['summary']['stores']]); ?></span>
-        <span><?php bakery_te('standing_routes.summary_match', ['n' => $analysis['summary']['match']]); ?></span>
-        <span><?php bakery_te('standing_routes.summary_add', ['n' => $analysis['summary']['add']]); ?></span>
-        <span><?php bakery_te('standing_routes.summary_change', ['n' => $analysis['summary']['change']]); ?></span>
-        <span><?php bakery_te('standing_routes.summary_ask', ['n' => $analysis['summary']['ask']]); ?></span>
-        <span><?php bakery_te('standing_routes.summary_orders', ['n' => $analysis['summary']['orders']]); ?></span>
-    </div>
+<div class="container sr-page" id="sr-root"
+     data-view="<?php echo bakery_sr_h($view); ?>"
+     data-limit="<?php echo (int)$maxStops; ?>"
+     data-i18n="<?php echo bakery_sr_h(json_encode($i18n, JSON_UNESCAPED_UNICODE)); ?>">
+    <header class="sr-head">
+        <h1><?php echo bakery_sr_h($page_title); ?></h1>
+        <nav class="sr-tabs" aria-label="<?php echo bakery_sr_h($page_title); ?>">
+            <a class="sr-tab<?php echo $view === 'stores' ? ' is-active' : ''; ?>" href="standing_routes.php?view=stores"<?php echo $view === 'stores' ? ' aria-current="page"' : ''; ?>><?php bakery_te('standing_routes.view_stores'); ?></a>
+            <a class="sr-tab<?php echo $view === 'board' ? ' is-active' : ''; ?>" href="standing_routes.php?view=board"<?php echo $view === 'board' ? ' aria-current="page"' : ''; ?>><?php bakery_te('standing_routes.view_board'); ?></a>
+        </nav>
+    </header>
+<?php
+if ($view === 'stores'):
+    $analysis = bakery_standing_route_store_analysis($db);
+    $ctx = bakery_sr_row_context($analysis);
+
+    // Standing stops per driver per day, the same count the route builder starts from.
+    $load = [];
+    $loadDrivers = [];
+    foreach ($analysis['drivers'] as $driver) {
+        $loadDrivers[(int)$driver['id']] = ['name' => (string)$driver['name'], 'archived' => false];
+    }
+    $cellCounts = ['add' => 0, 'change' => 0, 'ask' => 0, 'orders' => 0, 'fill' => 0, 'match' => 0];
+    foreach ($analysis['stores'] as $store) {
+        foreach ($store['days'] as $dow => $cell) {
+            $sid = (int)($cell['standing_driver_id'] ?? 0);
+            if ($sid > 0) {
+                $load[$sid][$dow] = ($load[$sid][$dow] ?? 0) + 1;
+                if (!isset($loadDrivers[$sid])) {
+                    $loadDrivers[$sid] = ['name' => (string)($analysis['driver_names'][$sid] ?? ('#' . $sid)), 'archived' => true];
+                }
+            }
+            if (isset($cellCounts[$cell['status']])) {
+                $cellCounts[$cell['status']]++;
+            }
+        }
+    }
+    $needs = $cellCounts['add'] + $cellCounts['change'] + $cellCounts['ask'] + $cellCounts['orders'];
+    $chips = [
+        'needs' => ['add change ask orders', $needs],
+        'add' => ['add', $cellCounts['add']],
+        'change' => ['change', $cellCounts['change']],
+        'ask' => ['ask', $cellCounts['ask']],
+        'orders' => ['orders', $cellCounts['orders']],
+        'fill' => ['fill', $cellCounts['fill']],
+        'match' => ['match', $cellCounts['match']],
+        'all' => ['', count($analysis['stores'])],
+    ];
+    $activeChip = $needs > 0 ? 'needs' : 'all';
+    $activeStatuses = $activeChip === 'all' ? [] : explode(' ', $chips[$activeChip][0]);
+
+    $byZone = [];
+    foreach ($analysis['stores'] as $store) {
+        $byZone[bakery_sr_zone_label((string)$store['zone'])][] = $store;
+    }
+    $shown = 0;
+?>
+    <p class="sr-lede"><?php bakery_te('standing_routes.lede_stores', ['from' => $analysis['bounds'][0], 'to' => $analysis['bounds'][1]]); ?></p>
+    <details class="sr-how">
+        <summary><?php bakery_te('standing_routes.how_title'); ?></summary>
+        <ul>
+            <li><?php bakery_te('standing_routes.how_usual'); ?></li>
+            <li><?php bakery_te('standing_routes.how_zone'); ?></li>
+            <li><?php bakery_te('standing_routes.how_mission'); ?></li>
+            <li><?php bakery_te('standing_routes.how_dated'); ?></li>
+        </ul>
+    </details>
+
+    <section class="sr-card sr-load" aria-labelledby="sr-load-title">
+        <h2 id="sr-load-title"><?php bakery_te('standing_routes.load_title'); ?></h2>
+        <div class="sr-scroll">
+            <table class="sr-load-table">
+                <thead>
+                    <tr>
+                        <th scope="col"><?php bakery_te('standing_routes.load_driver'); ?></th>
+                        <?php foreach ($dayShort as $label): ?>
+                            <th scope="col"><?php echo bakery_sr_h($label); ?></th>
+                        <?php endforeach; ?>
+                        <th scope="col" class="sr-load-app"><?php bakery_te('standing_routes.load_app'); ?></th>
+                    </tr>
+                </thead>
+                <tbody>
+                <?php foreach ($loadDrivers as $did => $info):
+                    $use = $appUseLabel((int)$did);
+                    ?>
+                    <tr data-driver-id="<?php echo (int)$did; ?>"<?php echo $info['archived'] ? ' class="is-archived"' : ''; ?>>
+                        <th scope="row"><span class="sr-dot sr-d<?php echo bakery_sr_driver_slot((int)$did); ?>" aria-hidden="true"></span><?php
+                            echo bakery_sr_h($info['archived'] ? bakery_t('standing_routes.archived', ['driver' => $info['name']]) : $info['name']); ?></th>
+                        <?php foreach ($dayShort as $dow => $label):
+                            $n = (int)($load[$did][$dow] ?? 0);
+                            ?>
+                            <td data-load="<?php echo (int)$did . '-' . (int)$dow; ?>"<?php echo $n > $maxStops ? ' class="is-over" title="' . bakery_sr_h(bakery_t('standing_routes.load_over', ['limit' => $maxStops])) . '"' : ''; ?>><?php echo $n > 0 ? $n : ''; ?></td>
+                        <?php endforeach; ?>
+                        <td class="sr-load-app<?php echo $use['stale'] ? ' is-stale' : ''; ?>"><?php echo $info['archived'] ? '' : bakery_sr_h($use['text']); ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+        <p class="sr-fine"><?php bakery_te('standing_routes.load_note', ['limit' => $maxStops]); ?></p>
+    </section>
+
     <div class="sr-filters">
-        <label>
+        <label class="sr-field">
             <span><?php bakery_te('standing_routes.search'); ?></span>
-            <input type="search" id="sr-store-search" autocomplete="off">
+            <input type="search" id="sr-store-search" autocomplete="off" placeholder="<?php echo bakery_sr_h(bakery_t('standing_routes.search_placeholder')); ?>">
         </label>
-        <label>
+        <label class="sr-field">
             <span><?php bakery_te('standing_routes.filter_zone'); ?></span>
             <select id="sr-filter-zone">
                 <option value=""><?php bakery_te('standing_routes.all_zones'); ?></option>
-                <?php
-                $zones = [];
-                foreach ($analysis['stores'] as $store) {
-                    $zones[$store['zone'] === '' ? 'No Zone' : $store['zone']] = true;
-                }
-                ksort($zones);
-                foreach (array_keys($zones) as $zoneName):
-                ?>
-                    <option value="<?php echo htmlspecialchars($zoneName, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($zoneName, ENT_QUOTES, 'UTF-8'); ?></option>
+                <?php foreach (array_keys($byZone) as $zoneName): ?>
+                    <option value="<?php echo bakery_sr_h($zoneName); ?>"><?php echo bakery_sr_h($zoneName); ?></option>
                 <?php endforeach; ?>
             </select>
         </label>
-        <label>
-            <span><?php bakery_te('standing_routes.filter_status'); ?></span>
-            <select id="sr-filter-status">
-                <option value=""><?php bakery_te('standing_routes.all_statuses'); ?></option>
-                <option value="add"><?php bakery_te('standing_routes.status_add'); ?></option>
-                <option value="change"><?php bakery_te('standing_routes.status_change'); ?></option>
-                <option value="orders"><?php bakery_te('standing_routes.status_orders'); ?></option>
-                <option value="ask"><?php bakery_te('standing_routes.status_ask'); ?></option>
-                <option value="match"><?php bakery_te('standing_routes.status_match'); ?></option>
-                <option value="fill"><?php bakery_te('standing_routes.status_fill'); ?></option>
-            </select>
-        </label>
+        <div class="sr-chips" role="group" aria-label="<?php echo bakery_sr_h(bakery_t('standing_routes.chips_label')); ?>">
+            <?php foreach ($chips as $chipKey => [$chipStatuses, $chipCount]): ?>
+                <button type="button" class="sr-chip sr-chip-<?php echo bakery_sr_h($chipKey); ?><?php echo $chipKey === $activeChip ? ' is-active' : ''; ?>"
+                        data-chip="<?php echo bakery_sr_h($chipKey); ?>" data-statuses="<?php echo bakery_sr_h($chipStatuses); ?>"
+                        aria-pressed="<?php echo $chipKey === $activeChip ? 'true' : 'false'; ?>"
+                        <?php echo $chipCount === 0 && !in_array($chipKey, ['needs', 'all'], true) ? 'hidden' : ''; ?>>
+                    <?php bakery_te('standing_routes.chip_' . $chipKey); ?>
+                    <span class="sr-chip-n" data-count-for="<?php echo bakery_sr_h($chipKey); ?>"><?php echo (int)$chipCount; ?></span>
+                </button>
+            <?php endforeach; ?>
+        </div>
     </div>
-    <div class="sr-store-board" id="sr-store-board">
-        <table class="sr-store-table">
-            <thead>
-                <tr>
-                    <th><?php bakery_te('standing_routes.col_store'); ?></th>
-                    <th><?php bakery_te('standing_routes.col_zone'); ?></th>
-                    <?php foreach ($dayShort as $dow => $label): ?>
-                        <th><?php echo htmlspecialchars($label, ENT_QUOTES, 'UTF-8'); ?></th>
-                    <?php endforeach; ?>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody>
-            <?php foreach ($analysis['stores'] as $store):
-                $storeStatuses = [];
-                foreach ($store['days'] as $cell) {
-                    $storeStatuses[$cell['status']] = true;
-                }
-                $zoneLabel = $store['zone'] !== '' ? $store['zone'] : 'No Zone';
-                ?>
-                <tr class="sr-store-row"
-                    data-store-name="<?php echo htmlspecialchars(strtolower($store['name']), ENT_QUOTES, 'UTF-8'); ?>"
-                    data-zone="<?php echo htmlspecialchars($zoneLabel, ENT_QUOTES, 'UTF-8'); ?>"
-                    data-statuses="<?php echo htmlspecialchars(implode(' ', array_keys($storeStatuses)), ENT_QUOTES, 'UTF-8'); ?>">
-                    <td class="sr-store-name">
-                        <a href="customer_record.php?customer_id=<?php echo (int)$store['id']; ?>"><?php echo htmlspecialchars($store['name'], ENT_QUOTES, 'UTF-8'); ?></a>
-                        <a class="sr-orders-link" href="standing_orders_manager.php"><?php bakery_te('standing_routes.edit_orders'); ?></a>
-                    </td>
-                    <td><?php echo htmlspecialchars($zoneLabel, ENT_QUOTES, 'UTF-8'); ?></td>
-                    <?php foreach ($days as $dow => $_dayName):
-                        $cell = $store['days'][$dow];
-                        $suggestName = '';
-                        if (!empty($cell['suggest_driver_id'])) {
-                            foreach ($analysis['drivers'] as $driver) {
-                                if ((int)$driver['id'] === (int)$cell['suggest_driver_id']) {
-                                    $suggestName = (string)$driver['name'];
-                                    break;
-                                }
+
+    <div class="sr-card sr-table-card">
+        <div class="sr-scroll sr-table-scroll">
+            <table class="sr-table" id="sr-stores" data-chip="<?php echo bakery_sr_h($activeChip); ?>">
+                <thead>
+                    <tr>
+                        <th scope="col" class="sr-store-h"><?php bakery_te('standing_routes.col_store'); ?></th>
+                        <?php foreach ($dayShort as $dow => $label): ?>
+                            <th scope="col" data-day="<?php echo (int)$dow; ?>"><?php echo bakery_sr_h($label); ?></th>
+                        <?php endforeach; ?>
+                    </tr>
+                </thead>
+                <?php foreach ($byZone as $zoneName => $zoneStores):
+                    $zoneShown = 0;
+                    $rowsHtml = '';
+                    foreach ($zoneStores as $store) {
+                        $row = bakery_sr_store_row_html($store, $ctx);
+                        $hit = $activeStatuses === [];
+                        foreach ($store['days'] as $cell) {
+                            if (in_array($cell['status'], $activeStatuses, true)) {
+                                $hit = true;
+                                break;
                             }
                         }
-                        $mixBits = [];
-                        foreach ($cell['mix'] as $mixRow) {
-                            $mixBits[] = $mixRow['name'] . ' ' . $mixRow['visits'];
+                        if (!$hit) {
+                            $row = preg_replace('/^<tr /', '<tr hidden ', $row, 1);
+                        } else {
+                            $zoneShown++;
                         }
-                        ?>
-                        <td class="sr-day-cell sr-status-<?php echo htmlspecialchars($cell['status'], ENT_QUOTES, 'UTF-8'); ?>"
-                            data-status="<?php echo htmlspecialchars($cell['status'], ENT_QUOTES, 'UTF-8'); ?>">
-                            <label class="sr-driver-label">
-                                <span class="sr-visually-hidden"><?php echo htmlspecialchars($store['name'] . ' ' . $dayShort[$dow], ENT_QUOTES, 'UTF-8'); ?></span>
-                                <select class="sr-driver-select"
-                                        data-customer-id="<?php echo (int)$store['id']; ?>"
-                                        data-day="<?php echo (int)$dow; ?>">
-                                    <option value="0"><?php bakery_te('standing_routes.no_driver'); ?></option>
-                                    <?php foreach ($analysis['drivers'] as $driver): ?>
-                                        <option value="<?php echo (int)$driver['id']; ?>"<?php echo (int)($cell['standing_driver_id'] ?? 0) === (int)$driver['id'] ? ' selected' : ''; ?>>
-                                            <?php echo htmlspecialchars((string)$driver['name'], ENT_QUOTES, 'UTF-8'); ?>
-                                        </option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </label>
-                            <div class="sr-cell-usual">
-                                <?php
-                                if ($cell['usual_name']) {
-                                    bakery_te('standing_routes.usual', [
-                                        'driver' => $cell['usual_name'],
-                                        'visits' => $cell['usual_visits'],
-                                    ]);
-                                } elseif ($mixBits) {
-                                    echo htmlspecialchars(implode(' · ', $mixBits), ENT_QUOTES, 'UTF-8');
-                                } elseif ($cell['has_orders']) {
-                                    bakery_te('standing_routes.order_units', ['n' => $cell['order_units']]);
-                                } else {
-                                    echo '-';
-                                }
-                                ?>
-                            </div>
-                            <div class="sr-cell-reason"><?php echo htmlspecialchars(bakery_t($cell['reason_key'], $cell['reason_params']), ENT_QUOTES, 'UTF-8'); ?></div>
-                            <?php if ($cell['applyable'] && $suggestName !== ''): ?>
-                                <button type="button"
-                                        class="sr-apply"
-                                        data-customer-id="<?php echo (int)$store['id']; ?>"
-                                        data-day="<?php echo (int)$dow; ?>"
-                                        data-driver-id="<?php echo (int)$cell['suggest_driver_id']; ?>">
-                                    <?php bakery_te('standing_routes.apply_to', ['driver' => $suggestName]); ?>
-                                </button>
-                            <?php endif; ?>
-                        </td>
-                    <?php endforeach; ?>
-                    <td>
-                        <?php if ($store['applyable_count'] > 0): ?>
-                            <button type="button" class="sr-apply-store" data-customer-id="<?php echo (int)$store['id']; ?>">
-                                <?php bakery_te('standing_routes.apply_all', ['n' => $store['applyable_count']]); ?>
-                            </button>
-                        <?php endif; ?>
-                    </td>
-                </tr>
+                        $rowsHtml .= $row;
+                    }
+                    $shown += $zoneShown;
+                    ?>
+                    <tbody class="sr-zone" data-zone="<?php echo bakery_sr_h($zoneName); ?>"<?php echo $zoneShown === 0 ? ' hidden' : ''; ?>>
+                        <tr class="sr-zone-row"><th colspan="8" scope="colgroup"><?php echo bakery_sr_h($zoneName); ?> <span class="sr-zone-n"><?php echo count($zoneStores); ?></span></th></tr>
+                        <?php echo $rowsHtml; ?>
+                    </tbody>
+                <?php endforeach; ?>
+            </table>
+        </div>
+        <p class="sr-empty" id="sr-empty"<?php echo $shown > 0 ? ' hidden' : ''; ?>><?php bakery_te('standing_routes.no_results'); ?></p>
+    </div>
+    <p class="sr-fine" id="sr-shown"><?php bakery_te('standing_routes.shown_count', ['n' => $shown, 'total' => count($analysis['stores'])]); ?></p>
+<?php
+else:
+    // Driver board: every active driver, plus any archived driver who still has standing stops.
+    $boardDrivers = [];
+    foreach (bakery_get_drivers($db) as $driver) {
+        $boardDrivers[(int)$driver['id']] = ['name' => (string)$driver['name'], 'archived' => false];
+    }
+    $allDriverNames = [];
+    foreach (bakery_get_drivers($db, true) as $driver) {
+        $allDriverNames[(int)$driver['id']] = (string)$driver['name'];
+    }
+    $origin = bakery_sfb_ops_origin_clause('c', $db);
+    $customers = $db->query("
+        SELECT c.id, c.name, COALESCE(c.zone, '') AS zone
+        FROM customers c
+        WHERE c.is_active = 1 $origin
+        ORDER BY CASE WHEN c.zone IS NULL OR c.zone = '' THEN 'ZZZ' ELSE c.zone END, c.name
+    ")->fetchAll(PDO::FETCH_ASSOC);
+    $customerById = [];
+    foreach ($customers as $customer) {
+        $customerById[(int)$customer['id']] = $customer;
+    }
+    $routeRows = $db->query("
+        SELECT sr.driver_id, sr.customer_id, sr.day_of_week
+        FROM standing_routes sr
+        JOIN customers c ON c.id = sr.customer_id
+        WHERE c.is_active = 1 $origin
+    ")->fetchAll(PDO::FETCH_ASSOC);
+    $cells = [];
+    foreach ($routeRows as $route) {
+        $did = (int)$route['driver_id'];
+        $cid = (int)$route['customer_id'];
+        $dow = bakery_normalize_standing_day((int)$route['day_of_week']);
+        if (!isset($customerById[$cid])) {
+            continue;
+        }
+        if (!isset($boardDrivers[$did])) {
+            $boardDrivers[$did] = ['name' => (string)($allDriverNames[$did] ?? ('#' . $did)), 'archived' => true];
+        }
+        $cells[$did][$dow][] = $customerById[$cid];
+    }
+    $orderDays = [];
+    if (table_exists($db, 'standing_orders')) {
+        $orderRows = $db->query("
+            SELECT so.customer_id, so.day_of_week
+            FROM standing_orders so
+            JOIN customers c ON c.id = so.customer_id
+            WHERE so.quantity > 0 AND c.is_active = 1 $origin
+            GROUP BY so.customer_id, so.day_of_week
+        ")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($orderRows as $row) {
+            $orderDays[(int)$row['customer_id']][bakery_normalize_standing_day((int)$row['day_of_week'])] = true;
+        }
+    }
+    $zones = [];
+    foreach ($customers as $customer) {
+        $zones[bakery_sr_zone_label((string)$customer['zone'])] = bakery_standing_zone_key((string)$customer['zone']);
+    }
+    $stopHtml = static function (array $customer, string $driverName, string $dayLabel): string {
+        $name = (string)$customer['name'];
+        $zoneLabel = bakery_sr_zone_label((string)$customer['zone']);
+        $sortKey = bakery_sr_stop_sort_key($customer);
+        return '<li class="srb-stop z-' . bakery_sr_h(bakery_standing_zone_key((string)$customer['zone'])) . '"'
+            . ' draggable="true"'
+            . ' data-customer-id="' . (int)$customer['id'] . '" data-name="' . bakery_sr_h($name) . '" data-zone="' . bakery_sr_h($zoneLabel)
+            . '" data-zone-key="' . bakery_sr_h(bakery_standing_zone_key((string)$customer['zone'])) . '" data-sort="' . bakery_sr_h($sortKey) . '">'
+            . '<button type="button" class="srb-stop-name" title="' . bakery_sr_h($zoneLabel) . '">' . bakery_sr_h($name) . '</button>'
+            . '<button type="button" class="srb-x" aria-label="' . bakery_sr_h(bakery_t('standing_routes.board_remove', ['store' => $name, 'driver' => $driverName, 'day' => $dayLabel])) . '">&times;</button>'
+            . '</li>';
+    };
+?>
+    <p class="sr-lede"><?php bakery_te('standing_routes.lede_board'); ?></p>
+
+    <div class="srb-toolbar">
+        <div class="srb-days" role="group" aria-label="<?php echo bakery_sr_h(bakery_t('standing_routes.board_days_label')); ?>">
+            <button type="button" class="srb-day is-active" data-day="0" aria-pressed="true"><?php bakery_te('standing_routes.board_week'); ?></button>
+            <?php foreach ($dayShort as $dow => $label): ?>
+                <button type="button" class="srb-day" data-day="<?php echo (int)$dow; ?>" aria-pressed="false"><?php echo bakery_sr_h($label); ?></button>
             <?php endforeach; ?>
-            </tbody>
-        </table>
-    </div>
-<?php else: ?>
-    
-    <!-- Filter Info -->
-    <div class="filter-info">
-        <span id="filter-status">Showing: All Days</span>
-        <button id="clear-filter" style="display: none; margin-left: 10px;" class="btn btn-sm btn-secondary">Show All Days</button>
-    </div>
-    
-    <!-- Zone Legend -->
-    <div class="zone-legend">
-        <h4>🗺️ Zone Color Legend</h4>
-        <div class="zone-colors">
-            <div class="zone-color-item zone-centro">
-                <span class="zone-name">Centro</span>
-            </div>
-            <div class="zone-color-item zone-mission">
-                <span class="zone-name">Mission</span>
-            </div>
-            <div class="zone-color-item zone-ruta-sour-flour">
-                <span class="zone-name">Ruta Sour Flour</span>
-            </div>
-            <div class="zone-color-item zone-daly-city-san-mateo">
-                <span class="zone-name">Daly City San Mateo</span>
-            </div>
-            <div class="zone-color-item zone-north-bay">
-                <span class="zone-name">North Bay</span>
-            </div>
-            <div class="zone-color-item zone-east-bay">
-                <span class="zone-name">East Bay</span>
-            </div>
-            <div class="zone-color-item zone-no-zone">
-                <span class="zone-name">No Zone</span>
-            </div>
         </div>
+        <label class="sr-field srb-find">
+            <span><?php bakery_te('standing_routes.board_search'); ?></span>
+            <input type="search" id="srb-search" autocomplete="off" placeholder="<?php echo bakery_sr_h(bakery_t('standing_routes.search_placeholder')); ?>">
+        </label>
     </div>
-    
-    <!-- Customers List -->
-    <div class="customers-container">
-        <h3>Customers by Zone</h3>
-        <div id="customer-instruction" class="instruction-text">
-            Click a customer to instantly assign them to a driver and day, or drag them to specific driver/day cells. Click assigned customers to instantly reassign them. Customers are organized and color-coded by their delivery zone.
-        </div>
-        
-        <?php foreach ($customersByZone as $zoneName => $zoneCustomers): 
-            $zoneClass = 'zone-' . strtolower(str_replace([' ', '/'], ['-', '-'], $zoneName));
-        ?>
-            <div class="zone-group">
-                <div class="zone-group-header <?php echo $zoneClass; ?>" onclick="toggleZoneGroup(this)">
-                    <div class="zone-header-content">
-                        <h4 class="zone-group-title">
-                            <?php 
-                            // Zone-specific icons
-                            $zoneIcons = [
-                                'Centro' => '🏢',
-                                'Mission' => '🌮', 
-                                'Ruta Sour Flour' => '🍞',
-                                'Daly City/San Mateo' => '🌉',
-                                'North Bay' => '🌲',
-                                'East Bay' => '🏔️',
-                                'No Zone' => '📍'
-                            ];
-                            echo $zoneIcons[$zoneName] ?? '🗺️';
-                            ?>
-                            <?php echo htmlspecialchars($zoneName); ?>
-                        </h4>
-                        <span class="zone-customer-count"><?php echo count($zoneCustomers); ?> customers</span>
-                    </div>
-                    <span class="zone-toggle-icon">▼</span>
-                </div>
-                <div class="customers-list">
-                    <?php foreach ($zoneCustomers as $customer): ?>
-                        <div class="customer-item clickable-customer <?php echo $zoneClass; ?>" 
-                             draggable="true" 
-                             data-customer-id="<?php echo $customer['id']; ?>"
-                             data-customer-name="<?php echo htmlspecialchars($customer['name']); ?>"
-                             data-customer-zone="<?php echo htmlspecialchars($zoneName); ?>">
-                            <span class="customer-name"><?php echo htmlspecialchars($customer['name']); ?></span>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-            </div>
+
+    <div class="srb-zones" aria-label="<?php echo bakery_sr_h(bakery_t('standing_routes.board_zones')); ?>">
+        <span class="srb-zones-label"><?php bakery_te('standing_routes.board_zones'); ?></span>
+        <?php foreach ($zones as $zoneLabel => $zoneKey): ?>
+            <span class="srb-zone z-<?php echo bakery_sr_h($zoneKey); ?>"><?php echo bakery_sr_h($zoneLabel); ?></span>
         <?php endforeach; ?>
     </div>
-    
-    <div class="routes-container">
-        <div class="days-header">
-            <div class="driver-label">Driver</div>
-            <?php foreach ($days as $dayNum => $dayName): ?>
-                <div class="day-header clickable-day" data-day="<?php echo $dayNum; ?>" title="Click to filter by <?php echo $dayName; ?>">
-                    <?php echo $dayName; ?>
-                </div>
-            <?php endforeach; ?>
-        </div>
-        
-        <?php foreach ($drivers as $driverId => $driverInfo): ?>
-            <div class="driver-row">
-                <div class="driver-label"><?php echo htmlspecialchars($driverInfo['name']); ?></div>
-                
-                                        <?php foreach ($days as $dayNum => $dayName): ?>
-                    <div class="day-cell" data-driver-id="<?php echo $driverId; ?>" data-day="<?php echo $dayNum; ?>">
-                        <div class="customer-list">
-                            <?php 
-                            $driverRoutes = array_filter($routes[$dayNum] ?? [], function($route) use ($driverId) {
-                                return $route['driver_id'] == $driverId;
-                            });
-                            
-                            // Sort routes by zone to group similar colors together
-                            uasort($driverRoutes, function($a, $b) {
-                                $zoneA = $a['customer_zone'] ?: 'ZZZ_No Zone'; // Put No Zone at the end
-                                $zoneB = $b['customer_zone'] ?: 'ZZZ_No Zone';
-                                
-                                // First sort by zone
-                                $zoneCompare = strcmp($zoneA, $zoneB);
-                                if ($zoneCompare !== 0) {
-                                    return $zoneCompare;
-                                }
-                                
-                                // Then sort by customer name within the same zone
-                                return strcmp($a['customer_name'], $b['customer_name']);
-                            });
-                            
-                            foreach ($driverRoutes as $customerId => $route): 
-                                $zone = $route['customer_zone'] ?: 'No Zone';
-                                $zoneClass = 'zone-' . strtolower(str_replace([' ', '/'], ['-', '-'], $zone));
-                            ?>
-                                <div class="assigned-customer <?php echo $zoneClass; ?>" 
-                                     data-customer-id="<?php echo $customerId; ?>"
-                                     data-customer-name="<?php echo htmlspecialchars($route['customer_name']); ?>"
-                                     data-customer-zone="<?php echo htmlspecialchars($zone); ?>">
-                                    <span class="customer-name"><?php echo htmlspecialchars($route['customer_name']); ?></span>
-                                    <span class="delete-customer" title="Remove from route">×</span>
-                                </div>
-                            <?php endforeach; ?>
-                        </div>
-                    </div>
+
+    <section class="sr-card srb-pool" id="srb-pool">
+        <details id="srb-pool-details">
+            <summary><span id="srb-pool-title"><?php bakery_te('standing_routes.board_pool_all', ['n' => count($customers)]); ?></span></summary>
+            <p class="sr-fine srb-pool-help"><?php bakery_te('standing_routes.board_pool_help'); ?></p>
+            <div class="srb-chips" id="srb-pool-chips">
+                <?php foreach ($customers as $customer):
+                    $cid = (int)$customer['id'];
+                    $od = isset($orderDays[$cid]) ? implode(' ', array_keys($orderDays[$cid])) : '';
+                    ?>
+                    <button type="button" class="srb-chip z-<?php echo bakery_sr_h(bakery_standing_zone_key((string)$customer['zone'])); ?>" draggable="true"
+                            data-customer-id="<?php echo $cid; ?>" data-name="<?php echo bakery_sr_h($customer['name']); ?>"
+                            data-zone="<?php echo bakery_sr_h(bakery_sr_zone_label((string)$customer['zone'])); ?>"
+                            data-zone-key="<?php echo bakery_sr_h(bakery_standing_zone_key((string)$customer['zone'])); ?>"
+                            data-order-days=" <?php echo bakery_sr_h($od); ?> "
+                            title="<?php echo bakery_sr_h(bakery_sr_zone_label((string)$customer['zone'])); ?>"><?php echo bakery_sr_h($customer['name']); ?></button>
                 <?php endforeach; ?>
             </div>
-        <?php endforeach; ?>
+            <p class="srb-pool-empty" id="srb-pool-empty" hidden><?php bakery_te('standing_routes.board_pool_empty'); ?></p>
+        </details>
+    </section>
+
+    <div class="sr-card srb-card">
+        <div class="sr-scroll">
+            <table class="srb-table" id="srb-grid">
+                <thead>
+                    <tr>
+                        <th scope="col" class="srb-corner"><?php bakery_te('standing_routes.load_driver'); ?></th>
+                        <?php foreach ($dayShort as $dow => $label): ?>
+                            <th scope="col" data-day="<?php echo (int)$dow; ?>"><?php echo bakery_sr_h($days[$dow]); ?></th>
+                        <?php endforeach; ?>
+                    </tr>
+                </thead>
+                <tbody>
+                <?php foreach ($boardDrivers as $did => $info):
+                    $use = $appUseLabel((int)$did);
+                    $label = $info['archived'] ? bakery_t('standing_routes.archived', ['driver' => $info['name']]) : $info['name'];
+                    ?>
+                    <tr class="srb-row<?php echo $info['archived'] ? ' is-archived' : ''; ?>" data-driver-id="<?php echo (int)$did; ?>" data-driver-name="<?php echo bakery_sr_h($info['name']); ?>">
+                        <th scope="row" class="srb-driver">
+                            <span class="sr-dot sr-d<?php echo bakery_sr_driver_slot((int)$did); ?>" aria-hidden="true"></span>
+                            <span class="srb-driver-name"><?php echo bakery_sr_h($label); ?></span>
+                            <?php if (!$info['archived']): ?>
+                                <span class="srb-app<?php echo $use['stale'] ? ' is-stale' : ''; ?>"><?php echo bakery_sr_h(bakery_t('standing_routes.board_app', ['date' => $use['text']])); ?></span>
+                            <?php else: ?>
+                                <span class="srb-app is-stale"><?php bakery_te('standing_routes.archived_row'); ?></span>
+                            <?php endif; ?>
+                        </th>
+                        <?php foreach ($dayShort as $dow => $short):
+                            $list = $cells[$did][$dow] ?? [];
+                            usort($list, static function ($a, $b) {
+                                return strcmp(bakery_sr_stop_sort_key($a), bakery_sr_stop_sort_key($b));
+                            });
+                            $n = count($list);
+                            ?>
+                            <td class="srb-cell<?php echo $n > $maxStops ? ' is-over' : ''; ?>" data-driver-id="<?php echo (int)$did; ?>" data-day="<?php echo (int)$dow; ?>"<?php echo $info['archived'] ? ' data-archived="1"' : ''; ?>>
+                                <div class="srb-count" data-n="<?php echo $n; ?>"><?php
+                                    echo $n > 0 ? bakery_sr_h(bakery_t($n === 1 ? 'standing_routes.board_stop_one' : 'standing_routes.board_stops', ['n' => $n])) : '';
+                                    if ($n > $maxStops) {
+                                        echo ' <span class="srb-over">' . bakery_sr_h(bakery_t('standing_routes.board_over', ['limit' => $maxStops])) . '</span>';
+                                    }
+                                ?></div>
+                                <ul class="srb-stops">
+                                    <?php foreach ($list as $customer) {
+                                        echo $stopHtml($customer, $info['name'], $days[$dow]);
+                                    } ?>
+                                </ul>
+                            </td>
+                        <?php endforeach; ?>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
     </div>
 
-<!-- Customer Assignment Modal -->
-<div id="assignment-modal" class="modal">
-    <div class="modal-content">
-        <div class="modal-header">
-            <h3>Assign Customer to Driver</h3>
-            <span class="close">&times;</span>
-        </div>
-        <div class="modal-body">
-            <p id="modal-intro-text">Assign <strong id="modal-customer-name"></strong> to driver <span id="modal-day-context">for <strong id="modal-day-name"></strong></span>:</p>
-            
-            <!-- Day Selection (shown when no day filter is active) -->
-            <div id="day-selection-section" class="selection-section">
-                <h4>Select Day:</h4>
-                <div class="day-icons-grid">
-                    <?php foreach ($days as $dayNum => $dayName): ?>
-                        <div class="day-icon-option <?php echo $dayNum == 1 ? 'selected' : ''; ?>" onclick="selectDayInModal('<?php echo $dayNum; ?>')" data-day="<?php echo $dayNum; ?>">
-                            <div class="day-icon-preview">
-                                <span class="day-icon-name"><?php echo $dayName; ?></span>
-                            </div>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-            </div>
-            
-            <!-- Driver Selection - Visual Grid (non-filtered mode) -->
-            <div id="driver-selection-section" class="selection-section">
-                <h4>Select Driver:</h4>
-                <div class="driver-icons-grid">
-                    <div class="driver-icon-option no-driver" onclick="selectDriverInModal('')" data-driver-id="0">
-                        <div class="driver-icon-preview">
-                            <span class="driver-icon-initial">✕</span>
-                        </div>
-                        <span class="driver-icon-name">No Driver</span>
-                    </div>
-                    <?php foreach ($drivers as $driverId => $driverInfo): ?>
-                        <div class="driver-icon-option" onclick="selectDriverInModal('<?php echo $driverId; ?>')" data-driver-id="<?php echo $driverId; ?>">
-                            <div class="driver-icon-preview" style="background: <?php echo $driverInfo['color']; ?>;">
-                                <span class="driver-icon-initial"><?php echo strtoupper(substr($driverInfo['name'], 0, 1)); ?></span>
-                            </div>
-                            <span class="driver-icon-name"><?php echo htmlspecialchars($driverInfo['name']); ?></span>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-            </div>
-            
-            <!-- Driver Selection - Visual Grid (filtered mode) -->
-            <div id="driver-click-section" class="selection-section" style="display: none;">
-                <h4>Select Driver:</h4>
-                <div class="driver-icons-grid">
-                    <div class="driver-icon-option no-driver" onclick="selectDriverFilteredMode('')" data-driver-id="0">
-                        <div class="driver-icon-preview">
-                            <span class="driver-icon-initial">✕</span>
-                        </div>
-                        <span class="driver-icon-name">No Driver</span>
-                        <span class="driver-status"></span>
-                    </div>
-                    <?php foreach ($drivers as $driverId => $driverInfo): ?>
-                        <div class="driver-icon-option" onclick="selectDriverFilteredMode('<?php echo $driverId; ?>')" data-driver-id="<?php echo $driverId; ?>">
-                            <div class="driver-icon-preview" style="background: <?php echo $driverInfo['color']; ?>;">
-                                <span class="driver-icon-initial"><?php echo strtoupper(substr($driverInfo['name'], 0, 1)); ?></span>
-                            </div>
-                            <span class="driver-icon-name"><?php echo htmlspecialchars($driverInfo['name']); ?></span>
-                            <span class="driver-status"></span>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
+    <dialog class="srb-dialog" id="srb-dialog" aria-labelledby="srb-dialog-title">
+        <form method="dialog">
+            <header class="srb-dialog-head">
+                <h2 id="srb-dialog-title"></h2>
+                <a id="srb-dialog-record" href="#"><?php bakery_te('standing_routes.board_record'); ?></a>
+            </header>
+            <p class="sr-fine"><?php bakery_te('standing_routes.board_week_help'); ?></p>
+            <table class="srb-week">
+                <tbody>
+                <?php foreach ($days as $dow => $dayName): ?>
+                    <tr data-day="<?php echo (int)$dow; ?>">
+                        <th scope="row">
+                            <label for="srb-week-<?php echo (int)$dow; ?>"><?php echo bakery_sr_h($dayName); ?></label>
+                            <small class="srb-week-orders" hidden><?php bakery_te('standing_routes.orders_link'); ?></small>
+                        </th>
+                        <td>
+                            <select class="sr-pill sr-d0" id="srb-week-<?php echo (int)$dow; ?>" data-day="<?php echo (int)$dow; ?>">
+                                <option value="0"><?php bakery_te('standing_routes.no_driver'); ?></option>
+                                <?php foreach ($boardDrivers as $did => $info):
+                                    if ($info['archived']) {
+                                        continue;
+                                    } ?>
+                                    <option value="<?php echo (int)$did; ?>"><?php echo bakery_sr_h($info['name']); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </td>
+                        <td class="srb-week-state" aria-live="polite"></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+            <footer class="srb-dialog-foot">
+                <button type="submit" value="close" class="sr-btn sr-btn-go"><?php bakery_te('standing_routes.board_done'); ?></button>
+            </footer>
+        </form>
+    </dialog>
 <?php endif; ?>
+    <div class="sr-toast" id="sr-toast" role="status" aria-live="polite" hidden></div>
 </div>
-
-
 
 <script src="<?php echo bakery_asset_href('includes/standing_routes.js'); ?>" defer></script>
-
 
 <?php require_once 'includes/footer.php'; ?>

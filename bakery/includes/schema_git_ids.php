@@ -128,4 +128,5 @@ return [
     '125_carry_only_real_misses',
     '127_customer_archive',
     '128_counted_separately_items',
+    '129_lead_signups',
 ];

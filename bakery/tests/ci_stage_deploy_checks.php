@@ -201,8 +201,8 @@ foreach (['stage-main' => $mainWf, 'stage-branch' => $branchWf] as $name => $bod
     $names = array_unique($secrets[1]);
     sort($names);
     $assert(
-        $names === ['STAGING_SFTP_HOST', 'STAGING_SFTP_PASSWORD', 'STAGING_SFTP_REMOTE_ROOT', 'STAGING_SFTP_USER'],
-        "$name reads only the four Staging secrets"
+        $names === ['STAGING', 'STAGING_SFTP_HOST', 'STAGING_SFTP_PASSWORD', 'STAGING_SFTP_REMOTE_ROOT', 'STAGING_SFTP_USER'],
+        "$name reads only the Staging secrets (four, or the one STAGING bundle)"
     );
     $inline = array_filter(explode("\n", $body), function ($line) {
         return preg_match('/\$\{\{\s*(inputs|github\.event)\./', $line) === 1

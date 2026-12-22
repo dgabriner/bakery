@@ -118,7 +118,13 @@ function bakery_standing_zone_fallback_name(int $dow, string $zoneKey): ?string
 }
 
 /**
- * @param array<string,int> $driversByName lowercase name => id
+ * A usual driver is suggested only while active ($driversByName lists active
+ * drivers), so "Apply" never targets an archived driver. The zone fallback is
+ * suggested only on a day the store actually has deliveries or standing orders
+ * (a store that is never delivered on Sunday gets no Sunday suggestion), and
+ * never against a standing driver who has delivered there in the window.
+ *
+ * @param array<string,int> $driversByName lowercase name => id, active drivers only
  * @param list<array{driver_id:int,name:string,visits:int}> $mix
  * @return array{
  *   status:string,
@@ -166,11 +172,23 @@ function bakery_standing_route_decide(
         : null;
     $fuzzy = bakery_standing_zone_is_fuzzy($dow, $zoneKey);
 
+    $usualActive = $usualId !== null && in_array($usualId, array_map('intval', array_values($driversByName)), true);
+    $hasDemand = $total > 0 || $hasStandingOrders;
+    // A standing driver who really delivers here is not overruled by a zone guess.
+    $standingDrives = false;
+    foreach ($mix as $row) {
+        if ($standingDriverId !== null && (int)$row['driver_id'] === $standingDriverId && (int)$row['visits'] > 0) {
+            $standingDrives = true;
+        }
+    }
+    $zoneMaySuggest = $hasDemand && (!$standingDrives || $fallbackId === $standingDriverId);
+
     $base = [
         'usual_share' => $share,
         'usual_visits' => $usualVisits,
         'usual_driver_id' => $usualId,
         'usual_name' => $usualName,
+        'usual_archived' => $usualId !== null && !$usualActive,
     ];
 
     if ($juanId !== null && $usualId !== null && $usualId === $juanId) {
@@ -187,7 +205,7 @@ function bakery_standing_route_decide(
     $reasonKey = 'standing_routes.reason_empty';
     $reasonParams = [];
 
-    if ($usualId !== null && $usualId !== $juanId) {
+    if ($usualId !== null && $usualActive && $usualId !== $juanId) {
         $suggestId = $usualId;
         $reasonKey = 'standing_routes.reason_usual';
         $reasonParams = [
@@ -197,7 +215,7 @@ function bakery_standing_route_decide(
         ];
     } elseif ($fuzzy) {
         $reasonKey = 'standing_routes.reason_fuzzy';
-    } elseif ($fallbackId !== null && $fallbackId !== $juanId) {
+    } elseif ($fallbackId !== null && $fallbackId !== $juanId && $zoneMaySuggest) {
         $suggestId = $fallbackId;
         $reasonKey = 'standing_routes.reason_zone';
         $reasonParams = ['driver' => $fallbackName !== null ? ucfirst($fallbackName) : ''];
@@ -212,6 +230,11 @@ function bakery_standing_route_decide(
         if ($standingDriverId !== null) {
             $status = 'keep';
             $reasonKey = 'standing_routes.reason_keep';
+        } elseif ($usualId !== null && !$usualActive && $usualId !== $juanId) {
+            // The usual driver has been archived and nothing else stands out.
+            $status = 'ask';
+            $reasonKey = 'standing_routes.reason_usual_archived';
+            $reasonParams = ['driver' => (string)$usualName];
         } elseif ($fuzzy || $reasonKey === 'standing_routes.reason_split' || $reasonKey === 'standing_routes.reason_fuzzy') {
             $status = 'ask';
         } elseif ($hasStandingOrders) {
@@ -331,25 +354,41 @@ function bakery_standing_route_save(PDO $db, int $customerId, int $driverId, int
 }
 
 /**
+ * Store-by-store comparison of standing, usual driver and standing orders.
+ * Pass $onlyCustomerId to analyse one store (the page re-renders one row after a save).
+ *
  * @return array{
  *   bounds: array{0:string,1:string},
  *   stores: list<array<string,mixed>>,
- *   summary: array<string,int>
+ *   summary: array<string,int>,
+ *   drivers: list<array<string,mixed>>,
+ *   driver_names: array<int,string>,
+ *   archived_ids: array<int,bool>
  * }
  */
-function bakery_standing_route_store_analysis(PDO $db): array
+function bakery_standing_route_store_analysis(PDO $db, ?int $onlyCustomerId = null): array
 {
     [$from, $to] = bakery_standing_route_history_bounds();
     $origin = bakery_sfb_ops_origin_clause('c', $db);
+    $only = $onlyCustomerId !== null ? ' AND c.id = ' . (int)$onlyCustomerId . ' ' : '';
 
+    // Active drivers are the only ones offered or suggested. Archived drivers
+    // still need a name: history and old standing rows can point at them.
     $drivers = bakery_get_drivers($db);
-    $driversById = [];
+    $driverNames = [];
+    $archivedIds = [];
+    foreach (bakery_get_drivers($db, true) as $driver) {
+        $driverNames[(int)$driver['id']] = (string)$driver['name'];
+        if ((int)($driver['archived'] ?? 0) === 1) {
+            $archivedIds[(int)$driver['id']] = true;
+        }
+    }
     $driversByName = [];
     $juanId = null;
     foreach ($drivers as $driver) {
         $id = (int)$driver['id'];
         $name = (string)$driver['name'];
-        $driversById[$id] = $name;
+        $driverNames[$id] = $name;
         $driversByName[strtolower($name)] = $id;
         if (strtolower($name) === 'juan') {
             $juanId = $id;
@@ -359,7 +398,7 @@ function bakery_standing_route_store_analysis(PDO $db): array
     $customers = $db->query("
         SELECT c.id, c.name, COALESCE(c.zone, '') AS zone
         FROM customers c
-        WHERE c.is_active = 1 $origin
+        WHERE c.is_active = 1 $origin $only
         ORDER BY
             CASE WHEN c.zone IS NULL OR c.zone = '' THEN 'ZZZ' ELSE c.zone END,
             c.name
@@ -370,7 +409,7 @@ function bakery_standing_route_store_analysis(PDO $db): array
         SELECT sr.customer_id, sr.driver_id, sr.day_of_week
         FROM standing_routes sr
         JOIN customers c ON c.id = sr.customer_id
-        WHERE 1=1 $origin
+        WHERE 1=1 $origin $only
     ")->fetchAll(PDO::FETCH_ASSOC);
     foreach ($standingRows as $row) {
         $day = bakery_normalize_standing_day((int)$row['day_of_week']);
@@ -384,7 +423,7 @@ function bakery_standing_route_store_analysis(PDO $db): array
             SELECT so.customer_id, so.day_of_week, SUM(so.quantity) AS units
             FROM standing_orders so
             JOIN customers c ON c.id = so.customer_id
-            WHERE so.quantity > 0 $origin
+            WHERE so.quantity > 0 $origin $only
             GROUP BY so.customer_id, so.day_of_week
         ")->fetchAll(PDO::FETCH_ASSOC);
         foreach ($orderRows as $row) {
@@ -406,7 +445,7 @@ function bakery_standing_route_store_analysis(PDO $db): array
         JOIN customers c ON c.id = ord.customer_id
         WHERE doa.delivery_date BETWEEN ? AND ?
           AND COALESCE(doa.delivery_status, 'pending') <> 'cancelled'
-          $origin
+          $origin $only
         GROUP BY WEEKDAY(doa.delivery_date) + 1, ord.customer_id, doa.driver_id
     ");
     $histStmt->execute([$from, $to]);
@@ -416,7 +455,7 @@ function bakery_standing_route_store_analysis(PDO $db): array
         $did = (int)$row['driver_id'];
         $history[$cid][$dow][] = [
             'driver_id' => $did,
-            'name' => $driversById[$did] ?? ('#' . $did),
+            'name' => $driverNames[$did] ?? ('#' . $did),
             'visits' => (int)$row['visits'],
         ];
     }
@@ -452,8 +491,19 @@ function bakery_standing_route_store_analysis(PDO $db): array
                 $juanId,
                 $driversByName
             );
+            $standingArchived = $standingId !== null && isset($archivedIds[$standingId]);
+            if ($standingArchived) {
+                // Standing still names an archived driver. The route builder
+                // cannot use it, so this day always needs a new driver.
+                $cell['status'] = 'change';
+                $cell['reason_key'] = 'standing_routes.reason_standing_archived';
+                $cell['reason_params'] = ['driver' => $driverNames[$standingId] ?? ('#' . $standingId)];
+                $cell['applyable'] = !empty($cell['suggest_driver_id'])
+                    && (int)$cell['suggest_driver_id'] !== $standingId;
+            }
             $cell['standing_driver_id'] = $standingId;
-            $cell['standing_name'] = $standingId ? ($driversById[$standingId] ?? null) : null;
+            $cell['standing_name'] = $standingId ? ($driverNames[$standingId] ?? null) : null;
+            $cell['standing_archived'] = $standingArchived;
             $cell['has_orders'] = $hasOrders;
             $cell['order_units'] = $orderUnits[$cid][$dow] ?? 0;
             $cell['mix'] = $mix;
@@ -481,13 +531,15 @@ function bakery_standing_route_store_analysis(PDO $db): array
         'stores' => $stores,
         'summary' => $summary,
         'drivers' => $drivers,
+        'driver_names' => $driverNames,
+        'archived_ids' => $archivedIds,
     ];
 }
 
 function bakery_standing_route_apply_suggestions(PDO $db, int $customerId, ?int $onlyDay = null): int
 {
     bakery_require_role(['administrator', 'manager']);
-    $analysis = bakery_standing_route_store_analysis($db);
+    $analysis = bakery_standing_route_store_analysis($db, $customerId);
     $applied = 0;
     foreach ($analysis['stores'] as $store) {
         if ((int)$store['id'] !== $customerId) {

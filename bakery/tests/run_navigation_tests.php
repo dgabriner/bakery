@@ -432,4 +432,17 @@ navigation_test_assert(substr_count($fullModeNav, '<details class="bakery-nav__g
 $managerWithMode = navigation_test_render_nav('manager', 'manager', 'driver');
 navigation_test_assert(strpos($managerWithMode, 'name="bakery_admin_mode"') === false, 'manager navigation does not offer admin workspace modes');
 
+// #233: every menu stays inside the screen; the long admin menu can be searched.
+$menusJs = (string)file_get_contents(dirname(__DIR__) . '/includes/nav_menus.js');
+$navCssAll = (string)file_get_contents(dirname(__DIR__) . '/css/nav.css');
+navigation_test_assert(strpos($fullModeNav, 'data-nav-find-input') !== false, 'admin menu has Find a page');
+navigation_test_assert(strpos($fullModeNav, 'includes/nav_menus.js') !== false && strpos($managerNav, 'includes/nav_menus.js') !== false, 'staff menus load nav_menus.js');
+navigation_test_assert(strpos($fullModeNav, 'bakery-nav__panel--wide') !== false, 'admin groups with more than eight pages open wide');
+navigation_test_assert(preg_match('/class="bakery-nav__panel[^"]*" data-nav-popover/', $fullModeNav) === 1, 'admin dropdown panels are fitted to the screen');
+navigation_test_assert(strpos($managerNav, 'bakery-nav__more-sheet bakery-nav__more-sheet--manager" data-nav-popover') !== false, 'manager More is fitted to the screen');
+navigation_test_assert(substr_count($managerNav, 'class="bakery-nav__more-column"') === 3, 'manager More shows one column per tool group');
+navigation_test_assert(strpos($menusJs, '--nav-pop-max') !== false && strpos($menusJs, '--sf-nav-bottom') !== false, 'nav_menus.js measures the room left on screen');
+navigation_test_assert(preg_match('/\.bakery-nav--ops \.bakery-nav__panel \{[^}]*max-height:\s*var\(--nav-pop-max[^}]*overflow-y:\s*auto/s', $navCssAll) === 1, 'admin dropdown panels scroll inside the screen');
+navigation_test_assert(preg_match('/\.bakery-nav--manager \.bakery-nav__more-sheet \{[^}]*max-height:\s*var\(--nav-pop-max/s', $navCssAll) === 1, 'manager More scrolls inside the screen');
+
 exit($failed === 0 ? 0 : 1);
