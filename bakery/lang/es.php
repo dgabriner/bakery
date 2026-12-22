@@ -8107,6 +8107,15 @@ return [
     'delivery_manager.model.start_point_none' => 'Sin definir: la primera parada',
     'delivery_manager.model_body' => 'Los tiempos en parada y de manejo se aprenden de las fotos y confirmaciones de entrega. Mientras una tienda o un trayecto entre dos tiendas no tenga suficiente historial, se usan estos valores.',
 
+    'drivers.order_fill_title_one' => ':count parada no tiene lugar en su ruta',
+    'drivers.order_fill_title_many' => ':count paradas no tienen lugar en sus rutas',
+    'drivers.order_fill_body' => 'Las rutas nuevas ponen estas paradas al final, así que el repartidor empieza el día reordenándolas. Colóquelas donde cada repartidor las entregó ese día de la semana en las últimas 8 semanas. Las paradas que ya tienen lugar lo conservan, y después puede arrastrar cualquier parada.',
+    'drivers.order_fill_route' => ':driver · :day: :missing de :stops',
+    'drivers.order_fill_button' => 'Ordenarlas según rutas recientes',
+    'drivers.order_fill_confirm' => "¿Colocar cada parada que aún no tiene lugar, según las rutas recientes de cada repartidor?\n\nLas paradas que ya tienen lugar conservan su orden.",
+    'drivers.order_fill_working' => 'Colocando paradas…',
+    'drivers.order_fill_done' => ':stops paradas colocadas en :routes rutas.',
+
     'ux.stage.demand' => 'Demanda',
     'ux.stage.production' => 'Producción',
     'ux.stage.pack' => 'Empaque',

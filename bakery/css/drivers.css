@@ -8,6 +8,15 @@
 .page-header { background: #fbf8f4; padding: 14px 20px; border-radius: 10px; margin-bottom: 16px; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 20px; }
 .page-header h1 { margin: 0; color: #513628; font-size: 1.6rem; }
 .page-header p { margin: 0; color: #807165; }
+.order-fill { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; margin-bottom: 16px; padding: 14px 18px; background: #fff7e6; border: 1px solid #f0d9a8; border-left: 4px solid #c98a1a; border-radius: 8px; }
+.order-fill-text { flex: 1 1 420px; min-width: 0; }
+.order-fill h2 { margin: 0 0 4px; font-size: 1.05rem; color: #513628; }
+.order-fill p { margin: 0; color: #5f4a3c; }
+.order-fill-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.order-fill-list li { padding: 3px 10px; background: #fff; border: 1px solid #ecd9b3; border-radius: 999px; font-size: 0.85rem; color: #513628; }
+.order-fill-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.order-fill-actions .btn { min-height: 44px; }
+.order-fill-status { min-height: 1.2em; font-size: 0.9rem; color: #3f6b2f; }
 
 .drivers-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; align-items: start; }
 
