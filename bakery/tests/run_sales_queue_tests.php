@@ -59,9 +59,14 @@ $nextId = (int)$db->lastInsertId();
 $insert->execute(['Queue Never', 'Eve', '4155550205', '50 Howard St', 'SoMa', '', 'new', 'New', $marker . 'NEVER', 'Call', $today]);
 $neverId = (int)$db->lastInsertId();
 
-$db->prepare('INSERT INTO lead_activity (lead_id, activity_date, note) VALUES (?, ?, ?)')->execute([$todayId, '2026-12-01', 'Older visit']);
-$db->prepare('INSERT INTO lead_activity (lead_id, activity_date, note) VALUES (?, ?, ?)')->execute([$todayId, '2026-12-10', 'Newest visit']);
-$db->prepare('INSERT INTO lead_activity (lead_id, activity_date, note) VALUES (?, ?, ?)')->execute([$overdueId, '2026-12-18', 'Called']);
+$activity = $db->prepare('INSERT INTO lead_activity (lead_id, activity_date, user_id, note, stage_from, stage_to) VALUES (?, ?, ?, ?, ?, ?)');
+$activity->execute([$todayId, '2026-12-01', 1, 'Older visit', null, null]);
+$activity->execute([$todayId, '2026-12-10', 1, 'Newest visit', null, null]);
+$activity->execute([$todayId, '2026-12-21', 1, null, null, 'New']);
+$activity->execute([$overdueId, '2026-12-18', 1, 'Called', null, null]);
+$activity->execute([$neverId, '2026-12-22', 1, null, null, 'New']);
+$activity->execute([$longId, '2026-12-22', 1, 'Zone set to Mission', null, null]);
+$activity->execute([$longId, '2026-12-22', 1, 'Merged lead SFL-Q-DROP into this lead.', null, null]);
 
 sales_queue_assert(bakery_sales_queue_bucket(['next_action_date' => $today], $today) === 'today', 'a lead due today lands in Today');
 sales_queue_assert(bakery_sales_queue_bucket(['next_action_date' => '2026-12-19'], $today) === 'overdue', 'a lead due 3 days ago lands in Overdue');
@@ -103,9 +108,10 @@ $byId = [];
 foreach (bakery_sales_queue_rows($db, $today) as $row) {
     $byId[(int)$row['id']] = $row;
 }
-sales_queue_assert(substr((string)($byId[$todayId]['last_touch'] ?? ''), 0, 10) === '2026-12-10', 'last touch is the newest activity row');
-sales_queue_assert(($byId[$todayId]['touch_label'] ?? '') === bakery_t('sales_home.touch_days', ['days' => '12']), 'newest activity 12 days ago reads as 12 days');
-sales_queue_assert(($byId[$neverId]['touch_label'] ?? '') === bakery_t('sales_home.touch_never'), 'a lead with no activity shows never');
+sales_queue_assert(substr((string)($byId[$todayId]['last_touch'] ?? ''), 0, 10) === '2026-12-10', 'last touch is the newest contact row');
+sales_queue_assert(($byId[$todayId]['touch_label'] ?? '') === bakery_t('sales_home.touch_days', ['days' => '12']), 'newest contact 12 days ago reads as 12 days');
+sales_queue_assert(($byId[$neverId]['touch_label'] ?? '') === bakery_t('sales_home.touch_never'), 'an import-style row does not count as a touch');
+sales_queue_assert(($byId[$longId]['touch_label'] ?? '') === bakery_t('sales_home.touch_never'), 'a clean-up row does not count as a touch');
 sales_queue_assert(($byId[$longId]['phone_display'] ?? 'x') === '', 'a lead with no phone is marked');
 sales_queue_assert(($byId[$longId]['address_display'] ?? 'x') === '', 'a lead with no address is marked');
 
@@ -119,16 +125,33 @@ for ($i = 1; $i <= 12; $i++) {
 $capped = bakery_sales_queue_route_url($many);
 sales_queue_assert(substr_count($capped, 'Stop') === BAKERY_SALES_QUEUE_ROUTE_STOPS, 'route link keeps at most 9 stops');
 
+$db->prepare('UPDATE leads SET phone = ?, email = ?, contact_channel = ?, contact_name = ?, next_action = ?, stage = ?, notes = ? WHERE id = ?')
+    ->execute(['4155550201', 'ann@example.test', '4155550201 ann@example.test', 'Ann', 'Call', 'New', 'Keep this note', $todayId]);
+$beforeLead = $db->query('SELECT phone, email, contact_channel, contact_name, next_action, stage, notes FROM leads WHERE id = ' . $todayId)->fetch(PDO::FETCH_ASSOC);
 $beforeActs = (int)$db->query('SELECT COUNT(*) FROM lead_activity WHERE lead_id = ' . $todayId)->fetchColumn();
 $beforeDate = (string)$db->query('SELECT next_action_date FROM leads WHERE id = ' . $todayId)->fetchColumn();
 $snooze = bakery_sales_queue_snooze($db, $todayId, 1, $today);
 $afterDate = substr((string)$db->query('SELECT next_action_date FROM leads WHERE id = ' . $todayId)->fetchColumn(), 0, 10);
 $afterActs = (int)$db->query('SELECT COUNT(*) FROM lead_activity WHERE lead_id = ' . $todayId)->fetchColumn();
+$afterLead = $db->query('SELECT phone, email, contact_channel, contact_name, next_action, stage, notes FROM leads WHERE id = ' . $todayId)->fetch(PDO::FETCH_ASSOC);
 sales_queue_assert(!empty($snooze['ok']), 'snooze succeeds');
 sales_queue_assert($beforeDate === $today && $afterDate === '2026-12-29', 'snooze moves the date by 7 days');
 sales_queue_assert($afterActs === $beforeActs + 1, 'snooze writes exactly one activity row');
-$otherDate = substr((string)$db->query('SELECT next_action_date FROM leads WHERE id = ' . $overdueId)->fetchColumn(), 0, 10);
-sales_queue_assert($otherDate === '2026-12-19', 'snooze does not change a different lead');
+sales_queue_assert($beforeLead === $afterLead, 'snooze leaves phone, email, contact, stage, and notes unchanged');
+$touchAfter = null;
+foreach (bakery_sales_queue_rows($db, $today) as $row) {
+    if ((int)$row['id'] === $todayId) {
+        $touchAfter = substr((string)($row['last_touch'] ?? ''), 0, 10);
+    }
+}
+sales_queue_assert($touchAfter === '2026-12-10', 'a snooze row does not become the last touch');
+$overdueBefore = $db->query('SELECT phone, email, contact_channel, contact_name, next_action, stage, notes, next_action_date FROM leads WHERE id = ' . $overdueId)->fetch(PDO::FETCH_ASSOC);
+$overdueSnooze = bakery_sales_queue_snooze($db, $overdueId, 1, $today);
+$overdueAfter = substr((string)$db->query('SELECT next_action_date FROM leads WHERE id = ' . $overdueId)->fetchColumn(), 0, 10);
+sales_queue_assert(!empty($overdueSnooze['ok']) && $overdueAfter === '2026-12-29', 'an overdue lead snoozes to today plus 7 days');
+sales_queue_assert(($overdueBefore['next_action_date'] ?? '') === '2026-12-19', 'the overdue fixture started 3 days late');
+$nextBefore = substr((string)$db->query('SELECT next_action_date FROM leads WHERE id = ' . $nextId)->fetchColumn(), 0, 10);
+sales_queue_assert($nextBefore === '2026-12-27', 'snooze does not change a different lead');
 
 $homeSrc = (string)file_get_contents($root . '/sales_home.php');
 $boardSrc = (string)file_get_contents($root . '/includes/sales_pipeline_board.php');
@@ -180,6 +203,7 @@ echo "NOTE  Sales Home request statements on main: " . BAKERY_SALES_HOME_STATEME
 sales_queue_assert($newCount === $extraCount, 'adding a lead does not add a Sales Home query');
 sales_queue_assert($newCount <= 6, 'new Sales Home data path stays a small fixed statement count');
 sales_queue_assert(BAKERY_SALES_HOME_STATEMENTS_BEFORE === 12, 'before count recorded from the main Sales Home request is 12');
+sales_queue_assert(strpos((string)file_get_contents($root . '/includes/sales_queue.php'), 'bakery_sales_queue_touch_sql') !== false, 'last touch uses the shared contact-touch helper');
 
 $db->prepare('DELETE FROM lead_activity WHERE lead_id IN (SELECT id FROM leads WHERE external_id LIKE ?)')->execute([$marker . '%']);
 $db->prepare('DELETE FROM leads WHERE external_id LIKE ?')->execute([$marker . '%']);

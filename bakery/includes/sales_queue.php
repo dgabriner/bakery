@@ -185,7 +185,77 @@ function bakery_sales_queue_touch_label(?string $lastTouch, string $today): stri
 }
 
 /**
- * One leads query, with last touch taken from the newest activity row
+ * True when loop 06's kind column is installed. One SHOW COLUMNS per request.
+ */
+function bakery_sales_queue_activity_has_kind(PDO $db): bool
+{
+    static $ready = null;
+    if ($ready !== null) {
+        return $ready;
+    }
+    try {
+        $cols = $db->query('SHOW COLUMNS FROM lead_activity')->fetchAll(PDO::FETCH_COLUMN) ?: [];
+        $ready = in_array('kind', $cols, true);
+    } catch (Throwable $e) {
+        $ready = false;
+    }
+    return $ready;
+}
+
+/**
+ * SQL that is true for a contact touch on lead_activity alias $alias.
+ *
+ * A touch is a call, visit, text, email, or a loop 06 one-tap kind, logged
+ * by any signed-in person. Creation rows, import rows, snooze rows, and
+ * clean-up rows do not count. Loop 08 should call this same helper.
+ */
+function bakery_sales_queue_touch_sql(PDO $db, string $alias = 'a'): string
+{
+    if ($alias !== '' && preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $alias) !== 1) {
+        throw new InvalidArgumentException('Invalid activity alias');
+    }
+    $col = static function (string $name) use ($alias): string {
+        return ($alias !== '' ? $alias . '.' : '') . $name;
+    };
+    $system = [
+        $col('note') . " LIKE 'Merged lead %'",
+        $col('note') . " LIKE 'Se unió el lead %'",
+        $col('note') . " LIKE 'Converted to customer %'",
+        $col('note') . " LIKE 'Convertido al cliente %'",
+        $col('note') . " LIKE 'Sample drop order %'",
+        $col('note') . " LIKE 'Pedido de muestra %'",
+        $col('note') . " LIKE 'Sign-up link made%'",
+        $col('note') . " LIKE 'Enlace de registro creado%'",
+        $col('note') . " LIKE 'Signed up through %'",
+        $col('note') . " LIKE 'Se registró con el enlace %'",
+        $col('note') . " LIKE 'Deliveries confirmed:%'",
+        $col('note') . " LIKE 'Entregas confirmadas:%'",
+        $col('note') . " LIKE 'Snoozed %'",
+        $col('note') . " LIKE 'Pospuesto %'",
+        $col('note') . " LIKE 'sales_home.snooze_note%'",
+        $col('note') . " LIKE 'Zone set to %'",
+        $col('note') . " LIKE 'Zona puesta %'",
+        $col('note') . " LIKE 'Linked to customer %'",
+        $col('note') . " LIKE 'Ligado al cliente %'",
+        $col('note') . " LIKE 'Marked lost:%'",
+        $col('note') . " LIKE 'Marcado perdido:%'",
+        $col('note') . " LIKE 'Archived%'",
+    ];
+    $notSystem = 'NOT (' . implode(' OR ', $system) . ')';
+    $signedIn = $col('user_id') . ' IS NOT NULL';
+    $humanNote = $col('note') . " IS NOT NULL AND " . $col('note') . " <> '' AND " . $notSystem;
+    if (bakery_sales_queue_activity_has_kind($db)) {
+        $kinds = "'visit','call','text','email','sample','no_answer','not_interested'";
+        return '(' . $signedIn . ' AND ('
+            . $col('kind') . ' IN (' . $kinds . ')'
+            . ' OR ((' . $col('kind') . " IS NULL OR " . $col('kind') . " = '') AND " . $humanNote . ')'
+            . '))';
+    }
+    return '(' . $signedIn . ' AND ' . $humanNote . ')';
+}
+
+/**
+ * One leads query, with last touch taken from the newest contact row
  * in the same statement. No per-row queries.
  *
  * @return list<array<string, mixed>>
@@ -201,10 +271,11 @@ function bakery_sales_queue_rows(PDO $db, string $today): array
     }
     $horizon = bakery_sales_queue_shift($today, BAKERY_SALES_QUEUE_NEXT_DAYS);
     $joinZone = function_exists('table_exists') && table_exists($db, 'zones');
+    $touchSql = bakery_sales_queue_touch_sql($db, 'a');
     $sql = 'SELECT l.id, l.external_id, l.customer_name, l.phone, l.contact_channel, l.address,
                    l.neighborhood, l.stage, l.next_action, l.next_action_date, l.zone_id, l.notes'
         . ($joinZone ? ', z.name AS zone_name' : ', NULL AS zone_name')
-        . ', (SELECT MAX(a.activity_date) FROM lead_activity a WHERE a.lead_id = l.id) AS last_touch'
+        . ', (SELECT MAX(a.activity_date) FROM lead_activity a WHERE a.lead_id = l.id AND ' . $touchSql . ') AS last_touch'
         . ', (SELECT a2.note FROM lead_activity a2
               WHERE a2.lead_id = l.id AND a2.note IS NOT NULL AND a2.note <> \'\'
               ORDER BY a2.activity_date DESC, a2.id DESC LIMIT 1) AS last_note
@@ -307,7 +378,7 @@ function bakery_sales_queue_plan(PDO $db, string $today, bool $showLong = false)
 
 /**
  * Move one lead's next action out by the snooze window and write one activity row.
- * Uses the public save and log helpers. Never updates a batch of leads.
+ * Changes only the follow-up date. Never updates a batch of leads.
  *
  * @return array{ok:bool,error?:string,next_action_date?:string}
  */
@@ -328,40 +399,28 @@ function bakery_sales_queue_snooze(PDO $db, int $leadId, int $userId, string $to
         return ['ok' => false, 'error' => 'not_found'];
     }
     $current = bakery_sales_leads_date_only($lead['next_action_date'] ?? null);
-    $base = $current ?? $today;
+    $base = ($current !== null && $current > $today) ? $current : $today;
     $next = bakery_sales_queue_shift($base, BAKERY_SALES_QUEUE_SNOOZE_DAYS);
-    $input = bakery_sales_leads_workspace_input($db, [
-        'internal_id' => (string)$leadId,
-        'external_id' => (string)($lead['external_id'] ?? ''),
-        'name' => (string)($lead['customer_name'] ?? ''),
-        'type' => (string)($lead['lead_type'] ?? ''),
-        'address' => (string)($lead['address'] ?? ''),
-        'neighborhood' => (string)($lead['neighborhood'] ?? ''),
-        'cuisine' => (string)($lead['cuisine'] ?? ''),
-        'website' => (string)($lead['website'] ?? ''),
-        'contact_channel' => (string)($lead['contact_channel'] ?? ''),
-        'contact_verified' => (string)($lead['contact_verified'] ?? ''),
-        'current_supplier' => (string)($lead['current_supplier'] ?? ''),
-        'route_fit' => (string)($lead['route_fit'] ?? ''),
-        'fit_score' => (string)($lead['fit_score'] ?? ''),
-        'fit_reason' => (string)($lead['fit_reason'] ?? ''),
-        'priority' => (string)($lead['priority'] ?? ''),
-        'stage' => $stage !== '' ? $stage : 'New',
-        'next_action' => (string)($lead['next_action'] ?? ''),
-        'next_action_date' => $next,
-        'notes' => (string)($lead['notes'] ?? ''),
-        'source' => (string)($lead['source'] ?? ''),
-        'source_url' => (string)($lead['source_url'] ?? ''),
-        'last_updated' => $today,
-        'zone_id' => (string)($lead['zone_id'] ?? ''),
-        'change_note' => bakery_t('sales_home.snooze_note', [
-            'days' => (string)BAKERY_SALES_QUEUE_SNOOZE_DAYS,
-            'date' => $next,
-        ]),
+    $note = bakery_t('sales_home.snooze_note', [
+        'days' => (string)BAKERY_SALES_QUEUE_SNOOZE_DAYS,
+        'date' => $next,
     ]);
-    $saved = bakery_sales_leads_save($db, $input, $userId);
-    if (empty($saved['ok'])) {
-        return ['ok' => false, 'error' => (string)($saved['error'] ?? 'save_failed')];
+    $db->beginTransaction();
+    try {
+        $upd = $db->prepare('UPDATE leads SET next_action_date = ?, last_updated = ? WHERE id = ?');
+        $upd->execute([$next, $today, $leadId]);
+        if ($upd->rowCount() !== 1) {
+            $db->rollBack();
+            return ['ok' => false, 'error' => 'not_found'];
+        }
+        bakery_sales_leads_log($db, $leadId, $userId, $note, null, null, $today);
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        error_log('sales queue snooze: ' . $e->getMessage());
+        return ['ok' => false, 'error' => 'save_failed'];
     }
     return ['ok' => true, 'next_action_date' => $next];
 }

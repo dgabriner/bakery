@@ -136,11 +136,11 @@ function bakery_sales_accounts_days_label(array $days): string
 
 function bakery_sales_accounts_delivered_sql(PDO $db, string $alias = 'do'): string
 {
-    $sql = $alias . ".status IN ('delivered', 'invoiced')";
-    if (function_exists('column_exists') && column_exists($db, 'daily_orders', 'delivery_confirmed_at')) {
-        $sql .= ' OR ' . $alias . '.delivery_confirmed_at IS NOT NULL';
+    unset($db);
+    if ($alias !== '' && preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $alias) !== 1) {
+        throw new InvalidArgumentException('Invalid order alias');
     }
-    return '(' . $sql . ')';
+    return '(' . $alias . ".status IN ('delivered', 'invoiced') OR " . $alias . '.delivery_confirmed_at IS NOT NULL)';
 }
 
 /**
@@ -180,7 +180,7 @@ function bakery_sales_accounts_rows(PDO $db, string $asOf): array
               AND dp.delivery_date <= '" . $asOf . "')"
         : '0';
 
-    $delivered = "(do.status IN ('delivered', 'invoiced') OR do.delivery_confirmed_at IS NOT NULL)";
+    $delivered = bakery_sales_accounts_delivered_sql($db, 'do');
     $pieceExpr = 'doi.quantity';
     $goodsJoin = '';
     $separateJoin = '';
