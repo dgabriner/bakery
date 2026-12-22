@@ -830,6 +830,10 @@ $giveDate = '2099-12-08';
 $giveProduct = (int)$db->query('SELECT id FROM products ORDER BY id LIMIT 1')->fetchColumn();
 $driverA = 1;
 $driverB = 2;
+$driverArchiveSnapshot = [];
+foreach ($db->query('SELECT id, COALESCE(archived, 0) AS archived FROM drivers') as $archiveRow) {
+    $driverArchiveSnapshot[(int)$archiveRow['id']] = (int)$archiveRow['archived'];
+}
 $db->prepare('UPDATE drivers SET archived = 0 WHERE id IN (1, 2)')->execute();
 $db->prepare('UPDATE drivers SET archived = 1 WHERE id NOT IN (1, 2)')->execute();
 // Driver B sits at the bakery corner. Two of A's 17 stops share that corner,
@@ -885,7 +889,10 @@ $assert($pickedIds === $cheapIds, 'the two give-away stops are the two nearest d
 $assert((int)($picked[0]['added'] ?? 0) <= (int)($picked[1]['added'] ?? 0), 'the first suggestion adds no more minutes than the second');
 $warnings = bakery_route_date_stop_limit_warnings($db, $giveDate);
 $assert($warnings !== [], 'the 17-stop date reports a stop-limit warning');
-$db->prepare('UPDATE drivers SET archived = 0 WHERE id NOT IN (1, 2)')->execute();
+$restoreArchive = $db->prepare('UPDATE drivers SET archived = ? WHERE id = ?');
+foreach ($driverArchiveSnapshot as $driverId => $archived) {
+    $restoreArchive->execute([$archived, $driverId]);
+}
 
 echo "\n=== " . ($fail === 0 ? 'OK' : 'FAILED') . " failures=$fail ===\n";
 exit($fail === 0 ? 0 : 1);

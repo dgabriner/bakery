@@ -67,23 +67,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 /** Short page text with an English fallback, so a missing key never shows its name. */
 function da_t(string $key, array $params = [], string $fallback = ''): string
 {
-    static $spanish = [
-        'reason_removed_prep' => 'Quitada en preparación por :name',
-        'reason_driver_archived' => 'repartidor archivado',
-        'reason_skip_restored' => 'Se restauró el día saltado',
-        'reason_new_store' => 'Tienda nueva',
-        'reason_no_standing' => 'Sin repartidor habitual',
-        'reason_not_on_route' => 'No está en la ruta de hoy',
-        'add_to_limit' => 'Agregar a :name → :stops',
-        'hidden_zero' => ':count sin piezas ocultas',
-        'giveaway' => 'Más baratas de ceder: :stores',
-        'giveaway_detail' => 'Solo es un consejo. Más baratas de ceder: :stores. Usa Mover para cambiar la ruta.',
-        'save_weekday_confirm' => '¿Hacer de las rutas de hoy las rutas habituales del :day? Las tiendas que no están en la ruta de hoy conservan su repartidor habitual del :day.',
-        'someone' => 'alguien',
-    ];
-    if ($fallback !== '' && function_exists('bakery_locale') && bakery_locale() === 'es' && isset($spanish[$key])) {
-        $fallback = $spanish[$key];
-    }
     return bakery_route_load_text('driver_assignment.ui.' . $key, $params, $fallback);
 }
 
@@ -244,9 +227,18 @@ try {
     foreach (bakery_unassigned_for_date($db, $selectedDate) as $gap) {
         $unassignedOrderIds[(int)$gap['daily_order_id']] = true;
     }
+    $archivedDriverIds = [];
+    foreach (bakery_get_drivers($db, true) as $driverRow) {
+        if ((int)($driverRow['archived'] ?? 0) === 1) {
+            $archivedDriverIds[(int)$driverRow['id']] = (string)$driverRow['name'];
+        }
+    }
 
     foreach ($dailyOrders as $order) {
-        if (isset($unassignedOrderIds[(int)$order['id']])) {
+        $assignedDriverId = (int)($order['assigned_driver_id'] ?? 0);
+        if (isset($unassignedOrderIds[(int)$order['id']]) || ($assignedDriverId > 0 && isset($archivedDriverIds[$assignedDriverId]))) {
+            $order['dated_driver_archived'] = $assignedDriverId > 0 && isset($archivedDriverIds[$assignedDriverId]) ? 1 : 0;
+            $order['dated_driver_name'] = $archivedDriverIds[$assignedDriverId] ?? (string)($order['assigned_driver_name'] ?? '');
             $unassignedOrders[] = $order;
             continue;
         }
@@ -346,19 +338,17 @@ try {
         ")->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    if (!$boardJson) {
-        $pageExceptions = bakery_ops_exceptions_for_date($db, $selectedDate, $pageReturnKey);
-        try {
-            $routedZeroReview = bakery_demand_review_build($db, $selectedDate, []);
-            $routedZero = bakery_demand_review_routed_zero_stops($routedZeroReview['customers'] ?? []);
-            $routedZeroCount = (int)($routedZero['count'] ?? 0);
-            $routedZeroHref = 'daily_orders.php?' . http_build_query([
-                'date' => $selectedDate,
-                'review' => 'routed_zero',
-            ]);
-        } catch (Throwable $routedZeroError) {
-            error_log('driver_assignment routed zero count: ' . $routedZeroError->getMessage());
-        }
+    $pageExceptions = bakery_ops_exceptions_for_date($db, $selectedDate, $pageReturnKey);
+    try {
+        $routedZeroReview = bakery_demand_review_build($db, $selectedDate, []);
+        $routedZero = bakery_demand_review_routed_zero_stops($routedZeroReview['customers'] ?? []);
+        $routedZeroCount = (int)($routedZero['count'] ?? 0);
+        $routedZeroHref = 'daily_orders.php?' . http_build_query([
+            'date' => $selectedDate,
+            'review' => 'routed_zero',
+        ]);
+    } catch (Throwable $routedZeroError) {
+        error_log('driver_assignment routed zero count: ' . $routedZeroError->getMessage());
     }
     $driverAppUse = bakery_driver_last_app_use($db);
     $routeLoadSettings = bakery_route_load_settings($db);
@@ -1252,11 +1242,20 @@ $rootNode = $dom->getElementById('da-board-root');
 if ($rootNode) {
     $boardRoot = (string)$dom->saveHTML($rootNode);
 }
+$selectedWeekStops = 0;
+foreach ($weekStrip as $weekDay) {
+    if (!empty($weekDay['selected'])) {
+        $selectedWeekStops = (int)$weekDay['stops'];
+        break;
+    }
+}
 header('Content-Type: application/json');
 echo json_encode([
     'success' => $boardRoot !== '',
     'html' => $boardRoot,
     'config' => $daConfig,
+    'week_stops' => $selectedWeekStops,
+    'week_stops_label' => $selectedWeekStops > 0 ? da_stops_label($selectedWeekStops) : '—',
 ]);
 exit;
 ?>
