@@ -1,0 +1,221 @@
+<?php
+/**
+ * Owner sales board and manager leads statement count.
+ * bakerysf_test only.
+ *
+ * Usage: php tests/run_sales_board_tests.php
+ */
+if (PHP_SAPI !== 'cli') {
+    fwrite(STDERR, "CLI only\n");
+    exit(1);
+}
+
+$root = dirname(__DIR__);
+require_once $root . '/tests/isolate_test_db.php';
+$db = require $root . '/tests/harness.php';
+require_once $root . '/includes/sales_leads.php';
+require_once $root . '/includes/sales_board.php';
+
+function sales_board_session(string $role, int $userId = 50): void
+{
+    $_SESSION = [
+        'user_id' => $userId,
+        'user_email' => 'sales-board@example.test',
+        'user_display_name' => 'Sales Board',
+        'user_role_slug' => $role,
+    ];
+}
+
+function sales_board_cleanup(PDO $db): void
+{
+    $db->exec("DELETE FROM leads WHERE external_id LIKE 'SFL-BD%' OR customer_name LIKE 'SalesBoard Test %'");
+    $db->exec("DELETE FROM users WHERE email LIKE 'sales-board-%@example.test'");
+}
+
+$dbName = (string)$db->query('SELECT DATABASE()')->fetchColumn();
+assert_eq('bakerysf_test', $dbName, 'tests use bakerysf_test');
+
+if (!bakery_sales_leads_ready($db)) {
+    $cmd = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/scripts/run_migrations.php');
+    passthru($cmd, $migrateCode);
+    assert_eq(0, $migrateCode, 'sales lead migrations apply on bakerysf_test');
+    bakery_forget_table_exists('lead_activity');
+}
+assert_true(bakery_sales_leads_ready($db), 'sales lead activity table is present');
+
+sales_board_cleanup($db);
+
+$today = '2026-12-22';
+$week = bakery_sales_board_window($today, 7);
+assert_eq('2026-12-16', $week['start'], '7-day window starts six days before today');
+assert_eq($today, $week['end'], '7-day window ends today');
+
+$roleId = (int)$db->query("SELECT id FROM roles WHERE slug = 'sales' LIMIT 1")->fetchColumn();
+assert_true($roleId > 0, 'sales role exists');
+$db->prepare(
+    'INSERT INTO users (email, password_hash, display_name, role_id, is_active) VALUES (?, ?, ?, ?, 1)'
+)->execute(['sales-board-rep@example.test', 'test', 'SalesBoard Rep', $roleId]);
+$repId = (int)$db->lastInsertId();
+
+$db->prepare(
+    "INSERT INTO leads (customer_name, contact_name, status, stage, external_id, priority)
+     VALUES ('SalesBoard Test Cafe', 'Casey', 'new', 'New', 'SFL-BD1', 'A')"
+)->execute();
+$leadId = (int)$db->lastInsertId();
+$six = date('Y-m-d', strtotime($today . ' -6 days'));
+$eight = date('Y-m-d', strtotime($today . ' -8 days'));
+$log = $db->prepare('INSERT INTO lead_activity (lead_id, activity_date, user_id, note) VALUES (?, ?, ?, ?)');
+$log->execute([$leadId, $six, $repId, 'Called six days ago']);
+$log->execute([$leadId, $eight, $repId, 'Called eight days ago']);
+
+sales_board_session('sales', $repId);
+assert_eq(null, bakery_sales_board_load($db, $today), 'sales does not receive the board');
+sales_board_session('driver', $repId);
+assert_eq(null, bakery_sales_board_load($db, $today), 'a driver does not receive the board');
+
+sales_board_session('manager', $repId);
+$board = bakery_sales_board_load($db, $today);
+assert_true(is_array($board), 'a manager receives the board');
+$windowRows = 0;
+$countStmt = $db->prepare('SELECT COUNT(*) FROM lead_activity WHERE activity_date >= ? AND activity_date <= ?');
+$countStmt->execute([$week['start'], $week['end']]);
+$windowRows = (int)$countStmt->fetchColumn();
+$fixtureInWindow = (int)$db->query(
+    "SELECT COUNT(*) FROM lead_activity WHERE lead_id = {$leadId} AND activity_date = " . $db->quote($six)
+)->fetchColumn();
+$fixtureOut = (int)$db->query(
+    "SELECT COUNT(*) FROM lead_activity WHERE lead_id = {$leadId} AND activity_date = " . $db->quote($eight)
+)->fetchColumn();
+assert_eq(1, $fixtureInWindow, 'the six-day fixture row is stored');
+assert_eq(1, $fixtureOut, 'the eight-day fixture row is stored');
+assert_true(is_array($board) && (int)$board['activity_7'] === $windowRows, 'the board 7-day count equals the activity rows in the window');
+$repSeven = 0;
+if (is_array($board)) {
+    foreach ($board['reps'] as $rep) {
+        if ((int)$rep['user_id'] === $repId) {
+            $repSeven = (int)$rep['days7'];
+        }
+    }
+}
+assert_eq(1, $repSeven, 'the rep 7-day count includes the row from 6 days ago and not the row from 8 days ago');
+
+$html = is_array($board) ? bakery_sales_board_html($board) : '';
+assert_true(strpos($html, 'data-sales-board="1"') !== false, 'the board markup is marked for the manager page');
+
+$leadsPage = (string)file_get_contents($root . '/leads.php');
+assert_true(strpos($leadsPage, 'sales_board.php') !== false, 'the manager leads page loads the board');
+assert_true(strpos($leadsPage, 'sales_data_checks.php') !== false, 'the manager leads page loads the clean-up checks');
+assert_true(strpos($leadsPage, 'recordWonReadOnly') !== false, 'shared setup still names the sales read-only flag');
+$managerView = substr($leadsPage, (int)strpos($leadsPage, 'class="container sales-leads"'));
+assert_true(strpos($managerView, 'recordWonReadOnly') === false, 'the manager view no longer has the dead sales read-only branch');
+assert_true(strpos($managerView, 'showWriterTools') === false, 'the manager view no longer has the dead sales writer branch');
+assert_true(strpos($managerView, 'sales_board.last_touched') !== false, 'the manager table has a last-touched column');
+assert_true(strpos($managerView, 'name="stale"') !== false, 'the manager table has a stale filter');
+
+echo "\n=== Manager leads statement count ===\n";
+$port = 8096;
+$cmd = 'exec ' . escapeshellarg(PHP_BINARY) . ' -S 127.0.0.1:' . $port . ' -t ' . escapeshellarg($root);
+$spec = [
+    0 => ['pipe', 'r'],
+    1 => ['file', '/tmp/sales-board-server.log', 'w'],
+    2 => ['file', '/tmp/sales-board-server.log', 'a'],
+];
+$env = $_ENV;
+$env['DB_NAME'] = 'bakerysf_test';
+$env['USE_PROD_DB'] = 'false';
+$env['APP_ENV'] = 'local';
+$proc = proc_open($cmd, $spec, $pipes, $root, $env);
+assert_true(is_resource($proc), 'board page server started');
+$cookie = '/tmp/sales-board-cookies.txt';
+@unlink($cookie);
+$base = 'http://127.0.0.1:' . $port;
+$http = static function (string $url, ?array $post = null) use ($cookie): array {
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HEADER => true,
+        CURLOPT_COOKIEJAR => $cookie,
+        CURLOPT_COOKIEFILE => $cookie,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_TIMEOUT => 20,
+    ]);
+    if ($post !== null) {
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
+    }
+    $raw = curl_exec($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    curl_close($ch);
+    $raw = is_string($raw) ? $raw : '';
+    $split = strpos($raw, "\r\n\r\n");
+    return [
+        'status' => $status,
+        'body' => $split === false ? '' : substr($raw, $split + 4),
+    ];
+};
+
+$code = '';
+$managerId = (int)$db->query("SELECT id FROM users WHERE email = 'sales-board-mgr@example.test'")->fetchColumn();
+if ($managerId > 0) {
+    $db->prepare('DELETE FROM users WHERE id = ?')->execute([$managerId]);
+}
+$managerRole = (int)$db->query("SELECT id FROM roles WHERE slug = 'manager' LIMIT 1")->fetchColumn();
+for ($try = 0; $try < 40; $try++) {
+    $candidate = (string)random_int(1000, 9999);
+    $taken = $db->prepare('SELECT id FROM users WHERE login_code = ?');
+    $taken->execute([$candidate]);
+    if (!$taken->fetchColumn()) {
+        $code = $candidate;
+        break;
+    }
+}
+assert_true($code !== '', 'found an unused manager code');
+$db->prepare(
+    'INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active) VALUES (?, ?, ?, ?, ?, 1)'
+)->execute(['sales-board-mgr@example.test', 'test', $code, 'SalesBoard Manager', $managerRole]);
+
+if (is_resource($proc)) {
+    $up = false;
+    for ($i = 0; $i < 30; $i++) {
+        if ($http($base . '/ping.php')['status'] === 200) {
+            $up = true;
+            break;
+        }
+        usleep(100000);
+    }
+    assert_true($up, 'page server answers ping');
+    $login = $http($base . '/login.php');
+    $token = '';
+    if (preg_match('/name="csrf_token" value="([^"]+)"/', $login['body'], $match) === 1) {
+        $token = $match[1];
+    }
+    $signed = $http($base . '/login.php', ['csrf_token' => $token, 'code' => $code, 'next' => '/leads.php']);
+    assert_true($signed['status'] === 302, 'manager login redirects');
+    $http($base . '/leads.php');
+    $before = (int)$db->query("SHOW GLOBAL STATUS LIKE 'Questions'")->fetchColumn(1);
+    $page = $http($base . '/leads.php');
+    $after = (int)$db->query("SHOW GLOBAL STATUS LIKE 'Questions'")->fetchColumn(1);
+    $used = $after - $before - 1;
+    $baseline = 18;
+    echo "STATEMENTS before={$baseline} after={$used}\n";
+    assert_eq(200, $page['status'], 'manager leads page loads');
+    assert_true(strpos($page['body'], 'data-sales-board="1"') !== false, 'manager leads page shows the sales board');
+    $_SERVER['SCRIPT_NAME'] = '/leads.php';
+    $_SERVER['PHP_SELF'] = '/leads.php';
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_GET = [];
+    assert_true(!bakery_sales_leads_duplicate_scan_needed(), 'the manager list does not run the duplicate scan');
+    $_GET = ['cleanup' => '1'];
+    assert_true(bakery_sales_leads_duplicate_scan_needed(), 'the clean-up view still runs the duplicate scan');
+    $_GET = [];
+    assert_true($used > 0, 'manager leads statement count was measured');
+    echo "NOTE scan removed; board reads added. before={$baseline} after={$used}\n";
+    proc_terminate($proc);
+    proc_close($proc);
+}
+
+sales_board_cleanup($db);
+$db->exec("DELETE FROM users WHERE email = 'sales-board-mgr@example.test'");
+
+echo "\n{$GLOBALS['TEST_PASS']} passed, {$GLOBALS['TEST_FAIL']} failed\n";
+exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);

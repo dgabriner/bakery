@@ -211,14 +211,15 @@ $zoned = bakery_sales_leads_import(
 );
 assert_eq(1, (int)$zoned['new'], 'zoned lead inserts');
 assert_eq(
-    $zoneId,
-    (int)$db->query("SELECT zone_id FROM leads WHERE external_id = 'SFL-TZ'")->fetchColumn(),
-    'route fit text links the delivery zone'
+    0,
+    (int)$db->query("SELECT COALESCE(zone_id, 0) FROM leads WHERE external_id = 'SFL-TZ'")->fetchColumn(),
+    'import leaves zone empty so the manager can apply a suggestion'
 );
 $zoneFiltered = array_column(bakery_sales_leads_list($db, ['zone' => (string)$zoneId]), 'external_id');
-assert_true(in_array('SFL-TZ', $zoneFiltered, true), 'zone filter returns the linked lead');
+assert_true(!in_array('SFL-TZ', $zoneFiltered, true), 'zone filter leaves out a lead whose zone was not applied');
 $unlinked = array_column(bakery_sales_leads_list($db, ['zone' => 'none']), 'external_id');
-assert_true(!in_array('SFL-TZ', $unlinked, true), 'unlinked zone filter leaves out the linked lead');
+assert_true(in_array('SFL-TZ', $unlinked, true), 'a lead with no zone stays in the no-zone filter');
+$db->prepare('UPDATE leads SET zone_id = ? WHERE external_id = ?')->execute([$zoneId, 'SFL-TZ']);
 
 $roleId = (int)$db->query("SELECT id FROM roles WHERE slug = 'manager' LIMIT 1")->fetchColumn();
 assert_true($roleId > 0, 'manager role exists for the activity user');
@@ -674,6 +675,46 @@ $round = bakery_sales_leads_import($db, bakery_sales_leads_export_csv($sflRows),
 assert_eq(0, (int)$round['new'], 'export then import adds 0');
 assert_eq(0, (int)$round['updated'], 'export then import updates 0');
 assert_eq(182, (int)$round['unchanged'], 'export uses the same columns the importer reads');
+
+echo "\n=== Duplicate folding and customer match ===\n";
+require_once $root . '/includes/sales_data_checks.php';
+$db->exec("DELETE FROM leads WHERE external_id LIKE 'SFL-DUP%' OR customer_name LIKE 'SalesLead Dup %'");
+$db->exec("DELETE FROM customers WHERE name LIKE 'SalesLead Dup %'");
+$dupInsert = $db->prepare(
+    'INSERT INTO leads (customer_name, contact_name, phone, address, notes, status, stage, external_id, contact_channel)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+);
+$dupInsert->execute(['Panadería La Rosa', 'Rosa', '4155550101', '18 Valencia Street', '', 'new', 'New', 'SFL-DUPA', '']);
+$rosaA = (int)$db->lastInsertId();
+$dupInsert->execute(['Panaderia la rosa', 'Rosa', '', '18 Valencia Street', '', 'new', 'New', 'SFL-DUPB', '415-555-0101']);
+$rosaB = (int)$db->lastInsertId();
+$dupInsert->execute(['Mission Oven', 'Oven', '', '18 Valencia Street', '', 'new', 'New', 'SFL-DUPC', '']);
+$oven = (int)$db->lastInsertId();
+$dupInsert->execute(['Valencia Market', 'Market', '', '18 Valencia Street', '', 'new', 'New', 'SFL-DUPD', '']);
+$market = (int)$db->lastInsertId();
+$dupIndex = bakery_sales_leads_duplicate_index($db);
+assert_true(in_array($rosaB, array_column($dupIndex[$rosaA] ?? [], 'id'), true), 'Panadería and Panaderia with the same address are duplicates');
+assert_true(!in_array($market, array_column($dupIndex[$oven] ?? [], 'id'), true), 'two stores on the same street are not duplicates');
+assert_eq('panaderia la rosa', bakery_sales_leads_normalize_match_text('Panadería La Rosa'), 'accent folding keeps the bakery name');
+
+$db->prepare('INSERT INTO customers (name, phone, address, is_active, archived_at) VALUES (?, ?, ?, 0, NOW())')
+    ->execute(['SalesLead Dup Archived', '415-555-7788', '9 Archive Ave']);
+$archivedId = (int)$db->lastInsertId();
+$dupInsert->execute(['SalesLead Dup Phone Lead', 'Pat', '', '1 Other St', '', 'new', 'New', 'SFL-DUPE', 'call +1 (415) 555-7788']);
+$phoneLead = (int)$db->lastInsertId();
+sales_leads_session('manager');
+$matches = bakery_sales_data_customer_matches($db);
+assert_true(isset($matches[$phoneLead]), 'a lead whose last 10 phone digits match an archived customer is flagged');
+assert_eq($archivedId, (int)($matches[$phoneLead]['customer_id'] ?? 0), 'the flag names the archived store');
+assert_eq(0, (int)$db->query('SELECT COALESCE(customer_id, 0) FROM leads WHERE id = ' . $phoneLead)->fetchColumn(), 'matching alone does not link the lead');
+$beforeLogs = sales_leads_count($db, 'SELECT COUNT(*) FROM lead_activity WHERE lead_id = ' . $phoneLead);
+$linkedNow = bakery_sales_data_link_customer($db, $phoneLead, $archivedId, $testerId);
+assert_true(!empty($linkedNow['ok']), 'manager link succeeds (' . (string)($linkedNow['error'] ?? '') . ')');
+assert_eq($archivedId, (int)$db->query('SELECT customer_id FROM leads WHERE id = ' . $phoneLead)->fetchColumn(), 'link sets customer_id');
+assert_eq($beforeLogs + 1, sales_leads_count($db, 'SELECT COUNT(*) FROM lead_activity WHERE lead_id = ' . $phoneLead), 'link writes one log row');
+$db->exec("DELETE FROM lead_activity WHERE lead_id IN ({$rosaA},{$rosaB},{$oven},{$market},{$phoneLead})");
+$db->exec("DELETE FROM leads WHERE id IN ({$rosaA},{$rosaB},{$oven},{$market},{$phoneLead})");
+$db->exec('DELETE FROM customers WHERE id = ' . $archivedId);
 
 sales_leads_cleanup($db);
 assert_eq(0, sales_leads_count($db, "SELECT COUNT(*) FROM leads WHERE external_id LIKE 'SFL-%'"), 'test leads are removed from bakerysf_test');

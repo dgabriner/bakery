@@ -310,12 +310,61 @@ $canMerge = bakery_sales_leads_can_merge();
 $duplicateOthers = (is_array($lead) && isset($duplicateIndex[(int)$lead['id']])) ? $duplicateIndex[(int)$lead['id']] : [];
 $page_title = isset($viewTitleKeys[$view]) ? bakery_t($viewTitleKeys[$view]) : bakery_t('page.leads');
 $pageHelp = isset($viewHelpKeys[$view]) ? bakery_t($viewHelpKeys[$view]) : bakery_t('leads.subtitle');
+
+require_once __DIR__ . '/includes/sales_board.php';
+require_once __DIR__ . '/includes/sales_data_checks.php';
+
+if (!$salesUser && $ready && $_SERVER['REQUEST_METHOD'] === 'POST' && bakery_sales_data_can_clean()) {
+    $cleanupAction = (string)($_POST['action'] ?? '');
+    if (in_array($cleanupAction, ['cleanup_link', 'cleanup_lost', 'cleanup_apply_zones'], true)) {
+        $cleanupResult = ['ok' => false, 'error' => 'save_failed'];
+        if ($cleanupAction === 'cleanup_link') {
+            $cleanupResult = bakery_sales_data_link_customer(
+                $db,
+                (int)($_POST['lead_id'] ?? 0),
+                (int)($_POST['customer_id'] ?? 0),
+                $actorId
+            );
+        } elseif ($cleanupAction === 'cleanup_lost') {
+            $cleanupResult = bakery_sales_data_mark_lost(
+                $db,
+                (int)($_POST['lead_id'] ?? 0),
+                (string)($_POST['reason'] ?? ''),
+                $actorId
+            );
+        } else {
+            $cleanupResult = bakery_sales_data_apply_zones($db, $zones, $actorId);
+        }
+        if (!empty($cleanupResult['ok'])) {
+            $query = ['cleanup' => 1];
+            if ($cleanupAction === 'cleanup_link') {
+                $query['linked'] = 1;
+            } elseif ($cleanupAction === 'cleanup_lost') {
+                $query['lost'] = 1;
+            } else {
+                $query['zones_applied'] = (int)($cleanupResult['applied'] ?? 0);
+            }
+            header('Location: ' . BASE_URL . 'leads.php?' . http_build_query($query));
+            exit;
+        }
+        $error = bakery_sales_leads_error_text((string)($cleanupResult['error'] ?? 'save_failed'));
+    }
+}
+
 require_once __DIR__ . '/includes/header.php';
 require_once __DIR__ . '/includes/nav.php';
 if ($salesUser) {
     require __DIR__ . '/includes/sales_workspace_page.php';
     require __DIR__ . '/includes/footer.php';
     exit;
+}
+
+if (isset($_GET['linked'])) {
+    $notice = bakery_t('sales_cleanup.linked');
+} elseif (isset($_GET['lost'])) {
+    $notice = bakery_t('sales_cleanup.lost_saved');
+} elseif (isset($_GET['zones_applied'])) {
+    $notice = bakery_t('sales_cleanup.zones_applied', ['count' => (string)(int)$_GET['zones_applied']]);
 }
 
 $form = [
@@ -453,17 +502,25 @@ $exportQuery = http_build_query(array_filter([
                 <?php endforeach; ?>
             <?php endif; ?>
         <?php endif; ?>
-        <?php if ($recordWonReadOnly): ?>
-            <p class="sales-leads-banner"><?php echo bakery_sales_leads_h(bakery_t('leads.won_readonly')); ?></p>
-        <?php endif; ?>
         <?php if (is_array($lead)): ?>
             <?php echo bakery_lead_signup_card_html($db, $lead, [
                 'lead_key' => $leadKey,
                 'zones' => $zones,
                 'can_confirm' => bakery_lead_signup_can_confirm(),
             ]); ?>
+            <?php
+            $customerMatch = null;
+            if (empty($lead['customer_id']) && bakery_sales_data_can_clean()) {
+                $customerMatch = bakery_sales_data_match_customer($lead, bakery_sales_data_customers($db));
+            }
+            ?>
+            <?php if (is_array($customerMatch)): ?>
+                <p class="sales-leads-duplicate" role="status" data-already-customer="1">
+                    <?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.already_customer')); ?>:
+                    <a href="<?php echo bakery_sales_leads_h(BASE_URL . 'customer_record.php?customer_id=' . (int)$customerMatch['customer_id']); ?>"><?php echo bakery_sales_leads_h((string)$customerMatch['name']); ?></a>
+                </p>
+            <?php endif; ?>
         <?php endif; ?>
-        <?php if (!$recordWonReadOnly): ?>
         <h2><?php echo bakery_sales_leads_h($lead ? bakery_t('leads.edit_title') : bakery_t('leads.new_title')); ?></h2>
         <?php if ($lead): ?>
             <?php
@@ -660,7 +717,6 @@ $exportQuery = http_build_query(array_filter([
         <?php elseif ($lead && !empty($lead['sample_daily_order_id'])): ?>
             <p><?php echo bakery_sales_leads_h(bakery_t('leads.sample_order', ['id' => (string)(int)$lead['sample_daily_order_id']])); ?></p>
         <?php endif; ?>
-        <?php endif; ?>
 
         <?php if ($lead): ?>
             <?php $activity = bakery_sales_leads_activity($db, (int)$lead['id']); ?>
@@ -710,7 +766,6 @@ $exportQuery = http_build_query(array_filter([
                     </table>
                 </div>
             <?php endif; ?>
-            <?php if (!$recordWonReadOnly): ?>
             <form method="post" class="sales-leads-form" action="<?php echo bakery_sales_leads_h(BASE_URL); ?>leads.php?lead=<?php echo bakery_sales_leads_h($leadKey); ?>">
                 <?php echo bakery_csrf_field(); ?>
                 <input type="hidden" name="action" value="add_note">
@@ -725,7 +780,6 @@ $exportQuery = http_build_query(array_filter([
                     <button type="submit" class="btn btn-secondary"><?php echo bakery_sales_leads_h(bakery_t('leads.activity_add')); ?></button>
                 </div>
             </form>
-            <?php endif; ?>
 
             <?php $contacts = bakery_sales_leads_contacts($db, (int)$lead['id']); ?>
             <?php if ($contacts !== []): ?>
@@ -752,7 +806,161 @@ $exportQuery = http_build_query(array_filter([
                 </div>
             <?php endif; ?>
         <?php endif; ?>
+    <?php elseif ($ready && (string)($_GET['cleanup'] ?? '') === '1'): ?>
+        <?php
+        $cleanupToday = date('Y-m-d');
+        $cleanupTouches = bakery_sales_board_last_touches($db);
+        $cleanupCounts = bakery_sales_data_counts($db, $cleanupTouches);
+        $cleanupMatches = bakery_sales_data_customer_matches($db);
+        $cleanupZones = bakery_sales_data_zone_suggestions($db, $zones);
+        $cleanupMissing = (string)($_GET['missing'] ?? '');
+        $cleanupLeads = bakery_sales_leads_list($db, ['show_lost' => '']);
+        ?>
+        <p><a class="btn btn-secondary" href="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php'); ?>"><?php echo bakery_sales_leads_h(bakery_t('leads.back')); ?></a></p>
+        <section class="sales-cleanup" data-sales-cleanup="1">
+            <h2><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.title')); ?></h2>
+            <p><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.help')); ?></p>
+            <ul class="sales-cleanup-counts">
+                <li><a href="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?cleanup=1&missing=phone'); ?>"><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.no_phone')); ?></a> <?php echo (int)$cleanupCounts['no_phone']; ?></li>
+                <li><a href="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?cleanup=1&missing=address'); ?>"><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.no_address')); ?></a> <?php echo (int)$cleanupCounts['no_address']; ?></li>
+                <li><a href="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?cleanup=1&missing=zone'); ?>"><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.no_zone')); ?></a> <?php echo (int)$cleanupCounts['no_zone']; ?></li>
+                <li><a href="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?cleanup=1&missing=never'); ?>"><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.never_contacted')); ?></a> <?php echo (int)$cleanupCounts['never_contacted']; ?></li>
+            </ul>
+
+            <h3><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.duplicates')); ?></h3>
+            <?php
+            $duplicatePairs = 0;
+            foreach ($duplicateIndex as $leadId => $others) {
+                if ($others !== []) {
+                    $duplicatePairs++;
+                }
+            }
+            ?>
+            <?php if ($duplicatePairs === 0): ?>
+                <p><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.duplicates_empty')); ?></p>
+            <?php else: ?>
+                <?php
+                $cleanupLeadById = [];
+                foreach ($cleanupLeads as $cleanupLeadRow) {
+                    $cleanupLeadById[(int)$cleanupLeadRow['id']] = $cleanupLeadRow;
+                }
+                ?>
+                <ul>
+                    <?php foreach ($duplicateIndex as $leadId => $others): ?>
+                        <?php if ($others === []) { continue; } ?>
+                        <?php
+                        $dupLead = $cleanupLeadById[(int)$leadId] ?? null;
+                        $dupName = is_array($dupLead) ? (string)$dupLead['customer_name'] : (string)$leadId;
+                        $dupKey = is_array($dupLead) && trim((string)($dupLead['external_id'] ?? '')) !== '' ? (string)$dupLead['external_id'] : (string)(int)$leadId;
+                        $otherNames = [];
+                        foreach ($others as $otherDup) {
+                            $otherNames[] = (string)($otherDup['customer_name'] ?? '');
+                        }
+                        ?>
+                        <li>
+                            <a href="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?lead=' . rawurlencode($dupKey)); ?>"><?php echo bakery_sales_leads_h($dupName); ?></a>
+                            <?php echo bakery_sales_leads_h(bakery_t('leads.duplicate_flag')); ?>
+                            <?php echo bakery_sales_leads_h(implode(', ', $otherNames)); ?>
+                            <form method="post" class="sales-leads-actions" action="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?cleanup=1'); ?>">
+                                <?php echo bakery_csrf_field(); ?>
+                                <input type="hidden" name="action" value="cleanup_lost">
+                                <input type="hidden" name="lead_id" value="<?php echo (int)$leadId; ?>">
+                                <input type="hidden" name="reason" value="duplicate">
+                                <button type="submit" class="btn btn-secondary"><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.mark_lost_duplicate')); ?></button>
+                            </form>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
+
+            <h3><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.already_customer')); ?></h3>
+            <?php if ($cleanupMatches === []): ?>
+                <p><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.already_empty')); ?></p>
+            <?php else: ?>
+                <ul>
+                    <?php
+                    if (!isset($cleanupLeadById)) {
+                        $cleanupLeadById = [];
+                        foreach ($cleanupLeads as $cleanupLeadRow) {
+                            $cleanupLeadById[(int)$cleanupLeadRow['id']] = $cleanupLeadRow;
+                        }
+                    }
+                    ?>
+                    <?php foreach ($cleanupMatches as $matchLeadId => $match): ?>
+                        <?php
+                        $matchLead = $cleanupLeadById[(int)$matchLeadId] ?? null;
+                        $matchName = is_array($matchLead) ? (string)$matchLead['customer_name'] : (string)$matchLeadId;
+                        $matchKey = is_array($matchLead) && trim((string)($matchLead['external_id'] ?? '')) !== '' ? (string)$matchLead['external_id'] : (string)(int)$matchLeadId;
+                        ?>
+                        <li data-already-customer="1">
+                            <a href="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?lead=' . rawurlencode($matchKey)); ?>"><?php echo bakery_sales_leads_h($matchName); ?></a>
+                            —
+                            <a href="<?php echo bakery_sales_leads_h(BASE_URL . 'customer_record.php?customer_id=' . (int)$match['customer_id']); ?>"><?php echo bakery_sales_leads_h((string)$match['name']); ?></a>
+                            <?php if (!empty($match['archived'])): ?>
+                                <span><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.archived')); ?></span>
+                            <?php endif; ?>
+                            <form method="post" class="sales-leads-actions" action="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?cleanup=1'); ?>">
+                                <?php echo bakery_csrf_field(); ?>
+                                <input type="hidden" name="action" value="cleanup_link">
+                                <input type="hidden" name="lead_id" value="<?php echo (int)$matchLeadId; ?>">
+                                <input type="hidden" name="customer_id" value="<?php echo (int)$match['customer_id']; ?>">
+                                <button type="submit" class="btn btn-primary"><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.link')); ?></button>
+                            </form>
+                            <form method="post" class="sales-leads-actions" action="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?cleanup=1'); ?>">
+                                <?php echo bakery_csrf_field(); ?>
+                                <input type="hidden" name="action" value="cleanup_lost">
+                                <input type="hidden" name="lead_id" value="<?php echo (int)$matchLeadId; ?>">
+                                <input type="hidden" name="reason" value="already_customer">
+                                <button type="submit" class="btn btn-secondary"><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.mark_lost_customer')); ?></button>
+                            </form>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
+
+            <h3><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.zones')); ?></h3>
+            <p><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.zones_help')); ?></p>
+            <?php if ($cleanupZones === []): ?>
+                <p><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.zones_empty')); ?></p>
+            <?php else: ?>
+                <ul>
+                    <?php foreach ($cleanupZones as $suggestion): ?>
+                        <li><?php echo bakery_sales_leads_h((string)$suggestion['name']); ?> → <?php echo bakery_sales_leads_h((string)$suggestion['zone_name']); ?></li>
+                    <?php endforeach; ?>
+                </ul>
+                <form method="post" action="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?cleanup=1'); ?>">
+                    <?php echo bakery_csrf_field(); ?>
+                    <input type="hidden" name="action" value="cleanup_apply_zones">
+                    <button type="submit" class="btn btn-primary"><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.apply_zones')); ?></button>
+                </form>
+            <?php endif; ?>
+
+            <?php if (in_array($cleanupMissing, ['phone', 'address', 'zone', 'never'], true)): ?>
+                <h3><?php echo bakery_sales_leads_h(bakery_t('sales_cleanup.filtered')); ?></h3>
+                <ul>
+                    <?php foreach ($cleanupLeads as $cleanupLead): ?>
+                        <?php if (!bakery_sales_data_missing($cleanupLead, $cleanupMissing, $cleanupTouches)) { continue; } ?>
+                        <?php
+                        $cleanupKey = trim((string)($cleanupLead['external_id'] ?? ''));
+                        if ($cleanupKey === '') {
+                            $cleanupKey = (string)(int)$cleanupLead['id'];
+                        }
+                        ?>
+                        <li><a href="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?lead=' . rawurlencode($cleanupKey)); ?>"><?php echo bakery_sales_leads_h((string)$cleanupLead['customer_name']); ?></a></li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
+        </section>
     <?php elseif ($ready): ?>
+        <?php
+        $boardToday = date('Y-m-d');
+        $salesBoard = bakery_sales_board_load($db, $boardToday);
+        $lastTouches = is_array($salesBoard) ? ($salesBoard['last_touches'] ?? []) : bakery_sales_board_last_touches($db);
+        $staleOnly = (string)($_GET['stale'] ?? '') === '1';
+        ?>
+        <?php if (is_array($salesBoard)): ?>
+            <?php echo bakery_sales_board_html($salesBoard); ?>
+        <?php endif; ?>
         <?php $signupsWaiting = bakery_lead_signup_waiting($db); ?>
         <?php if ($signupsWaiting !== []): ?>
             <section class="sales-signup-waiting" data-signup-waiting="1">
@@ -773,22 +981,16 @@ $exportQuery = http_build_query(array_filter([
                 </ul>
             </section>
         <?php endif; ?>
-        <?php if ($showWriterTools): ?>
         <div class="sales-leads-actions">
             <a class="btn btn-primary" href="<?php echo bakery_sales_leads_h(BASE_URL . 'leads.php?lead=new' . ($view !== '' ? '&view=' . rawurlencode($view) : '')); ?>"><?php echo bakery_sales_leads_h(bakery_t('leads.add')); ?></a>
             <a class="btn btn-secondary" href="<?php echo bakery_sales_leads_h(BASE_URL); ?>leads.php?<?php echo bakery_sales_leads_h($exportQuery); ?>"><?php echo bakery_sales_leads_h(bakery_t('leads.export')); ?></a>
         </div>
-        <?php else: ?>
-        <div class="sales-leads-actions">
-            <a class="btn btn-secondary" href="<?php echo bakery_sales_leads_h(BASE_URL); ?>leads.php?<?php echo bakery_sales_leads_h($exportQuery); ?>"><?php echo bakery_sales_leads_h(bakery_t('leads.export')); ?></a>
-        </div>
-        <?php endif; ?>
 
         <form method="get" class="sales-leads-filters" action="<?php echo bakery_sales_leads_h(BASE_URL); ?>leads.php">
             <?php if ($view !== ''): ?>
                 <input type="hidden" name="view" value="<?php echo bakery_sales_leads_h($view); ?>">
             <?php endif; ?>
-            <?php if (!$salesUser && $view === ''): ?>
+            <?php if ($view === ''): ?>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.filter_stage')); ?>
                 <select name="stage">
                     <option value=""><?php echo bakery_sales_leads_h(bakery_t('common.all')); ?></option>
@@ -815,9 +1017,12 @@ $exportQuery = http_build_query(array_filter([
                     <?php endforeach; ?>
                 </select>
             </label>
-            <?php if (!$salesUser && $view === ''): ?>
+            <?php if ($view === ''): ?>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.show_lost')); ?>
                 <input type="checkbox" name="show_lost" value="1" <?php echo $filters['show_lost'] === '1' ? 'checked' : ''; ?>>
+            </label>
+            <label><?php echo bakery_sales_leads_h(bakery_t('sales_board.stale')); ?>
+                <input type="checkbox" name="stale" value="1" <?php echo !empty($staleOnly) ? 'checked' : ''; ?>>
             </label>
             <?php endif; ?>
             <button type="submit" class="btn btn-secondary"><?php echo bakery_sales_leads_h(bakery_t('leads.filter_apply')); ?></button>
@@ -825,6 +1030,16 @@ $exportQuery = http_build_query(array_filter([
 
         <?php
         $leads = bakery_sales_leads_list($db, $filters);
+        if (!empty($staleOnly)) {
+            $kept = [];
+            foreach ($leads as $staleRow) {
+                $touch = $lastTouches[(int)$staleRow['id']] ?? '';
+                if (bakery_sales_board_is_stale($touch === '' ? null : $touch, $boardToday)) {
+                    $kept[] = $staleRow;
+                }
+            }
+            $leads = $kept;
+        }
         $followupGroups = ['overdue' => [], 'today' => [], 'upcoming' => []];
         if ($view === 'followups') {
             $followupToday = date('Y-m-d');
@@ -891,6 +1106,7 @@ $exportQuery = http_build_query(array_filter([
                             <th><?php echo bakery_sales_leads_h(bakery_t('leads.field_zone')); ?></th>
                             <th><?php echo bakery_sales_leads_h(bakery_t('leads.field_next_action')); ?></th>
                             <th><?php echo bakery_sales_leads_h(bakery_t('leads.field_next_action_date')); ?></th>
+                            <th><?php echo bakery_sales_leads_h(bakery_t('sales_board.last_touched')); ?></th>
                             <th><?php echo bakery_sales_leads_h(bakery_t('leads.field_fit_score')); ?></th>
                         </tr>
                     </thead>
@@ -925,6 +1141,10 @@ $exportQuery = http_build_query(array_filter([
                             <td><?php echo bakery_sales_leads_h($zoneLabel); ?></td>
                             <td><?php echo bakery_sales_leads_h((string)($item['next_action'] ?? '')); ?></td>
                             <td><?php echo bakery_sales_leads_h((string)($item['next_action_date'] ?? '')); ?></td>
+                            <td><?php
+                                $lastTouch = $lastTouches[(int)$item['id']] ?? '';
+                                echo bakery_sales_leads_h($lastTouch !== '' ? $lastTouch : bakery_t('sales_board.never_touched'));
+                            ?></td>
                             <td><?php echo bakery_sales_leads_h((string)($item['fit_score'] ?? '')); ?></td>
                         </tr>
                     <?php endforeach; ?>
@@ -933,7 +1153,6 @@ $exportQuery = http_build_query(array_filter([
             </div>
         <?php endif; ?>
 
-        <?php if ($showWriterTools): ?>
         <h2><?php echo bakery_sales_leads_h(bakery_t('leads.import')); ?></h2>
         <p><?php echo bakery_sales_leads_h(bakery_t('leads.import_help')); ?></p>
         <form method="post" enctype="multipart/form-data" action="<?php echo bakery_sales_leads_h(BASE_URL); ?>leads.php">
@@ -991,7 +1210,6 @@ $exportQuery = http_build_query(array_filter([
                 </table>
             </div>
         <?php endif; ?>
-        <?php endif; ?>
     <?php endif; ?>
 </div>
 <style>
@@ -1015,7 +1233,7 @@ $exportQuery = http_build_query(array_filter([
 }
 .sales-leads-form .span-2 { grid-column: 1 / -1; }
 .sales-leads-table-wrap { overflow-x: auto; margin: 0.5rem 0 1.25rem; }
-.sales-leads-table { width: 100%; border-collapse: collapse; }
+.sales-leads-table { width: 100%; min-width: 52rem; border-collapse: collapse; }
 .sales-leads-table th,
 .sales-leads-table td {
     text-align: left;
@@ -1023,5 +1241,36 @@ $exportQuery = http_build_query(array_filter([
     border-bottom: 1px solid var(--sf-border, #e8dcc5);
     vertical-align: top;
 }
+.sales-board,
+.sales-cleanup {
+    margin: 0.75rem 0 1.25rem;
+}
+.sales-board h2,
+.sales-cleanup h2 { margin-bottom: 0.35rem; }
+.sales-board-help { margin: 0.25rem 0 0.75rem; }
+.sales-board-funnel,
+.sales-board-call,
+.sales-cleanup-counts,
+.sales-cleanup ul {
+    margin: 0.35rem 0 0.85rem;
+    padding-left: 1.2rem;
+}
+.sales-board-cleanup,
+.sales-cleanup .btn,
+.sales-board .btn,
+.sales-leads-filters .btn,
+.sales-leads-actions .btn {
+    min-height: 44px;
+    min-width: 44px;
+}
+.sales-leads-filters input,
+.sales-leads-filters select,
+.sales-leads-form input,
+.sales-leads-form select,
+.sales-leads-form textarea {
+    font-size: 16px;
+    min-height: 44px;
+}
+.sales-board-kinds { color: #5c5346; font-size: 0.9rem; }
 </style>
 <?php require_once __DIR__ . '/includes/footer.php'; ?>
