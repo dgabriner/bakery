@@ -73,6 +73,66 @@ echo "\n=== Beacon is a POST, not a GET write ===\n";
 $header = (string)file_get_contents($root . '/includes/header.php');
 $assert(strpos($header, 'bakery_demand_self_heal_render_beacon') !== false, 'staff header can fire the beacon');
 $assert(strpos($header, 'bakery_demand_self_heal_if_stale') === false, 'header render does not run the build');
+$assert(strpos($header, "require_once __DIR__ . '/self_heal_day.php'") !== false, 'header loads the light self-heal day helpers');
+$assert(strpos($header, 'bakery_self_heal_beacon_should_fire') < strpos($header, "require_once __DIR__ . '/daily_order_generation.php'"), 'header checks the once-per-session throttle before loading daily_order_generation');
+$assert(is_file($root . '/includes/self_heal_day.php'), 'self_heal_day.php exists');
+$assert(strpos($kit, 'scripts/log_retention.php --apply') !== false, 'CRON_KIT documents the log retention apply line');
+
+$probeUserId = (int)$db->query('SELECT id FROM users ORDER BY id LIMIT 1')->fetchColumn();
+$probe = static function (bool $alreadyFired) use ($root, $probeUserId): array {
+    $code = '<?php
+define("ACCESS_ALLOWED", true);
+$root = ' . var_export($root, true) . ';
+require_once $root . "/includes/config.php";
+require_once $root . "/includes/database.php";
+require_once $root . "/includes/auth.php";
+require_once $root . "/includes/self_heal_day.php";
+if (session_status() !== PHP_SESSION_ACTIVE) { session_start(); }
+$_SESSION["user_id"] = ' . (int)$probeUserId . ';
+$_SESSION["user_role_slug"] = "administrator";
+$_SESSION["user_display_name"] = "Self Heal";
+$_SESSION["auth_login_at"] = time();
+$_SESSION["auth_last_activity"] = time();
+$_SESSION["last_regeneration"] = time();
+if (' . ($alreadyFired ? 'true' : 'false') . ') {
+    $_SESSION["bakery_self_heal_beacon_day"] = bakery_demand_self_heal_sell_day(bakery_cron_now());
+} else {
+    unset($_SESSION["bakery_self_heal_beacon_day"]);
+}
+ob_start();
+require $root . "/includes/header.php";
+$html = ob_get_clean();
+$files = get_included_files();
+echo json_encode([
+    "generation" => in_array($root . "/includes/daily_order_generation.php", $files, true),
+    "portal" => in_array($root . "/includes/customer_portal.php", $files, true),
+    "beacon" => strpos($html, "demand_self_heal.php") !== false,
+    "fired" => (string)($_SESSION["bakery_self_heal_beacon_day"] ?? ""),
+]);
+';
+    $tmp = tempnam(sys_get_temp_dir(), 'wb11h');
+    file_put_contents($tmp, $code);
+    $out = (string)shell_exec('php ' . escapeshellarg($tmp));
+    @unlink($tmp);
+    $decoded = json_decode($out, true);
+    return is_array($decoded) ? $decoded : ['raw' => $out];
+};
+require_once $root . '/includes/self_heal_day.php';
+$windowOpen = bakery_demand_self_heal_window_open(bakery_cron_now());
+$skipped = $probe(true);
+$assert(empty($skipped['generation']), 'header does not include daily_order_generation.php when the beacon already fired this session');
+$assert(empty($skipped['portal']), 'skipping the fat include also skips customer_portal.php');
+$assert(empty($skipped['beacon']), 'a session that already fired does not print the beacon again');
+if ($windowOpen) {
+    $fresh = $probe(false);
+    $assert(!empty($fresh['generation']), 'header loads daily_order_generation.php when the beacon will render');
+    $assert(!empty($fresh['beacon']), 'the beacon still fires once per session after 3 AM');
+    $assert(($fresh['fired'] ?? '') !== '', 'the header marks the beacon fired for the sell day');
+} else {
+    $early = $probe(false);
+    $assert(empty($early['generation']), 'before 3 AM the header does not load daily_order_generation.php');
+    $assert(empty($early['beacon']), 'before 3 AM the beacon does not print');
+}
 foreach (['daily_run.php', 'manager.php', 'driver.php', 'driver_assignment.php', 'index.php', 'sales_home.php'] as $page) {
     $src = (string)file_get_contents($root . '/' . $page);
     $assert(strpos($src, 'includes/header.php') !== false, $page . ' uses the staff header');

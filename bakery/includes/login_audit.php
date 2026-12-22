@@ -441,6 +441,12 @@ function bakery_login_audit_start(PDO $db, string $authType, array $identity): v
         }
         $stmt->execute($values);
         $_SESSION['login_audit_id'] = (int)$db->lastInsertId();
+        bakery_login_audit_close_older_open(
+            $db,
+            !empty($identity['user_id']) ? (int)$identity['user_id'] : null,
+            !empty($identity['customer_id']) ? (int)$identity['customer_id'] : null,
+            (int)$_SESSION['login_audit_id']
+        );
         $_SESSION['login_audit_auth_type'] = $authType === 'customer' ? 'customer' : 'staff';
         $_SESSION['login_audit_meta_base'] = $metadata;
         unset($_SESSION['login_audit_last_pv']);
@@ -602,4 +608,63 @@ function bakery_login_audit_touch(PDO $db, array $client = [], bool $close = fal
 function bakery_login_audit_close(PDO $db): void
 {
     bakery_login_audit_touch($db, [], true);
+}
+
+/**
+ * Close open sign-in rows by setting logout_at to last_seen_at.
+ * Used when a new session starts (that person's older open rows) and by
+ * scripts/log_retention.php (any open row whose last_seen_at is more than
+ * $staleDays old). Does not print or return row values.
+ */
+function bakery_login_audit_close_stale(PDO $db, int $staleDays = 1): int
+{
+    if (!bakery_login_audit_ready($db)) {
+        return 0;
+    }
+    $staleDays = max(1, $staleDays);
+    $stmt = $db->prepare(
+        'UPDATE login_audit
+         SET logout_at = COALESCE(last_seen_at, login_at),
+             duration_seconds = TIMESTAMPDIFF(SECOND, login_at, COALESCE(last_seen_at, login_at))
+         WHERE outcome = \'success\'
+           AND logout_at IS NULL
+           AND COALESCE(last_seen_at, login_at) < DATE_SUB(NOW(), INTERVAL ? DAY)'
+    );
+    $stmt->execute([$staleDays]);
+    return $stmt->rowCount();
+}
+
+function bakery_login_audit_close_older_open(PDO $db, ?int $userId, ?int $customerId, int $keepId): int
+{
+    if ($keepId <= 0 || !bakery_login_audit_ready($db)) {
+        return 0;
+    }
+    $closed = 0;
+    if ($userId !== null && $userId > 0) {
+        $stmt = $db->prepare(
+            'UPDATE login_audit
+             SET logout_at = COALESCE(last_seen_at, login_at),
+                 duration_seconds = TIMESTAMPDIFF(SECOND, login_at, COALESCE(last_seen_at, login_at))
+             WHERE outcome = \'success\'
+               AND logout_at IS NULL
+               AND user_id = ?
+               AND id <> ?'
+        );
+        $stmt->execute([$userId, $keepId]);
+        $closed += $stmt->rowCount();
+    }
+    if ($customerId !== null && $customerId > 0) {
+        $stmt = $db->prepare(
+            'UPDATE login_audit
+             SET logout_at = COALESCE(last_seen_at, login_at),
+                 duration_seconds = TIMESTAMPDIFF(SECOND, login_at, COALESCE(last_seen_at, login_at))
+             WHERE outcome = \'success\'
+               AND logout_at IS NULL
+               AND customer_id = ?
+               AND id <> ?'
+        );
+        $stmt->execute([$customerId, $keepId]);
+        $closed += $stmt->rowCount();
+    }
+    return $closed;
 }

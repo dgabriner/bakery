@@ -53,17 +53,29 @@ $currentLocale = function_exists('bakery_locale') ? bakery_locale() : 'en';
     <?php endif; ?>
     <?php
     if ($authUser && in_array((string)$authRoleSlug, ['administrator', 'manager', 'driver', 'driver_assistant', 'sales'], true)) {
-        require_once __DIR__ . '/daily_order_generation.php';
-        $selfHealDay = function_exists('bakery_demand_self_heal_sell_day') && function_exists('bakery_cron_now')
-            ? bakery_demand_self_heal_sell_day(bakery_cron_now())
+        require_once __DIR__ . '/self_heal_day.php';
+        $selfHealNow = function_exists('bakery_cron_now') ? bakery_cron_now() : null;
+        $selfHealDay = ($selfHealNow instanceof DateTimeImmutable && function_exists('bakery_demand_self_heal_sell_day'))
+            ? bakery_demand_self_heal_sell_day($selfHealNow)
             : '';
-        if ($selfHealDay !== '' && function_exists('bakery_self_heal_beacon_should_fire') && bakery_self_heal_beacon_should_fire($selfHealDay)) {
+        $selfHealWindowOpen = $selfHealNow instanceof DateTimeImmutable
+            && function_exists('bakery_demand_self_heal_window_open')
+            && bakery_demand_self_heal_window_open($selfHealNow);
+        if ($selfHealDay !== '' && $selfHealWindowOpen && function_exists('bakery_self_heal_beacon_should_fire') && bakery_self_heal_beacon_should_fire($selfHealDay)) {
+            require_once __DIR__ . '/daily_order_generation.php';
             ob_start();
             bakery_demand_self_heal_render_beacon();
             $selfHealHtml = ob_get_clean();
             if (trim((string)$selfHealHtml) !== '') {
                 echo $selfHealHtml;
+                $selfHealReopenSession = session_status() !== PHP_SESSION_ACTIVE;
+                if ($selfHealReopenSession) {
+                    session_start();
+                }
                 bakery_self_heal_beacon_mark_fired($selfHealDay);
+                if ($selfHealReopenSession) {
+                    session_write_close();
+                }
             }
         }
     }

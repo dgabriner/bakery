@@ -27,6 +27,41 @@ function cache_assert($label, $condition) {
 
 cache_assert('bakery_client_build_id is non-empty', bakery_client_build_id() !== '');
 cache_assert('bakery_client_build_id is numeric stamp', ctype_digit(bakery_client_build_id()));
+cache_assert('build id TTL is 60 seconds', bakery_client_build_id_ttl() === 60);
+
+$cachePath = bakery_client_build_id_cache_path();
+@unlink($cachePath);
+$scanned = bakery_client_build_id_scan();
+cache_assert('scan returns a numeric stamp', ctype_digit($scanned));
+
+$freshId = '1999999999';
+file_put_contents($cachePath, $freshId . "\n");
+touch($cachePath, time());
+$ttlHit = trim((string)shell_exec('php -r ' . escapeshellarg(
+    'define("ACCESS_ALLOWED", true); require ' . var_export($root . '/includes/client_cache.php', true) . '; echo bakery_client_build_id();'
+)));
+cache_assert('fresh cache file is reused within the TTL', $ttlHit === $freshId);
+
+touch($cachePath, time() - 120);
+$ttlMiss = trim((string)shell_exec('php -r ' . escapeshellarg(
+    'define("ACCESS_ALLOWED", true); require ' . var_export($root . '/includes/client_cache.php', true) . '; echo bakery_client_build_id();'
+)));
+cache_assert('expired cache file is ignored and the disk is scanned again', $ttlMiss !== $freshId && ctype_digit($ttlMiss));
+cache_assert('a successful scan rewrites the cache file', is_file($cachePath) && trim((string)file_get_contents($cachePath)) === $ttlMiss);
+
+$fallback = trim((string)shell_exec('php -r ' . escapeshellarg(
+    'define("ACCESS_ALLOWED", true); require ' . var_export($root . '/includes/client_cache.php', true) . ';
+     $path = bakery_client_build_id_cache_path();
+     @unlink($path);
+     $dir = dirname($path);
+     $mode = fileperms($dir) & 0777;
+     chmod($dir, 0555);
+     $id = bakery_client_build_id();
+     chmod($dir, $mode);
+     echo $id;'
+)));
+cache_assert('unwritable cache directory falls back to the disk scan', ctype_digit($fallback) && $fallback !== '');
+@chmod(dirname($cachePath), 0775);
 
 $csrfUrl = bakery_asset_url('includes/csrf.js');
 cache_assert('csrf.js URL includes query version', strpos($csrfUrl, '?v=') !== false);

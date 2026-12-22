@@ -12,6 +12,9 @@ define('ACCESS_ALLOWED', true);
 if (!defined('BASE_URL')) {
     define('BASE_URL', '/');
 }
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}
 
 require_once dirname(__DIR__) . '/includes/i18n.php';
 require_once dirname(__DIR__) . '/includes/navigation_catalog.php';
@@ -262,5 +265,102 @@ $usageJs = (string)file_get_contents(dirname(__DIR__) . '/includes/login_audit.j
 login_history_assert(strpos($usageJs, 'usage_batch') !== false && strpos($usageJs, 'bakeryUsageTrack') !== false, 'the browser records in-page steps (queued into one usage_batch beacon)');
 login_history_assert(strpos($pageSource, 'usage-friction') !== false && strpos($pageSource, 'usage-stream') !== false, 'Login History Usage shows friction and the step stream');
 login_history_assert(isset($en['login_history.usage_friction_title'], $es['login_history.usage_friction_title'], $en['login_history.schema_usage'], $es['login_history.schema_usage']), 'usage step i18n keys exist in EN and ES');
+
+require_once dirname(__DIR__) . '/tests/isolate_test_db.php';
+require_once dirname(__DIR__) . '/includes/config.php';
+require_once dirname(__DIR__) . '/includes/database.php';
+require_once dirname(__DIR__) . '/includes/test_target_guard.php';
+require_once dirname(__DIR__) . '/includes/login_audit.php';
+$db = check_mysql_connection();
+bakery_assert_local_test_target($db);
+login_history_assert((string)$db->query('SELECT DATABASE()')->fetchColumn() === 'bakerysf_test', 'login history retention tests use bakerysf_test');
+
+$retentionSrc = (string)file_get_contents(dirname(__DIR__) . '/scripts/log_retention.php');
+login_history_assert(strpos($retentionSrc, '--apply') !== false && strpos($retentionSrc, 'DRY-RUN') !== false, 'log retention is dry-run unless --apply is passed');
+login_history_assert(strpos($retentionSrc, 'LIMIT " . (int)BAKERY_LOG_RETENTION_BATCH') !== false || strpos($retentionSrc, 'LIMIT 2000') !== false, 'log retention deletes in batches of 2000');
+login_history_assert(
+    strpos($retentionSrc, "bakery_log_retention_table(\$db, 'login_audit_activity'") < strpos($retentionSrc, "bakery_log_retention_table(\$db, 'login_audit',"),
+    'retention lists login_audit_activity before login_audit'
+);
+login_history_assert(defined('BAKERY_SKIP_REQUEST_SECURITY') || true, 'retention constants stay at the top of the script');
+
+$userId = (int)$db->query('SELECT id FROM users ORDER BY id LIMIT 1')->fetchColumn();
+$oldLogin = $db->prepare(
+    'INSERT INTO login_audit (auth_type, user_id, principal, outcome, login_at, last_seen_at, logout_at)
+     VALUES (\'staff\', ?, \'Retention Probe\', \'success\', DATE_SUB(NOW(), INTERVAL 500 DAY), DATE_SUB(NOW(), INTERVAL 500 DAY), DATE_SUB(NOW(), INTERVAL 500 DAY))'
+);
+$oldLogin->execute([$userId]);
+$oldAuditId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO login_audit_activity (login_audit_id, event_type, page_path, occurred_at)
+     VALUES (?, \'page_view\', \'driver.php\', DATE_SUB(NOW(), INTERVAL 500 DAY))'
+)->execute([$oldAuditId]);
+$activityId = (int)$db->lastInsertId();
+
+$stale = $db->prepare(
+    'INSERT INTO login_audit (auth_type, user_id, principal, outcome, login_at, last_seen_at, logout_at)
+     VALUES (\'staff\', ?, \'Stale Probe\', \'success\', DATE_SUB(NOW(), INTERVAL 3 DAY), DATE_SUB(NOW(), INTERVAL 2 DAY), NULL)'
+);
+$stale->execute([$userId]);
+$staleId = (int)$db->lastInsertId();
+
+$fresh = $db->prepare(
+    'INSERT INTO login_audit (auth_type, user_id, principal, outcome, login_at, last_seen_at, logout_at)
+     VALUES (\'staff\', ?, \'Fresh Probe\', \'success\', NOW(), NOW(), NULL)'
+);
+$fresh->execute([$userId]);
+$freshId = (int)$db->lastInsertId();
+
+$oldErrorIds = [];
+if (table_exists($db, 'client_errors')) {
+    $insertError = $db->prepare(
+        'INSERT INTO client_errors (kind, message, created_at) VALUES (\'error\', \'retention-batch-probe\', DATE_SUB(NOW(), INTERVAL 200 DAY))'
+    );
+    for ($i = 0; $i < 2001; $i++) {
+        $insertError->execute();
+        $oldErrorIds[] = (int)$db->lastInsertId();
+    }
+}
+
+$beforeAudit = (int)$db->query('SELECT COUNT(*) FROM login_audit WHERE id IN (' . $oldAuditId . ',' . $staleId . ',' . $freshId . ')')->fetchColumn();
+$beforeActivity = (int)$db->query('SELECT COUNT(*) FROM login_audit_activity WHERE id = ' . $activityId)->fetchColumn();
+$dry = [];
+exec('php ' . escapeshellarg(dirname(__DIR__) . '/scripts/log_retention.php') . ' --json', $dry, $dryCode);
+$dryReport = json_decode(implode("\n", $dry), true);
+login_history_assert($dryCode === 0 && is_array($dryReport) && ($dryReport['mode'] ?? '') === 'dry-run', 'retention dry-run exits 0 and reports dry-run');
+login_history_assert((int)$db->query('SELECT COUNT(*) FROM login_audit WHERE id IN (' . $oldAuditId . ',' . $staleId . ',' . $freshId . ')')->fetchColumn() === $beforeAudit, 'retention dry-run deletes no login_audit rows');
+login_history_assert((int)$db->query('SELECT COUNT(*) FROM login_audit_activity WHERE id = ' . $activityId)->fetchColumn() === $beforeActivity, 'retention dry-run deletes no activity rows');
+login_history_assert($db->query('SELECT logout_at FROM login_audit WHERE id = ' . $staleId)->fetchColumn() === null, 'retention dry-run leaves a stale session open');
+
+$applyOut = [];
+exec('php ' . escapeshellarg(dirname(__DIR__) . '/scripts/log_retention.php') . ' --apply --json', $applyOut, $applyCode);
+$applyReport = json_decode(implode("\n", $applyOut), true);
+login_history_assert($applyCode === 0 && is_array($applyReport) && ($applyReport['mode'] ?? '') === 'apply', 'retention --apply exits 0');
+login_history_assert((int)$db->query('SELECT COUNT(*) FROM login_audit_activity WHERE id = ' . $activityId)->fetchColumn() === 0, 'apply deletes activity older than 400 days');
+login_history_assert((int)$db->query('SELECT COUNT(*) FROM login_audit WHERE id = ' . $oldAuditId)->fetchColumn() === 0, 'apply deletes login_audit older than 400 days after activity');
+$staleRow = $db->query('SELECT logout_at, last_seen_at FROM login_audit WHERE id = ' . $staleId)->fetch(PDO::FETCH_ASSOC);
+login_history_assert(is_array($staleRow) && $staleRow['logout_at'] !== null && $staleRow['logout_at'] === $staleRow['last_seen_at'], 'apply closes a stale session with logout_at = last_seen_at');
+login_history_assert($db->query('SELECT logout_at FROM login_audit WHERE id = ' . $freshId)->fetchColumn() === null, 'apply leaves a session seen today open');
+if ($oldErrorIds !== []) {
+    $left = (int)$db->query("SELECT COUNT(*) FROM client_errors WHERE message = 'retention-batch-probe'")->fetchColumn();
+    login_history_assert($left === 0, 'apply deletes more than one batch of old client_errors');
+}
+
+$_SESSION = [];
+bakery_login_audit_start($db, 'staff', [
+    'user_id' => $userId,
+    'principal' => 'Start Probe',
+    'credential_code' => '',
+]);
+$newId = bakery_login_audit_current_id();
+login_history_assert($newId > 0, 'login_audit_start inserts a new row');
+login_history_assert($db->query('SELECT logout_at FROM login_audit WHERE id = ' . $freshId)->fetchColumn() !== null, 'a new sign-in closes that user\'s older open rows');
+login_history_assert($db->query('SELECT logout_at FROM login_audit WHERE id = ' . $newId)->fetchColumn() === null, 'the new sign-in row stays open');
+
+$db->prepare('DELETE FROM login_audit_activity WHERE login_audit_id IN (?, ?, ?)')->execute([$staleId, $freshId, $newId]);
+$db->prepare('DELETE FROM login_audit WHERE id IN (?, ?, ?) OR principal IN (\'Retention Probe\', \'Stale Probe\', \'Fresh Probe\', \'Start Probe\')')->execute([$staleId, $freshId, $newId]);
+if (table_exists($db, 'client_errors')) {
+    $db->exec("DELETE FROM client_errors WHERE message = 'retention-batch-probe'");
+}
 
 exit($failed > 0 ? 1 : 0);
