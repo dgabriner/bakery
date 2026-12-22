@@ -300,11 +300,21 @@ if (!$selectedDt instanceof DateTimeImmutable) {
 $prevDate = $selectedDt->modify('-1 day')->format('Y-m-d');
 $nextDate = $selectedDt->modify('+1 day')->format('Y-m-d');
 $selectedDayName = bakery_baker_day_delivery_day_name($selectedDate);
+$sheetFamilies = is_array($cycle['families'] ?? null) ? $cycle['families'] : [];
+$sheetBakeNames = bakery_baker_day_bake_day_names($selectedDate, $sheetFamilies);
 $sheetBakeDate = bakery_production_cadence_bake_date_for_delivery(
     BAKERY_PRODUCTION_CADENCE_DAILY,
     $selectedDate
 );
-$tomorrowBakeLabel = bakery_baker_day_tomorrow_bake_label(null, $sheetBakeDate);
+$tomorrowBakeLabel = bakery_baker_day_tomorrow_bake_label(
+    null,
+    $sheetBakeDate,
+    $sheetBakeNames !== [] ? implode(' / ', $sheetBakeNames) : null
+);
+$makeAheadByProduct = [];
+foreach ($bakeListMeta['items'] ?? [] as $aheadItem) {
+    $makeAheadByProduct[(int)($aheadItem['product_id'] ?? 0)] = $aheadItem;
+}
 $missingFormulas = bakery_ingredient_missing_formula_notices($batches);
 
 $bdHref = static function (string $date, string $targetStage, ?string $targetPack = null) use ($packView): string {
@@ -338,6 +348,13 @@ foreach ($batches as $bCheck) {
     foreach ($bCheck['products'] as $pCheck) {
         $ordQ = (int)($pCheck['ordered_quantity'] ?? 0);
         $plnQ = (int)($pCheck['planned_quantity'] ?? 0);
+        $aheadCheck = $makeAheadByProduct[(int)($pCheck['product_id'] ?? 0)] ?? [];
+        if (bakery_baker_day_make_ahead_later($aheadCheck)) {
+            continue;
+        }
+        if (!empty($aheadCheck['ahead_quantity']) && count($aheadCheck['ahead_cover_dates'] ?? []) > 1 && empty($aheadCheck['made_on'])) {
+            $plnQ = max($plnQ, (int)$aheadCheck['ahead_quantity']);
+        }
         if ($ordQ > $plnQ) {
             $ordersAboveBakeCount++;
             $ordersAboveBakeUnits += ($ordQ - $plnQ);
@@ -377,15 +394,11 @@ require_once 'includes/nav.php';
             <a class="bd-date__step" href="<?php echo htmlspecialchars($bdHref($nextDate, $stage), ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php bakery_te('ux.daily_orders.next_day'); ?>">&rarr;</a>
             <strong class="bd-date__human"><?php
                 if ($selectedDate === $homeDate) {
-                    $bakeLabelDate = $sheetBakeDate ?: $selectedDate;
-                    $bakeLabelDt = DateTimeImmutable::createFromFormat('!Y-m-d', $bakeLabelDate, bakery_baker_day_zone());
-                    $sheetWhen = $tomorrowBakeLabel;
-                    $sheetDateBit = $bakeLabelDt instanceof DateTimeImmutable ? $bakeLabelDt->format('M j') : $selectedDt->format('M j');
+                    $sheetWhen = $tomorrowBakeLabel . ', ' . $selectedDayName;
                 } else {
                     $sheetWhen = $selectedDayName;
-                    $sheetDateBit = $selectedDt->format('M j');
                 }
-                echo htmlspecialchars($sheetWhen . ', ' . $sheetDateBit, ENT_QUOTES, 'UTF-8');
+                echo htmlspecialchars($sheetWhen . ', ' . $selectedDt->format('M j'), ENT_QUOTES, 'UTF-8');
             ?></strong>
         </form>
         <?php if ($missingFormulas !== []): ?>
@@ -999,9 +1012,14 @@ require_once 'includes/nav.php';
             if ($shaped <= 0 && $ordered <= 0 && $effectiveOutput <= 0) {
                 continue;
             }
+            $aheadRow = $makeAheadByProduct[$productId] ?? [];
+            $alreadyMade = bakery_baker_day_make_ahead_later($aheadRow);
             $totalConfirmedForPack += $made;
-            if ($ordered > $effectiveOutput) {
+            if (!$alreadyMade && $ordered > $effectiveOutput) {
                 $unconfirmedOrderedUnits += ($ordered - $effectiveOutput);
+            }
+            if (!$alreadyMade && count($aheadRow['ahead_cover_dates'] ?? []) > 1 && empty($aheadRow['made_on'])) {
+                $shaped = max($shaped, (int)($aheadRow['ahead_quantity'] ?? 0));
             }
             $name = $packed['product_name'] ?? '';
             if ($name === '') {
@@ -1024,6 +1042,7 @@ require_once 'includes/nav.php';
                 'short_output' => max(0, $ordered - $effectiveOutput),
                 'extra_output' => max(0, $effectiveOutput - $ordered),
                 'piles' => $packed['piles'] ?? [],
+                'already_made' => $alreadyMade,
             ];
         }
         usort($packRows, static function (array $a, array $b): int {
@@ -1320,7 +1339,9 @@ require_once 'includes/nav.php';
                                 <?php endif; ?>
                             </div>
                             <p class="bd-batch__meta"><?php echo htmlspecialchars($summary, ENT_QUOTES, 'UTF-8'); ?></p>
-                            <?php if ((int)$row['shaped'] !== (int)$row['ordered']): ?>
+                            <?php if (!empty($row['already_made'])): ?>
+                                <p class="bd-gap"><?php bakery_te('baker_day.make_ahead_already_made'); ?></p>
+                            <?php elseif ((int)$row['shaped'] !== (int)$row['ordered']): ?>
                                 <p class="bd-gap"><?php echo htmlspecialchars(bakery_t('baker_day.gap', [
                                     'bake' => number_format((int)$row['shaped']),
                                     'orders' => number_format((int)$row['ordered']),
