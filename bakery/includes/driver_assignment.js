@@ -279,6 +279,10 @@ function daRefresh() {
                 throw new Error('refresh');
             }
             document.getElementById('da-board-root').replaceWith(root);
+            var selectedDay = document.querySelector('.da-week-day.is-selected .da-week-stops');
+            if (selectedDay && data.week_stops_label) {
+                selectedDay.textContent = data.week_stops_label;
+            }
             var configNode = document.getElementById('da-config');
             if (configNode) {
                 configNode.textContent = JSON.stringify(data.config);
