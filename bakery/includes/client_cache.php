@@ -7,15 +7,23 @@ if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
 
-/**
- * Build id that changes whenever a deployed PHP/JS/CSS file is newer.
- */
-function bakery_client_build_id() {
-    static $id = null;
-    if ($id !== null) {
-        return $id;
-    }
+/** Seconds a cached build id stays fresh. The 5-minute poll still sees a deploy within a minute. */
+function bakery_client_build_id_ttl(): int
+{
+    return 60;
+}
 
+function bakery_client_build_id_cache_path(): string
+{
+    return dirname(__DIR__) . DIRECTORY_SEPARATOR . 'tmp' . DIRECTORY_SEPARATOR . 'client_build_id';
+}
+
+/**
+ * Disk scan of deployed PHP/JS/CSS mtimes. Used on a cache miss or when the
+ * cache file cannot be written.
+ */
+function bakery_client_build_id_scan(): string
+{
     $root = dirname(__DIR__);
     $max = 0;
     $scan = static function ($dir) use (&$max) {
@@ -49,7 +57,45 @@ function bakery_client_build_id() {
     $scan($root . DIRECTORY_SEPARATOR . 'includes');
     $scan($root . DIRECTORY_SEPARATOR . 'css');
 
-    $id = $max > 0 ? (string)$max : '1';
+    return $max > 0 ? (string)$max : '1';
+}
+
+/**
+ * Build id that changes whenever a deployed PHP/JS/CSS file is newer.
+ * Cached in tmp/ for 60 seconds so a header render does not stat ~490 files.
+ */
+function bakery_client_build_id() {
+    static $id = null;
+    if ($id !== null) {
+        return $id;
+    }
+
+    $cachePath = bakery_client_build_id_cache_path();
+    $ttl = bakery_client_build_id_ttl();
+    if (is_file($cachePath)) {
+        $mtime = @filemtime($cachePath);
+        $age = $mtime !== false ? (time() - (int)$mtime) : -1;
+        if ($age >= 0 && $age < $ttl) {
+            $cached = trim((string)@file_get_contents($cachePath));
+            if ($cached !== '' && ctype_digit($cached)) {
+                $id = $cached;
+                return $id;
+            }
+        }
+    }
+
+    $id = bakery_client_build_id_scan();
+    $dir = dirname($cachePath);
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0775, true);
+    }
+    if (is_dir($dir) && is_writable($dir)) {
+        $tmp = $cachePath . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(4));
+        $written = @file_put_contents($tmp, $id . "\n", LOCK_EX);
+        if ($written === false || !@rename($tmp, $cachePath)) {
+            @unlink($tmp);
+        }
+    }
     return $id;
 }
 

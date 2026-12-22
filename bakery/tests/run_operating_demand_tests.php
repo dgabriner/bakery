@@ -481,6 +481,9 @@ $assert(bakery_order_line_is_goods(['is_store_credit' => '1']) === false, 'a cre
 $goodsSql = bakery_order_goods_only_sql($db, 'doi');
 $assert(strpos($goodsSql, 'doi.is_store_credit') !== false && strpos($goodsSql, 'COALESCE') !== false, 'goods SQL keeps credit lines out of a doi query');
 $assert(bakery_order_goods_only_sql($db) !== '' && strpos(bakery_order_goods_only_sql($db), 'doi.') === false, 'goods SQL without an alias names the column alone');
+$goodsCondition = bakery_order_goods_condition_sql($db, 'doi');
+$assert($goodsCondition !== '' && strpos($goodsCondition, 'AND') === false, 'bare goods condition has no leading AND');
+$assert(bakery_order_goods_only_sql($db, 'doi') === ' AND ' . $goodsCondition, 'AND goods SQL is the bare condition with AND');
 
 $creditDate = '2099-06-04';
 $creditCustomerId = 0;
@@ -534,6 +537,15 @@ try {
     $headerAfter = round((float)$db->query('SELECT total_amount FROM daily_orders WHERE id = ' . $creditOrderId)->fetchColumn(), 2);
     $lineDollarsAfter = round((float)$db->query('SELECT COALESCE(SUM(line_total), 0) FROM daily_order_items WHERE daily_order_id = ' . $creditOrderId)->fetchColumn(), 2);
     $assert($headerAfter === $headerBefore && $lineDollarsAfter === $rawDollars, 'reading demand does not change header or line dollars');
+
+    $mixedCustomerDemand = [];
+    foreach (bakery_operating_demand_customers_for_product($db, $creditDate, $goodsProductId) as $row) {
+        $mixedCustomerDemand[(int)$row['id']] = $row;
+    }
+    $assert(
+        isset($mixedCustomerDemand[$creditCustomerId]) && (int)$mixedCustomerDemand[$creditCustomerId]['quantity'] === 10,
+        'mixed goods+credit stop contributes the 10 goods pieces, not 153'
+    );
 
     require_once $root . '/includes/product_inventory.php';
     $driverId = (int)$db->query('SELECT id FROM drivers ORDER BY id LIMIT 1')->fetchColumn();
@@ -597,6 +609,69 @@ try {
     }
     if ($creditCustomerId > 0) {
         $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$creditCustomerId]);
+    }
+}
+
+$creditOnlyDate = '2099-06-11';
+$creditOnlyWeekday = bakery_standing_day_from_date($creditOnlyDate);
+$creditOnlyCustomerId = 0;
+$creditOnlyOrderId = 0;
+try {
+    bakery_demand_review_memo_disable();
+    $goodsProductId = (int)$db->query('SELECT id FROM products WHERE name <> \'Store credit\' ORDER BY id LIMIT 1')->fetchColumn();
+    $creditProductId = (int)$db->query("SELECT id FROM products WHERE name = 'Store credit' LIMIT 1")->fetchColumn();
+    if ($creditProductId <= 0) {
+        $db->prepare("INSERT INTO products (name, price, description) VALUES ('Store credit', 0.00, ?)")
+            ->execute(['Negative line for credits taken back at the door']);
+        $creditProductId = (int)$db->lastInsertId();
+    }
+    $standingBefore = (int)(bakery_operating_demand_by_product($db, $creditOnlyDate)['by_product'][$goodsProductId] ?? 0);
+    $db->prepare("INSERT INTO customers (name, address, is_active, sfb_origin) VALUES ('Credit Only Cafe', '11 Credit Zero Lane', 1, 'human')")
+        ->execute();
+    $creditOnlyCustomerId = (int)$db->lastInsertId();
+    $db->prepare(
+        'INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)'
+    )->execute([$creditOnlyCustomerId, $goodsProductId, $creditOnlyWeekday, 8]);
+    $db->prepare('INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, ?, ?)')
+        ->execute([$creditOnlyCustomerId, $creditOnlyDate, 'delivered', -6.00]);
+    $creditOnlyOrderId = (int)$db->lastInsertId();
+    $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_store_credit) VALUES (?, ?, ?, ?, ?, 1)')
+        ->execute([$creditOnlyOrderId, $creditProductId, 3, 2.00, -6.00]);
+
+    bakery_demand_review_memo_disable();
+    $creditOnlyDemand = bakery_operating_demand_by_product($db, $creditOnlyDate);
+    $creditOnlyPieces = (int)($creditOnlyDemand['by_product'][$goodsProductId] ?? 0);
+    $assert(
+        $creditOnlyPieces === $standingBefore,
+        'credit-only dated stop does not fall back to standing 8 (got ' . $creditOnlyPieces . ', standing baseline ' . $standingBefore . ')'
+    );
+    $creditOnlyCustomers = [];
+    foreach (bakery_operating_demand_customers_for_product($db, $creditOnlyDate, $goodsProductId) as $row) {
+        $creditOnlyCustomers[(int)$row['id']] = $row;
+    }
+    $assert(!isset($creditOnlyCustomers[$creditOnlyCustomerId]), 'credit-only dated stop contributes 0 goods pieces');
+    $review = bakery_demand_review_build($db, $creditOnlyDate, []);
+    $creditOnlyState = null;
+    foreach ($review['customers'] as $customer) {
+        if ((int)$customer['customer_id'] === $creditOnlyCustomerId) {
+            $creditOnlyState = (string)$customer['state'];
+            $assert(!empty($customer['has_credit_line']), 'credit-only review row carries the has-credit-line flag');
+            $assert((int)$customer['daily_units'] === 0, 'credit-only review daily units stay 0');
+        }
+    }
+    $assert($creditOnlyState === 'changed', 'credit-only dated zero classifies as changed against standing (got ' . var_export($creditOnlyState, true) . ')');
+} catch (Throwable $e) {
+    echo 'FAIL  credit-only stop: ' . $e->getMessage() . "\n";
+    $fail++;
+} finally {
+    bakery_demand_review_memo_disable();
+    if ($creditOnlyOrderId > 0) {
+        $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id = ?')->execute([$creditOnlyOrderId]);
+        $db->prepare('DELETE FROM daily_orders WHERE id = ?')->execute([$creditOnlyOrderId]);
+    }
+    if ($creditOnlyCustomerId > 0) {
+        $db->prepare('DELETE FROM standing_orders WHERE customer_id = ?')->execute([$creditOnlyCustomerId]);
+        $db->prepare('DELETE FROM customers WHERE id = ?')->execute([$creditOnlyCustomerId]);
     }
 }
 

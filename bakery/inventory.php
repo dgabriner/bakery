@@ -32,6 +32,7 @@ require_once 'includes/nav.php';
 
 $products = [];
 if (bakery_inventory_ready($db)) {
+    $goodsJoin = bakery_order_goods_only_sql($db, 'doi');
     $stmt = $db->prepare(
         "SELECT p.id, p.name,
                 COALESCE(SUM(CASE WHEN do.status <> 'cancelled' THEN doi.quantity ELSE 0 END), 0) AS ordered_quantity,
@@ -40,7 +41,7 @@ if (bakery_inventory_ready($db)) {
                 inv.counted_quantity,
                 COALESCE(inv.loaded_quantity, 0) AS loaded_quantity
          FROM products p
-         LEFT JOIN daily_order_items doi ON doi.product_id = p.id
+         LEFT JOIN daily_order_items doi ON doi.product_id = p.id{$goodsJoin}
          LEFT JOIN daily_orders do ON do.id = doi.daily_order_id AND do.order_date = ?
          LEFT JOIN product_inventory_days inv ON inv.product_id = p.id AND inv.delivery_date = ?
          GROUP BY p.id, p.name, inv.available_quantity, inv.produced_quantity, inv.counted_quantity, inv.loaded_quantity

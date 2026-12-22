@@ -7,6 +7,8 @@ if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . '/request_log.php';
+
 function bakery_client_errors_ready(PDO $db): bool
 {
     return table_exists($db, 'client_errors');
@@ -141,6 +143,10 @@ function bakery_client_error_record(PDO $db, array $row): int
             (user_id, login_audit_id, kind, message, stack_head, page_path, page_href, build_id, user_agent)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
+    $pageHref = (string)($row['page_href'] ?? '');
+    if ($pageHref !== '' && function_exists('bakery_log_safe_url')) {
+        $pageHref = (string)bakery_log_safe_url($pageHref);
+    }
     $stmt->execute([
         isset($row['user_id']) ? (int)$row['user_id'] : null,
         isset($row['login_audit_id']) ? (int)$row['login_audit_id'] : null,
@@ -148,7 +154,7 @@ function bakery_client_error_record(PDO $db, array $row): int
         $message,
         mb_substr((string)($row['stack_head'] ?? ''), 0, 2000) ?: null,
         mb_substr((string)($row['page_path'] ?? ''), 0, 1024) ?: null,
-        mb_substr((string)($row['page_href'] ?? ''), 0, 1024) ?: null,
+        mb_substr($pageHref, 0, 1024) ?: null,
         mb_substr((string)($row['build_id'] ?? ''), 0, 64) ?: null,
         mb_substr((string)($row['user_agent'] ?? ''), 0, 512) ?: null,
     ]);

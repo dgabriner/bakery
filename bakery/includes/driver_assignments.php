@@ -9,6 +9,7 @@ if (!defined('ACCESS_ALLOWED')) {
 require_once __DIR__ . '/operational_timeline.php';
 require_once __DIR__ . '/sfb_origin.php';
 require_once __DIR__ . '/daily_order_generation.php';
+require_once __DIR__ . '/order_goods.php';
 
 /**
  * Reject malformed delivery dates before they reach a query or strtotime().
@@ -1209,13 +1210,7 @@ function bakery_dated_order_has_no_positive_quantity(PDO $db, int $dailyOrderId)
     if ($dailyOrderId <= 0) {
         return false;
     }
-    $stmt = $db->prepare(
-        'SELECT COALESCE(SUM(CASE WHEN quantity > 0 THEN quantity ELSE 0 END), 0)
-         FROM daily_order_items
-         WHERE daily_order_id = ?'
-    );
-    $stmt->execute([$dailyOrderId]);
-    if ((int)$stmt->fetchColumn() > 0) {
+    if (bakery_dated_order_has_positive_goods($db, $dailyOrderId)) {
         return false;
     }
     if (!function_exists('bakery_special_order_has_positive_qty')) {
@@ -1497,16 +1492,36 @@ function bakery_driver_add_customer_to_route(
     try {
         if ($saveStandingRoute) {
             $dayClause = $dayOfWeek === 7 ? 'IN (0, 7)' : '= ?';
+            $dayParams = $dayOfWeek === 7 ? [$customerId] : [$customerId, $dayOfWeek];
+            // Every standing stop gets a place: keep it for the same driver, else the end of the new route.
+            $hasRouteOrder = function_exists('column_exists') && column_exists($db, 'standing_routes', 'route_order');
+            $routeOrder = null;
+            if ($hasRouteOrder) {
+                $currentRoute = $db->prepare("SELECT driver_id, route_order FROM standing_routes WHERE customer_id = ? AND day_of_week {$dayClause} ORDER BY id LIMIT 1");
+                $currentRoute->execute($dayParams);
+                $currentRouteRow = $currentRoute->fetch(PDO::FETCH_ASSOC) ?: null;
+                if ($currentRouteRow && (int)$currentRouteRow['driver_id'] === $driverId && $currentRouteRow['route_order'] !== null) {
+                    $routeOrder = (int)$currentRouteRow['route_order'];
+                }
+            }
             $deleteRoute = $db->prepare("DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week {$dayClause}");
-            $deleteRoute->execute($dayOfWeek === 7 ? [$customerId] : [$customerId, $dayOfWeek]);
+            $deleteRoute->execute($dayParams);
             if ($dayOfWeek === 7) {
                 $db->prepare('DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week = 0')
                     ->execute([$customerId]);
             }
-            $insertRoute = $db->prepare(
-                'INSERT INTO standing_routes (driver_id, customer_id, day_of_week) VALUES (?, ?, ?)'
-            );
-            $insertRoute->execute([$driverId, $customerId, $dayOfWeek]);
+            if ($hasRouteOrder) {
+                if ($routeOrder === null) {
+                    $maxOrder = $db->prepare("SELECT COALESCE(MAX(route_order), 0) FROM standing_routes WHERE driver_id = ? AND day_of_week {$dayClause}");
+                    $maxOrder->execute($dayOfWeek === 7 ? [$driverId] : [$driverId, $dayOfWeek]);
+                    $routeOrder = (int)$maxOrder->fetchColumn() + 1;
+                }
+                $db->prepare('INSERT INTO standing_routes (driver_id, customer_id, day_of_week, route_order) VALUES (?, ?, ?, ?)')
+                    ->execute([$driverId, $customerId, $dayOfWeek, $routeOrder]);
+            } else {
+                $db->prepare('INSERT INTO standing_routes (driver_id, customer_id, day_of_week) VALUES (?, ?, ?)')
+                    ->execute([$driverId, $customerId, $dayOfWeek]);
+            }
         }
 
         if ($applyPanDulceStandard) {
@@ -1571,7 +1586,7 @@ function bakery_driver_add_customer_to_route(
 
         if ($hadExistingOrder && $standingOrdersUpdated > 0) {
             $items = bakery_customer_daily_items($db, $dailyOrderId);
-            if ($items === []) {
+            if ($items === [] && !bakery_dated_order_has_credit_line($db, $dailyOrderId)) {
                 $standingLines = bakery_customer_standing_lines($db, $customerId, $dayOfWeek);
                 foreach ($standingLines as $line) {
                     $qty = (int)$line['quantity'];
@@ -2057,7 +2072,8 @@ function bakery_unassigned_for_date(PDO $db, string $date): array
         : '';
     $pieces = '0';
     if (table_exists($db, 'daily_order_items')) {
-        $pieces = '(SELECT COALESCE(SUM(doi.quantity), 0) FROM daily_order_items doi WHERE doi.daily_order_id = do.id)';
+        $pieces = '(SELECT COALESCE(SUM(doi.quantity), 0) FROM daily_order_items doi WHERE doi.daily_order_id = do.id'
+            . bakery_order_goods_only_sql($db, 'doi') . ')';
     }
     $assignmentGuard = '';
     if (table_exists($db, 'daily_order_assignments')) {

@@ -130,4 +130,6 @@ return [
     '128_counted_separately_items',
     '129_lead_signups',
     '130_delivery_manager_routes',
+    '131_product_make_ahead',
+    '132_driver_photo_date_index',
 ];

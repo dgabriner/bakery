@@ -155,6 +155,10 @@ $assert((bool)preg_match("/\\\$state\['deferred'\] = true;\s*register_shutdown_f
 $releaseAt = strpos($finishBody, 'bakery_request_log_release_client();');
 $assert($releaseAt !== false && $releaseAt < strpos($finishBody, 'bakery_request_log_connection(') && $releaseAt < strpos($finishBody, 'bakery_request_log_build_row(') && $releaseAt < strpos($finishBody, 'bakery_request_log_insert('), 'the response is released to the phone before the bot lookup, INSERT and prune');
 $assert(strpos($requestLogSource, "function_exists('fastcgi_finish_request')") !== false && strpos($requestLogSource, "function_exists('litespeed_finish_request')") !== false, 'releasing the response works on PHP-FPM and LiteSpeed and is skipped elsewhere');
+$oc = bakery_request_log_opcache_token();
+$assert($oc === '0' || $oc === '1' || $oc === '?', 'the OPcache token is 0, 1, or ?');
+$assert(strpos($requestLogSource, 'oc;desc="') !== false && strpos($requestLogSource, 'bakery_request_log_opcache_token()') !== false, 'Server-Timing carries the OPcache token beside the request token');
+$assert(strpos((string)file_get_contents($root . '/includes/login_audit.js'), "marks[i].name === 'rl'") !== false, 'the browser still reads the rl Server-Timing token');
 
 // ---- Database ----------------------------------------------------------------
 

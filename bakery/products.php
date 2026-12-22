@@ -147,6 +147,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 header('Location: products.php?reprice=1');
                 exit;
 
+            case 'save_make_ahead':
+                try {
+                    if (!column_exists($db, 'products', 'make_ahead_days')) {
+                        throw new RuntimeException(bakery_t('products.make_ahead_unavailable'));
+                    }
+                    $productId = (int)($_POST['id'] ?? 0);
+                    $days = filter_var($_POST['make_ahead_days'] ?? 0, FILTER_VALIDATE_INT);
+                    if ($productId <= 0 || $days === false || $days < 0 || $days > 6) {
+                        throw new RuntimeException(bakery_t('products.make_ahead_invalid'));
+                    }
+                    $exists = $db->prepare('SELECT id FROM products WHERE id = ?');
+                    $exists->execute([$productId]);
+                    if (!$exists->fetchColumn()) {
+                        throw new RuntimeException(bakery_t('products.make_ahead_invalid'));
+                    }
+                    $stmt = $db->prepare('UPDATE products SET make_ahead_days = ? WHERE id = ?');
+                    $stmt->execute([$days, $productId]);
+                    if (!function_exists('bakery_production_make_ahead_forget')) {
+                        require_once __DIR__ . '/includes/production_cadence.php';
+                    }
+                    bakery_production_make_ahead_forget();
+                    header('Location: products.php?success=make_ahead');
+                    exit;
+                } catch (Exception $e) {
+                    $error = $e->getMessage();
+                }
+                break;
+
             case 'delete':
                 try {
                     $deleteId = (int)($_POST['id'] ?? 0);
@@ -328,6 +356,9 @@ if (isset($_GET['success'])) {
             break;
         case 'updated':
             $success_message = 'Product updated successfully!';
+            break;
+        case 'make_ahead':
+            $success_message = bakery_t('products.make_ahead_saved');
             break;
         case 'deleted':
             $success_message = 'Product deleted successfully!';
@@ -566,6 +597,7 @@ foreach ($products as $product) {
                         data-active="<?php echo bakery_product_is_active_row($product) ? '1' : '0'; ?>"
                         data-wholesale-price="<?php echo htmlspecialchars((string)($product['wholesale_price'] ?? ''), ENT_QUOTES); ?>"
                         data-weight="<?php echo htmlspecialchars((string)($product['weight_grams'] ?? ''), ENT_QUOTES); ?>"
+                        data-make-ahead="<?php echo (int)($product['make_ahead_days'] ?? 0); ?>"
                         data-dough="<?php echo htmlspecialchars(empty($product['dough_type_id']) ? 'unassigned' : strtolower($product['dough_type_name']), ENT_QUOTES); ?>">
                         <td class="product-name-cell">
                             <label class="sr-only" for="product-name-<?php echo (int)$product['id']; ?>">Product name</label>
@@ -659,6 +691,21 @@ foreach ($products as $product) {
                     <button type="submit" class="btn-primary">Save Product</button>
                 </div>
             </form>
+            <?php if (column_exists($db, 'products', 'make_ahead_days')): ?>
+            <form id="makeAheadForm" method="POST" hidden data-sf-loading="1">
+                <?php echo bakery_csrf_field(); ?>
+                <input type="hidden" name="action" value="save_make_ahead">
+                <input type="hidden" name="id" value="">
+                <div class="form-group">
+                    <label for="make_ahead_days"><?php bakery_te('products.make_ahead_label'); ?></label>
+                    <input type="number" id="make_ahead_days" name="make_ahead_days" min="0" max="6" step="1" inputmode="numeric" value="0" style="min-height:44px;font-size:16px;">
+                    <small class="help-text"><?php bakery_te('products.make_ahead_help'); ?></small>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn-primary" style="min-height:44px;"><?php bakery_te('products.make_ahead_save'); ?></button>
+                </div>
+            </form>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -784,6 +831,12 @@ foreach ($products as $product) {
                     form.elements['price'].value = row.dataset.price || '';
                     form.elements['wholesale_price'].value = row.dataset.wholesalePrice || '';
                     form.elements['weight_grams'].value = row.dataset.weight || '';
+                    const makeAheadForm = document.getElementById('makeAheadForm');
+                    if (makeAheadForm) {
+                        makeAheadForm.hidden = false;
+                        makeAheadForm.elements['id'].value = id;
+                        makeAheadForm.elements['make_ahead_days'].value = row.dataset.makeAhead || '0';
+                    }
                     
                     // Set dough type if exists
                     const doughTypeName = row.querySelector('.dough-type-cell').textContent.trim();
@@ -799,6 +852,10 @@ foreach ($products as $product) {
                 title.textContent = 'Add New Product';
                 form.elements['action'].value = 'create';
                 form.elements['id'].value = '';
+                const makeAheadFormNew = document.getElementById('makeAheadForm');
+                if (makeAheadFormNew) {
+                    makeAheadFormNew.hidden = true;
+                }
             }
             
             modal.style.display = 'block';

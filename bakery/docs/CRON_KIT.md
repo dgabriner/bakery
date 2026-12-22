@@ -1,6 +1,6 @@
 # Cron Kit: overnight jobs on DreamHost
 
-Three scripts are designed to run unattended on DreamHost. Page views do not
+Five scripts are designed to run unattended on DreamHost. Page views do not
 create dated orders. The scheduled path is the cron line below. After 3:00 AM
 America/Los_Angeles, a staff page can still send one same-origin POST to
 `demand_self_heal.php` when today's sell day has no successful demand build.
@@ -23,6 +23,7 @@ Staging and Live cron installs are not performed from GitHub.
 | `scripts/staff_alert_digest.php` | Emails one digest of critical/warning alerts to active administrators/managers. **Silent when clean** but still stamps `cron_run`. | Morning, before the manager's first coffee (PT) |
 | `scripts/survey_dual_open.php` | Opens the next sell day's dual survey (lock stores and set order) for HQ and each active driver so end-of-day texts can carry the Ajustes link. Records `cron_run`. Does not send texts. | 5:00 PM America/Los_Angeles |
 | `scripts/delivery_manager_suggestions.php` | Recomputes the Delivery Manager's route suggestions from the last 8 weeks and writes only the suggestion ledger. Never changes a route. Records `cron_run` + `storage/cron/delivery_manager_suggestions.json`. Without the line, `delivery_manager.php` still refreshes when it opens and the last refresh is over 6 hours old or a route or rule changed. | Nightly, after the demand scheduler (PT) |
+| `scripts/log_retention.php` | Dry-run by default. `--apply` deletes old `client_errors` (180 days), then `login_audit_activity` and `login_audit` (400 days), in batches of 2,000, and closes sign-in rows whose last seen time is more than a day old. `field_audit` and `operational_events` stay off until the owner decides. | Nightly, after the suggestions job (PT) |
 
 ## Install (DreamHost panel → Cron Jobs)
 
@@ -40,9 +41,14 @@ The Live tree is `/home/dh_dp755h/bakery.sourflour.org/bake`. Add this line if i
 
 # Delivery Manager route suggestions, 03:15 America/Los_Angeles
 15 3 * * * /usr/local/bin/php /home/dh_dp755h/bakery.sourflour.org/bake/scripts/delivery_manager_suggestions.php >> /home/dh_dp755h/cron_route_suggestions.log 2>&1
+
+# Log retention and stale sign-in close, 03:40 America/Los_Angeles
+40 3 * * * /usr/local/bin/php /home/dh_dp755h/bakery.sourflour.org/bake/scripts/log_retention.php --apply >> /home/dh_dp755h/cron_log_retention.log 2>&1
 ```
 
 Local dress rehearsal for the suggestions line: `DB_NAME=bakerysf_test USE_PROD_DB=false php scripts/delivery_manager_suggestions.php --force --json`.
+
+Local dress rehearsal for log retention (prints counts, deletes nothing): `DB_NAME=bakerysf_test USE_PROD_DB=false php scripts/log_retention.php`. Add `--apply` only when you mean to delete.
 
 The 5:00 PM line is also in the script header. Do not open the dual survey from a GET.
 
@@ -77,6 +83,7 @@ Files-only Live promotion does not copy `scripts/`. The cron runs the file that 
 Log paths on the shell host:
 - `/home/dh_dp755h/cron_demand.log`
 - `/home/dh_dp755h/cron_digest.log`
+- `/home/dh_dp755h/cron_log_retention.log`
 - App stamps: `operational_events` row `cron_run` (the board reads this) and `bake/storage/cron/demand_scheduler.json`, `bake/storage/cron/staff_alert_digest.json`
 
 Both scripts refuse to run against local/test targets unless `--force`. On DreamHost they run as-is. `--force` only lets the script run against a local or test database. It does not rebuild a day that is already built: the demand script still checks the day and the lock, and answers `ran=0 reason=already_built` when the day already has a successful run.

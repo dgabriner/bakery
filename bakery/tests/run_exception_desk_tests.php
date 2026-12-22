@@ -289,6 +289,10 @@ try {
     $driverBillBlocked = strpos($e->getMessage(), 'Only managers') !== false;
 }
 desk_assert($driverBillBlocked, 'driver cannot mark invoiced via recovery handoff');
+desk_assert(
+    strpos((string)file_get_contents($root . '/includes/exception_desk.php'), "require_once __DIR__ . '/stop_closeout.php'") === false,
+    'the Exception Desk does not load the close-out helper on every page'
+);
 
 echo "\nException desk tests: {$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);

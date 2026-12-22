@@ -11,15 +11,20 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/operational_timeline.php';
+require_once __DIR__ . '/self_heal_day.php';
 
-function bakery_cron_timezone(): DateTimeZone
-{
-    return new DateTimeZone('America/Los_Angeles');
+if (!function_exists('bakery_cron_timezone')) {
+    function bakery_cron_timezone(): DateTimeZone
+    {
+        return new DateTimeZone('America/Los_Angeles');
+    }
 }
 
-function bakery_cron_now(): DateTimeImmutable
-{
-    return new DateTimeImmutable('now', bakery_cron_timezone());
+if (!function_exists('bakery_cron_now')) {
+    function bakery_cron_now(): DateTimeImmutable
+    {
+        return new DateTimeImmutable('now', bakery_cron_timezone());
+    }
 }
 
 function bakery_cron_format_pt(?string $iso): string

@@ -86,6 +86,73 @@ $assert(count($monLegs) === 2, 'Monday delivery shows both families');
 $assert($monLegs[0]['family'] === BAKERY_PRODUCTION_CADENCE_DAILY && $monLegs[0]['bake_date'] === '2026-08-21', 'Monday daily leg is Friday');
 $assert($monLegs[1]['family'] === BAKERY_PRODUCTION_CADENCE_SOUR_FLOUR && $monLegs[1]['bake_date'] === '2026-08-23', 'Monday SF leg is Sunday');
 
+$assert(bakery_production_make_ahead_cover_length(0) === 1, 'N = 0 covers one delivery day');
+$assert(bakery_production_make_ahead_cover_length(2) === 3, 'N = 2 covers three delivery days');
+$assert(BAKERY_PRODUCTION_MAKE_AHEAD_WEEK_START === 2, 'make-ahead weeks start on Tuesday');
+
+$tue = bakery_production_make_ahead_window(2, '2026-12-22');
+$assert(($tue['cover_dates'] ?? []) === ['2026-12-22', '2026-12-23', '2026-12-24'], 'N=2 Tuesday window is Tue-Thu');
+$assert(($tue['bake_date'] ?? '') === '2026-12-21', 'N=2 Tuesday window is baked Monday');
+$nextTue = bakery_production_make_ahead_window(2, '2026-12-29');
+$assert(($nextTue['bake_date'] ?? '') === '2026-12-28', 'the next Tuesday window is baked the Monday before');
+$fri = bakery_production_make_ahead_window(2, '2026-12-26');
+$assert(($fri['cover_dates'] ?? []) === ['2026-12-25', '2026-12-26', '2026-12-27'], 'N=2 Friday window is Fri-Sun');
+$assert(($fri['bake_date'] ?? '') === '2026-12-24', 'N=2 Friday window is baked Thursday');
+$mon = bakery_production_make_ahead_window(2, '2026-12-28');
+$assert(($mon['cover_dates'] ?? []) === ['2026-12-28'], 'N=2 Monday leftover is one day');
+$assert(($mon['bake_date'] ?? '') === '2026-12-27', 'N=2 Monday leftover is baked Sunday');
+$windowProbe = $tue;
+
+$yearOk = true;
+foreach ([1, 2, 3, 4, 5, 6] as $n) {
+    foreach (['2026-11-01', '2027-03-14'] as $anchor) {
+        $cursor = new DateTimeImmutable($anchor);
+        $seen = [];
+        for ($i = 0; $i < 370; $i++) {
+            $date = $cursor->format('Y-m-d');
+            $window = bakery_production_make_ahead_window($n, $date);
+            if (!is_array($window) || !in_array($date, $window['cover_dates'], true)) {
+                $yearOk = false;
+                break 3;
+            }
+            $first = new DateTimeImmutable($window['first_delivery']);
+            $back = ((int)$first->format('N') - 2 + 7) % 7;
+            $tueStart = $first->modify('-' . $back . ' days')->format('Y-m-d');
+            $monEnd = (new DateTimeImmutable($tueStart))->modify('+6 days')->format('Y-m-d');
+            foreach ($window['cover_dates'] as $coverDate) {
+                if ($coverDate < $tueStart || $coverDate > $monEnd) {
+                    $yearOk = false;
+                    break 4;
+                }
+                if (isset($seen[$coverDate]) && $seen[$coverDate] !== $window['first_delivery']) {
+                    $yearOk = false;
+                    break 4;
+                }
+                $seen[$coverDate] = $window['first_delivery'];
+            }
+            $cursor = $cursor->modify('+1 day');
+        }
+    }
+}
+$assert($yearOk, 'for N=1-6 across a year, each date is in one window inside one Tuesday-Monday week');
+
+require_once $root . '/tests/isolate_test_db.php';
+require_once $root . '/includes/config.php';
+require_once $root . '/includes/database.php';
+require_once $root . '/includes/test_target_guard.php';
+require_once $root . '/includes/production_plan.php';
+$db = check_mysql_connection();
+bakery_assert_local_test_target($db);
+
+if (!column_exists($db, 'products', 'make_ahead_days')) {
+    $missing = bakery_production_make_ahead($db, $windowProbe['bake_date']);
+    $assert($missing === [], 'make-ahead is empty before the column exists');
+    $db->exec((string)file_get_contents($root . '/database/schema/131_product_make_ahead.sql'));
+    bakery_forget_column_exists('products', 'make_ahead_days');
+}
+$assert(column_exists($db, 'products', 'make_ahead_days'), 'make_ahead_days column exists after the migration');
+$assert(bakery_production_make_ahead_days_map($db) === [], 'every product ships at make-ahead 0');
+
 if ($failures > 0) {
     fwrite(STDERR, "$failures production cadence assertion(s) failed\n");
     exit(1);

@@ -789,6 +789,7 @@ function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter,
     }
 
     try {
+        $goodsJoin = bakery_order_goods_only_sql($db, 'doi');
         $stmt = $db->prepare("
             SELECT d.id AS driver_id, d.name AS driver_name,
                    COUNT(DISTINCT doa.id) AS stop_count,
@@ -799,7 +800,7 @@ function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter,
             FROM daily_order_assignments doa
             JOIN drivers d ON d.id = doa.driver_id
             JOIN daily_orders do ON do.id = doa.daily_order_id
-            LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id
+            LEFT JOIN daily_order_items doi ON doi.daily_order_id = do.id{$goodsJoin}
             WHERE doa.delivery_date = ? AND do.order_date = ?
               AND doa.delivery_status <> 'cancelled'
             GROUP BY d.id, d.name

@@ -56,6 +56,7 @@ require_once __DIR__ . '/survey_store_verify.php';
 require_once __DIR__ . '/daily_order_generation.php';
 require_once __DIR__ . '/driver_assignments.php';
 require_once __DIR__ . '/special_orders.php';
+require_once __DIR__ . '/order_goods.php';
 
 function bakery_pan_carry_ready(PDO $db): bool
 {
@@ -427,6 +428,7 @@ function bakery_pan_carry_pan_counts(PDO $db, int $dailyOrderId): array
     $noCharge = function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_no_charge')
         ? 'COALESCE(doi.is_no_charge, 0) = 0'
         : '1 = 1';
+    $goodsOnly = bakery_order_goods_only_sql($db, 'doi');
     $stmt = $db->prepare(
         "SELECT
             COALESCE(SUM(CASE WHEN doi.quantity > 0 AND LOWER(pl.name) = 'pan dulce' THEN doi.quantity ELSE 0 END), 0) AS pan_qty,
@@ -438,7 +440,7 @@ function bakery_pan_carry_pan_counts(PDO $db, int $dailyOrderId): array
          JOIN products p ON p.id = doi.product_id
          JOIN dough_types dt ON dt.id = p.dough_type_id
          JOIN product_lines pl ON pl.id = dt.product_line_id
-         WHERE doi.daily_order_id = ?"
+         WHERE doi.daily_order_id = ?{$goodsOnly}"
     );
     $stmt->execute([$dailyOrderId]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
@@ -577,6 +579,7 @@ function bakery_pan_carry_copy_source_pan(PDO $db, int $sourceOrderId, int $targ
          JOIN dough_types dt ON dt.id = p.dough_type_id
          JOIN product_lines pl ON pl.id = dt.product_line_id
          WHERE doi.daily_order_id = ? AND doi.quantity > 0 AND LOWER(pl.name) = 'pan dulce'"
+        . bakery_order_goods_only_sql($db, 'doi')
     );
     $stmt->execute([$sourceOrderId]);
     $upsert = $db->prepare(

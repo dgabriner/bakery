@@ -187,10 +187,11 @@ $js = (string)file_get_contents($root . '/includes/drivers.js');
 $css = (string)file_get_contents($root . '/css/drivers.css');
 
 preg_match_all("/case '([a-z_]+)':/", $page, $actions);
-assert_eq(['create', 'update', 'archive', 'unarchive', 'delete', 'save_route', 'save_route_order'], $actions[1], 'no new write actions: driver records, save_route, save_route_order');
+assert_eq(['create', 'update', 'archive', 'unarchive', 'delete', 'save_route', 'save_route_order', 'fill_route_order'], $actions[1], 'write actions: driver records, save_route, save_route_order, and fill_route_order (which writes through the same stop-order writer)');
+assert_true(strpos($page, 'bakery_standing_route_fill_all_missing_order($db)') !== false, 'fill_route_order goes through the standing route helpers');
 assert_true(strpos($page, 'bakery_standing_route_save($db, $customerId, $driverId, $dayOfWeek)') !== false, 'save_route still goes through bakery_standing_route_save');
 preg_match_all("/action: '([a-z_]+)'/", $js, $jsActions);
-assert_eq(['save_route_order', 'save_route', 'save_route_order'], $jsActions[1], 'the board posts only save_route and save_route_order');
+assert_eq(['save_route_order', 'save_route', 'save_route_order', 'fill_route_order'], $jsActions[1], 'the board posts save_route, save_route_order, and the one-time fill_route_order');
 assert_true(strpos($js, 'driver_id: cell.dataset.driverId') !== false, 'a reorder saves to the driver of the lane it happened in');
 assert_true(strpos($js, '!daysInView.every(day => week[day] && state.shown.has(week[day]))') !== false, '#221: the whole-week list keeps a store that is on these routes some days, so it can be added to another day');
 

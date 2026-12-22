@@ -30,6 +30,38 @@ $autoPushEnabled = $canControlAutoPush && function_exists('bakery_auto_push_is_e
     ? bakery_auto_push_is_enabled()
     : false;
 $currentLocale = function_exists('bakery_locale') ? bakery_locale() : 'en';
+// Decide and remember the self-heal beacon before any HTML, so a page that
+// already closed the session (Bakery Manager GET) can still save the mark.
+$selfHealBeaconHtml = '';
+if ($authUser && in_array((string)$authRoleSlug, ['administrator', 'manager', 'driver', 'driver_assistant', 'sales'], true)) {
+    require_once __DIR__ . '/self_heal_day.php';
+    $selfHealNow = function_exists('bakery_cron_now') ? bakery_cron_now() : null;
+    $selfHealDay = ($selfHealNow instanceof DateTimeImmutable && function_exists('bakery_demand_self_heal_sell_day'))
+        ? bakery_demand_self_heal_sell_day($selfHealNow)
+        : '';
+    $selfHealWindowOpen = $selfHealNow instanceof DateTimeImmutable
+        && function_exists('bakery_demand_self_heal_window_open')
+        && bakery_demand_self_heal_window_open($selfHealNow);
+    if ($selfHealDay !== '' && $selfHealWindowOpen && function_exists('bakery_self_heal_beacon_should_fire') && bakery_self_heal_beacon_should_fire($selfHealDay)) {
+        require_once __DIR__ . '/daily_order_generation.php';
+        ob_start();
+        bakery_demand_self_heal_render_beacon();
+        $capturedHealHtml = ob_get_clean();
+        if (trim((string)$capturedHealHtml) !== '') {
+            $selfHealBeaconHtml = $capturedHealHtml;
+            $selfHealStartedSession = false;
+            if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
+                $selfHealStartedSession = session_start();
+            }
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                bakery_self_heal_beacon_mark_fired($selfHealDay);
+            }
+            if ($selfHealStartedSession) {
+                session_write_close();
+            }
+        }
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="<?php echo htmlspecialchars($currentLocale, ENT_QUOTES, 'UTF-8'); ?>">
@@ -52,20 +84,8 @@ $currentLocale = function_exists('bakery_locale') ? bakery_locale() : 'en';
     <script src="<?php echo bakery_asset_href('includes/csrf.js'); ?>"></script>
     <?php endif; ?>
     <?php
-    if ($authUser && in_array((string)$authRoleSlug, ['administrator', 'manager', 'driver', 'driver_assistant', 'sales'], true)) {
-        require_once __DIR__ . '/daily_order_generation.php';
-        $selfHealDay = function_exists('bakery_demand_self_heal_sell_day') && function_exists('bakery_cron_now')
-            ? bakery_demand_self_heal_sell_day(bakery_cron_now())
-            : '';
-        if ($selfHealDay !== '' && function_exists('bakery_self_heal_beacon_should_fire') && bakery_self_heal_beacon_should_fire($selfHealDay)) {
-            ob_start();
-            bakery_demand_self_heal_render_beacon();
-            $selfHealHtml = ob_get_clean();
-            if (trim((string)$selfHealHtml) !== '') {
-                echo $selfHealHtml;
-                bakery_self_heal_beacon_mark_fired($selfHealDay);
-            }
-        }
+    if ($selfHealBeaconHtml !== '') {
+        echo $selfHealBeaconHtml;
     }
     ?>
     <title><?php echo isset($page_title) ? $page_title . ' - ' : ''; ?><?php echo SITE_NAME; ?></title>

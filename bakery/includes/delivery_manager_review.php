@@ -10,6 +10,7 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/route_health.php';
+require_once __DIR__ . '/order_goods.php';
 
 const BAKERY_DELIVERY_MANAGER_REVIEW_STRIP_DAYS = 31;
 
@@ -1170,6 +1171,7 @@ function bakery_delivery_manager_review_load(PDO $db, string $from, string $to):
     // Orders with product on them that are not delivered, not cancelled, and never got a driver.
     $orderRows = [];
     if ($stopsReady && $hasTable('daily_order_items')) {
+        $goodsSql = bakery_order_goods_only_sql($db, 'doi');
         $orderStmt = $db->prepare(
             "SELECT do.order_date, c.id AS customer_id, c.name AS customer_name,
                     {$zoneSql} AS customer_zone, c.is_active AS customer_active
@@ -1180,7 +1182,7 @@ function bakery_delivery_manager_review_load(PDO $db, string $from, string $to):
                AND {$confirmedSql} IS NULL
                AND EXISTS (
                    SELECT 1 FROM daily_order_items doi
-                   WHERE doi.daily_order_id = do.id AND doi.quantity > 0
+                   WHERE doi.daily_order_id = do.id AND doi.quantity > 0{$goodsSql}
                )
                AND NOT EXISTS (
                    SELECT 1 FROM daily_order_assignments doa

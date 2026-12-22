@@ -9,6 +9,7 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/billing.php';
+require_once __DIR__ . '/order_goods.php';
 
 /**
  * Customer-safe lifecycle keys derived from operational state.
@@ -172,16 +173,26 @@ function bakery_customer_delivery_by_date(PDO $db, int $customerId, string $date
  * @return array<int, array<string, mixed>>
  */
 function bakery_customer_delivery_items(PDO $db, int $dailyOrderId) {
+    $creditSelect = (function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_store_credit'))
+        ? 'doi.is_store_credit'
+        : '0 AS is_store_credit';
     $stmt = $db->prepare(
         'SELECT doi.id, doi.product_id, doi.quantity, doi.delivered_quantity,
-                doi.unit_price, doi.line_total, p.name AS product_name
+                doi.unit_price, doi.line_total, ' . $creditSelect . ', p.name AS product_name
          FROM daily_order_items doi
          JOIN products p ON p.id = doi.product_id
          WHERE doi.daily_order_id = ?
          ORDER BY p.name'
     );
     $stmt->execute([$dailyOrderId]);
-    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $goods = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        if (!bakery_order_line_is_goods($row)) {
+            continue;
+        }
+        $goods[] = $row;
+    }
+    return $goods;
 }
 
 /**

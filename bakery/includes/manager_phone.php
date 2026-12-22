@@ -18,6 +18,7 @@ require_once __DIR__ . '/cod_turnins.php';
 require_once __DIR__ . '/payment_terms.php';
 require_once __DIR__ . '/production_cadence.php';
 require_once __DIR__ . '/operating_today.php';
+require_once __DIR__ . '/morning_brief.php';
 
 function bakery_manager_is_phone_workspace(): bool
 {
@@ -1330,6 +1331,7 @@ function bakery_manager_card_registry(): array
     };
     return [
         $card('next', 'today', $both, 'bakery_manager_phone_card_next', 'yes', true),
+        $card('morning_brief', 'today', $both, 'bakery_morning_brief_card'),
         $card('my_route', 'today', ['manager'], 'bakery_manager_phone_card_my_route'),
         $card('pickups', 'today', $both, 'bakery_manager_phone_card_pickups'),
         $card('scores', 'today', $both, 'bakery_manager_phone_card_scores'),

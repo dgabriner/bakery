@@ -511,7 +511,7 @@
         if (res.ok && json && json.success === true) {
           var noneText = btn.getAttribute('data-pc-none-text');
           toast(noneText && json.added === 0 ? noneText : (t.saved || ''), 'ok');
-          var item = btn.closest('[data-pc-insight]');
+          var item = btn.closest('[data-pc-insight]') || btn.closest('.pc-gaps__row');
           if (item) {
             item.classList.add('pc-ins--done');
           } else {
@@ -720,6 +720,75 @@
     }
   });
 
+  /* ---------------- Drop standing for a driver with no order ---------------- */
+  root.addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-pc-drop]');
+    if (!btn || btn.disabled) {
+      return;
+    }
+    ev.preventDefault();
+    if (btn.getAttribute('data-pc-endpoint') !== 'som' || !urls.som) {
+      return;
+    }
+    var payloads;
+    try {
+      payloads = JSON.parse(btn.getAttribute('data-pc-drop') || '[]');
+    } catch (e) {
+      payloads = null;
+    }
+    if (!Array.isArray(payloads) || payloads.length === 0) {
+      toast(failText(''), 'error');
+      return;
+    }
+    var confirmText = btn.getAttribute('data-confirm');
+    if (confirmText && !window.confirm(confirmText)) {
+      return;
+    }
+    var scope = btn.closest('[data-customer][data-date]');
+    var customerId = scope ? scope.getAttribute('data-customer') : '';
+    var date = scope ? scope.getAttribute('data-date') : '';
+    btn.disabled = true;
+    toast(t.saving || '', 'busy');
+    var chain = Promise.resolve(true);
+    payloads.forEach(function (payload) {
+      chain = chain.then(function (ok) {
+        if (!ok) {
+          return false;
+        }
+        if (!payload || payload.action !== 'save_order') {
+          return false;
+        }
+        return postOne('save_order', payload).then(function (r) {
+          if (r.res.status === 401 || r.res.status === 403) {
+            toast(t.session_expired || '', 'error');
+            return false;
+          }
+          if (r.res.ok && r.json && r.json.success === true) {
+            return true;
+          }
+          toast(failText((r.json && (r.json.error || r.json.message)) || r.res.status), 'error');
+          return false;
+        }, function () {
+          toast(t.network_error || '', 'error');
+          return false;
+        });
+      });
+    });
+    chain.then(function (allOk) {
+      var row = btn.closest('.pc-gaps__row');
+      if (!allOk) {
+        btn.disabled = false;
+        // Some products may already be 0. Refresh so the row shows what was saved.
+        return refreshAfterSave(customerId, date);
+      }
+      toast(t.saved || '', 'ok');
+      if (row) {
+        row.classList.add('pc-ins--done');
+      }
+      return refreshAfterSave(customerId, date);
+    });
+  });
+
   /* ---------------- carry tonight ---------------- */
   function countPhrase(btn, kind, value) {
     var n = parseInt(value, 10) || 0;
@@ -760,6 +829,16 @@
           out.textContent = btn.getAttribute('data-tpl-unavailable') || '';
           return;
         }
+        var note = box.querySelector('[data-pc-carry-note]');
+        if (note) {
+          if (json.real_miss_note) {
+            note.textContent = String(json.real_miss_note);
+            note.hidden = false;
+          } else {
+            note.textContent = '';
+            note.hidden = true;
+          }
+        }
         if (!json.stops) {
           out.textContent = btn.getAttribute('data-tpl-none') || '';
           return;
@@ -796,6 +875,19 @@
       d.removeAttribute('open');
     });
   }
+
+  function openQualityHash() {
+    var id = String(window.location.hash || '').replace(/^#/, '');
+    if (!/^pc-dq-[a-z-]+$/.test(id)) {
+      return;
+    }
+    var block = document.getElementById(id);
+    if (block && block.tagName === 'DETAILS') {
+      block.open = true;
+    }
+  }
+  openQualityHash();
+  window.addEventListener('hashchange', openQualityHash);
 
   // A drawer rendered on the server (deep link) is already bound by delegation.
   if (drawerEl && !drawerEl.hidden && drawerEl.querySelector('[data-pc-drawer-body]')) {

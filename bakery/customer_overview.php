@@ -51,52 +51,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             throw new RuntimeException('Reactivate this client before changing delivery assignments.');
         }
         
-        $driverId = $driverId === null ? null : (int)$driverId;
-        if ($driverId === null || $driverId <= 0) {
-            // Remove the standing route entry
-            $dayClause = $dayOfWeek === 7 ? 'IN (0, 7)' : '= ?';
-            $stmt = $db->prepare("DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week $dayClause");
-            $stmt->execute($dayOfWeek === 7 ? [$customerId] : [$customerId, $dayOfWeek]);
-        } else {
-            $driverRow = bakery_get_driver_by_id($db, $driverId);
-            if (!$driverRow) {
-                throw new RuntimeException('Invalid driver selected');
-            }
-            if ((int)($driverRow['archived'] ?? 0) === 1) {
-                throw new RuntimeException('Cannot assign an archived driver');
-            }
-            $ownTx = !$db->inTransaction();
-            if ($ownTx) {
-                $db->beginTransaction();
-            }
-            try {
-                if ($dayOfWeek === 7) {
-                    $db->prepare('DELETE FROM standing_routes WHERE customer_id = ? AND day_of_week = 0')
-                        ->execute([$customerId]);
-                }
-                $stmt = $db->prepare('SELECT id FROM standing_routes WHERE customer_id = ? AND day_of_week = ?');
-                $stmt->execute([$customerId, $dayOfWeek]);
-                $existing = $stmt->fetch();
-                if ($existing) {
-                    $stmt = $db->prepare('UPDATE standing_routes SET driver_id = ? WHERE customer_id = ? AND day_of_week = ?');
-                    $stmt->execute([$driverId, $customerId, $dayOfWeek]);
-                } else {
-                    $stmt = $db->prepare('INSERT INTO standing_routes (customer_id, driver_id, day_of_week) VALUES (?, ?, ?)');
-                    $stmt->execute([$customerId, $driverId, $dayOfWeek]);
-                }
-                // A new route day starts from the store's regular order.
-                require_once __DIR__ . '/includes/customer_order_mutations.php';
-                bakery_customer_seed_route_day_standing($db, (int)$customerId, (int)$dayOfWeek);
-                if ($ownTx) {
-                    $db->commit();
-                }
-            } catch (Throwable $writeError) {
-                if ($ownTx && $db->inTransaction()) {
-                    $db->rollBack();
-                }
-                throw $writeError;
-            }
-        }
+        // One writer for a store's standing driver per weekday (0 removes it). It refuses
+        // unknown and archived drivers before changing anything, keeps the stop's place
+        // for the same driver, and puts a moved stop at the end of the new driver's route.
+        require_once __DIR__ . '/includes/standing_route_analysis.php';
+        bakery_standing_route_save($db, (int)$customerId, max(0, (int)($driverId ?? 0)), $dayOfWeek);
         
         echo json_encode(['success' => true]);
         exit;
