@@ -159,6 +159,26 @@ $todayUsers = array_map(static function ($row) {
 }, $todayRows);
 tc_assert(in_array($managerId, $todayUsers, true), 'today includes punches that started today');
 tc_assert(!in_array($cashierId, $todayUsers, true), 'today omits a punch that started yesterday');
+$nightBakerId = tc_user($db, 'clock-night@sourflour.local', 'Clock Night', 'baker', '6166');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$nightBakerId]);
+$db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at) VALUES (?, ?)')->execute([$nightBakerId, '2098-03-17 22:00:00']);
+$nightMorning = strtotime('2098-03-18 02:00:00');
+tc_assert(bakery_time_clock_board_day($nightMorning) === '2098-03-18', 'at 2 AM the board day is still this morning');
+$operatingNight = bakery_time_clock_punches_for_operating_day($db, '2098-03-18');
+$operatingNightUsers = array_map(static function ($row) {
+    return (int)$row['user_id'];
+}, $operatingNight);
+$calendarNight = bakery_time_clock_punches_for_day($db, '2098-03-18');
+$calendarNightUsers = array_map(static function ($row) {
+    return (int)$row['user_id'];
+}, $calendarNight);
+tc_assert(in_array($nightBakerId, $operatingNightUsers, true), 'operating-day today includes a 10 PM clock-in from last night');
+tc_assert(!in_array($nightBakerId, $calendarNightUsers, true), 'calendar today omits that 10 PM clock-in');
+tc_assert(
+    !bakery_time_clock_is_earlier_open(['clock_in_at' => '2098-03-17 22:00:00'], $nightMorning),
+    'that night baker is not told to clock out at 2 AM'
+);
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$nightBakerId]);
 
 $leaveYesterday = date('Y-m-d H:i:s', strtotime($yesterday . ' +8 hours'));
 bakery_time_clock_out($db, $cashierId, $leaveYesterday);
@@ -237,6 +257,28 @@ tc_assert(!empty($byUser[$managerId]['needs_review']), 'a 13 hour punch needs re
 tc_assert(!empty($byUser[$managerId]['days_review'][$monday]), 'the 13 hour day is marked needs review');
 tc_assert(($byUser[$driverId]['minutes'] ?? 0) === 0, 'an open punch from before the week is not added to this week');
 tc_assert(($byUser[$driverId]['earlier'][0]['flags'][0] ?? '') === 'no_out', 'an old open punch is flagged as missing a clock out');
+$nightSundayIn = date('Y-m-d', strtotime($monday . ' -1 day')) . ' 22:00:00';
+$nightSundayOut = $monday . ' 04:00:00';
+$db->prepare('INSERT INTO time_clock_punches (user_id, clock_in_at, clock_out_at) VALUES (?, ?, ?)')
+    ->execute([$nightBakerId, $nightSundayIn, $nightSundayOut]);
+$nightWeek = bakery_time_clock_week($db, $monday, strtotime($monday . ' 18:00:00'));
+$nightPerson = null;
+foreach ($nightWeek['people'] as $person) {
+    if ((int)$person['user_id'] === $nightBakerId) {
+        $nightPerson = $person;
+    }
+}
+$nightPunchDays = [];
+foreach (array_merge($nightPerson['flagged'] ?? [], $nightPerson['other'] ?? []) as $punch) {
+    $inTs = strtotime((string)($punch['clock_in_at'] ?? ''));
+    if ($inTs !== false) {
+        $nightPunchDays[] = bakery_time_clock_operating_day($inTs);
+    }
+}
+tc_assert(is_array($nightPerson) && in_array($monday, $nightPunchDays, true), 'a Sunday 10 PM punch lands on Monday of the operating week');
+tc_assert(($nightPerson['earlier'] ?? []) === [], 'that Sunday night punch is not left on the previous week');
+tc_assert(!empty($nightPerson['days_review'][$monday]), 'the Sunday night punch is reviewed on Monday, not Sunday');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$nightBakerId]);
 $overnightIn = date('Y-m-d H:i:s', strtotime($monday . ' +1 day 20:00:00'));
 $overnightOut = date('Y-m-d H:i:s', strtotime($monday . ' +2 days 04:00:00'));
 tc_assert(bakery_time_clock_flags(['clock_in_at' => $overnightIn, 'clock_out_at' => $overnightOut]) === ['next_day'], 'a next-day clock out is flagged');
@@ -776,7 +818,8 @@ tc_assert(bakery_time_clock_minutes('2026-12-07 06:00:00', '2026-12-08 06:00:00'
 tc_assert(is_array($rosaWeek) && (int)$rosaWeek['minutes'] === 0, 'payroll does not total those next-morning punches');
 tc_assert(!empty($rosaWeek['days_review']['2026-12-07']), 'Monday says needs review instead of 24 hours');
 tc_assert((int)($rosaWeek['days']['2026-12-08'] ?? 0) === 0 && empty($rosaWeek['days_review']['2026-12-08']), 'Tuesday does not also show that 24 hours');
-tc_assert(!empty($rosaWeek['days_review']['2026-12-09']), 'the 10 PM to 6 AM shift also waits for a manager');
+tc_assert(!empty($rosaWeek['days_review']['2026-12-10']), 'the 10 PM to 6 AM shift waits for a manager on Thursday morning');
+tc_assert(empty($rosaWeek['days_review']['2026-12-09']), 'that night shift is not reviewed on Wednesday');
 $rosaFix = bakery_time_clock_override(
     $db,
     $managerId,
@@ -1009,7 +1052,7 @@ $csvAuto = $fullPunch($db, $csvAutoId);
 tc_assert(($csvAuto['clock_out_at'] ?? '') === '2026-12-15 14:00:00', 'the Tuesday punch auto-closes at 8 hours');
 $csvTotal = static function (string $body): string {
     foreach (preg_split("/\r\n|\n|\r/", $body) as $line) {
-        if (str_starts_with($line, 'time_clock.csv_total,') || str_starts_with($line, 'Total hours,')) {
+        if (str_starts_with($line, 'time_clock.csv_total,') || str_starts_with($line, 'Total hours,') || str_starts_with($line, 'Horas totales,')) {
             $cols = str_getcsv($line);
             return (string)($cols[5] ?? '');
         }
@@ -1018,7 +1061,7 @@ $csvTotal = static function (string $body): string {
 };
 $csvUnreviewed = static function (string $body): string {
     foreach (preg_split("/\r\n|\n|\r/", $body) as $line) {
-        if (str_starts_with($line, 'time_clock.csv_unreviewed,') || str_starts_with($line, 'Unreviewed estimates,')) {
+        if (str_starts_with($line, 'time_clock.csv_unreviewed,') || str_starts_with($line, 'Unreviewed estimates,') || str_starts_with($line, 'Estimados sin revisar,')) {
             $cols = str_getcsv($line);
             return (string)($cols[5] ?? '');
         }
@@ -1123,7 +1166,7 @@ if ($httpReady) {
     );
     $managerCsv = $httpGet('http://127.0.0.1:8127/time_clock.php?export=csv&week=2026-12-14', $managerLogin['cookie']);
     tc_assert($managerCsv['status'] === 200, 'a manager GET of the payroll CSV is 200');
-    tc_assert(strpos($managerCsv['body'], 'time_clock.csv_total') !== false || strpos($managerCsv['body'], 'Total hours') !== false, 'the manager CSV includes the hours total line');
+    tc_assert(strpos($managerCsv['body'], 'time_clock.csv_total') !== false || strpos($managerCsv['body'], 'Total hours') !== false || strpos($managerCsv['body'], 'Horas totales') !== false, 'the manager CSV includes the hours total line');
 }
 if (is_resource($serverProc)) {
     $status = proc_get_status($serverProc);
@@ -1134,9 +1177,24 @@ if (is_resource($serverProc)) {
 }
 tc_assert(strpos($clockPage, 'name="leave_at"') !== false, 'a stale clock-out asks when they left');
 tc_assert(strpos($clockSrc, 'leave_time_required') !== false, 'clock out refuses to record now for a stale punch');
+tc_assert(strpos($clockPage, 'bakery_time_clock_punches_for_operating_day') !== false, 'today punches use the operating day');
+tc_assert(strpos($clockPage, 'bakery_time_clock_board_day') !== false, 'the manager board asks for the operating day');
 tc_assert(BAKERY_TIME_CLOCK_LONG_SHIFT_HOURS === 12, 'the long-shift constant is 12 hours');
 require_once $root . '/includes/morning_brief.php';
 tc_assert(BAKERY_MORNING_BRIEF_LONG_SHIFT_HOURS === 12, 'the morning brief uses the same 12 hour long-shift line');
+$_SESSION['locale'] = 'es';
+if (function_exists('bakery_locale')) {
+    bakery_locale(true);
+}
+tc_assert(bakery_time_clock_t('time_clock.when_left') === '¿A qué hora saliste?', 'Spanish leave-time label is a sentence, not the key');
+tc_assert(bakery_time_clock_t('time_clock.leave_save') === 'Guardar hora de salida', 'Spanish save leave time is a sentence, not the key');
+tc_assert(bakery_time_clock_t('time_clock.export_csv') === 'Descargar nómina de la semana', 'Spanish payroll CSV label is a sentence, not the key');
+tc_assert(strpos(bakery_time_clock_t('time_clock.when_left'), 'time_clock.') === false, 'a missing clock key does not stay on screen as the key');
+$_SESSION['locale'] = 'en';
+if (function_exists('bakery_locale')) {
+    bakery_locale(true);
+}
+tc_assert(bakery_time_clock_t('time_clock.when_left') === 'When did you leave?', 'English leave-time label is a sentence, not the key');
 
 $db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (?, ?)')->execute([$autoUser, $autoOther]);
 

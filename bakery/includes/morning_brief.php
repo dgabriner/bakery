@@ -20,6 +20,7 @@ require_once __DIR__ . '/operating_today.php';
 require_once __DIR__ . '/ui.php';
 require_once __DIR__ . '/sfb_origin.php';
 require_once __DIR__ . '/order_goods.php';
+require_once __DIR__ . '/time_clock.php';
 
 /** Owner decision: days without a confirmed delivery before a standing store is listed. */
 const BAKERY_MORNING_BRIEF_LAPSE_DAYS = 14;
@@ -460,7 +461,11 @@ function bakery_morning_brief_clock(PDO $db, string $date): array
         $seconds = max(0, $end->getTimestamp() - $in->getTimestamp());
         $hours = round($seconds / 3600, 1);
         $inDay = $in->format('Y-m-d');
-        if ($open && $inDay < $date) {
+        $inTs = strtotime($inRaw);
+        $inOpDay = ($inTs !== false && function_exists('bakery_time_clock_operating_day'))
+            ? bakery_time_clock_operating_day($inTs)
+            : $inDay;
+        if ($open && $inOpDay < $date) {
             $openEarlier[] = [
                 'user_id' => (int)($row['user_id'] ?? 0),
                 'name' => $name,

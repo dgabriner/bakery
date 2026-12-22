@@ -168,6 +168,9 @@ $elenaId = (int)$db->lastInsertId();
 $insertPunch->execute([$carlaId, $yesterday . ' 08:00:00', null]);
 $insertPunch->execute([$diegoId, $yesterday . ' 04:00:00', $yesterday . ' 19:00:00']);
 $insertPunch->execute([$elenaId, $yesterday . ' 06:00:00', $yesterday . ' 17:00:00']);
+$insertUser->execute([$prefix . '.night@example.test', 'x', $prefix . ' Night', $roleId]);
+$nightId = (int)$db->lastInsertId();
+$insertPunch->execute([$nightId, $yesterday . ' 22:00:00', null]);
 
 $brief = bakery_morning_brief($db, $date);
 morning_brief_assert(!empty($brief['available']), 'the brief loads for the fixture day');
@@ -198,6 +201,7 @@ morning_brief_assert(!empty($brief['cash']['recorded']) && abs((float)$brief['ca
 $openNames = array_column($brief['clock']['open_earlier'] ?? [], 'name');
 $longNames = array_column($brief['clock']['long_shifts'] ?? [], 'name');
 morning_brief_assert(in_array($prefix . ' Carla', $openNames, true), 'Carla still has an open punch from yesterday');
+morning_brief_assert(!in_array($prefix . ' Night', $openNames, true), 'a 10 PM punch from last night is still this shift, not open from yesterday');
 morning_brief_assert(!in_array($prefix . ' Carla', $longNames, true), 'an open punch over 14 h is listed once, not again as a long shift');
 $carlaHours = 0.0;
 foreach (($brief['clock']['open_earlier'] ?? []) as $row) {
@@ -379,7 +383,7 @@ morning_brief_assert(
     'bakery_money_day collected_recorded is used when the function exists'
 );
 
-$cleanupUsers = [$carlaId, $diegoId, $elenaId];
+$cleanupUsers = [$carlaId, $diegoId, $elenaId, $nightId];
 $db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (' . implode(',', $cleanupUsers) . ')')->execute();
 $db->prepare('DELETE FROM users WHERE id IN (' . implode(',', $cleanupUsers) . ')')->execute();
 $allCustomers = array_merge($customerIds, [$lapsedId, $bound14, $bound15]);

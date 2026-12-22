@@ -90,7 +90,8 @@ $bakerId = crew_user($db, 'pmd-crew-baker@sourflour.local', 'Crew Baker', 'baker
 $rareId = crew_user($db, 'pmd-crew-rare@sourflour.local', 'Rare Baker', 'baker', '7712');
 $driverId = crew_user($db, 'pmd-crew-driver@sourflour.local', 'Crew Driver', 'driver', '7713');
 $packerId = crew_user($db, 'pmd-crew-packer@sourflour.local', 'Crew Packer', 'cashier', '7714');
-$ids = [$bakerId, $rareId, $driverId, $packerId];
+$nightId = crew_user($db, 'pmd-crew-night@sourflour.local', 'Night Baker', 'baker', '7715');
+$ids = [$bakerId, $rareId, $driverId, $packerId, $nightId];
 $ph = implode(',', array_fill(0, count($ids), '?'));
 $db->prepare("DELETE FROM time_clock_punches WHERE user_id IN ($ph)")->execute($ids);
 if (table_exists($db, 'production_day_crew')) {
@@ -167,6 +168,19 @@ $insertPunch->execute([$bakerId, $bakeDate . ' 07:30:00', $bakeDate . ' 13:30:00
 crew_assert(isset($byId[$rareId]) && !empty($byId[$rareId]['extra']) && empty($byId[$rareId]['clock_out_at']), 'open punch shows as in, not on the usual crew');
 crew_assert(!empty($byId[$rareId]['needs_review']) || (int)($byId[$rareId]['minutes'] ?? 0) > 0, 'open punch counts hours so far, or says needs review when it is stale');
 crew_assert(!isset($byId[$driverId]), 'today\'s driver punch stays off the crew');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$nightId]);
+$nightIn = date('Y-m-d', strtotime($bakeDate . ' -1 day')) . ' 22:00:00';
+$insertPunch->execute([$nightId, $nightIn, $bakeDate . ' 04:00:00']);
+$nightDay = bakery_production_crew_for_day($db, $bakeDate);
+$nightBaker = null;
+foreach ($nightDay['people'] as $person) {
+    if ((int)$person['user_id'] === $nightId) {
+        $nightBaker = $person;
+    }
+}
+crew_assert(is_array($nightBaker) && !empty($nightBaker['punched']), 'a 10 PM clock-in the evening before belongs to this bake day');
+crew_assert(($nightBaker['clock_in_at'] ?? '') === $nightIn, 'the crew row keeps the 10 PM clock-in');
+$db->prepare('DELETE FROM time_clock_punches WHERE user_id = ?')->execute([$nightId]);
 
 crew_assert(bakery_production_crew_pin($db, $bakeDate, $packerId, 'add', $bakerId), 'manager can add someone for the day');
 $pinned = bakery_production_crew_for_day($db, $bakeDate);

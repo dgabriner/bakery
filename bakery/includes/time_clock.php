@@ -1,7 +1,7 @@
 <?php
 /**
  * Staff time clock. Cashiers and drivers punch themselves. Managers read
- * who is in and the punches that started today. One open punch per person.
+ * who is in and the punches for this operating day. One open punch per person.
  */
 if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
@@ -26,6 +26,79 @@ const BAKERY_TIME_CLOCK_LONG_SHIFT_HOURS = 12;
 function bakery_time_clock_long_shift_seconds(): int
 {
     return BAKERY_TIME_CLOCK_LONG_SHIFT_HOURS * 3600;
+}
+
+/**
+ * Translate a clock string. New keys stay out of lang/* until merge, so a
+ * missing catalog entry uses the English or Spanish fallback instead of the key.
+ *
+ * @param array<string, scalar|null> $params
+ */
+function bakery_time_clock_t(string $key, array $params = []): string
+{
+    $text = function_exists('bakery_t') ? bakery_t($key, $params) : $key;
+    if ($text !== $key) {
+        return $text;
+    }
+    $locale = function_exists('bakery_locale') ? bakery_locale() : 'en';
+    $fallbacks = bakery_time_clock_fallback_strings();
+    $pack = $fallbacks[$locale] ?? $fallbacks['en'];
+    $text = $pack[$key] ?? ($fallbacks['en'][$key] ?? $key);
+    foreach ($params as $name => $value) {
+        $token = ltrim((string)$name, ':');
+        if ($token === '') {
+            continue;
+        }
+        $text = str_replace(':' . $token, (string)$value, $text);
+    }
+    return $text;
+}
+
+/**
+ * @return array{en: array<string, string>, es: array<string, string>}
+ */
+function bakery_time_clock_fallback_strings(): array
+{
+    return [
+        'en' => [
+            'time_clock.when_left' => 'When did you leave?',
+            'time_clock.leave_help' => 'This clock-in is from an earlier day, or has been open more than 12 hours. Enter the time you left. A manager will review it.',
+            'time_clock.leave_save' => 'Save leave time',
+            'time_clock.leave_saved' => 'Leave time saved. A manager still needs to review it.',
+            'time_clock.leave_required' => 'Enter the time you left. This punch cannot close at the current time.',
+            'time_clock.export_csv' => 'Download weekly payroll',
+            'time_clock.csv_person' => 'Person',
+            'time_clock.csv_role' => 'Role',
+            'time_clock.csv_day' => 'Day',
+            'time_clock.csv_in' => 'In',
+            'time_clock.csv_out' => 'Out',
+            'time_clock.csv_hours' => 'Hours',
+            'time_clock.csv_flags' => 'Flags',
+            'time_clock.csv_total' => 'Total hours',
+            'time_clock.csv_unreviewed' => 'Unreviewed estimates',
+            'time_clock.flag_estimated' => 'estimated',
+            'time_clock.review_help' => 'Open punches left from another day, shifts over 12 hours, shifts that end the next morning, and estimated clock-outs. Close shift is for a punch open more than 14 hours. It uses the last delivery or photo plus 15 minutes, otherwise 8 hours after clock in, and never more than 12. Keep or edit the times. Estimated hours wait until a manager saves that row.',
+        ],
+        'es' => [
+            'time_clock.when_left' => '¿A qué hora saliste?',
+            'time_clock.leave_help' => 'Esta entrada es de otro día, o lleva más de 12 horas abierta. Escribe la hora en que saliste. Un gerente la va a revisar.',
+            'time_clock.leave_save' => 'Guardar hora de salida',
+            'time_clock.leave_saved' => 'Hora de salida guardada. Un gerente todavía tiene que revisarla.',
+            'time_clock.leave_required' => 'Escribe la hora en que saliste. Esta marca no se puede cerrar con la hora actual.',
+            'time_clock.export_csv' => 'Descargar nómina de la semana',
+            'time_clock.csv_person' => 'Persona',
+            'time_clock.csv_role' => 'Rol',
+            'time_clock.csv_day' => 'Día',
+            'time_clock.csv_in' => 'Entrada',
+            'time_clock.csv_out' => 'Salida',
+            'time_clock.csv_hours' => 'Horas',
+            'time_clock.csv_flags' => 'Marcas',
+            'time_clock.csv_total' => 'Horas totales',
+            'time_clock.csv_unreviewed' => 'Estimados sin revisar',
+            'time_clock.flag_estimated' => 'estimado',
+            'time_clock.review_help' => 'Marcas abiertas de otro día, turnos de más de 12 horas, turnos que terminan a la mañana siguiente y salidas estimadas. Cerrar turno es para una marca abierta más de 14 horas. Usa la última entrega o foto más 15 minutos; si no hay, 8 horas después de la entrada, y nunca más de 12. Deja o corrige la hora. Las horas estimadas esperan a que un gerente guarde esa fila.',
+        ],
+    ];
 }
 
 /**
@@ -736,6 +809,15 @@ function bakery_time_clock_operating_day(int $inTs): string
 }
 
 /**
+ * The operating day the manager board is on. After 6 PM that is tomorrow
+ * morning, so tonight's night bakers stay on today's punches.
+ */
+function bakery_time_clock_board_day(?int $now = null): string
+{
+    return bakery_time_clock_operating_day($now ?? time());
+}
+
+/**
  * @param array<string, mixed> $punch
  * @return list<string>
  */
@@ -976,8 +1058,9 @@ function bakery_time_clock_week(PDO $db, string $monday, ?int $now = null): arra
     if (!bakery_time_clock_ready($db)) {
         return $empty;
     }
-    $start = $monday . ' 00:00:00';
-    $end = date('Y-m-d', strtotime($monday . ' +7 days')) . ' 00:00:00';
+    $sunday = $days[6];
+    $start = date('Y-m-d', strtotime($monday . ' -1 day')) . ' 18:00:00';
+    $end = date('Y-m-d', strtotime($sunday . ' +1 day')) . ' 18:00:00';
     $extra = '';
     $editorJoin = '';
     if (bakery_time_clock_overrides_ready($db)) {
@@ -1006,6 +1089,12 @@ function bakery_time_clock_week(PDO $db, string $monday, ?int $now = null): arra
             continue;
         }
         $userId = (int)$row['user_id'];
+        $inTs = strtotime((string)$row['clock_in_at']);
+        $inDay = $inTs !== false ? bakery_time_clock_operating_day($inTs) : date('Y-m-d', strtotime((string)$row['clock_in_at']));
+        $inThisWeek = $inDay >= $days[0] && $inDay <= $days[6];
+        if ($inDay > $days[6]) {
+            continue;
+        }
         if (!isset($people[$userId])) {
             $people[$userId] = [
                 'user_id' => $userId,
@@ -1020,8 +1109,6 @@ function bakery_time_clock_week(PDO $db, string $monday, ?int $now = null): arra
                 'other' => [],
             ];
         }
-        $inDay = date('Y-m-d', strtotime((string)$row['clock_in_at']));
-        $inThisWeek = $inDay >= $days[0] && $inDay <= $days[6];
         $row['flags'] = bakery_time_clock_flags($row, $now);
         $counted = bakery_time_clock_counts_for_payroll($row, $now);
         $row['minutes'] = ($inThisWeek && $counted)
@@ -1344,18 +1431,18 @@ function bakery_time_clock_payroll_csv(PDO $db, string $role, string $week, ?int
     $sunday = date('Y-m-d', strtotime($monday . ' +6 days'));
     $filename = 'payroll-' . $monday . '.csv';
     $header = [
-        bakery_t('time_clock.csv_person'),
-        bakery_t('time_clock.csv_role'),
-        bakery_t('time_clock.csv_day'),
-        bakery_t('time_clock.csv_in'),
-        bakery_t('time_clock.csv_out'),
-        bakery_t('time_clock.csv_hours'),
-        bakery_t('time_clock.csv_flags'),
+        bakery_time_clock_t('time_clock.csv_person'),
+        bakery_time_clock_t('time_clock.csv_role'),
+        bakery_time_clock_t('time_clock.csv_day'),
+        bakery_time_clock_t('time_clock.csv_in'),
+        bakery_time_clock_t('time_clock.csv_out'),
+        bakery_time_clock_t('time_clock.csv_hours'),
+        bakery_time_clock_t('time_clock.csv_flags'),
     ];
     $lines = [implode(',', array_map('bakery_time_clock_csv_cell', $header))];
     if (!bakery_time_clock_ready($db)) {
         $lines[] = implode(',', array_map('bakery_time_clock_csv_cell', [
-            bakery_t('time_clock.csv_total'),
+            bakery_time_clock_t('time_clock.csv_total'),
             '',
             '',
             '',
@@ -1419,7 +1506,7 @@ function bakery_time_clock_payroll_csv(PDO $db, string $role, string $week, ?int
             $flagBits[] = bakery_t('time_clock.needs_review');
         }
         if (bakery_time_clock_is_estimated($row) && !bakery_time_clock_manager_decided($row)) {
-            $flagBits[] = bakery_t('time_clock.flag_estimated');
+            $flagBits[] = bakery_time_clock_t('time_clock.flag_estimated');
         }
         $editor = trim((string)($row['editor_name'] ?? ''));
         if ($editor !== '') {
@@ -1440,7 +1527,7 @@ function bakery_time_clock_payroll_csv(PDO $db, string $role, string $week, ?int
         ]));
     }
     $lines[] = implode(',', array_map('bakery_time_clock_csv_cell', [
-        bakery_t('time_clock.csv_total'),
+        bakery_time_clock_t('time_clock.csv_total'),
         '',
         '',
         '',
@@ -1449,7 +1536,7 @@ function bakery_time_clock_payroll_csv(PDO $db, string $role, string $week, ?int
         '',
     ]));
     $lines[] = implode(',', array_map('bakery_time_clock_csv_cell', [
-        bakery_t('time_clock.csv_unreviewed'),
+        bakery_time_clock_t('time_clock.csv_unreviewed'),
         '',
         '',
         '',
