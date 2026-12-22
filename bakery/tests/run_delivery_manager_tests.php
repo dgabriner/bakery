@@ -708,10 +708,79 @@ foreach ($board['unassigned'] as $row) {
     }
 }
 $noRouteDriver = $mkDriver('DM No Route Today');
+$fewDriver = $mkDriver('DM Few Stops');
+$manyDriver = $mkDriver('DM Many Stops');
+$fewStore = $mkStore('DM Few Stop Store', 37.76, -122.41);
+$stop($dispatchDate, $fewDriver, $fewStore, 1, 'pending');
+for ($i = 1; $i <= 3; $i++) {
+    $manyStore = $mkStore('DM Many Stop ' . $i, 37.70, -122.30);
+    $stop($dispatchDate, $manyDriver, $manyStore, $i, 'pending');
+}
+$rankStore = $mkStore('DM Rank Orphan', 37.761, -122.409);
+$db->prepare('INSERT INTO daily_orders (customer_id, order_date, status) VALUES (?, ?, ?)')->execute([$rankStore, $dispatchDate, 'ready']);
+$rankOrder = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity) VALUES (?, 1, 4)')->execute([$rankOrder]);
 $reportAfter = bakery_dm_day_report($db, $dispatchDate, $dispatchDate, bakery_dm_model($db), bakery_dm_standing_routes($db), bakery_dm_all_driver_names($db), '06:25:00');
 $boardAfter = bakery_dm_dispatch_board($db, $dispatchDate, $dispatchDate, bakery_dm_model($db), bakery_dm_standing_routes($db), bakery_dm_all_driver_names($db), $reportAfter, '06:25:00');
 foreach ($boardAfter['unassigned'] as $row) {
     assert_true((int)$row['driver_id'] !== $noRouteDriver, 'a driver with no route that day is never suggested');
+    assert_true((int)$row['driver_id'] === 0 || (int)$row['stop_count'] >= 1, 'a suggested driver already has at least one stop');
+}
+$rankRow = null;
+foreach ($boardAfter['unassigned'] as $row) {
+    if ((int)$row['daily_order_id'] === $rankOrder) {
+        $rankRow = $row;
+    }
+}
+assert_true($rankRow !== null, 'the ranking store is listed as unassigned');
+if (function_exists('bakery_route_load_cheapest_insert')) {
+    $modelRank = bakery_dm_model($db);
+    $loadModel = bakery_dm_route_load_model($modelRank);
+    $newStop = [
+        'customer_id' => $rankStore,
+        'latitude' => $modelRank['customers'][$rankStore]['lat'] ?? null,
+        'longitude' => $modelRank['customers'][$rankStore]['lng'] ?? null,
+    ];
+    $bestId = 0;
+    $bestAdded = null;
+    foreach ($reportAfter['drivers'] as $driverId => $driver) {
+        $driverId = (int)$driverId;
+        if ((int)($driver['counts']['planned'] ?? 0) < 1 || !isset(bakery_dm_active_drivers($db)[$driverId])) {
+            continue;
+        }
+        $routeStops = [];
+        foreach ((array)$driver['stops'] as $stopRow) {
+            $sid = (int)$stopRow['customer_id'];
+            $routeStops[] = [
+                'customer_id' => $sid,
+                'latitude' => $modelRank['customers'][$sid]['lat'] ?? null,
+                'longitude' => $modelRank['customers'][$sid]['lng'] ?? null,
+            ];
+        }
+        $insert = bakery_route_load_cheapest_insert($loadModel, $routeStops, $newStop);
+        $added = (int)$insert['added'];
+        if ($bestAdded === null || $added < $bestAdded || ($added === $bestAdded && $driverId < $bestId)) {
+            $bestAdded = $added;
+            $bestId = $driverId;
+        }
+    }
+    assert_eq($bestId, (int)$rankRow['driver_id'], 'Assign suggests the driver cheapest insert ranks first');
+} else {
+    $fewestId = 0;
+    $fewest = PHP_INT_MAX;
+    foreach ($reportAfter['drivers'] as $driverId => $driver) {
+        $driverId = (int)$driverId;
+        $count = (int)($driver['counts']['planned'] ?? 0);
+        if ($count < 1 || !isset(bakery_dm_active_drivers($db)[$driverId])) {
+            continue;
+        }
+        if ($count < $fewest || ($count === $fewest && ($fewestId === 0 || $driverId < $fewestId))) {
+            $fewest = $count;
+            $fewestId = $driverId;
+        }
+    }
+    assert_eq($fewestId, (int)$rankRow['driver_id'], 'until cheapest insert lands, Assign suggests the working driver with the fewest stops');
+    assert_true($fewest >= 1, 'the fewest-stops fallback never picks a driver with 0 stops');
 }
 
 $archivedDriver = $mkDriver('DM Archived Route');

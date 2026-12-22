@@ -4205,11 +4205,33 @@ function bakery_dm_open_stop_etas(array $model, array $driver, string $date, str
 }
 
 /**
- * Pick the driver and the remaining-stop order after an append.
+ * Model keys bakery_route_load_cheapest_insert expects.
+ *
+ * @param array<string, mixed> $model
+ * @return array{settings:array<string,mixed>,overrides:array<int,int>,service:array<int,array{median:float,samples:int}>,drive:array<string,array{median:float,samples:int}>}
+ */
+function bakery_dm_route_load_model(array $model): array
+{
+    return [
+        'settings' => (array)($model['settings'] ?? []),
+        'overrides' => (array)($model['overrides'] ?? []),
+        'service' => (array)($model['service'] ?? $model['service_stats'] ?? []),
+        'drive' => (array)($model['drive'] ?? $model['drive_stats'] ?? []),
+    ];
+}
+
+/**
+ * Suggest a driver for an unassigned store. Same ranking as Driver Assignment
+ * once bakery_route_load_cheapest_insert exists: fewest added drive minutes
+ * among active drivers who already have at least one stop that day.
+ * Until then, fewest stops among those drivers. Never a driver with 0 stops,
+ * and never an archived driver.
  *
  * @param array<string, mixed> $model
  * @param array<string, mixed> $standing
  * @param array<int, string> $activeDrivers
+ * @param array<int, int> $stopCounts
+ * @param array<int, list<array<string, mixed>>> $routesByDriver
  * @return array{driver_id:int, reason:string}
  */
 function bakery_dm_suggest_assign_driver(
@@ -4220,19 +4242,9 @@ function bakery_dm_suggest_assign_driver(
     int $customerId,
     int $day,
     array $builtDriverIds = [],
-    array $zonesByDriver = []
+    array $routesByDriver = []
 ): array {
     $standingDriver = (int)($standing['by_customer'][$day][$customerId] ?? 0);
-    $candidates = [];
-    foreach ($builtDriverIds as $driverId) {
-        $driverId = (int)$driverId;
-        if ($driverId > 0 && isset($activeDrivers[$driverId])) {
-            $candidates[$driverId] = true;
-        }
-    }
-    if ($standingDriver > 0 && isset($candidates[$standingDriver])) {
-        return ['driver_id' => $standingDriver, 'reason' => 'standing'];
-    }
     if ($standingDriver > 0 && !isset($activeDrivers[$standingDriver])) {
         $reason = 'archived_standing';
     } elseif ($standingDriver === 0) {
@@ -4240,26 +4252,54 @@ function bakery_dm_suggest_assign_driver(
     } else {
         $reason = 'no_stop';
     }
+    $candidates = [];
+    $pool = $builtDriverIds !== [] ? $builtDriverIds : array_keys($stopCounts);
+    foreach ($pool as $driverId) {
+        $driverId = (int)$driverId;
+        $count = (int)($stopCounts[$driverId] ?? count((array)($routesByDriver[$driverId] ?? [])));
+        if ($driverId > 0 && isset($activeDrivers[$driverId]) && $count >= 1) {
+            $candidates[$driverId] = $count;
+        }
+    }
     if ($candidates === []) {
         return ['driver_id' => 0, 'reason' => $reason];
     }
-    $zone = (string)($model['customers'][$customerId]['zone'] ?? '');
-    if (function_exists('bakery_standing_zone_fallback_driver')) {
-        $zonePick = (int)bakery_standing_zone_fallback_driver($customerId, $day);
-        if ($zonePick > 0 && isset($candidates[$zonePick])) {
-            return ['driver_id' => $zonePick, 'reason' => $reason];
+    if (function_exists('bakery_route_load_cheapest_insert')) {
+        $customer = (array)($model['customers'][$customerId] ?? []);
+        $newStop = [
+            'customer_id' => $customerId,
+            'latitude' => $customer['latitude'] ?? $customer['lat'] ?? null,
+            'longitude' => $customer['longitude'] ?? $customer['lng'] ?? null,
+        ];
+        $loadModel = bakery_dm_route_load_model($model);
+        $bestId = 0;
+        $bestAdded = null;
+        foreach (array_keys($candidates) as $driverId) {
+            $routeStops = [];
+            foreach ((array)($routesByDriver[$driverId] ?? []) as $stop) {
+                $stopId = (int)($stop['customer_id'] ?? 0);
+                $coords = (array)($model['customers'][$stopId] ?? []);
+                $routeStops[] = [
+                    'customer_id' => $stopId,
+                    'latitude' => $stop['latitude'] ?? $coords['latitude'] ?? $coords['lat'] ?? null,
+                    'longitude' => $stop['longitude'] ?? $coords['longitude'] ?? $coords['lng'] ?? null,
+                ];
+            }
+            $insert = bakery_route_load_cheapest_insert($loadModel, $routeStops, $newStop);
+            $added = (int)($insert['added'] ?? 0);
+            if ($bestAdded === null || $added < $bestAdded || ($added === $bestAdded && $driverId < $bestId)) {
+                $bestAdded = $added;
+                $bestId = $driverId;
+            }
         }
+        return ['driver_id' => $bestId, 'reason' => $reason];
     }
     $bestId = 0;
     $bestCount = PHP_INT_MAX;
-    $bestZone = false;
-    foreach (array_keys($candidates) as $driverId) {
-        $count = (int)($stopCounts[$driverId] ?? 0);
-        $sameZone = $zone !== '' && in_array($zone, (array)($zonesByDriver[$driverId] ?? []), true);
-        if ($bestId === 0 || ($sameZone && !$bestZone) || ($sameZone === $bestZone && $count < $bestCount)) {
-            $bestId = $driverId;
+    foreach ($candidates as $driverId => $count) {
+        if ($count < $bestCount || ($count === $bestCount && ($bestId === 0 || $driverId < $bestId))) {
             $bestCount = $count;
-            $bestZone = $sameZone;
+            $bestId = $driverId;
         }
     }
     return ['driver_id' => $bestId, 'reason' => $reason];
@@ -4309,12 +4349,15 @@ function bakery_dm_assign_unassigned(PDO $db, int $dailyOrderId, int $driverId, 
     }
     if ($driverId <= 0) {
         $built = [];
+        $routes = [];
         foreach ($counts as $id => $n) {
-            if ((int)$n > 0 && isset($active[(int)$id])) {
-                $built[] = (int)$id;
+            $id = (int)$id;
+            if ((int)$n > 0 && isset($active[$id])) {
+                $built[] = $id;
+                $routes[$id] = bakery_dm_dated_stops($db, $id, $date);
             }
         }
-        $pick = bakery_dm_suggest_assign_driver($model, $standing, $active, $counts, (int)$found['customer_id'], $day, $built);
+        $pick = bakery_dm_suggest_assign_driver($model, $standing, $active, $counts, (int)$found['customer_id'], $day, $built, $routes);
         $driverId = (int)$pick['driver_id'];
     }
     if ($driverId <= 0 || !isset($active[$driverId])) {
@@ -4428,20 +4471,15 @@ function bakery_dm_dispatch_board(
     $unassigned = bakery_dm_unassigned_orders($db, $date);
     $stopCounts = [];
     $builtDriverIds = [];
-    $zonesByDriver = [];
+    $routesByDriver = [];
     $driversReport = is_array($report) ? (array)($report['drivers'] ?? []) : [];
     foreach ($driversReport as $driverId => $driver) {
         $driverId = (int)$driverId;
         $stopCounts[$driverId] = (int)($driver['counts']['planned'] ?? 0);
-        if (!empty($driver['built']) && isset($active[$driverId])) {
+        if ($stopCounts[$driverId] >= 1 && isset($active[$driverId])) {
             $builtDriverIds[] = $driverId;
         }
-        foreach ((array)($driver['stops'] ?? []) as $stop) {
-            $zone = (string)($stop['zone'] ?? '');
-            if ($zone !== '') {
-                $zonesByDriver[$driverId][$zone] = $zone;
-            }
-        }
+        $routesByDriver[$driverId] = array_values((array)($driver['stops'] ?? []));
     }
     foreach ($unassigned as $index => $row) {
         $pick = bakery_dm_suggest_assign_driver(
@@ -4452,7 +4490,7 @@ function bakery_dm_dispatch_board(
             (int)$row['customer_id'],
             $day,
             $builtDriverIds,
-            $zonesByDriver
+            $routesByDriver
         );
         $driverId = (int)$pick['driver_id'];
         $count = (int)($stopCounts[$driverId] ?? 0);
