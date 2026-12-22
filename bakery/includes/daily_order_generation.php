@@ -18,6 +18,7 @@ require_once __DIR__ . '/customer_portal.php';
 require_once __DIR__ . '/customer_order_mutations.php';
 require_once __DIR__ . '/operational_timeline.php';
 require_once __DIR__ . '/cron_run.php';
+require_once __DIR__ . '/self_heal_day.php';
 require_once __DIR__ . '/time_clock.php';
 
 /**
@@ -1330,18 +1331,22 @@ function bakery_demand_scheduler_assert_cli(PDO $db, bool $force = false): void
     }
 }
 
-/**
- * 3:00 AM America/Los_Angeles is the first moment a missed 2:30 AM build may run.
- */
-function bakery_demand_self_heal_window_open(DateTimeImmutable $now): bool
-{
-    $pt = $now->setTimezone(bakery_cron_timezone());
-    return $pt >= $pt->setTime(3, 0, 0);
+if (!function_exists('bakery_demand_self_heal_window_open')) {
+    /**
+     * 3:00 AM America/Los_Angeles is the first moment a missed 2:30 AM build may run.
+     */
+    function bakery_demand_self_heal_window_open(DateTimeImmutable $now): bool
+    {
+        $pt = $now->setTimezone(bakery_cron_timezone());
+        return $pt >= $pt->setTime(3, 0, 0);
+    }
 }
 
-function bakery_demand_self_heal_sell_day(DateTimeImmutable $now): string
-{
-    return $now->setTimezone(bakery_cron_timezone())->format('Y-m-d');
+if (!function_exists('bakery_demand_self_heal_sell_day')) {
+    function bakery_demand_self_heal_sell_day(DateTimeImmutable $now): string
+    {
+        return $now->setTimezone(bakery_cron_timezone())->format('Y-m-d');
+    }
 }
 
 function bakery_demand_self_heal_recorded(PDO $db, string $sellDay): bool
