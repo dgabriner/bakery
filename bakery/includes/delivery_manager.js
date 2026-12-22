@@ -240,6 +240,7 @@
     var csrf = board.getAttribute('data-dm-csrf') || '';
     var stamp = page.querySelector('[data-dm-updated]');
     var refreshing = page.querySelector('[data-dm-refreshing]');
+    var stale = board.querySelector('[data-dm-stale]');
     var fetchedAt = Date.now();
     var pollTimer = null;
     var ageTimer = null;
@@ -252,6 +253,11 @@
     }
 
     page.addEventListener('click', function (event) {
+      var reload = closest(event.target, '[data-dm-reload]');
+      if (reload) {
+        window.location.reload();
+        return;
+      }
       var button = closest(event.target, '[data-dm-copy]');
       if (!button) {
         return;
@@ -304,8 +310,8 @@
         stamp.setAttribute('data-dm-updated-at', payload.updated_at);
       }
       showAge();
-      if (changed && dirtyForms === 0 && !submitting) {
-        window.location.reload();
+      if (changed && stale) {
+        stale.hidden = false;
       }
     }
 

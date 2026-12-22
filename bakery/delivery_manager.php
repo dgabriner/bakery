@@ -178,6 +178,19 @@ $standing = bakery_dm_standing_routes($db);
 $customers = $model['customers'];
 $loadError = null;
 
+if ($view === 'today' && (string)($_GET['format'] ?? '') === 'json' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+        $report = bakery_dm_day_report($db, $date, $today, $model, $standing, $driverNames, $nowAt->format('H:i:s'));
+        $dispatch = bakery_dm_dispatch_board($db, $date, $today, $model, $standing, $driverNames, $report, $nowAt->format('H:i:s'));
+        echo json_encode(bakery_dm_dispatch_json($dispatch));
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode(['ok' => false, 'error' => $safeError($e)]);
+    }
+    exit;
+}
+
 $liveOnly = false;
 $needsRefresh = false;
 if (in_array($view, ['today', 'suggestions'], true)) {
@@ -282,17 +295,6 @@ if ($view === 'today') {
 } elseif ($view === 'knowledge') {
     $rules = bakery_dm_rules_load($db);
     $closedSuggestions = bakery_dm_suggestions_list($db, ['dismissed', 'snoozed']);
-}
-
-if ($view === 'today' && (string)($_GET['format'] ?? '') === 'json') {
-    header('Content-Type: application/json; charset=utf-8');
-    if (!is_array($dispatch)) {
-        http_response_code(500);
-        echo json_encode(['ok' => false, 'error' => $loadError ?? bakery_t('delivery_manager.error.generic')]);
-        exit;
-    }
-    echo json_encode(bakery_dm_dispatch_json($dispatch));
-    exit;
 }
 
 $base = defined('BASE_URL') ? (string)BASE_URL : '';
@@ -564,6 +566,9 @@ $renderSuggestion = static function (array $s, bool $compact = false) use ($h, $
       data-dm-needs-refresh="<?php echo !empty($dispatch['needs_refresh']) || $needsRefresh ? '1' : '0'; ?>"
       data-dm-json="<?php echo $h(bakery_dm_href(['tab' => 'today', 'date' => $date === $today ? null : $date, 'format' => 'json'])); ?>"
       data-dm-csrf="<?php echo $h(bakery_csrf_token()); ?>">
+      <p class="dm-muted" data-dm-stale hidden>
+        <button type="button" class="sf-btn sf-btn--outline dm-tap" data-dm-reload><?php echo $t('dispatch_stale'); ?></button>
+      </p>
       <div class="dm-section__head">
         <h2><?php echo $t('dispatch_title'); ?></h2>
         <p class="dm-muted"><?php echo $t('dispatch_body'); ?></p>

@@ -3905,6 +3905,7 @@ function bakery_dm_pending_copy(): array
         'delivery_manager.flag.silent' => ['en' => 'Gone quiet', 'es' => 'Sin actividad'],
         'delivery_manager.flag.not_started' => ['en' => 'Not started', 'es' => 'Sin salir'],
         'delivery_manager.copy_note' => ['en' => 'Copy late note', 'es' => 'Copiar aviso de retraso'],
+        'delivery_manager.dispatch_stale' => ['en' => 'New changes. Tap to update.', 'es' => 'Hay cambios nuevos. Toque para actualizar.'],
         'delivery_manager.flash.assigned' => ['en' => 'Stop added. This route now has :count of :limit stops.', 'es' => 'Parada agregada. Esta ruta ahora tiene :count de :limit paradas.'],
         'delivery_manager.error.order_missing' => ['en' => 'Choose the order to assign.', 'es' => 'Elija el pedido a asignar.'],
         'delivery_manager.error.order_no_goods' => ['en' => 'That order has no goods to deliver.', 'es' => 'Ese pedido no tiene mercancía para entregar.'],
@@ -3955,40 +3956,72 @@ function bakery_dm_t(string $key, array $params = []): string
 /* ------------------------------------------------------------------ */
 
 /**
- * Dated orders with goods and no live stop. Same rule as operating today.
+ * Dated orders with goods and no real driver. Uses the shared unassigned list.
+ * Until loop 17 treats an archived-driver stop as unassigned, those stores are
+ * added here so the 5 AM board can still catch them.
  *
  * @return list<array<string, mixed>>
  */
 function bakery_dm_unassigned_orders(PDO $db, string $date): array
 {
-    if (!table_exists($db, 'daily_orders') || !table_exists($db, 'daily_order_items') || !table_exists($db, 'customers')) {
-        return [];
-    }
-    $origin = bakery_dm_origin($db);
-    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
-    $sql = "SELECT do.id AS daily_order_id, do.customer_id, c.name AS customer_name,
-                   COALESCE(NULLIF(c.zone, ''), '') AS zone
-            FROM daily_orders do
-            JOIN customers c ON c.id = do.customer_id
-            WHERE do.order_date = ?
-              {$origin}
-              AND EXISTS (
-                  SELECT 1 FROM daily_order_items doi
-                  WHERE doi.daily_order_id = do.id AND doi.quantity > 0{$goodsSql}
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM daily_order_assignments doa
-                  WHERE doa.daily_order_id = do.id
-                    AND doa.delivery_date = do.order_date
-                    AND COALESCE(doa.delivery_status, 'pending') <> 'cancelled'
-              )
-            ORDER BY c.name, do.id";
-    $stmt = $db->prepare($sql);
-    $stmt->execute([$date]);
     $out = [];
+    $seen = [];
+    if (function_exists('bakery_unassigned_for_date')) {
+        foreach (bakery_unassigned_for_date($db, $date) as $row) {
+            if ((int)($row['pieces'] ?? 0) <= 0) {
+                continue;
+            }
+            $orderId = (int)$row['daily_order_id'];
+            $seen[$orderId] = true;
+            $out[] = [
+                'daily_order_id' => $orderId,
+                'customer_id' => (int)$row['id'],
+                'name' => (string)$row['name'],
+                'zone' => (string)($row['zone'] ?? ''),
+            ];
+        }
+    }
+    if (!table_exists($db, 'daily_orders') || !table_exists($db, 'daily_order_assignments') || !table_exists($db, 'drivers')) {
+        return $out;
+    }
+    if (!function_exists('bakery_drivers_support_archive_column') || !bakery_drivers_support_archive_column($db)) {
+        return $out;
+    }
+    $goodsSql = bakery_order_goods_only_sql($db, 'doi');
+    $stmt = $db->prepare(
+        "SELECT do.id AS daily_order_id, do.customer_id, c.name AS customer_name,
+                COALESCE(NULLIF(c.zone, ''), '') AS zone
+         FROM daily_orders do
+         JOIN customers c ON c.id = do.customer_id
+         JOIN daily_order_assignments doa
+           ON doa.daily_order_id = do.id AND doa.delivery_date = do.order_date
+         JOIN drivers d ON d.id = doa.driver_id
+         WHERE do.order_date = ?
+           AND COALESCE(d.archived, 0) = 1
+           AND COALESCE(doa.delivery_status, 'pending') <> 'cancelled'
+           AND EXISTS (
+               SELECT 1 FROM daily_order_items doi
+               WHERE doi.daily_order_id = do.id AND doi.quantity > 0{$goodsSql}
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM daily_order_assignments live
+               JOIN drivers ld ON ld.id = live.driver_id
+               WHERE live.daily_order_id = do.id
+                 AND live.delivery_date = do.order_date
+                 AND COALESCE(live.delivery_status, 'pending') <> 'cancelled'
+                 AND COALESCE(ld.archived, 0) = 0
+           )
+         ORDER BY c.name, do.id"
+    );
+    $stmt->execute([$date]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $orderId = (int)$row['daily_order_id'];
+        if (isset($seen[$orderId])) {
+            continue;
+        }
+        $seen[$orderId] = true;
         $out[] = [
-            'daily_order_id' => (int)$row['daily_order_id'],
+            'daily_order_id' => $orderId,
             'customer_id' => (int)$row['customer_id'],
             'name' => (string)$row['customer_name'],
             'zone' => (string)$row['zone'],
@@ -4110,12 +4143,16 @@ function bakery_dm_late_note(int $etaMinutes): array
 {
     $clock = bakery_dm_format_clock($etaMinutes);
     $clockEs = $clock;
+    $article = 'las';
     if (preg_match('/^(\d{1,2}:\d{2}) (AM|PM)$/', $clock, $match) === 1) {
         $clockEs = $match[1];
+        if ((int)explode(':', $match[1])[0] === 1) {
+            $article = 'la';
+        }
     }
     return [
         'en' => 'We\'re running late today, around ' . $clock . '.',
-        'es' => 'Hoy llegamos tarde, alrededor de las ' . $clockEs . '.',
+        'es' => 'Hoy llegamos tarde, alrededor de ' . $article . ' ' . $clockEs . '.',
     ];
 }
 
@@ -4215,10 +4252,13 @@ function bakery_dm_suggest_assign_driver(
     array $activeDrivers,
     array $stopCounts,
     int $customerId,
-    int $day
+    int $day,
+    array $builtDrivers = [],
+    array $zonesByDriver = [],
+    string $zone = ''
 ): array {
     $standingDriver = (int)($standing['by_customer'][$day][$customerId] ?? 0);
-    if ($standingDriver > 0 && isset($activeDrivers[$standingDriver])) {
+    if ($standingDriver > 0 && isset($activeDrivers[$standingDriver]) && !empty($builtDrivers[$standingDriver])) {
         return ['driver_id' => $standingDriver, 'reason' => 'standing'];
     }
     if ($standingDriver > 0 && !isset($activeDrivers[$standingDriver])) {
@@ -4230,14 +4270,60 @@ function bakery_dm_suggest_assign_driver(
     }
     $bestId = 0;
     $bestCount = PHP_INT_MAX;
+    $bestZone = false;
+    $zone = trim($zone);
     foreach ($activeDrivers as $driverId => $name) {
-        $count = (int)($stopCounts[(int)$driverId] ?? 0);
-        if ($count < $bestCount) {
+        $driverId = (int)$driverId;
+        if (empty($builtDrivers[$driverId])) {
+            continue;
+        }
+        $count = (int)($stopCounts[$driverId] ?? 0);
+        $sameZone = $zone !== '' && !empty($zonesByDriver[$driverId][$zone]);
+        if ($bestId === 0
+            || ($sameZone && !$bestZone)
+            || ($sameZone === $bestZone && $count < $bestCount)
+        ) {
+            $bestId = $driverId;
             $bestCount = $count;
-            $bestId = (int)$driverId;
+            $bestZone = $sameZone;
         }
     }
     return ['driver_id' => $bestId, 'reason' => $reason === 'archived_standing' ? 'archived_standing' : ($reason === 'no_standing' ? 'no_standing' : 'no_stop')];
+}
+
+/**
+ * Drivers who already have a built route on this date, with the zones they serve.
+ *
+ * @return array{0: array<int, bool>, 1: array<int, array<string, bool>>}
+ */
+function bakery_dm_built_route_candidates(PDO $db, string $date): array
+{
+    $built = [];
+    $zones = [];
+    if (!table_exists($db, 'daily_order_assignments') || !table_exists($db, 'daily_orders') || !table_exists($db, 'customers')) {
+        return [$built, $zones];
+    }
+    $stmt = $db->prepare(
+        "SELECT doa.driver_id, COALESCE(NULLIF(c.zone, ''), '') AS zone
+         FROM daily_order_assignments doa
+         JOIN daily_orders o ON o.id = doa.daily_order_id
+         JOIN customers c ON c.id = o.customer_id
+         WHERE doa.delivery_date = ?
+           AND COALESCE(doa.delivery_status, 'pending') <> 'cancelled'"
+    );
+    $stmt->execute([$date]);
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $driverId = (int)$row['driver_id'];
+        if ($driverId <= 0) {
+            continue;
+        }
+        $built[$driverId] = true;
+        $zone = trim((string)$row['zone']);
+        if ($zone !== '') {
+            $zones[$driverId][$zone] = true;
+        }
+    }
+    return [$built, $zones];
 }
 
 /**
@@ -4283,13 +4369,26 @@ function bakery_dm_assign_unassigned(PDO $db, int $dailyOrderId, int $driverId, 
         }
     }
     if ($driverId <= 0) {
-        $pick = bakery_dm_suggest_assign_driver($model, $standing, $active, $counts, (int)$found['customer_id'], $day);
+        [$builtDrivers, $zonesByDriver] = bakery_dm_built_route_candidates($db, $date);
+        $pick = bakery_dm_suggest_assign_driver(
+            $model,
+            $standing,
+            $active,
+            $counts,
+            (int)$found['customer_id'],
+            $day,
+            $builtDrivers,
+            $zonesByDriver,
+            (string)($found['zone'] ?? '')
+        );
         $driverId = (int)$pick['driver_id'];
     }
     if ($driverId <= 0 || !isset($active[$driverId])) {
         throw new RuntimeException(bakery_dm_t('delivery_manager.error.no_driver'));
     }
     $before = (int)($counts[$driverId] ?? 0);
+    // Append and reorder are separate writes. If the reorder fails, the new stop
+    // stays at the end of the route.
     bakery_driver_assign_orders($db, $driverId, $date, [['daily_order_id' => $dailyOrderId]], 'append');
     $stops = bakery_dm_dated_stops($db, $driverId, $date);
     $remaining = [];
@@ -4394,12 +4493,35 @@ function bakery_dm_dispatch_board(
     }
     $unassigned = bakery_dm_unassigned_orders($db, $date);
     $stopCounts = [];
+    $builtDrivers = [];
+    $zonesByDriver = [];
     $driversReport = is_array($report) ? (array)($report['drivers'] ?? []) : [];
     foreach ($driversReport as $driverId => $driver) {
-        $stopCounts[(int)$driverId] = (int)($driver['counts']['planned'] ?? 0);
+        $driverId = (int)$driverId;
+        $stopCounts[$driverId] = (int)($driver['counts']['planned'] ?? 0);
+        if (empty($driver['built']) || isset($archived[$driverId])) {
+            continue;
+        }
+        $builtDrivers[$driverId] = true;
+        foreach ((array)($driver['stops'] ?? []) as $stop) {
+            $stopZone = trim((string)($stop['zone'] ?? ''));
+            if ($stopZone !== '') {
+                $zonesByDriver[$driverId][$stopZone] = true;
+            }
+        }
     }
     foreach ($unassigned as $index => $row) {
-        $pick = bakery_dm_suggest_assign_driver($model, $standing, $active, $stopCounts, (int)$row['customer_id'], $day);
+        $pick = bakery_dm_suggest_assign_driver(
+            $model,
+            $standing,
+            $active,
+            $stopCounts,
+            (int)$row['customer_id'],
+            $day,
+            $builtDrivers,
+            $zonesByDriver,
+            (string)($row['zone'] ?? '')
+        );
         $driverId = (int)$pick['driver_id'];
         $count = (int)($stopCounts[$driverId] ?? 0);
         $unassigned[$index]['reason'] = (string)$pick['reason'];
