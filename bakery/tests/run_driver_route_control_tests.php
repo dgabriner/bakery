@@ -576,8 +576,7 @@ if ($creditProductId > 0 && $separateProductId > 0 && function_exists('bakery_dr
     control_assert(true, in_array($db->query('SELECT name FROM products WHERE id = ' . (int)$productId)->fetchColumn(), $cardNames, true), 'the goods line stays on the stop card');
 
     $cash = bakery_driver_sweep_cash_by_order($db, [$creditOrder]);
-    $expectedCash = $hadSeparate ? 18.00 : 12.00;
-    control_assert($expectedCash, round((float)($cash[$creditOrder] ?? 0), 2), 'sweep cash is goods plus the separately counted line, not the header and not the credit');
+    control_assert(18.00, round((float)($cash[$creditOrder] ?? 0), 2), 'sweep cash is goods plus the separately counted line, not the header and not the credit');
     control_assert(false, abs(((float)($cash[$creditOrder] ?? 0)) - 8.00) < 0.001, 'sweep cash is not the stale order header');
 
     if ($hadSeparate) {

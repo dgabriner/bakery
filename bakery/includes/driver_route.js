@@ -2769,6 +2769,11 @@
         if (clone) box.appendChild(clone);
     }
 
+    function sweepLooksLikeLoginPage(raw) {
+        var text = String(raw || '');
+        return /login\.php/i.test(text) || /id=["']code["']/.test(text) || /name=["']code["']/.test(text);
+    }
+
     function sweepSessionLost(response, raw) {
         if (response && response.redirected && /login\.php(?:[?#]|$)/i.test(response.url || '')) {
             return true;
@@ -2776,14 +2781,7 @@
         if (response && (response.status === 401 || response.status === 403)) {
             return true;
         }
-        if (typeof raw === 'string' && raw !== '') {
-            try {
-                JSON.parse(raw);
-            } catch (err) {
-                return true;
-            }
-        }
-        return false;
+        return sweepLooksLikeLoginPage(raw);
     }
 
     function readSweepJson(response) {
@@ -2796,14 +2794,16 @@
             try {
                 return raw ? JSON.parse(raw) : null;
             } catch (err) {
-                var parseError = new Error(di.session_expired || '');
-                parseError.sweepSession = true;
+                var parseError = new Error(di.could_not_complete_delivery || '');
+                parseError.sweepBadBody = true;
                 throw parseError;
             }
         });
     }
 
     window.bakerySweepSessionLost = sweepSessionLost;
+    window.bakerySweepReadJson = readSweepJson;
+    window.bakeryRefreshSweepChrome = refreshSweepChrome;
 
     function postSweep(row, body, requestId, outcome) {
         var stopId = row.getAttribute('data-order-id');
@@ -2832,7 +2832,14 @@
                 id: id,
                 dailyOrderId: parseInt(stopId || '0', 10),
                 body: body
-            }).then(function () {
+            }).then(function (result) {
+                if (result && result.id) {
+                    row.setAttribute('data-sweep-request-id', String(result.id));
+                }
+                if (result && result.duplicate) {
+                    sweepLock(row, false);
+                    return;
+                }
                 markQueued();
             }).catch(function () {
                 sweepLock(row, false);
@@ -2865,6 +2872,11 @@
                 sweepError(row, di.session_expired || err.message || '');
                 return;
             }
+            if (err && err.sweepBadBody) {
+                sweepLock(row, false);
+                sweepError(row, di.could_not_complete_delivery || err.message || '');
+                return;
+            }
             if (err && err.sweepServer) {
                 sweepLock(row, false);
                 sweepError(row, err.message || di.could_not_complete_delivery || '');
@@ -2874,7 +2886,14 @@
         });
     }
 
+    window.bakeryPostSweep = postSweep;
+
     function confirmSweepDelivered(row, proofReason) {
+        if (row.getAttribute('data-needs-sheet') === '1') {
+            var stopEl = findRouteStop(row.getAttribute('data-order-id'));
+            if (stopEl) openStopDeliveryFromEl(stopEl, { startStep: 'delivery', autoOpenCamera: false });
+            return;
+        }
         var stop = sweepStopData(row);
         var plan = bakerySweepPlanTap('delivered', stop, proofReason, '');
         if (!plan.posts) {

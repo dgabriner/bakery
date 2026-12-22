@@ -76,6 +76,10 @@ $wipe = static function (PDO $db, string $date): void {
     $ids = array_map('intval', $orderIds->fetchAll(PDO::FETCH_COLUMN));
     if ($ids) {
         $in = implode(',', $ids);
+        if (table_exists($db, 'special_orders')) {
+            $db->exec("DELETE FROM special_order_lines WHERE special_order_id IN (SELECT id FROM special_orders WHERE daily_order_id IN ({$in}))");
+            $db->exec("DELETE FROM special_orders WHERE daily_order_id IN ({$in})");
+        }
         $db->exec("DELETE FROM inventory_movements WHERE daily_order_id IN ({$in})");
         $db->exec("DELETE FROM daily_order_assignments WHERE daily_order_id IN ({$in})");
         $db->exec("DELETE FROM daily_order_items WHERE daily_order_id IN ({$in})");
@@ -502,6 +506,67 @@ if (function_exists('bakery_delivery_pricing_label_display') && function_exists(
         bakery_delivery_pricing_label_display('Mixed Pan Dulce pricing') === 'Mixed Pan Dulce pricing',
         'English confirm step keeps the mixed pan dulce label'
     );
+}
+
+echo "\n=== Sweep cash matches the stop sheet ===\n";
+$driverPhpForCash = (string)file_get_contents($root . '/driver.php');
+$cashFnAt = strpos($driverPhpForCash, 'function bakery_driver_sweep_cash_by_order(');
+if ($cashFnAt !== false && !function_exists('bakery_driver_sweep_cash_by_order')) {
+    if (preg_match('/\r?\n\}\r?\n/', $driverPhpForCash, $cashFnEnd, PREG_OFFSET_CAPTURE, $cashFnAt) === 1) {
+        eval(substr($driverPhpForCash, $cashFnAt, ((int)$cashFnEnd[0][1] + strlen($cashFnEnd[0][0])) - $cashFnAt));
+    }
+}
+require_once $root . '/includes/order_goods.php';
+require_once $root . '/includes/special_orders.php';
+$parityDate = '2099-11-20';
+$wipe($db, $parityDate);
+$panId = $productId;
+$barraId = (int)$db->query('SELECT id FROM products WHERE id <> ' . (int)$panId . ' ORDER BY id LIMIT 1')->fetchColumn();
+$creditId = (int)$db->query("SELECT id FROM products WHERE name = 'Store credit' LIMIT 1")->fetchColumn();
+if ($barraId > 0 && column_exists($db, 'products', 'counted_separately')) {
+    $db->prepare('UPDATE products SET counted_separately = 1 WHERE id = ?')->execute([$barraId]);
+}
+$db->prepare(
+    "INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 8.00)"
+)->execute([$customerId, $parityDate]);
+$parityOrder = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 6, 2.00, 12.00)'
+)->execute([$parityOrder, $panId]);
+if ($barraId > 0) {
+    $db->prepare(
+        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 2, 3.00, 6.00)'
+    )->execute([$parityOrder, $barraId]);
+}
+if ($creditId > 0 && column_exists($db, 'daily_order_items', 'is_store_credit')) {
+    $db->prepare(
+        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_store_credit) VALUES (?, ?, 2, -2.00, -4.00, 1)'
+    )->execute([$parityOrder, $creditId]);
+}
+$freeId = (int)$db->query('SELECT id FROM products WHERE id NOT IN (' . (int)$panId . ', ' . (int)$barraId . ', ' . (int)$creditId . ') ORDER BY id LIMIT 1')->fetchColumn();
+if ($freeId > 0 && column_exists($db, 'daily_order_items', 'is_no_charge')) {
+    $db->prepare(
+        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_no_charge) VALUES (?, ?, 1, 0, 0, 1)'
+    )->execute([$parityOrder, $freeId]);
+}
+if (function_exists('bakery_special_orders_ready') && bakery_special_orders_ready($db)) {
+    $db->prepare('INSERT INTO special_orders (customer_id, delivery_date, daily_order_id, note, status) VALUES (?, ?, ?, ?, ?)')
+        ->execute([$customerId, $parityDate, $parityOrder, 'parity', 'open']);
+    $specialId = (int)$db->lastInsertId();
+    $db->prepare(
+        'INSERT INTO special_order_lines (special_order_id, line_kind, description, quantity, unit_price, line_total, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, 1)'
+    )->execute([$specialId, 'text', 'Cake', 1, 5.00, 99.00]);
+}
+$invoice = bakery_delivery_invoice($db, $parityOrder);
+$sheetCash = round((float)$invoice['order_total'] + (float)$invoice['separate_total'] + (float)$invoice['special_total'], 2);
+$sweepCash = function_exists('bakery_driver_sweep_cash_by_order')
+    ? round((float)(bakery_driver_sweep_cash_by_order($db, [$parityOrder])[$parityOrder] ?? -1), 2)
+    : -1.0;
+$assert_float($sheetCash, $sweepCash, 'sweep cash equals the stop sheet goods, barras, and special lines');
+$wipe($db, $parityDate);
+if ($barraId > 0 && column_exists($db, 'products', 'counted_separately')) {
+    $db->prepare('UPDATE products SET counted_separately = 0 WHERE id = ?')->execute([$barraId]);
 }
 
 echo "\n=== complete_delivery characterization: $pass passed, $fail failed ===\n";

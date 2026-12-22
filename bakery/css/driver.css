@@ -7714,6 +7714,10 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
         padding: 10px 12px;
     }
 
+    .driver-route[data-route-view] #stopList .stop-item {
+        padding-right: 5.5rem;
+    }
+
     /* Inline capture inside the Now view */
     .now-capture-host:not([hidden]) {
         display: block;
@@ -8308,20 +8312,6 @@ body.driver-workflow-page .driver-saved-notice {
    aside. It sat under the backdrop but still read as a live button. */
 body.driver-control-open .sf-quick-photo-fab {
     display: none !important;
-}
-
-/* The floating Photo button sits over the top-right of a stop card and can
-   cover Move stop. Keep that control clear on a phone. */
-body.driver-workflow-page .stop-item,
-body.driver-workflow-page .next-stop {
-    padding-right: 4.75rem;
-}
-
-@media (max-width: 400px) {
-    body.driver-workflow-page .stop-item,
-    body.driver-workflow-page .next-stop {
-        padding-right: 5.25rem;
-    }
 }
 
 .driver-control-sheet-bar {
