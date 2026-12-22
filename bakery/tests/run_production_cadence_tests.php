@@ -155,37 +155,48 @@ $assert(bakery_production_make_ahead_days_map($db) === [], 'every product ships 
 
 $aheadIds = $db->query('SELECT id FROM products ORDER BY id LIMIT 2')->fetchAll(PDO::FETCH_COLUMN);
 if (count($aheadIds) === 2) {
-    $db->prepare('UPDATE products SET make_ahead_days = 3 WHERE id IN (?, ?)')->execute([(int)$aheadIds[0], (int)$aheadIds[1]]);
-    bakery_production_make_ahead_forget();
-    bakery_demand_review_memo_enable();
-    $fridayAhead = bakery_production_make_ahead($db, '2026-08-21');
+    $savedAheadDays = [];
     foreach ($aheadIds as $aheadId) {
         $aheadId = (int)$aheadId;
-        $sum = 0;
-        foreach (['2026-08-22', '2026-08-23', '2026-08-24'] as $coverDay) {
-            $sum += (int)(bakery_operating_demand_by_product($db, $coverDay)['by_product'][$aheadId] ?? 0);
+        $savedAheadDays[$aheadId] = (int)$db->query('SELECT make_ahead_days FROM products WHERE id = ' . $aheadId)->fetchColumn();
+    }
+    try {
+        $db->prepare('UPDATE products SET make_ahead_days = 3 WHERE id IN (?, ?)')->execute([(int)$aheadIds[0], (int)$aheadIds[1]]);
+        bakery_production_make_ahead_forget();
+        bakery_demand_review_memo_enable();
+        $fridayAhead = bakery_production_make_ahead($db, '2026-08-21');
+        foreach ($aheadIds as $aheadId) {
+            $aheadId = (int)$aheadId;
+            $sum = 0;
+            foreach (['2026-08-22', '2026-08-23', '2026-08-24'] as $coverDay) {
+                $sum += (int)(bakery_operating_demand_by_product($db, $coverDay)['by_product'][$aheadId] ?? 0);
+            }
+            $assert(
+                isset($fridayAhead[$aheadId]) && (int)$fridayAhead[$aheadId]['ahead_quantity'] === $sum,
+                'make-ahead product ' . $aheadId . ' pools Friday Sat-Sun-Mon demand'
+            );
+            $assert(
+                ($fridayAhead[$aheadId]['cover_dates'] ?? []) === ['2026-08-22', '2026-08-23', '2026-08-24'],
+                'make-ahead product ' . $aheadId . ' Friday window is Sat-Sun-Mon'
+            );
         }
-        $assert(
-            isset($fridayAhead[$aheadId]) && (int)$fridayAhead[$aheadId]['ahead_quantity'] === $sum,
-            'make-ahead product ' . $aheadId . ' pools Friday Sat-Sun-Mon demand'
-        );
-        $assert(
-            ($fridayAhead[$aheadId]['cover_dates'] ?? []) === ['2026-08-22', '2026-08-23', '2026-08-24'],
-            'make-ahead product ' . $aheadId . ' Friday window is Sat-Sun-Mon'
-        );
+        bakery_production_make_ahead_forget();
+        $fridayAgain = bakery_production_make_ahead($db, '2026-08-21');
+        foreach ($aheadIds as $aheadId) {
+            $aheadId = (int)$aheadId;
+            $assert(
+                (int)($fridayAgain[$aheadId]['ahead_quantity'] ?? -1) === (int)($fridayAhead[$aheadId]['ahead_quantity'] ?? -2),
+                'make-ahead product ' . $aheadId . ' total is the same after pooling again'
+            );
+        }
+    } finally {
+        $restoreAhead = $db->prepare('UPDATE products SET make_ahead_days = ? WHERE id = ?');
+        foreach ($savedAheadDays as $aheadId => $days) {
+            $restoreAhead->execute([$days, $aheadId]);
+        }
+        bakery_production_make_ahead_forget();
+        bakery_demand_review_memo_disable();
     }
-    bakery_production_make_ahead_forget();
-    $fridayAgain = bakery_production_make_ahead($db, '2026-08-21');
-    foreach ($aheadIds as $aheadId) {
-        $aheadId = (int)$aheadId;
-        $assert(
-            (int)($fridayAgain[$aheadId]['ahead_quantity'] ?? -1) === (int)($fridayAhead[$aheadId]['ahead_quantity'] ?? -2),
-            'make-ahead product ' . $aheadId . ' total is the same after pooling again'
-        );
-    }
-    $db->exec('UPDATE products SET make_ahead_days = 0');
-    bakery_production_make_ahead_forget();
-    bakery_demand_review_memo_disable();
 }
 
 if ($failures > 0) {
