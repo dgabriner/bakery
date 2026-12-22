@@ -612,6 +612,7 @@ function bakery_exception_desk_manager_markup(?PDO $db, string $date, array $exc
             </details>
         <?php endif; ?>
     </section>
+    <?php if (function_exists('bakery_stop_closeout_section_html')) { echo bakery_stop_closeout_section_html($db, $date); } ?>
     <?php
     return (string)ob_get_clean();
 }
