@@ -644,6 +644,56 @@ $promoting = bakery_hosted_status_history_append($tmpHistory, [
 $assert(count($promoting) === 1, 'in-progress Live status is not stored as history');
 @unlink($tmpHistory);
 
+// Manager load speed: Staging history holds hundreds of sends with full file
+// lists. One read and one write per load, unchanged release.json files are not
+// re-read, and file lists load only when a history row is opened.
+$historyPath = bakery_staging_live_history_path();
+$historyBackup = is_file($historyPath) ? (string)file_get_contents($historyPath) : null;
+@unlink($historyPath);
+bakery_staging_live_history_append_many([$queued, $queued, ['id' => ''], ['id' => 'database|m1|succeeded|2026-08-24', 'kind' => 'database',
+    'status' => 'succeeded', 'release_id' => 'm1', 'changed_files' => ['a.php', 'b.php']]]);
+$stored = bakery_staging_live_history_read();
+$assert(count($stored) === 2, 'batched history append keeps one copy of each event and skips empty ids');
+@touch($historyPath, time() - 100);
+clearstatcache(true, $historyPath);
+$mtimeBefore = (int)@filemtime($historyPath);
+bakery_staging_live_history_append_many([$queued]);
+clearstatcache(true, $historyPath);
+$assert(count(bakery_staging_live_history_read()) === 2 && (int)@filemtime($historyPath) === $mtimeBefore, 'a load with nothing new does not rewrite the history file');
+$filesRows = bakery_staging_live_history_event_files($queued['id']);
+$assert(is_array($filesRows) && $filesRows['kind'] === 'files' && count($filesRows['rows']) === 2
+    && $filesRows['rows'][0]['path'] === 'manager.php' && $filesRows['rows'][0]['hash'] === str_repeat('a', 12), 'history row file list is served on demand with short hashes');
+$changedRows = bakery_staging_live_history_event_files('database|m1|succeeded|2026-08-24');
+$assert(is_array($changedRows) && $changedRows['kind'] === 'changed' && count($changedRows['rows']) === 2, 'history row changed-on-Live list is served on demand');
+$assert(bakery_staging_live_history_event_files('nope') === null && bakery_staging_live_history_event_files('') === null, 'unknown history row returns nothing');
+
+$scanRoot = sys_get_temp_dir() . '/sf-scan-' . bin2hex(random_bytes(3));
+@mkdir($scanRoot . '/releases/stage-20260825-000000-aaaaaa', 0777, true);
+$releaseJson = $scanRoot . '/releases/stage-20260825-000000-aaaaaa/release.json';
+file_put_contents($releaseJson, json_encode(['status' => 'approved_for_live', 'release_id' => 'stage-20260825-000000-aaaaaa',
+    'approved_at' => '2026-08-25T00:00:00+00:00', 'files' => [['path' => 'x.php', 'size' => 1, 'sha256' => str_repeat('c', 64)]]]));
+$scanned = [];
+$scanEvents = bakery_staging_live_history_scan_releases($scanRoot, 'files', $scanned);
+$assert(count($scanEvents) === 1 && count($scanned) === 1, 'first scan reads a new release.json');
+bakery_staging_live_history_append_many($scanEvents, $scanned);
+$scannedAgain = [];
+$assert(bakery_staging_live_history_scan_releases($scanRoot, 'files', $scannedAgain) === [] && $scannedAgain === $scanned, 'next scan skips an unchanged release.json');
+file_put_contents($releaseJson, json_encode(['status' => 'approved_for_live', 'release_id' => 'stage-20260825-000000-aaaaaa',
+    'approved_at' => '2026-08-25T00:00:00+00:00', 'files' => [], 'note' => 'rewritten with a different size']));
+clearstatcache();
+$scannedChanged = [];
+$assert(count(bakery_staging_live_history_scan_releases($scanRoot, 'files', $scannedChanged)) === 1, 'a changed release.json is read again');
+@unlink($releaseJson);
+@rmdir(dirname($releaseJson));
+@rmdir($scanRoot . '/releases');
+@rmdir($scanRoot);
+@unlink($historyPath);
+if ($historyBackup !== null) {
+    file_put_contents($historyPath, $historyBackup);
+}
+$assert(strpos($managerSource, 'data-history-files=') !== false && strpos($managerSource, 'live_history_files') !== false, 'Manager loads a history row file list when the row opens');
+$assert(strpos($managerSource, 'foreach ($files as $fileRow)') === false, 'Manager does not print every history file list on load');
+
 $en = require $root . '/lang/en.php';
 $es = require $root . '/lang/es.php';
 foreach ([

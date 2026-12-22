@@ -776,7 +776,11 @@ function bakery_inventory_allocate_delivery_credits(
          FROM daily_order_items doi
          JOIN products p ON p.id = doi.product_id
          WHERE doi.daily_order_id = ?'
-        . bakery_order_goods_only_sql($db, 'doi') . '
+        . bakery_order_goods_only_sql($db, 'doi')
+        // Door credits are pan dulce pieces taken back, never barras or bolillos (128).
+        . (function_exists('column_exists') && column_exists($db, 'products', 'counted_separately')
+            ? ' AND COALESCE(p.counted_separately, 0) = 0'
+            : '') . '
          ORDER BY doi.id ASC'
     );
     $itemStmt->execute([$dailyOrderId]);

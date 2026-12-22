@@ -1,0 +1,202 @@
+name: Stage a branch
+
+# Puts one branch or PR on Staging to test it before merge.
+# The next deploy from main (stage-main.yml) replaces it, so say so to
+# whoever is testing, and do not promote Staging to Live while a branch is on it.
+# Run it from main ("Use workflow from: main"). The deploy script always comes
+# from main; the branch is only read as files to upload, never executed here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Branch name (claude/my-loop) or PR number (206)'
+        required: true
+        type: string
+      apply_migrations:
+        description: 'Apply the branch''s new schema files to the Staging database (they cannot be taken back out)'
+        required: false
+        default: true
+        type: boolean
+      dry_run:
+        description: 'Only compare with Staging; change nothing'
+        required: false
+        default: false
+        type: boolean
+      allow_failing_gate:
+        description: 'Stage even if the gate or mysql check failed on this commit'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  checks: read
+  pull-requests: read
+
+concurrency:
+  group: staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    name: stage ${{ inputs.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: staging
+    steps:
+      - name: Refuse unless started from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Start this workflow from main (Use workflow from: main). The deploy script must come from main."
+          exit 1
+
+      - name: Resolve the branch or PR
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          target="$(printf '%s' "$TARGET" | tr -d '[:space:]')"
+          target="${target#\#}"
+          if [[ "$target" =~ ^[0-9]+$ ]]; then
+            pr="$target"
+            json="$(gh pr view "$pr" --repo "$REPO" --json headRefOid,headRefName,state)"
+            sha="$(jq -r .headRefOid <<<"$json")"
+            label="$(jq -r .headRefName <<<"$json")"
+            state="$(jq -r .state <<<"$json")"
+            if [ "$state" != "OPEN" ]; then
+              echo "::warning::PR #$pr is $state."
+            fi
+            fetch_ref="refs/pull/$pr/head"
+          elif [[ "$target" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$target" != *..* ]]; then
+            pr=""
+            sha="$(gh api "repos/$REPO/git/ref/heads/$target" --jq .object.sha)"
+            label="$target"
+            fetch_ref="refs/heads/$target"
+          else
+            echo "::error::'$TARGET' is not a branch name or PR number."
+            exit 1
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not find $TARGET."
+            exit 1
+          fi
+          source="branch"
+          if [ "$label" = "main" ] && [ -z "$pr" ]; then source="main"; fi
+          {
+            echo "sha=$sha"
+            echo "pr=$pr"
+            echo "label=$label"
+            echo "fetch_ref=$fetch_ref"
+            echo "source=$source"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check the gate on that commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+          REPO: ${{ github.repository }}
+          ALLOW_FAILING: ${{ inputs.allow_failing_gate }}
+        run: |
+          set -euo pipefail
+          runs="$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+            --jq '[.check_runs[] | select(.name == "gate" or .name == "mysql") | {name, status, conclusion}]')"
+          echo "$runs"
+          bad="$(jq -r '[.[] | select(.status == "completed" and .conclusion != "success") | .name] | join(", ")' <<<"$runs")"
+          found="$(jq -r 'length' <<<"$runs")"
+          if [ -n "$bad" ]; then
+            if [ "$ALLOW_FAILING" = "true" ]; then
+              echo "::warning::$bad did not pass on this commit. Staging it anyway, as asked."
+            else
+              echo "::error::$bad did not pass on this commit. Fix it, or rerun with allow_failing_gate."
+              exit 1
+            fi
+          elif [ "$found" = "0" ]; then
+            echo "::warning::No gate result on this commit (no PR yet?). Only the PHP lint gate runs before upload."
+          fi
+
+      - name: Checkout main (deploy tools)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: tools
+          persist-credentials: false
+
+      - name: Checkout the branch (files to stage)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve.outputs.fetch_ref }}
+          path: site
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Confirm the checkout is the resolved commit
+        env:
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          actual="$(git -C site rev-parse HEAD)"
+          if [ "$actual" != "$SHA" ]; then
+            echo "::error::The branch moved while this ran ($actual, expected $SHA). Run it again."
+            exit 1
+          fi
+          git -C site fetch --quiet --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+
+      - name: Setup PHP 8.3 (lint gate)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install paramiko
+        run: python -m pip install --disable-pip-version-check --quiet paramiko
+
+      - name: Stage it
+        env:
+          SFTP_HOST: ${{ secrets.STAGING_SFTP_HOST }}
+          SFTP_USER: ${{ secrets.STAGING_SFTP_USER }}
+          SFTP_PASSWORD: ${{ secrets.STAGING_SFTP_PASSWORD }}
+          SFTP_REMOTE_ROOT: ${{ secrets.STAGING_SFTP_REMOTE_ROOT }}
+          STAGING_BUNDLE: ${{ secrets.STAGING }}
+          SFTP_TARGET: dreamhost-stage
+          SHA: ${{ steps.resolve.outputs.sha }}
+          LABEL: ${{ steps.resolve.outputs.label }}
+          PR: ${{ steps.resolve.outputs.pr }}
+          SOURCE: ${{ steps.resolve.outputs.source }}
+          APPLY_MIGRATIONS: ${{ inputs.apply_migrations }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "$APPLY_MIGRATIONS" != "true" ]; then extra+=(--skip-migrations); fi
+          if [ "$DRY_RUN" = "true" ]; then extra+=(--dry-run); fi
+          if [ -n "$PR" ]; then extra+=(--pr "$PR"); fi
+          python tools/bakery/scripts/ci_stage_deploy.py deploy \
+            --site-root "$GITHUB_WORKSPACE/site/bakery" \
+            --commit "$SHA" \
+            --source "$SOURCE" \
+            --ref "$LABEL" \
+            --run-url "$RUN_URL" \
+            "${extra[@]}"
+
+      - name: Warn that main replaces it
+        if: success() && steps.resolve.outputs.source == 'branch' && inputs.dry_run == false
+        env:
+          LABEL: ${{ steps.resolve.outputs.label }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          msg="Staging now runs $LABEL at ${SHA:0:12}. The next deploy from main replaces it. Do not promote Staging to Live while a branch is on it."
+          echo "::warning::$msg"
+          {
+            echo ""
+            echo "> **Warning:** $msg"
+          } >> "$GITHUB_STEP_SUMMARY"

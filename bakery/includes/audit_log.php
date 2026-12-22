@@ -462,6 +462,9 @@ function bakery_save_customer_custom_prices(PDO $db, int $customerId, array $pri
             $newMoney
         );
     }
+    if (function_exists('bakery_customer_product_prices_forget')) {
+        bakery_customer_product_prices_forget();
+    }
 }
 
 /**

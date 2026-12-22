@@ -40,6 +40,16 @@ Always-on rule: `.cursor/rules/git-staging-live-sync.mdc`.
 - **Desktop:** pull cloud/PR work before continuing; use staging auto-push / Sync for phone; commit so others stay aligned.
 - **Cloud / mobile:** clone **`https://github.com/dgabriner/bakery.git` on `main`**. Follow [docs/GROK_AND_CLOUD_AGENT_DEPLOY.md](docs/GROK_AND_CLOUD_AGENT_DEPLOY.md). Injected secrets are **staging** SFTP only. Do not use `SheepMiner/Bakery`. Say in the handoff whether Staging was actually updated.
 
+## One path to Staging (GitHub Actions)
+
+GitHub `main` is the source of truth for Staging. Every tool goes branch → PR → merge, and GitHub puts it on Staging.
+
+- **Main.** `.github/workflows/stage-main.yml` runs when the `Bakery test gate` passes on a push to `main`. It uploads only the deploy files (from `scripts/deploy_manifest.ps1`) whose bytes differ on Staging, removes deploy files the last staged commit had and this one does not, publishes committed schema files and runs the hosted checkpoint and migrations, checks the login page, and writes `stage_version.json` in the Staging web root.
+- **A branch or PR before merge.** Actions → **Stage a branch** → Run workflow from `main`, with a branch name or PR number. It refuses a commit whose `gate` or `mysql` check failed unless you say otherwise. The next deploy from `main` replaces it. Do not promote Staging to Live while a branch is on it.
+- **What is on Staging.** Open `stage_version.json` on Staging, or the newest run of either workflow. It names the commit, the branch or PR, and the run.
+- **Secrets.** The workflows read `STAGING_SFTP_HOST`, `STAGING_SFTP_USER`, `STAGING_SFTP_PASSWORD` and `STAGING_SFTP_REMOTE_ROOT` from GitHub Actions secrets, or one secret named `STAGING` holding `KEY=value` lines (`SFTP_HOST=`, `SFTP_USER=`, `SFTP_PASSWORD=`, `SFTP_REMOTE_ROOT=`; the `STAGING_` prefix is optional). Separate secrets win. With the secrets set, anyone (any agent or person) becomes the Staging writer by merging to `main` or running **Stage a branch**; no laptop credentials are needed. No other copy is needed. Live is never a target: `scripts/ci_stage_deploy.py` refuses any other account or root.
+- **Retired once this works.** The laptop watcher (`SourFlour-StagingWatcher`, `scripts/auto_push_watcher_ctl.ps1`, `scripts/push_sftp_stage.ps1`) and direct cloud uploads (`scripts/cloud_agent_stage.py` file and migration uploads). Agents push Git and open a PR. Nobody SFTPs Staging by hand. Live is still owner Staging Manager → **Next**.
+
 ## Three agents (Grok, Codex, Claude Code)
 
 Grok (Cursor), Codex, and Claude Code share `dgabriner/bakery`. They do not share one working folder, one Staging upload, or one schema number. Do not give all three the same loop. Claim the loop in a GitHub issue or draft PR before editing. Homebase on the laptop is not visible to the other two.

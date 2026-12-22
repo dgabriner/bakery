@@ -48,7 +48,13 @@ foreach (bakery_customer_standing_lines($db, $customerId) as $order) {
 
 $productsStmt = $db->query('SELECT p.id, p.name FROM products p ORDER BY p.name');
 
-$allProducts = $productsStmt->fetchAll();
+$orderableIds = bakery_portal_orderable_product_ids($db, $customerId);
+
+$allProducts = array_values(array_filter($productsStmt->fetchAll(), static function ($row) use ($orderableIds) {
+
+    return isset($orderableIds[(int)$row['id']]);
+
+}));
 
 
 
@@ -97,6 +103,64 @@ $portalCustomerName = $customer['name'];
     </div>
 
 
+
+    <?php foreach ($dayLabels as $dow => $label): ?>
+
+      <section class="day-section" data-day="<?php echo $dow; ?>" data-empty-text="<?php echo htmlspecialchars(bakery_t('portal.no_orders_day', ['day' => $label]), ENT_QUOTES, 'UTF-8'); ?>">
+
+        <div class="day-header"><?php echo htmlspecialchars($label); ?></div>
+
+        <?php if (empty($ordersByDay[$dow])): ?>
+
+          <div class="empty-day"><?php echo htmlspecialchars(bakery_t('portal.no_orders_day', ['day' => $label])); ?></div>
+
+        <?php else: ?>
+
+          <?php foreach ($ordersByDay[$dow] as $order): ?>
+
+            <div class="order-row" data-product-id="<?php echo (int)$order['product_id']; ?>" data-day="<?php echo $dow; ?>">
+
+              <span class="product-name"><?php echo htmlspecialchars($order['product_name']); ?></span>
+
+              <div class="qty-controls">
+
+                <button type="button" class="qty-btn" data-delta="-1" aria-label="<?php bakery_te('portal.decrease'); ?>">−</button>
+
+                <input type="number" class="qty-input" min="0" step="1" inputmode="numeric"
+                       value="<?php echo (int)$order['quantity']; ?>"
+                       aria-label="<?php bakery_te('portal.quantity'); ?>">
+
+                <button type="button" class="qty-btn" data-delta="1" aria-label="<?php bakery_te('portal.increase'); ?>">+</button>
+
+                <button type="button" class="qty-remove" aria-label="<?php bakery_te('portal.remove_item'); ?>">×</button>
+
+              </div>
+
+            </div>
+
+          <?php endforeach; ?>
+
+        <?php endif; ?>
+
+        <div class="add-row">
+
+          <select class="add-product-select" data-day="<?php echo $dow; ?>" aria-label="<?php bakery_te('portal.add_product'); ?>">
+
+            <option value=""><?php bakery_te('portal.add_product'); ?></option>
+
+            <?php foreach ($allProducts as $p): ?>
+
+              <option value="<?php echo (int)$p['id']; ?>"><?php echo htmlspecialchars($p['name']); ?></option>
+
+            <?php endforeach; ?>
+
+          </select>
+
+        </div>
+
+      </section>
+
+    <?php endforeach; ?>
 
     <section class="card">
 
@@ -217,64 +281,6 @@ $portalCustomerName = $customer['name'];
     </section>
 
 
-
-    <?php foreach ($dayLabels as $dow => $label): ?>
-
-      <section class="day-section" data-day="<?php echo $dow; ?>" data-empty-text="<?php echo htmlspecialchars(bakery_t('portal.no_orders_day', ['day' => $label]), ENT_QUOTES, 'UTF-8'); ?>">
-
-        <div class="day-header"><?php echo htmlspecialchars($label); ?></div>
-
-        <?php if (empty($ordersByDay[$dow])): ?>
-
-          <div class="empty-day"><?php echo htmlspecialchars(bakery_t('portal.no_orders_day', ['day' => $label])); ?></div>
-
-        <?php else: ?>
-
-          <?php foreach ($ordersByDay[$dow] as $order): ?>
-
-            <div class="order-row" data-product-id="<?php echo (int)$order['product_id']; ?>" data-day="<?php echo $dow; ?>">
-
-              <span class="product-name"><?php echo htmlspecialchars($order['product_name']); ?></span>
-
-              <div class="qty-controls">
-
-                <button type="button" class="qty-btn" data-delta="-1" aria-label="<?php bakery_te('portal.decrease'); ?>">−</button>
-
-                <input type="number" class="qty-input" min="0" step="1" inputmode="numeric"
-                       value="<?php echo (int)$order['quantity']; ?>"
-                       aria-label="<?php bakery_te('portal.quantity'); ?>">
-
-                <button type="button" class="qty-btn" data-delta="1" aria-label="<?php bakery_te('portal.increase'); ?>">+</button>
-
-                <button type="button" class="qty-remove" aria-label="<?php bakery_te('portal.remove_item'); ?>">×</button>
-
-              </div>
-
-            </div>
-
-          <?php endforeach; ?>
-
-        <?php endif; ?>
-
-        <div class="add-row">
-
-          <select class="add-product-select" data-day="<?php echo $dow; ?>" aria-label="<?php bakery_te('portal.add_product'); ?>">
-
-            <option value=""><?php bakery_te('portal.add_product'); ?></option>
-
-            <?php foreach ($allProducts as $p): ?>
-
-              <option value="<?php echo (int)$p['id']; ?>"><?php echo htmlspecialchars($p['name']); ?></option>
-
-            <?php endforeach; ?>
-
-          </select>
-
-        </div>
-
-      </section>
-
-    <?php endforeach; ?>
 
   </main>
 
