@@ -731,7 +731,6 @@ require_once 'includes/nav.php';
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/exception_desk.css'); ?>">
 
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/pack_list.css'); ?>">
-<?php /* Screen rules, including min-block-size: 44px tap targets, live in css/pack_list.css. */ ?>
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/pack_list_print.css'); ?>">
 
 <main class="pack-page<?php echo $isBaker ? ' pack-page--baker' : ''; ?><?php echo $packDriverOnly ? ' pack-page--driver' : ''; ?>" id="packPage" data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>" data-csrf="<?php echo htmlspecialchars(bakery_csrf_token(), ENT_QUOTES, 'UTF-8'); ?>" data-print="<?php echo $packPrint ? '1' : '0'; ?>">

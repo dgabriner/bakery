@@ -87,7 +87,7 @@ dq_assert(strpos($packSrc, 'pack-van-list') !== false, 'driver pack list renders
 dq_assert(strpos($packSrc, 'pack-page--driver') !== false, 'driver pack list uses the compact page');
 dq_assert(strpos($packSrc, 'language_switch.php') !== false, 'driver pack list keeps the language toggle');
 dq_assert(strpos($packSrc, 'substr($dayName, 0, 3)') === false, 'day chips no longer slice weekday names by bytes');
-dq_assert(strpos($packSrc, 'min-block-size: 44px') !== false, 'driver pack controls keep a 44px tap target');
+dq_assert(strpos((string)file_get_contents($root . '/css/pack_list.css'), 'min-block-size: 44px') !== false, 'driver pack controls keep a 44px tap target');
 
 if (function_exists('bakery_set_locale')) {
     bakery_set_locale('es', false);

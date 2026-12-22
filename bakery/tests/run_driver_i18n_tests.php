@@ -74,13 +74,7 @@ foreach ($jsFiles as $path) {
 }
 driver_i18n_assert('driver JS reads dictionary keys', $used !== []);
 
-$loop01Landed = isset($dict['prep_removed'], $dict['prep_added']);
-driver_i18n_assert(
-    $loop01Landed
-        ? 'loop 01 has landed: remove the allow-list'
-        : 'prep_removed and prep_added may stay missing until loop 01 lands',
-    !$loop01Landed
-);
+driver_i18n_assert('prep_removed and prep_added are in the driver dictionary', isset($dict['prep_removed'], $dict['prep_added']));
 
 $missing = [];
 $unexpectedMissing = [];
@@ -92,16 +86,13 @@ foreach ($used as $key => $files) {
         continue;
     }
     $missing[$key] = array_keys($files);
-    $allowedWhileAbsent = ($key === 'prep_removed' || $key === 'prep_added') && !isset($dict[$key]);
-    if (!$allowedWhileAbsent) {
-        $unexpectedMissing[$key] = array_keys($files);
-    }
+    $unexpectedMissing[$key] = array_keys($files);
 }
 ksort($missing);
 ksort($unexpectedMissing);
 
 driver_i18n_assert(
-    'every driver JS dictionary key exists in driver.php, except prep keys still waiting on loop 01'
+    'every driver JS dictionary key exists in driver.php'
         . ($unexpectedMissing === [] ? '' : ' (missing: ' . implode(', ', array_keys($unexpectedMissing)) . ')'),
     $unexpectedMissing === []
 );

@@ -88,6 +88,7 @@ function bakery_agent_work_map_core(): array
                 'scripts/save_kitchen_note_plan.php',
                 'css/dashboard.css',
                 'docs/prompts/20-commit-production-plan.md',
+                'database/schema/131_product_make_ahead.sql',
             ],
             'tests' => [
                 'tests/run_production_plan_commit_tests.php',
@@ -140,6 +141,8 @@ function bakery_agent_work_map_core(): array
                 'billing_api.php',
                 'square_webhook.php',
                 'customer_invoice.php',
+                'includes/money_day.php',
+                'includes/cod_turnins.php',
             ],
             'tests' => [
                 'tests/run_invoice_send_tests.php',
@@ -147,6 +150,7 @@ function bakery_agent_work_map_core(): array
                 'tests/run_customer_billing_tests.php',
                 'tests/run_billing_center_tests.php',
                 'tests/run_billing_accuracy_tests.php',
+                'tests/run_money_day_tests.php',
             ],
             'invariants' => [
                 'Never price historical invoices from live products.price',
@@ -214,10 +218,14 @@ function bakery_agent_work_map_core(): array
             'files' => [
                 'includes/manager_mode.php',
                 'includes/operational_exceptions.php',
+                'includes/stop_closeout.php',
+                'css/exception_desk.css',
+                'tests/stop_closeout_cases.php',
             ],
             'tests' => [
                 'tests/run_exception_desk_tests.php',
                 'tests/run_failed_stop_recovery_tests.php',
+                'tests/run_route_load_carry_tests.php',
             ],
             'invariants' => [
                 'Completing exception work never hides a still-true operational fact',
@@ -711,6 +719,7 @@ function bakery_agent_work_map_core(): array
                 'tests/run_status_alignment_tests.php',
                 'tests/run_empty_stop_guard_tests.php',
                 'tests/run_data_integrity_guard_tests.php',
+                'tests/run_driver_i18n_tests.php',
             ],
             'invariants' => [
                 'Driver Assignment is the canonical route board',
@@ -745,6 +754,7 @@ function bakery_agent_work_map_core(): array
                 'includes/customer_order_mutations.php',
                 'includes/production_assign.php',
                 'includes/daily_orders_actions.php',
+                'includes/self_heal_day.php',
             ],
             'tests' => [
                 'tests/run_data_integrity_guard_tests.php',
@@ -758,6 +768,7 @@ function bakery_agent_work_map_core(): array
                 'tests/run_get_order_materialize_tests.php',
                 'tests/run_daily_order_skip_tests.php',
                 'tests/run_route_add_regular_order_tests.php',
+                'tests/run_order_goods_guard_tests.php',
             ],
             'invariants' => [
                 'Dated beats standing per customer, never all-or-nothing per date',
@@ -844,6 +855,14 @@ function bakery_agent_work_map_core(): array
                 'users.php',
                 'database/schema/075_sarita_cashier_user.sql',
                 'database/schema/076_retail_store_shelf.sql',
+                'upload_product_photo.php',
+                'includes/product_photo_handler.php',
+                'scripts/catalog_dedupe.php',
+                'scripts/catalog_sweep.php',
+                'scripts/push_catalog_images.ps1',
+                'docs/catalog-image-sources.md',
+                'tests/run_product_photo_tests.php',
+                'scripts/log_retention.php',
             ],
             'tests' => [
                 'tests/run_auth_tests.php',
@@ -854,6 +873,7 @@ function bakery_agent_work_map_core(): array
                 'tests/run_cashier_role_tests.php',
                 'tests/run_counter_orders_tests.php',
                 'tests/run_time_clock_tests.php',
+                'tests/run_product_photo_tests.php',
             ],
             'invariants' => [
                 'Menu hiding is never the only control',
@@ -872,10 +892,13 @@ function bakery_agent_work_map_core(): array
                 'css/manager_phone.css',
                 'docs/MANAGER_MODE_DEEP_DIVE.md',
                 'tests/run_manager_phone_tests.php',
+                'includes/morning_brief.php',
+                'tests/run_morning_brief_tests.php',
             ],
             'tests' => [
                 'tests/run_manager_phone_tests.php',
                 'tests/run_manager_mode_tests.php',
+                'tests/run_morning_brief_tests.php',
             ],
             'invariants' => [
                 'Do not invent a second OS for the manager',
@@ -926,6 +949,8 @@ function bakery_agent_work_map_core(): array
                 'includes/product_inventory.php',
                 'includes/product_pack_yields.php',
                 'database/schema/065_product_pack_boxes.sql',
+                'css/pack_list.css',
+                'css/pack_list_print.css',
             ],
             'tests' => [
                 'tests/run_pack_list_tests.php',
@@ -984,6 +1009,7 @@ function bakery_agent_work_map_core(): array
                 'driver_list.php',
                 'customers.php',
                 'customer_schedule.php',
+                'database/schema/132_driver_photo_date_index.sql',
             ],
             'tests' => [
                 'tests/run_route_manager_cash_tests.php',
@@ -1340,6 +1366,7 @@ function bakery_agent_work_map_core(): array
                 'lang/es.php',
                 'tests/run_audit_log_tests.php',
                 'includes/schema_git_ids.php',
+                'scripts/scrub_log_tokens.php',
             ],
             'tests' => [
                 'tests/run_audit_log_tests.php',
@@ -1475,12 +1502,10 @@ function bakery_agent_work_map_core(): array
                 '.gitignore',
                 'docs/QUARANTINE_INVENTORY.md',
                 'docs/archive/sql-patches/',
-                'includes/nav_historical.php',
                 'includes/navigation_catalog.php',
                 'includes/auth.php',
                 'includes/staging_live_approval.php',
                 'setup_directories.php',
-                'health_prod.php',
                 'health_deploy.php',
                 'orders.php',
                 'bread_distribution.php',

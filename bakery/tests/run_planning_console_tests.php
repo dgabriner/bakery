@@ -542,28 +542,8 @@ if (!isset($en['page.planning_console'])) {
         sort($p);
         return $p;
     };
-    // Remove this list after loop 12 adds the keys. Only these may be absent.
-    $pendingLoop08Keys = [
-        'planning_console.gaps_title', 'planning_console.gaps_note', 'planning_console.gaps_order_no_driver',
-        'planning_console.gaps_driver_no_order', 'planning_console.gaps_none', 'planning_console.gaps_dated_driver',
-        'planning_console.gaps_open_today', 'planning_console.action_route_it', 'planning_console.action_drop',
-        'planning_console.confirm_drop_standing', 'planning_console.lapse_last', 'planning_console.lapse_never',
-        'planning_console.lapse_standing', 'planning_console.keep_title', 'planning_console.keep_note',
-        'planning_console.keep_none', 'planning_console.keep_customer', 'planning_console.keep_day',
-        'planning_console.keep_ordered', 'planning_console.keep_kept', 'planning_console.keep_credited',
-        'planning_console.keep_rate', 'planning_console.keep_few', 'planning_console.genweek_title',
-        'planning_console.genweek_day', 'planning_console.genweek_expected', 'planning_console.genweek_generated',
-        'planning_console.genweek_missing', 'planning_console.genweek_missing_flag', 'planning_console.genweek_not_yet',
-        'planning_console.quality_open_list', 'planning_console.quality_route_order', 'planning_console.quality_location',
-        'planning_console.quality_inactive', 'planning_console.quality_dups', 'planning_console.quality_none',
-        'planning_console.carry_real_miss_note',
-    ];
     foreach ($usedKeys as $k) {
         $ok = isset($en[$k]) && isset($es[$k]);
-        if (!$ok && in_array($k, $pendingLoop08Keys, true)) {
-            echo "NOTE  key $k pending until the lang block lands\n";
-            continue;
-        }
         assert_true($ok, "key $k exists in en and es");
         if ($ok) {
             assert_eq($placeholders($en[$k]), $placeholders($es[$k]), "placeholders match for $k");
