@@ -240,7 +240,6 @@
     var csrf = board.getAttribute('data-dm-csrf') || '';
     var stamp = page.querySelector('[data-dm-updated]');
     var refreshing = page.querySelector('[data-dm-refreshing]');
-    var stale = board.querySelector('[data-dm-stale]');
     var fetchedAt = Date.now();
     var pollTimer = null;
     var ageTimer = null;
@@ -253,8 +252,8 @@
     }
 
     page.addEventListener('click', function (event) {
-      var reload = closest(event.target, '[data-dm-reload]');
-      if (reload) {
+      var update = closest(event.target, '[data-dm-apply-update]');
+      if (update) {
         window.location.reload();
         return;
       }
@@ -310,8 +309,15 @@
         stamp.setAttribute('data-dm-updated-at', payload.updated_at);
       }
       showAge();
-      if (changed && stale) {
-        stale.hidden = false;
+      var keysNow = keys.map(function (key) {
+        return String(payload.counts[key] == null ? '' : payload.counts[key]);
+      }).join('|');
+      board.setAttribute('data-dm-live-counts', keysNow);
+      if (changed) {
+        var notice = page.querySelector('[data-dm-changed]');
+        if (notice) {
+          notice.hidden = false;
+        }
       }
     }
 
@@ -365,6 +371,13 @@
         .then(function (payload) {
           if (refreshing && payload && payload.ok) {
             refreshing.hidden = true;
+          }
+          if (payload && payload.ok && typeof payload.open === 'number') {
+            var badge = page.querySelector('.dm-tab__count');
+            if (badge) {
+              badge.textContent = String(payload.open);
+              badge.hidden = payload.open <= 0;
+            }
           }
         })
         .catch(function () { /* The Refresh button still works. */ });

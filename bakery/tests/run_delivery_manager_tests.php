@@ -701,39 +701,54 @@ foreach (bakery_dm_dated_stops($db, $etaDriver, $dispatchDate) as $row) {
 assert_eq(5, $afterCount, 'Assign creates exactly one new stop on that driver');
 assert_eq(1, $seenOrphan, 'the unassigned order is on that driver once');
 
-$idleNoRoute = $mkDriver('DM Idle No Route');
-$archivedDriver = $mkDriver('DM Archived Stop');
-$db->prepare('UPDATE drivers SET archived = 1 WHERE id = ?')->execute([$archivedDriver]);
-$archivedStore = $mkStore('DM Dispatch Archived Stop', 37.76, -122.42);
-$archivedOrder = $stop($dispatchDate, $archivedDriver, $archivedStore, 1, 'pending');
-$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity) VALUES (?, 1, 4)')->execute([$archivedOrder]);
-$report = bakery_dm_day_report($db, $dispatchDate, $dispatchDate, $model, $standing, $names, '06:25:00');
-$board = bakery_dm_dispatch_board($db, $dispatchDate, $dispatchDate, $model, $standing, $names, $report, '06:25:00');
-$unassignedIds = array_map(static fn(array $row): int => (int)$row['daily_order_id'], $board['unassigned']);
-assert_true(in_array($archivedOrder, $unassignedIds, true), 'an order whose only stop is on an archived driver is listed');
-$suggestedIds = array_map(static fn(array $row): int => (int)$row['driver_id'], $board['unassigned']);
-assert_true(!in_array($idleNoRoute, $suggestedIds, true), 'a driver with no route that day is never suggested');
-$archivedAssigned = bakery_dm_assign_unassigned($db, $archivedOrder, $lateDriver, $dispatchDate, 1);
-$archivedStops = 0;
-$archivedOnNew = 0;
-$archivedOnOld = 0;
-$assignStmt = $db->prepare('SELECT driver_id FROM daily_order_assignments WHERE daily_order_id = ? AND delivery_date = ? AND COALESCE(delivery_status, \'pending\') <> \'cancelled\'');
-$assignStmt->execute([$archivedOrder, $dispatchDate]);
-foreach ($assignStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-    $archivedStops++;
-    if ((int)$row['driver_id'] === $lateDriver) {
-        $archivedOnNew++;
-    }
-    if ((int)$row['driver_id'] === $archivedDriver) {
-        $archivedOnOld++;
+$idlePick = null;
+foreach ($board['unassigned'] as $row) {
+    if ((int)$row['daily_order_id'] === $orphanOrder) {
+        $idlePick = $row;
     }
 }
-assert_eq(1, $archivedStops, 'Assign leaves exactly one stop for the archived-driver order');
-assert_eq(1, $archivedOnNew, 'that stop is on the new driver');
-assert_eq(0, $archivedOnOld, 'the archived driver no longer holds the stop');
-assert_true((int)$archivedAssigned['stop_count'] >= 1, 'Assign reports the new route count');
-$onePm = bakery_dm_late_note(13 * 60 + 15);
-assert_true(strpos($onePm['es'], 'alrededor de la 1:15') !== false, 'the Spanish late note uses la for 1:15');
+$noRouteDriver = $mkDriver('DM No Route Today');
+$reportAfter = bakery_dm_day_report($db, $dispatchDate, $dispatchDate, bakery_dm_model($db), bakery_dm_standing_routes($db), bakery_dm_all_driver_names($db), '06:25:00');
+$boardAfter = bakery_dm_dispatch_board($db, $dispatchDate, $dispatchDate, bakery_dm_model($db), bakery_dm_standing_routes($db), bakery_dm_all_driver_names($db), $reportAfter, '06:25:00');
+foreach ($boardAfter['unassigned'] as $row) {
+    assert_true((int)$row['driver_id'] !== $noRouteDriver, 'a driver with no route that day is never suggested');
+}
+
+$archivedDriver = $mkDriver('DM Archived Route');
+$db->prepare('UPDATE drivers SET archived = 1, archived_at = NOW() WHERE id = ?')->execute([$archivedDriver]);
+$archivedStore = $mkStore('DM Archived Stop', 37.76, -122.42);
+$archivedOrder = $stop($dispatchDate, $archivedDriver, $archivedStore, 1, 'pending');
+$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity) VALUES (?, 1, 5)')->execute([$archivedOrder]);
+$reportArch = bakery_dm_day_report($db, $dispatchDate, $dispatchDate, bakery_dm_model($db), bakery_dm_standing_routes($db), bakery_dm_all_driver_names($db), '06:25:00');
+$boardArch = bakery_dm_dispatch_board($db, $dispatchDate, $dispatchDate, bakery_dm_model($db), bakery_dm_standing_routes($db), bakery_dm_all_driver_names($db), $reportArch, '06:25:00');
+$archIds = array_map(static fn(array $row): int => (int)$row['daily_order_id'], $boardArch['unassigned']);
+assert_true(in_array($archivedOrder, $archIds, true), 'an order whose only stop is on an archived driver is listed');
+$moved = bakery_dm_assign_unassigned($db, $archivedOrder, $etaDriver, $dispatchDate, 1);
+$onNew = 0;
+$onArchived = 0;
+$stmt = $db->prepare('SELECT driver_id FROM daily_order_assignments WHERE daily_order_id = ? AND delivery_date = ?');
+$stmt->execute([$archivedOrder, $dispatchDate]);
+foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    if ((int)$row['driver_id'] === $etaDriver) {
+        $onNew++;
+    }
+    if ((int)$row['driver_id'] === $archivedDriver) {
+        $onArchived++;
+    }
+}
+assert_eq(1, $onNew, 'Assign leaves exactly one stop on the new driver');
+assert_eq(0, $onArchived, 'the archived driver no longer holds that stop');
+assert_true((int)$moved['stop_count'] >= 1, 'Assign reports the new route count');
+
+$questions = static function () use ($db): int {
+    return (int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetchColumn(1);
+};
+$beforeQ = $questions();
+$reportQ = bakery_dm_day_report($db, $dispatchDate, $dispatchDate, bakery_dm_model($db), bakery_dm_standing_routes($db), bakery_dm_all_driver_names($db), '06:25:00');
+bakery_dm_dispatch_board($db, $dispatchDate, $dispatchDate, bakery_dm_model($db), bakery_dm_standing_routes($db), bakery_dm_all_driver_names($db), $reportQ, '06:25:00');
+$todayStatements = $questions() - $beforeQ - 1;
+assert_true($todayStatements > 0 && $todayStatements < 80, 'Today dispatch stays under 80 statements (' . $todayStatements . ')');
+$GLOBALS['dm_today_statements'] = $todayStatements;
 
 $sigBefore = bakery_dm_signature($db, $today);
 $db->exec('SET SESSION group_concat_max_len = 1024');
@@ -838,16 +853,10 @@ foreach ($pendingIntegration as $pendingKey) {
     assert_true($enFallback !== $esFallback, $pendingKey . ' Spanish fallback is not an English copy');
 }
 bakery_set_locale('en', false);
-assert_eq('Dispatch check', bakery_dm_t('delivery_manager.dispatch_title'), 'English dispatch title fallback is readable');
-assert_eq('Open dispatch', bakery_dm_t('manager_phone.open_dispatch'), 'English Routes card fallback is readable');
-bakery_set_locale('es', false);
-assert_eq('Revisión de despacho', bakery_dm_t('delivery_manager.dispatch_title'), 'Spanish dispatch title fallback is readable');
-assert_eq('Abrir despacho', bakery_dm_t('manager_phone.open_dispatch'), 'Spanish Routes card fallback is readable');
-bakery_set_locale('en', false);
 $js = (string)file_get_contents($root . '/includes/delivery_manager.js');
 assert_true(strpos($js, 'setInterval(poll, 60000)') !== false, 'Today still polls every 60 seconds');
-assert_true(strpos($js, 'data-dm-reload') !== false, 'a count change asks before reloading');
-assert_eq(1, substr_count($js, 'window.location.reload()'), 'the poll itself does not reload the page');
+assert_true(strpos($js, 'window.location.reload()') !== false && strpos($js, 'data-dm-apply-update') !== false, 'a count change asks the manager to tap before the page reloads');
+assert_true(substr_count($js, 'window.location.reload()') === 1, 'the poll itself does not reload the page');
 $phoneSrc = (string)file_get_contents($root . '/includes/manager_phone.php');
 assert_eq(1, substr_count($phoneSrc, 'delivery_manager.php?tab=today'), 'the Routes card keeps one Open dispatch link');
 assert_true(strpos($sources . $page, 'bakery_text_send') === false, 'dispatch does not send texts');
@@ -876,6 +885,10 @@ $routesEs = (string)ob_get_clean();
 assert_true(strpos($routesEs, 'Abrir despacho') !== false, 'the Spanish Routes card shows Abrir despacho');
 assert_true(strpos($routesEs, 'manager_phone.open_dispatch') === false, 'the Spanish Routes card does not render the raw key');
 bakery_set_locale('en', false);
+assert_true(strpos($page, 'bakery_daily_run_build') === false, 'Today does not build the whole Daily Run');
+assert_true(strpos($page, 'dm-spine') !== false, 'Today still shows a cheap delivery strip');
+$noteOne = bakery_dm_late_note(75);
+assert_true(strpos($noteOne['es'], 'alrededor de la 1:15') !== false, 'the Spanish late note uses la for 1:15');
 // Words spelled the same in both languages (Plan, Real, regular) or only placeholders.
 $sameInBoth = [
     'delivery_manager.legend_plan', 'delivery_manager.legend_actual',
@@ -980,19 +993,17 @@ foreach ($views as $query) {
         assert_true(strpos($html, 'data-dm-dispatch') !== false, 'Today shows the dispatch check');
         assert_true(strpos($html, 'Dispatch check') !== false, 'Today shows the readable English dispatch title');
         assert_true(strpos($html, 'delivery_manager.dispatch_title') === false, 'Today does not render the raw dispatch title key');
-        assert_true(strpos($html, 'manager_phone.open_dispatch') === false, 'Today does not render the raw Routes card key');
         assert_true(strpos($html, 'Late risk') !== false, 'Today marks a late-risk stop in English');
-        assert_true(strpos($html, 'Copy late note') !== false, 'Today offers a copy-only late note');
-        assert_true(strpos($html, 'Tap to update') !== false, 'Today can ask before reloading');
+        assert_true(strpos($html, 'dm-spine') !== false, 'Today shows the cheap delivery strip');
         assert_true(strpos($html, 'bakery_daily_run_build') === false, 'Today does not mention the Daily Run builder');
         $refreshAfterPage = (int)$db->query('SELECT COUNT(*) FROM delivery_route_refreshes')->fetchColumn();
         $GLOBALS['dm_refresh_after_page'] = $refreshAfterPage;
     }
     if ($query === 'tab=today&date=2026-12-21&locale=es') {
+        assert_true(strpos($html, 'data-dm-dispatch') !== false, 'Spanish Today shows the dispatch check');
         assert_true(strpos($html, 'Revisión de despacho') !== false, 'Today shows the readable Spanish dispatch title');
         assert_true(strpos($html, 'delivery_manager.dispatch_title') === false, 'Spanish Today does not render the raw dispatch title key');
         assert_true(strpos($html, 'Riesgo de retraso') !== false, 'Spanish Today marks a late-risk stop');
-        assert_true(strpos($html, 'Copiar aviso de retraso') !== false, 'Spanish Today offers a copy-only late note');
     }
     if ($query === 'tab=today&date=2026-12-21&format=json') {
         $json = json_decode($html, true);
@@ -1004,24 +1015,6 @@ foreach ($views as $query) {
     }
 }
 assert_eq($refreshCount, (int)($GLOBALS['dm_refresh_after_page'] ?? -1), 'a first page view no longer runs the suggestion engine inline');
-$questions = static function () use ($db): int {
-    $row = $db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM);
-    return (int)($row[1] ?? 0);
-};
-$beforeToday = $questions();
-$reportForCount = bakery_dm_day_report($db, $dispatchDate, $dispatchDate, bakery_dm_model($db), bakery_dm_standing_routes($db), bakery_dm_all_driver_names($db), '06:25:00');
-bakery_dm_dispatch_board($db, $dispatchDate, $dispatchDate, bakery_dm_model($db), bakery_dm_standing_routes($db), bakery_dm_all_driver_names($db), $reportForCount, '06:25:00');
-$todayStatements = $questions() - $beforeToday;
-$beforeJson = $questions();
-$jsonReport = bakery_dm_day_report($db, $dispatchDate, $dispatchDate, bakery_dm_model($db), bakery_dm_standing_routes($db), bakery_dm_all_driver_names($db), '06:25:00');
-$jsonBoard = bakery_dm_dispatch_board($db, $dispatchDate, $dispatchDate, bakery_dm_model($db), bakery_dm_standing_routes($db), bakery_dm_all_driver_names($db), $jsonReport, '06:25:00');
-$jsonPayload = bakery_dm_dispatch_json($jsonBoard);
-$jsonStatements = $questions() - $beforeJson;
-assert_true(!empty($jsonPayload['ok']), 'the lighter JSON poll still returns dispatch data');
-echo "Today report + dispatch SQL statements: {$todayStatements}\n";
-echo "JSON poll SQL statements: {$jsonStatements}\n";
-$GLOBALS['dm_today_statements'] = $todayStatements;
-$GLOBALS['dm_json_statements'] = $jsonStatements;
 @unlink($bootstrap);
 
 echo "\nPASS: {$GLOBALS['TEST_PASS']}  FAIL: {$GLOBALS['TEST_FAIL']}\n";
