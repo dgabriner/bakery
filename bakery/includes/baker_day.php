@@ -1317,6 +1317,19 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
     ];
 }
 
+/**
+ * Plan edits on Baker Day stay with the administrator, same as Publish.
+ * Managers do not open this screen. A baker POST is refused before any plan row is written.
+ */
+function bakery_baker_day_require_plan_editor(): void
+{
+    $user = function_exists('bakery_current_user') ? bakery_current_user() : null;
+    $role = is_array($user) ? (string)($user['role_slug'] ?? '') : '';
+    if ($role !== 'administrator') {
+        throw new RuntimeException(bakery_t('baker_day.plan_admin_only'));
+    }
+}
+
 function bakery_baker_day_guard_products(array $productIds, ?array $allowedProductIds): void
 {
     if ($allowedProductIds === null) {
@@ -1332,6 +1345,7 @@ function bakery_baker_day_guard_products(array $productIds, ?array $allowedProdu
 
 function bakery_baker_day_apply_batches(PDO $db, string $date, int $doughTypeId, float $newBatches, ?int $userId, ?array $allowedProductIds = null): void
 {
+    bakery_baker_day_require_plan_editor();
     if ($doughTypeId <= 0) {
         throw new InvalidArgumentException(bakery_t('baker_day.error_choose_dough'));
     }
@@ -1365,6 +1379,7 @@ function bakery_baker_day_apply_batches(PDO $db, string $date, int $doughTypeId,
 
 function bakery_baker_day_apply_shape(PDO $db, string $date, int $productId, int $quantity, ?int $userId, ?array $allowedProductIds = null): void
 {
+    bakery_baker_day_require_plan_editor();
     if ($productId <= 0 || $quantity < 0) {
         throw new InvalidArgumentException(bakery_t('baker_day.error_piece_counts'));
     }
@@ -1374,6 +1389,7 @@ function bakery_baker_day_apply_shape(PDO $db, string $date, int $productId, int
 
 function bakery_baker_day_add_dough(PDO $db, string $date, int $doughTypeId, ?int $userId, ?array $allowedProductIds = null): void
 {
+    bakery_baker_day_require_plan_editor();
     $quantities = bakery_baker_day_standard_batch_quantities($db, $doughTypeId);
     if ($quantities === []) {
         throw new InvalidArgumentException(bakery_t('baker_day.error_dough_no_products'));

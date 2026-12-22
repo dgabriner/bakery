@@ -316,11 +316,23 @@ assert_true($aheadProduct > 0 && $otherProduct > 0 && $aheadCustomer > 0, 'make-
 
 $standingSnapshot = [];
 $standingRead = $db->prepare('SELECT quantity FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?');
-$aheadCleanup = static function (PDO $db, array $dates, int $productId) use ($aheadCustomer, $otherProduct, &$standingSnapshot, $standingRead): void {
+$aheadDated = [];
+$aheadCleanup = static function (PDO $db, array $dates, int $productId) use ($aheadCustomer, $otherProduct, &$standingSnapshot, &$aheadDated, $standingRead): void {
     foreach ($dates as $coverDate) {
         $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id IN (SELECT id FROM daily_orders WHERE order_date = ? AND customer_id = ?)')->execute([$coverDate, $aheadCustomer]);
         $db->prepare('DELETE FROM daily_orders WHERE order_date = ? AND customer_id = ?')->execute([$coverDate, $aheadCustomer]);
     }
+    foreach ($aheadDated as $savedItem) {
+        $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, ?, ?, ?)')
+            ->execute([
+                (int)$savedItem['daily_order_id'],
+                (int)$savedItem['product_id'],
+                (int)$savedItem['quantity'],
+                $savedItem['unit_price'],
+                $savedItem['line_total'],
+            ]);
+    }
+    $aheadDated = [];
     foreach ($standingSnapshot as $standingRow) {
         $db->prepare('DELETE FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?')
             ->execute([(int)$standingRow['customer_id'], (int)$standingRow['product_id'], (int)$standingRow['day_of_week']]);
@@ -364,6 +376,29 @@ assert_true(column_exists($db, 'products', 'make_ahead_days'), 'make_ahead_days 
 
 try {
     $aheadCleanup($db, $coverDates, $aheadProduct);
+    foreach ($coverDates as $coverDate) {
+        $day = (int)date('N', strtotime($coverDate));
+        $otherStanding = $db->prepare('SELECT customer_id, product_id, day_of_week, quantity FROM standing_orders WHERE product_id = ? AND day_of_week = ? AND customer_id <> ?');
+        $otherStanding->execute([$aheadProduct, $day, $aheadCustomer]);
+        foreach ($otherStanding->fetchAll(PDO::FETCH_ASSOC) as $standingRow) {
+            $rememberStanding($db, (int)$standingRow['customer_id'], $aheadProduct, $day);
+        }
+        $db->prepare('DELETE FROM standing_orders WHERE product_id = ? AND day_of_week = ? AND customer_id <> ?')
+            ->execute([$aheadProduct, $day, $aheadCustomer]);
+        $otherItems = $db->prepare(
+            'SELECT doi.daily_order_id, doi.product_id, doi.quantity, doi.unit_price, doi.line_total
+             FROM daily_order_items doi
+             JOIN daily_orders d ON d.id = doi.daily_order_id
+             WHERE d.order_date = ? AND doi.product_id = ? AND d.customer_id <> ?'
+        );
+        $otherItems->execute([$coverDate, $aheadProduct, $aheadCustomer]);
+        foreach ($otherItems->fetchAll(PDO::FETCH_ASSOC) as $savedItem) {
+            $aheadDated[] = $savedItem;
+        }
+        $db->prepare(
+            'DELETE FROM daily_order_items WHERE product_id = ? AND daily_order_id IN (SELECT id FROM daily_orders WHERE order_date = ? AND customer_id <> ?)'
+        )->execute([$aheadProduct, $coverDate, $aheadCustomer]);
+    }
     $standingQty = [40, 40, 40];
     foreach ($coverDates as $index => $coverDate) {
         $day = (int)date('N', strtotime($coverDate));
@@ -984,6 +1019,46 @@ assert_true(
     strpos($bakerPost['body'], 'baker_day.plan_admin_only') !== false || strpos($bakerPost['body'], bakery_t('baker_day.plan_admin_only')) !== false,
     'a baker POST to set_batches is refused with the admin-only message'
 );
+$bakerShapePost = $http('http://127.0.0.1:' . $port . '/baker_day.php', [
+    'csrf_token' => $csrfFrom($bakerPage['body']),
+    'action' => 'set_shape',
+    'date' => $postDate,
+    'stage' => 'shape',
+    'product_id' => $postProduct,
+    'quantity' => '99',
+], $bakerCookie);
+$afterShapeDraft = bakery_production_plan_draft_quantities($db, $postDate);
+assert_eq($beforeDraft, $afterShapeDraft, 'a baker POST to set_shape does not change the plan');
+assert_true(
+    strpos($bakerShapePost['body'], 'baker_day.plan_admin_only') !== false || strpos($bakerShapePost['body'], bakery_t('baker_day.plan_admin_only')) !== false,
+    'a baker POST to set_shape is refused with the admin-only message'
+);
+$bakerDoughPost = $http('http://127.0.0.1:' . $port . '/baker_day.php', [
+    'csrf_token' => $csrfFrom($bakerPage['body']),
+    'action' => 'add_dough',
+    'date' => $postDate,
+    'stage' => 'mix',
+    'dough_type_id' => $postDough,
+], $bakerCookie);
+$afterDoughDraft = bakery_production_plan_draft_quantities($db, $postDate);
+assert_eq($beforeDraft, $afterDoughDraft, 'a baker POST to add_dough does not change the plan');
+assert_true(
+    strpos($bakerDoughPost['body'], 'baker_day.plan_admin_only') !== false || strpos($bakerDoughPost['body'], bakery_t('baker_day.plan_admin_only')) !== false,
+    'a baker POST to add_dough is refused with the admin-only message'
+);
+$bakerSession = $_SESSION;
+$_SESSION['user_id'] = $bakerUserId;
+$_SESSION['user_role_slug'] = 'baker';
+$_SESSION['user_display_name'] = 'Loop Baker';
+$helperRefused = false;
+try {
+    bakery_baker_day_apply_shape($db, $postDate, $postProduct, 99, $bakerUserId, null);
+} catch (RuntimeException $e) {
+    $helperRefused = $e->getMessage() === bakery_t('baker_day.plan_admin_only') || $e->getMessage() === 'baker_day.plan_admin_only';
+}
+$_SESSION = $bakerSession;
+assert_true($helperRefused, 'the shape writer itself refuses a baker and throws a readable error');
+assert_eq($beforeDraft, bakery_production_plan_draft_quantities($db, $postDate), 'the refused shape write leaves the plan unchanged');
 
 $loginAs($adminCode, $adminCookie);
 $adminPage = $http('http://127.0.0.1:' . $port . '/baker_day.php?date=' . rawurlencode($postDate) . '&stage=mix', null, $adminCookie);
