@@ -4,13 +4,16 @@ define('ACCESS_ALLOWED', true);
 require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/customer_portal.php';
+require_once __DIR__ . '/includes/product_photo_handler.php';
 
 $page_title = bakery_t('page.product_photos');
 $photosEnabled = table_exists($db, 'product_images');
 $uploadBase = BASE_URL . 'uploads/product_photos/';
+$photoUploadRoot = dirname(__FILE__) . '/uploads/product_photos/';
 
 $catalog = [];
 $stats = ['total' => 0, 'with_photo' => 0];
+$needsReal = ['need' => 0, 'total' => 0, 'products' => []];
 
 if ($photosEnabled) {
     $rows = $db->query(
@@ -37,6 +40,9 @@ if ($photosEnabled) {
         if ($hasPhoto) {
             $stats['with_photo']++;
         }
+        $thumbDisplay = $hasPhoto
+            ? bakery_product_photo_display_relative($row['thumb_path'], $photoUploadRoot, true)
+            : null;
 
         $lineKey = $row['product_line_id'] ? (string)$row['product_line_id'] : 'unassigned';
         $classKey = $row['dough_type_id'] ? (string)$row['dough_type_id'] : 'no_class';
@@ -64,13 +70,27 @@ if ($photosEnabled) {
             'name' => $row['name'],
             'has_photo' => $hasPhoto,
             'is_primary' => (int)($row['thumb_is_primary'] ?? 0) === 1,
-            'image_url' => $hasPhoto ? ($uploadBase . ltrim($row['thumb_path'], '/')) : null,
+            'image_url' => $thumbDisplay ? ($uploadBase . ltrim($thumbDisplay, '/')) : null,
+            'file_path' => $hasPhoto ? (string)$row['thumb_path'] : '',
+            'line_name' => (string)($row['product_line_name'] ?? ''),
         ];
     }
 
     uasort($catalog, static function ($a, $b) {
         return ($a['sort'] <=> $b['sort']) ?: strcasecmp($a['name'], $b['name']);
     });
+}
+
+if ($photosEnabled) {
+    $needsRows = [];
+    foreach ($catalog as $type) {
+        foreach ($type['classes'] as $class) {
+            foreach ($class['products'] as $product) {
+                $needsRows[] = $product;
+            }
+        }
+    }
+    $needsReal = bakery_product_photo_needs_from_rows($needsRows, $photoUploadRoot, $uploadBase);
 }
 
 $selectedId = (int)($_GET['product_id'] ?? 0);
@@ -84,7 +104,6 @@ $photoUploadFailed = !empty($_GET['photo_error']);
 
 
 if ($photosEnabled && $selectedId > 0) {
-    require_once __DIR__ . '/includes/product_photo_handler.php';
     $handler = new ProductPhotoHandler();
     $images = $handler->listImages($db, $selectedId);
 
@@ -117,7 +136,7 @@ require_once __DIR__ . '/includes/nav.php';
     <div class="photo-app__notice">Run <code>php scripts/run_migrations.php</code> to enable product photos.</div>
   <?php elseif ($captureMode): ?>
     <header class="photo-app__bar">
-      <a class="photo-app__back" href="product_photos.php" aria-label="Back to all products">&larr; All products</a>
+      <a class="photo-app__back" href="product_photos.php" aria-label="<?php echo htmlspecialchars(bakery_t('product_photos.back_all'), ENT_QUOTES, 'UTF-8'); ?>">&larr; <?php echo htmlspecialchars(bakery_t('product_photos.back_all'), ENT_QUOTES, 'UTF-8'); ?></a>
     </header>
 
     <section class="photo-capture">
@@ -138,18 +157,18 @@ require_once __DIR__ . '/includes/nav.php';
         <?php if ($selectedProduct['image_url']): ?>
           <img src="<?php echo htmlspecialchars($selectedProduct['image_url']); ?>" alt="">
         <?php else: ?>
-          <div class="photo-capture__placeholder">No photo yet</div>
+          <div class="photo-capture__placeholder"><?php echo htmlspecialchars(bakery_t('product_photos.reason_missing'), ENT_QUOTES, 'UTF-8'); ?></div>
         <?php endif; ?>
       </div>
 
       <div class="photo-capture__actions">
-        <div class="photo-capture__sources" role="group" aria-label="Photo upload source">
+        <div class="photo-capture__sources" role="group" aria-label="<?php echo htmlspecialchars(bakery_t('product_photos.take_photo'), ENT_QUOTES, 'UTF-8'); ?>">
           <label class="photo-capture__camera-btn">
             <span aria-hidden="true">📷</span>
-            <?php echo htmlspecialchars(bakery_t('cashier_add.photo_camera'), ENT_QUOTES, 'UTF-8'); ?>
+            <?php echo htmlspecialchars(bakery_t('product_photos.take_photo'), ENT_QUOTES, 'UTF-8'); ?>
             <input type="file" id="photoCameraInput" accept="image/*" capture="environment" hidden>
           </label>
-          <label class="photo-capture__camera-btn">
+          <label class="photo-capture__camera-btn photo-capture__camera-btn--library">
             <span aria-hidden="true">🖼</span>
             <?php echo htmlspecialchars(bakery_t('cashier_add.photo_library'), ENT_QUOTES, 'UTF-8'); ?>
             <input type="file" id="photoLibraryInput" accept="image/*" hidden>
@@ -157,26 +176,26 @@ require_once __DIR__ . '/includes/nav.php';
         </div>
         <label class="photo-capture__option">
           <input type="checkbox" id="setPrimary" checked>
-          Set as primary
+          <?php echo htmlspecialchars(bakery_t('product_photos.set_primary'), ENT_QUOTES, 'UTF-8'); ?>
         </label>
         <p id="uploadStatus" class="photo-capture__status" role="status"></p>
       </div>
 
-      <h2 class="photo-capture__gallery-title">Gallery</h2>
+      <h2 class="photo-capture__gallery-title"><?php echo htmlspecialchars(bakery_t('product_photos.gallery'), ENT_QUOTES, 'UTF-8'); ?></h2>
       <div id="gallery" class="photo-gallery">
         <?php if (!$images): ?>
-          <p class="photo-gallery__empty">Additional photos will appear here.</p>
+          <p class="photo-gallery__empty"><?php echo htmlspecialchars(bakery_t('product_photos.gallery_empty'), ENT_QUOTES, 'UTF-8'); ?></p>
         <?php else: ?>
           <?php foreach ($images as $img): ?>
             <article class="photo-gallery__item gallery-item" data-image-id="<?php echo (int)$img['id']; ?>">
               <img src="<?php echo htmlspecialchars($img['url']); ?>" alt="">
               <div class="photo-gallery__item-actions">
                 <?php if ($img['is_primary']): ?>
-                  <span class="photo-badge photo-badge--primary">Primary</span>
+                  <span class="photo-badge photo-badge--primary"><?php echo htmlspecialchars(bakery_t('product_photos.primary'), ENT_QUOTES, 'UTF-8'); ?></span>
                 <?php else: ?>
-                  <button type="button" class="photo-btn photo-btn--ghost btn-set-primary">Make primary</button>
+                  <button type="button" class="photo-btn photo-btn--ghost btn-set-primary"><?php echo htmlspecialchars(bakery_t('product_photos.make_primary'), ENT_QUOTES, 'UTF-8'); ?></button>
                 <?php endif; ?>
-                <button type="button" class="photo-btn photo-btn--danger btn-delete">Delete</button>
+                <button type="button" class="photo-btn photo-btn--danger btn-delete"><?php echo htmlspecialchars(bakery_t('common.delete'), ENT_QUOTES, 'UTF-8'); ?></button>
               </div>
             </article>
           <?php endforeach; ?>
@@ -187,9 +206,52 @@ require_once __DIR__ . '/includes/nav.php';
     <input type="hidden" id="selectedProductId" value="<?php echo (int)$selectedId; ?>">
 
   <?php else: ?>
+    <section class="photo-needs" id="photoNeeds">
+      <h1 class="photo-app__title"><?php echo htmlspecialchars(bakery_t('product_photos.needs_title'), ENT_QUOTES, 'UTF-8'); ?></h1>
+      <p class="photo-needs__count">
+        <?php
+          $needsCountText = bakery_t('product_photos.needs_count', [
+              'need' => (int)$needsReal['need'],
+              'total' => (int)$needsReal['total'],
+          ]);
+          if ($needsCountText === 'product_photos.needs_count') {
+              $needsCountText = (int)$needsReal['need'] . ' / ' . (int)$needsReal['total'];
+          }
+          echo htmlspecialchars($needsCountText, ENT_QUOTES, 'UTF-8');
+        ?>
+      </p>
+      <?php if (!$needsReal['products']): ?>
+        <p class="photo-needs__empty"><?php echo htmlspecialchars(bakery_t('product_photos.needs_none'), ENT_QUOTES, 'UTF-8'); ?></p>
+      <?php else: ?>
+        <ul class="photo-needs__list">
+          <?php foreach ($needsReal['products'] as $needProduct): ?>
+            <li class="photo-needs__item">
+              <div class="photo-needs__thumb">
+                <?php if (!empty($needProduct['image_url'])): ?>
+                  <img src="<?php echo htmlspecialchars($needProduct['image_url']); ?>" alt="" loading="lazy">
+                <?php else: ?>
+                  <span class="photo-product__no-img" aria-hidden="true">📷</span>
+                <?php endif; ?>
+              </div>
+              <div class="photo-needs__meta">
+                <strong class="photo-needs__name"><?php echo htmlspecialchars($needProduct['name']); ?></strong>
+                <span class="photo-needs__reason"><?php
+                  $reasonKey = 'product_photos.reason_' . $needProduct['reason'];
+                  echo htmlspecialchars(bakery_t($reasonKey), ENT_QUOTES, 'UTF-8');
+                ?></span>
+              </div>
+              <a class="photo-needs__take" href="product_photos.php?product_id=<?php echo (int)$needProduct['id']; ?>">
+                <?php echo htmlspecialchars(bakery_t('product_photos.take_photo'), ENT_QUOTES, 'UTF-8'); ?>
+              </a>
+            </li>
+          <?php endforeach; ?>
+        </ul>
+      <?php endif; ?>
+    </section>
+
     <header class="photo-app__hero-header">
-      <h1 class="photo-app__title">Product Photos</h1>
-      <p class="photo-app__subtitle">Tap a product to take or update its catalog photo.</p>
+      <h2 class="photo-app__title"><?php echo htmlspecialchars(bakery_t('page.product_photos'), ENT_QUOTES, 'UTF-8'); ?></h2>
+      <p class="photo-app__subtitle"><?php echo htmlspecialchars(bakery_t('product_photos.browse_lead'), ENT_QUOTES, 'UTF-8'); ?></p>
       <?php if ($canQuickAddProduct): ?>
         <p class="photo-app__add-wrap">
           <a class="photo-app__add" href="<?php echo htmlspecialchars(BASE_URL . 'cashier_add_product.php', ENT_QUOTES, 'UTF-8'); ?>">
@@ -198,24 +260,24 @@ require_once __DIR__ . '/includes/nav.php';
         </p>
       <?php endif; ?>
       <div class="photo-app__stats">
-        <span><strong><?php echo (int)$stats['with_photo']; ?></strong> with photos</span>
-        <span><strong><?php echo (int)$missingCount; ?></strong> need photos</span>
+        <span><strong><?php echo (int)$stats['with_photo']; ?></strong> <?php echo htmlspecialchars(bakery_t('product_photos.with_photos'), ENT_QUOTES, 'UTF-8'); ?></span>
+        <span><strong><?php echo (int)$needsReal['need']; ?></strong> <?php echo htmlspecialchars(bakery_t('product_photos.need_real'), ENT_QUOTES, 'UTF-8'); ?></span>
       </div>
     </header>
 
     <div class="photo-app__search-wrap">
-      <input type="search" id="productSearch" class="photo-app__search" placeholder="Search products…" autocomplete="off" enterkeyhint="search">
+      <input type="search" id="productSearch" class="photo-app__search" placeholder="<?php echo htmlspecialchars(bakery_t('product_photos.search'), ENT_QUOTES, 'UTF-8'); ?>" autocomplete="off" enterkeyhint="search">
     </div>
 
     <div class="photo-app__filters" id="photoFilters">
-      <button type="button" class="photo-filter is-active" data-filter="all">All</button>
-      <button type="button" class="photo-filter" data-filter="missing">Needs photo</button>
-      <button type="button" class="photo-filter" data-filter="done">Has photo</button>
+      <button type="button" class="photo-filter is-active" data-filter="all"><?php echo htmlspecialchars(bakery_t('product_photos.filter_all'), ENT_QUOTES, 'UTF-8'); ?></button>
+      <button type="button" class="photo-filter" data-filter="missing"><?php echo htmlspecialchars(bakery_t('product_photos.filter_missing'), ENT_QUOTES, 'UTF-8'); ?></button>
+      <button type="button" class="photo-filter" data-filter="done"><?php echo htmlspecialchars(bakery_t('product_photos.filter_done'), ENT_QUOTES, 'UTF-8'); ?></button>
     </div>
 
     <div class="photo-catalog" id="photoCatalog">
       <?php if (!$catalog): ?>
-        <p class="photo-catalog__empty">No products found.</p>
+        <p class="photo-catalog__empty"><?php echo htmlspecialchars(bakery_t('product_photos.none_found'), ENT_QUOTES, 'UTF-8'); ?></p>
       <?php endif; ?>
 
       <?php foreach ($catalog as $typeKey => $type): ?>
@@ -254,7 +316,7 @@ require_once __DIR__ . '/includes/nav.php';
                         <span class="photo-product__no-img" aria-hidden="true">📷</span>
                       <?php endif; ?>
                       <?php if (!$product['has_photo']): ?>
-                        <span class="photo-product__badge photo-product__badge--missing">Needs photo</span>
+                        <span class="photo-product__badge photo-product__badge--missing"><?php echo htmlspecialchars(bakery_t('product_photos.filter_missing'), ENT_QUOTES, 'UTF-8'); ?></span>
                       <?php endif; ?>
                     </div>
                     <span class="photo-product__name"><?php echo htmlspecialchars($product['name']); ?></span>
@@ -267,8 +329,23 @@ require_once __DIR__ . '/includes/nav.php';
       <?php endforeach; ?>
     </div>
 
-    <p id="noResults" class="photo-catalog__empty" hidden>No products match your search.</p>
+    <p id="noResults" class="photo-catalog__empty" hidden><?php echo htmlspecialchars(bakery_t('product_photos.no_match'), ENT_QUOTES, 'UTF-8'); ?></p>
   <?php endif; ?>
+</div>
+
+<div id="photoCropOverlay" class="photo-crop" data-sf-overlay hidden>
+  <div class="photo-crop__panel" role="dialog" aria-modal="true" aria-labelledby="photoCropTitle">
+    <h2 id="photoCropTitle" class="photo-crop__title"><?php echo htmlspecialchars(bakery_t('product_photos.crop_title'), ENT_QUOTES, 'UTF-8'); ?></h2>
+    <p class="photo-crop__hint"><?php echo htmlspecialchars(bakery_t('product_photos.crop_hint'), ENT_QUOTES, 'UTF-8'); ?></p>
+    <div class="photo-crop__stage" id="photoCropStage">
+      <canvas id="photoCropCanvas" class="photo-crop__canvas"></canvas>
+      <button type="button" class="photo-crop__handle" id="photoCropHandle" aria-label="<?php echo htmlspecialchars(bakery_t('product_photos.crop_handle'), ENT_QUOTES, 'UTF-8'); ?>"></button>
+    </div>
+    <div class="photo-crop__actions">
+      <button type="button" class="photo-crop__cancel" id="photoCropCancel" data-sf-overlay-close><?php echo htmlspecialchars(bakery_t('common.cancel'), ENT_QUOTES, 'UTF-8'); ?></button>
+      <button type="button" class="photo-crop__use" id="photoCropUse"><?php echo htmlspecialchars(bakery_t('product_photos.crop_use'), ENT_QUOTES, 'UTF-8'); ?></button>
+    </div>
+  </div>
 </div>
 
 <style>
@@ -282,7 +359,7 @@ require_once __DIR__ . '/includes/nav.php';
   --amber: #be830b;
   max-width: 920px;
   margin: 0 auto;
-  padding: 12px 14px calc(24px + env(safe-area-inset-bottom));
+  padding: 12px 14px calc(120px + env(safe-area-inset-bottom));
   color: var(--ink);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
@@ -297,6 +374,73 @@ require_once __DIR__ . '/includes/nav.php';
   text-align: center;
 }
 
+.photo-needs {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  margin-bottom: 18px;
+  padding: 14px;
+}
+.photo-needs__count {
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin: 0 0 12px;
+}
+.photo-needs__empty { color: var(--muted); margin: 0; }
+.photo-needs__list {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.photo-needs__item {
+  align-items: center;
+  background: #fffaf4;
+  border: 1px solid #f0d8a9;
+  border-radius: 14px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 64px 1fr;
+  padding: 10px;
+}
+.photo-needs__thumb {
+  aspect-ratio: 1;
+  background: #f5ece5;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.photo-needs__thumb img {
+  height: 100%;
+  object-fit: cover;
+  width: 100%;
+}
+.photo-needs__meta { min-width: 0; }
+.photo-needs__name {
+  display: block;
+  font-size: 1rem;
+  line-height: 1.3;
+}
+.photo-needs__reason {
+  color: var(--muted);
+  display: block;
+  font-size: .82rem;
+  margin-top: 2px;
+}
+.photo-needs__take {
+  align-items: center;
+  background: var(--terracotta);
+  border-radius: 12px;
+  color: #fff;
+  display: flex;
+  font-size: 1.05rem;
+  font-weight: 700;
+  grid-column: 1 / -1;
+  justify-content: center;
+  min-height: 48px;
+  text-decoration: none;
+}
 .photo-app__hero-header { margin-bottom: 14px; }
 .photo-app__title {
   font-family: Georgia, 'Times New Roman', serif;
@@ -362,7 +506,7 @@ require_once __DIR__ . '/includes/nav.php';
   cursor: pointer;
   flex-shrink: 0;
   font-size: .88rem;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 16px;
 }
 .photo-filter.is-active {
@@ -539,13 +683,20 @@ require_once __DIR__ . '/includes/nav.php';
   color: #fff;
   cursor: pointer;
   display: flex;
-  font-size: 1.05rem;
-  font-weight: 600;
+  font-size: 1.15rem;
+  font-weight: 700;
   gap: 10px;
   justify-content: center;
   margin-bottom: 12px;
-  min-height: 54px;
+  min-height: 56px;
   width: 100%;
+}
+.photo-capture__camera-btn--library {
+  background: #fff;
+  border: 1px solid var(--border);
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 600;
 }
 .photo-capture__sources {
   display: grid;
@@ -618,9 +769,9 @@ require_once __DIR__ . '/includes/nav.php';
   border: 0;
   border-radius: 8px;
   cursor: pointer;
-  font-size: .75rem;
-  min-height: 32px;
-  padding: 4px 10px;
+  font-size: .85rem;
+  min-height: 44px;
+  padding: 8px 12px;
 }
 .photo-btn--ghost {
   background: #faf5f2;
@@ -639,10 +790,116 @@ require_once __DIR__ . '/includes/nav.php';
   .photo-app { padding-left: 20px; padding-right: 20px; }
 }
 
+@media (min-width: 640px) {
+  .photo-needs__item {
+    grid-template-columns: 72px 1fr auto;
+  }
+  .photo-needs__take {
+    grid-column: auto;
+    min-width: 140px;
+    padding: 0 16px;
+  }
+}
+
 @media (min-width: 900px) {
   .photo-class__grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+}
+
+.photo-crop {
+  --ink: #37241b;
+  --cream: #fffef8;
+  --terracotta: #c84d42;
+  --muted: #786b5e;
+  --border: #eddcd0;
+  align-items: flex-end;
+  background: rgba(55, 36, 27, .55);
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+  left: 0;
+  position: fixed;
+  right: 0;
+  top: 0;
+  z-index: 1300;
+}
+.photo-crop[hidden] { display: none !important; }
+.photo-crop__panel {
+  background: #fffef8;
+  border-radius: 18px 18px 0 0;
+  max-height: 100dvh;
+  max-width: 520px;
+  overflow: auto;
+  padding: 16px 14px calc(16px + env(safe-area-inset-bottom));
+  width: 100%;
+}
+.photo-crop__title {
+  font-family: Georgia, serif;
+  font-size: 1.25rem;
+  font-weight: normal;
+  margin: 0 0 6px;
+}
+.photo-crop__hint {
+  color: var(--muted);
+  font-size: .9rem;
+  margin: 0 0 12px;
+}
+.photo-crop__stage {
+  background: #2a1c16;
+  border-radius: 12px;
+  margin: 0 auto 14px;
+  max-width: 100%;
+  position: relative;
+  touch-action: none;
+  width: min(100%, 420px);
+}
+.photo-crop__canvas {
+  display: block;
+  height: auto;
+  width: 100%;
+}
+.photo-crop__handle {
+  background: #fff;
+  border: 3px solid #c84d42;
+  border-radius: 50%;
+  bottom: 8px;
+  cursor: pointer;
+  height: 44px;
+  padding: 0;
+  position: absolute;
+  right: 8px;
+  width: 44px;
+}
+.photo-crop__actions {
+  background: #fffef8;
+  bottom: 0;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr 1fr;
+  padding-top: 4px;
+  position: sticky;
+}
+.photo-crop__cancel,
+.photo-crop__use {
+  border: 0;
+  border-radius: 12px;
+  font-size: 1rem;
+  font-weight: 700;
+  min-height: 48px;
+}
+.photo-crop__cancel {
+  background: #faf5f2;
+  color: var(--ink);
+}
+.photo-crop__use {
+  background: #c84d42;
+  color: #fff;
+}
+.photo-crop.is-saving .photo-crop__use,
+.photo-crop.is-saving .photo-crop__cancel {
+  opacity: .6;
+  pointer-events: none;
 }
 </style>
 
@@ -707,19 +964,184 @@ require_once __DIR__ . '/includes/nav.php';
 
   if ((!photoCameraInput && !photoLibraryInput) || !productIdEl) return;
 
+  var cropOverlay = document.getElementById('photoCropOverlay');
+  var cropCanvas = document.getElementById('photoCropCanvas');
+  var cropStage = document.getElementById('photoCropStage');
+  var cropHandle = document.getElementById('photoCropHandle');
+  var cropUse = document.getElementById('photoCropUse');
+  var cropCancel = document.getElementById('photoCropCancel');
+  var cropState = {
+    image: null,
+    scale: 1,
+    minScale: 1,
+    offsetX: 0,
+    offsetY: 0,
+    dragging: false,
+    resizing: false,
+    lastX: 0,
+    lastY: 0,
+    startScale: 1,
+    startDist: 0,
+    saving: false,
+    viewSize: 280,
+    file: null
+  };
+
   function csrfToken() {
     var meta = document.querySelector('meta[name="csrf-token"]');
     return meta ? meta.getAttribute('content') : '';
   }
 
+  function setSaving(on) {
+    cropState.saving = !!on;
+    if (cropOverlay) cropOverlay.classList.toggle('is-saving', cropState.saving);
+    if (photoCameraInput) photoCameraInput.disabled = cropState.saving;
+    if (photoLibraryInput) photoLibraryInput.disabled = cropState.saving;
+    if (cropUse) cropUse.disabled = cropState.saving;
+    if (cropCancel) cropCancel.disabled = cropState.saving;
+  }
+
+  function closeCrop() {
+    if (cropOverlay) cropOverlay.hidden = true;
+    cropState.image = null;
+    cropState.file = null;
+    if (photoCameraInput) photoCameraInput.value = '';
+    if (photoLibraryInput) photoLibraryInput.value = '';
+  }
+
+  function cropViewSize() {
+    var size = cropStage ? cropStage.clientWidth : 280;
+    return Math.max(240, size);
+  }
+
+  function drawCrop() {
+    if (!cropCanvas || !cropState.image) return;
+    var size = cropState.viewSize || cropViewSize();
+    cropCanvas.width = size;
+    cropCanvas.height = size;
+    var ctx = cropCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#2a1c16';
+    ctx.fillRect(0, 0, size, size);
+    var img = cropState.image;
+    var drawW = img.width * cropState.scale;
+    var drawH = img.height * cropState.scale;
+    ctx.drawImage(img, cropState.offsetX, cropState.offsetY, drawW, drawH);
+    ctx.strokeStyle = 'rgba(255,255,255,.9)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, size - 2, size - 2);
+  }
+
+  function clampCrop() {
+    if (!cropState.image) return;
+    var size = cropState.viewSize || cropViewSize();
+    var drawW = cropState.image.width * cropState.scale;
+    var drawH = cropState.image.height * cropState.scale;
+    if (cropState.offsetX > 0) cropState.offsetX = 0;
+    if (cropState.offsetY > 0) cropState.offsetY = 0;
+    if (cropState.offsetX + drawW < size) cropState.offsetX = size - drawW;
+    if (cropState.offsetY + drawH < size) cropState.offsetY = size - drawH;
+  }
+
+  function uploadOriginalOrReject(file) {
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      uploadStatus.textContent = <?php echo json_encode(bakery_t('product_photos.file_too_large')); ?>;
+      return;
+    }
+    uploadFile(file);
+  }
+
+  function openCrop(file) {
+    if (!file) return;
+    cropState.file = file;
+    if (file.size > 10 * 1024 * 1024) {
+      uploadStatus.textContent = <?php echo json_encode(bakery_t('product_photos.file_too_large')); ?>;
+      return;
+    }
+    if (!cropOverlay || !cropCanvas) {
+      uploadOriginalOrReject(file);
+      return;
+    }
+    try {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        try {
+          cropState.image = img;
+          cropOverlay.hidden = false;
+          window.requestAnimationFrame(function () {
+            try {
+              var size = cropViewSize();
+              cropState.viewSize = size;
+              cropState.minScale = Math.max(size / img.width, size / img.height);
+              cropState.scale = cropState.minScale;
+              cropState.offsetX = (size - img.width * cropState.scale) / 2;
+              cropState.offsetY = (size - img.height * cropState.scale) / 2;
+              clampCrop();
+              drawCrop();
+            } catch (drawErr) {
+              closeCrop();
+              uploadOriginalOrReject(file);
+            }
+          });
+        } catch (openErr) {
+          closeCrop();
+          uploadOriginalOrReject(file);
+        }
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        uploadOriginalOrReject(file);
+      };
+      img.src = url;
+    } catch (cropErr) {
+      uploadOriginalOrReject(file);
+    }
+  }
+
+  function croppedBlob(done) {
+    try {
+      if (!cropState.image) {
+        done(null);
+        return;
+      }
+      var size = cropState.viewSize || cropViewSize();
+      var sx = -cropState.offsetX / cropState.scale;
+      var sy = -cropState.offsetY / cropState.scale;
+      var sSide = size / cropState.scale;
+      var out = document.createElement('canvas');
+      var outSide = Math.max(1, Math.round(Math.min(1200, sSide)));
+      out.width = outSide;
+      out.height = outSide;
+      var ctx = out.getContext('2d');
+      if (!ctx) {
+        done(null);
+        return;
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, outSide, outSide);
+      ctx.drawImage(cropState.image, sx, sy, sSide, sSide, 0, 0, outSide, outSide);
+      if (out.toBlob) {
+        out.toBlob(function (blob) { done(blob); }, 'image/jpeg', 0.85);
+      } else {
+        done(null);
+      }
+    } catch (cropErr) {
+      done(null);
+    }
+  }
+
   function uploadFile(file) {
     var productId = productIdEl.value;
-    uploadStatus.textContent = 'Uploading…';
+    setSaving(true);
+    uploadStatus.textContent = <?php echo json_encode(bakery_t('product_photos.uploading')); ?>;
     var form = new FormData();
     form.append('action', 'upload');
     form.append('product_id', productId);
     form.append('set_primary', setPrimary.checked ? '1' : '0');
-    form.append('photo', file);
+    form.append('photo', file, 'product.jpg');
     form.append('csrf_token', csrfToken());
     fetch('upload_product_photo.php', {
       method: 'POST',
@@ -729,26 +1151,108 @@ require_once __DIR__ . '/includes/nav.php';
       .then(function (r) { return r.json(); })
       .then(function (res) {
         if (res.success) {
-          uploadStatus.textContent = 'Saved!';
+          uploadStatus.textContent = <?php echo json_encode(bakery_t('product_photos.saved')); ?>;
           setTimeout(function () { window.location.reload(); }, 400);
         } else {
-          uploadStatus.textContent = res.error || 'Upload failed';
+          setSaving(false);
+          uploadStatus.textContent = res.error || <?php echo json_encode(bakery_t('product_photos.upload_failed')); ?>;
         }
       })
-      .catch(function () { uploadStatus.textContent = 'Network error'; });
+      .catch(function () {
+        setSaving(false);
+        uploadStatus.textContent = <?php echo json_encode(bakery_t('product_photos.network_error')); ?>;
+      });
+  }
+
+  if (cropStage) {
+    cropStage.addEventListener('pointerdown', function (e) {
+      if (!cropState.image || cropState.saving) return;
+      cropStage.setPointerCapture(e.pointerId);
+      cropState.dragging = true;
+      cropState.lastX = e.clientX;
+      cropState.lastY = e.clientY;
+    });
+    cropStage.addEventListener('pointermove', function (e) {
+      if (!cropState.dragging || !cropState.image) return;
+      cropState.offsetX += e.clientX - cropState.lastX;
+      cropState.offsetY += e.clientY - cropState.lastY;
+      cropState.lastX = e.clientX;
+      cropState.lastY = e.clientY;
+      clampCrop();
+      drawCrop();
+    });
+    cropStage.addEventListener('pointerup', function () { cropState.dragging = false; });
+    cropStage.addEventListener('pointercancel', function () { cropState.dragging = false; });
+  }
+
+  if (cropHandle) {
+    cropHandle.addEventListener('pointerdown', function (e) {
+      if (!cropState.image || cropState.saving) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cropHandle.setPointerCapture(e.pointerId);
+      cropState.resizing = true;
+      cropState.lastX = e.clientX;
+      cropState.lastY = e.clientY;
+      cropState.startScale = cropState.scale;
+    });
+    cropHandle.addEventListener('pointermove', function (e) {
+      if (!cropState.resizing || !cropState.image) return;
+      var delta = (e.clientX - cropState.lastX + e.clientY - cropState.lastY) / 180;
+      var next = cropState.startScale * (1 + delta);
+      if (next < cropState.minScale) next = cropState.minScale;
+      if (next > cropState.minScale * 4) next = cropState.minScale * 4;
+      var size = cropState.viewSize || cropViewSize();
+      var cx = size / 2;
+      var cy = size / 2;
+      var imgX = (cx - cropState.offsetX) / cropState.scale;
+      var imgY = (cy - cropState.offsetY) / cropState.scale;
+      cropState.scale = next;
+      cropState.offsetX = cx - imgX * cropState.scale;
+      cropState.offsetY = cy - imgY * cropState.scale;
+      clampCrop();
+      drawCrop();
+    });
+    cropHandle.addEventListener('pointerup', function () { cropState.resizing = false; });
+    cropHandle.addEventListener('pointercancel', function () { cropState.resizing = false; });
+  }
+
+  if (cropUse) {
+    cropUse.addEventListener('click', function () {
+      if (cropState.saving) return;
+      croppedBlob(function (blob) {
+        var original = cropState.file;
+        closeCrop();
+        if (blob) {
+          uploadFile(blob);
+          return;
+        }
+        uploadOriginalOrReject(original);
+      });
+    });
+  }
+  if (cropCancel) {
+    cropCancel.addEventListener('click', function () {
+      if (!cropState.saving) closeCrop();
+    });
+  }
+  if (cropOverlay) {
+    cropOverlay.addEventListener('sf:overlay-close', function () {
+      if (!cropState.saving) closeCrop();
+    });
   }
 
   if (photoCameraInput) {
     photoCameraInput.addEventListener('change', function () {
       if (photoCameraInput.files && photoCameraInput.files[0]) {
-        uploadFile(photoCameraInput.files[0]);
+        openCrop(photoCameraInput.files[0]);
       }
     });
   }
   if (photoLibraryInput) {
     photoLibraryInput.addEventListener('change', function () {
       if (photoLibraryInput.files && photoLibraryInput.files[0]) {
-        uploadFile(photoLibraryInput.files[0]);
+        openCrop(photoLibraryInput.files[0]);
       }
     });
   }
@@ -776,7 +1280,7 @@ require_once __DIR__ . '/includes/nav.php';
       }
 
       if (e.target.classList.contains('btn-delete')) {
-        if (!confirm('Delete this photo?')) return;
+        if (!confirm(<?php echo json_encode(bakery_t('product_photos.delete_confirm')); ?>)) return;
         var delBody = new URLSearchParams({
           action: 'delete',
           product_id: productId,

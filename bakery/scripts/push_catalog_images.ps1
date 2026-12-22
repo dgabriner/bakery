@@ -1,6 +1,9 @@
 # Upload app-owned catalog images without uploading unrelated workspace files.
+# Placeholder -generic files stay off the upload unless -Force is passed.
+# This round does not delete or rename anything under catalog/.
 param(
-    [switch]$Distinct
+    [switch]$Distinct,
+    [switch]$Force
 )
 $ErrorActionPreference = 'Stop'
 
@@ -30,6 +33,9 @@ $imageFiles = if ($Distinct) {
     Get-ChildItem -LiteralPath $catalogDir -File -Filter '*-distinct.jpg'
 } else {
     Get-ChildItem -LiteralPath $catalogDir -File
+}
+if (-not $Force) {
+    $imageFiles = @($imageFiles | Where-Object { $_.Name -notlike '*-generic.*' })
 }
 $paths = @($imageFiles | ForEach-Object {
     $_.FullName.Substring($bakeryRoot.Length).TrimStart('\', '/').Replace('\', '/')

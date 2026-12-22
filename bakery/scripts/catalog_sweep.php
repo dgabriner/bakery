@@ -5,6 +5,8 @@
  * Run without arguments to list products and image status.
  * Add --import to download category-matched placeholder photos and register
  * one primary image for every product that does not already have one.
+ * --import and --distinct recreate placeholder files, so they refuse to run
+ * unless --force is also passed.
  */
 define('ACCESS_ALLOWED', true);
 require_once dirname(__DIR__) . '/includes/config.php';
@@ -180,6 +182,12 @@ $productSql = "SELECT p.id, p.name, COALESCE(pl.name, '') AS line, COALESCE(dt.n
                LEFT JOIN product_images pi ON pi.product_id = p.id AND pi.is_primary = 1
                ORDER BY p.id";
 $products = $db->query($productSql)->fetchAll(PDO::FETCH_ASSOC);
+
+$wantsPlaceholderWrite = in_array('--import', $argv, true) || in_array('--distinct', $argv, true);
+if ($wantsPlaceholderWrite && !in_array('--force', $argv, true)) {
+    fwrite(STDERR, "Refusing to recreate -generic or other placeholder catalog photos. Pass --force only if you mean to write placeholders again.\n");
+    exit(1);
+}
 
 if (in_array('--distinct', $argv, true)) {
     $uploadRoot = dirname(__DIR__) . '/uploads/product_photos/catalog';
