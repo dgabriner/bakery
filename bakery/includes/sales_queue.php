@@ -185,8 +185,30 @@ function bakery_sales_queue_touch_label(?string $lastTouch, string $today): stri
 }
 
 /**
- * One leads query, with last touch taken from the newest activity row
- * in the same statement. No per-row queries.
+ * Last-touch SQL for the leads query. Counts only activity rows whose
+ * user has the sales role, and skips the creation row
+ * (note IS NULL AND stage_from IS NULL). Stays inside the same statement.
+ */
+function bakery_sales_queue_last_touch_sql(PDO $db): string
+{
+    if (!function_exists('table_exists')
+        || !table_exists($db, 'users')
+        || !table_exists($db, 'roles')
+    ) {
+        return 'NULL';
+    }
+    return '(SELECT MAX(a.activity_date)
+              FROM lead_activity a
+              INNER JOIN users u ON u.id = a.user_id
+              INNER JOIN roles r ON r.id = u.role_id
+              WHERE a.lead_id = l.id
+                AND r.slug = \'sales\'
+                AND NOT (a.note IS NULL AND a.stage_from IS NULL))';
+}
+
+/**
+ * One leads query, with last touch taken from the newest human sales
+ * activity row in the same statement. No per-row queries.
  *
  * @return list<array<string, mixed>>
  */
@@ -204,7 +226,7 @@ function bakery_sales_queue_rows(PDO $db, string $today): array
     $sql = 'SELECT l.id, l.external_id, l.customer_name, l.phone, l.contact_channel, l.address,
                    l.neighborhood, l.stage, l.next_action, l.next_action_date, l.zone_id, l.notes'
         . ($joinZone ? ', z.name AS zone_name' : ', NULL AS zone_name')
-        . ', (SELECT MAX(a.activity_date) FROM lead_activity a WHERE a.lead_id = l.id) AS last_touch'
+        . ', ' . bakery_sales_queue_last_touch_sql($db) . ' AS last_touch'
         . ', (SELECT a2.note FROM lead_activity a2
               WHERE a2.lead_id = l.id AND a2.note IS NOT NULL AND a2.note <> \'\'
               ORDER BY a2.activity_date DESC, a2.id DESC LIMIT 1) AS last_note
@@ -306,8 +328,21 @@ function bakery_sales_queue_plan(PDO $db, string $today, bool $showLong = false)
 }
 
 /**
+ * Next date after a snooze: 7 days after the later of today and the
+ * lead's current next date. An overdue lead moves to today + 7.
+ */
+function bakery_sales_queue_snooze_date(?string $current, string $today): string
+{
+    $base = $today;
+    if ($current !== null && bakery_sales_queue_date_ok($current) && $current > $today) {
+        $base = $current;
+    }
+    return bakery_sales_queue_shift($base, BAKERY_SALES_QUEUE_SNOOZE_DAYS);
+}
+
+/**
  * Move one lead's next action out by the snooze window and write one activity row.
- * Uses the public save and log helpers. Never updates a batch of leads.
+ * Updates only next_action_date and last_updated. Never updates a batch of leads.
  *
  * @return array{ok:bool,error?:string,next_action_date?:string}
  */
@@ -328,40 +363,46 @@ function bakery_sales_queue_snooze(PDO $db, int $leadId, int $userId, string $to
         return ['ok' => false, 'error' => 'not_found'];
     }
     $current = bakery_sales_leads_date_only($lead['next_action_date'] ?? null);
-    $base = $current ?? $today;
-    $next = bakery_sales_queue_shift($base, BAKERY_SALES_QUEUE_SNOOZE_DAYS);
-    $input = bakery_sales_leads_workspace_input($db, [
-        'internal_id' => (string)$leadId,
-        'external_id' => (string)($lead['external_id'] ?? ''),
-        'name' => (string)($lead['customer_name'] ?? ''),
-        'type' => (string)($lead['lead_type'] ?? ''),
-        'address' => (string)($lead['address'] ?? ''),
-        'neighborhood' => (string)($lead['neighborhood'] ?? ''),
-        'cuisine' => (string)($lead['cuisine'] ?? ''),
-        'website' => (string)($lead['website'] ?? ''),
-        'contact_channel' => (string)($lead['contact_channel'] ?? ''),
-        'contact_verified' => (string)($lead['contact_verified'] ?? ''),
-        'current_supplier' => (string)($lead['current_supplier'] ?? ''),
-        'route_fit' => (string)($lead['route_fit'] ?? ''),
-        'fit_score' => (string)($lead['fit_score'] ?? ''),
-        'fit_reason' => (string)($lead['fit_reason'] ?? ''),
-        'priority' => (string)($lead['priority'] ?? ''),
-        'stage' => $stage !== '' ? $stage : 'New',
-        'next_action' => (string)($lead['next_action'] ?? ''),
-        'next_action_date' => $next,
-        'notes' => (string)($lead['notes'] ?? ''),
-        'source' => (string)($lead['source'] ?? ''),
-        'source_url' => (string)($lead['source_url'] ?? ''),
-        'last_updated' => $today,
-        'zone_id' => (string)($lead['zone_id'] ?? ''),
-        'change_note' => bakery_t('sales_home.snooze_note', [
-            'days' => (string)BAKERY_SALES_QUEUE_SNOOZE_DAYS,
-            'date' => $next,
-        ]),
+    $next = bakery_sales_queue_snooze_date($current, $today);
+    $note = bakery_t('sales_home.snooze_note', [
+        'days' => (string)BAKERY_SALES_QUEUE_SNOOZE_DAYS,
+        'date' => $next,
     ]);
-    $saved = bakery_sales_leads_save($db, $input, $userId);
-    if (empty($saved['ok'])) {
-        return ['ok' => false, 'error' => (string)($saved['error'] ?? 'save_failed')];
+    $stageLog = $stage !== '' ? $stage : null;
+
+    $started = false;
+    if (!$db->inTransaction()) {
+        $db->beginTransaction();
+        $started = true;
+    }
+    try {
+        $lock = $db->prepare('SELECT id, stage FROM leads WHERE id = ? FOR UPDATE');
+        $lock->execute([$leadId]);
+        $locked = $lock->fetch(PDO::FETCH_ASSOC);
+        if (!$locked) {
+            if ($started && $db->inTransaction()) {
+                $db->rollBack();
+            }
+            return ['ok' => false, 'error' => 'not_found'];
+        }
+        if ((string)($locked['stage'] ?? '') === 'Lost') {
+            if ($started && $db->inTransaction()) {
+                $db->rollBack();
+            }
+            return ['ok' => false, 'error' => 'not_found'];
+        }
+        $upd = $db->prepare('UPDATE leads SET next_action_date = ?, last_updated = ? WHERE id = ?');
+        $upd->execute([$next, $today, $leadId]);
+        bakery_sales_leads_log($db, $leadId, $userId, $note, $stageLog, $stageLog, $today);
+        if ($started) {
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($started && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        error_log('sales queue snooze: ' . $e->getMessage());
+        return ['ok' => false, 'error' => 'save_failed'];
     }
     return ['ok' => true, 'next_action_date' => $next];
 }
