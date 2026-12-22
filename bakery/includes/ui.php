@@ -42,11 +42,16 @@ function bakery_ui_script_tag(): string
     }
     $printed = true;
     $close = function_exists('bakery_t') ? bakery_t('common.close') : 'Close';
-    $href = function_exists('bakery_asset_href')
-        ? bakery_asset_href('includes/ui.js')
+    $href = function_exists('bakery_asset_url')
+        ? bakery_asset_url('includes/ui.js')
         : 'includes/ui.js';
+    // A stub that keeps escaping working if ui.js fails to load on a weak
+    // connection; ui.js replaces it with the full kit when it arrives.
+    $stub = <<<'JS'
+window.BakeryUI=window.BakeryUI||{__stub:true,escapeHtml:function(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});},toast:function(){return null;},enhanceToast:function(e){return e;}};
+JS;
     return '<script>window.__BAKERY_UI__=window.__BAKERY_UI__||{};window.__BAKERY_UI__.close='
         . json_encode($close, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)
-        . ';</script>'
+        . ';' . trim($stub) . '</script>'
         . '<script src="' . bakery_ui_h($href) . '"></script>';
 }

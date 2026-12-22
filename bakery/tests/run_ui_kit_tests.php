@@ -95,6 +95,36 @@ foreach ($wrappers as $rel => $needle) {
     ui_kit_assert($rel . ' still defines ' . $needle, strpos($src, $needle) !== false);
 }
 
+$tag = bakery_ui_script_tag();
+ui_kit_assert('script tag prints an inline escape stub before ui.js', strpos($tag, '__stub:true') !== false && strpos($tag, '__stub:true') < strpos($tag, '<script src='));
+ui_kit_assert('script tag does not double-escape the asset URL', strpos($tag, '&amp;amp;') === false);
+
+$uiJs = (string)file_get_contents($root . '/includes/ui.js');
+ui_kit_assert('close button is opt-in', strpos($uiJs, 'options.dismissible') !== false);
+ui_kit_assert('hideToast sets inline display only on the kit-owned toast', (bool)preg_match('/function hideToast\(el\)\s*\{.*?if \(el\._bakeryUiOwned\)\s*\{\s*el\.style\.display = .none.;/s', $uiJs));
+ui_kit_assert('shell toast stays tap-through after fading', strpos((string)file_get_contents($root . '/includes/shell.js'), "pointerEvents = 'auto'") === false);
+
+$nodeStub = trim((string)shell_exec(
+    'node -e ' . escapeshellarg(
+        'const fs=require("fs");const vm=require("vm");'
+        . 'let appended=0;'
+        . 'const mk=function(){return {style:{},attrs:{},setAttribute:function(k,v){this.attrs[k]=v;},getAttribute:function(k){return this.attrs[k]||null;},appendChild:function(){appended++;},addEventListener:function(){},querySelector:function(){return null;},classList:{add:function(){},remove:function(){}}};};'
+        . 'const sandbox={window:{},document:{documentElement:{lang:"en"},getElementById:function(){return null;},createElement:mk,body:{appendChild:function(){}}}};'
+        . 'sandbox.window.window=sandbox.window;'
+        . 'sandbox.window.BakeryUI={__stub:true,escapeHtml:function(){return "stub";}};'
+        . 'vm.createContext(sandbox);'
+        . 'vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),sandbox);'
+        . 'const ui=sandbox.window.BakeryUI;'
+        . 'if(ui.__stub||ui.escapeHtml("<")!=="&lt;"){console.log("stub-not-replaced");process.exit(1);}'
+        . 'const el=mk();ui.enhanceToast(el);'
+        . 'if(appended!==0){console.log("button-added");process.exit(1);}'
+        . 'ui.enhanceToast(el,{dismissible:true});'
+        . 'if(appended!==1){console.log("no-opt-in-button");process.exit(1);}'
+        . 'console.log("ok");'
+    ) . ' ' . escapeshellarg($root . '/includes/ui.js') . ' 2>&1'
+));
+ui_kit_assert('ui.js replaces the stub, and adds a close button only on request', $nodeStub === 'ok');
+
 ui_kit_assert('ui.js exposes BakeryUI', strpos((string)file_get_contents($root . '/includes/ui.js'), 'window.BakeryUI') !== false);
 ui_kit_assert('driver.php loads ui.js', strpos((string)file_get_contents($root . '/driver.php'), 'bakery_ui_script_tag') !== false);
 ui_kit_assert('planning console loads ui.js', strpos((string)file_get_contents($root . '/planning_console.php'), 'bakery_ui_script_tag') !== false);

@@ -5,7 +5,9 @@
 (function (window, document) {
   'use strict';
 
-  if (window.BakeryUI && typeof window.BakeryUI.escapeHtml === 'function') {
+  // bakery_ui_script_tag() prints a small inline stub first, so pages still
+  // escape text if this file fails to load. Replace the stub, never the kit.
+  if (window.BakeryUI && typeof window.BakeryUI.escapeHtml === 'function' && !window.BakeryUI.__stub) {
     return;
   }
 
@@ -62,12 +64,17 @@
     el.appendChild(btn);
   }
 
+  // Inline display is managed only on the toast this kit creates. A page's own
+  // toast keeps its own show/hide code; setting display:none on it would hide
+  // every later message, because those pages only clear `hidden`.
   function hideToast(el) {
     if (!el) {
       return;
     }
     el.hidden = true;
-    el.style.display = 'none';
+    if (el._bakeryUiOwned) {
+      el.style.display = 'none';
+    }
     if (el.classList) {
       el.classList.remove('is-visible');
     }
@@ -78,13 +85,19 @@
       return;
     }
     el.hidden = false;
-    el.style.display = 'block';
+    if (el._bakeryUiOwned) {
+      el.style.display = 'block';
+    }
     if (el.classList) {
       el.classList.add('is-visible');
     }
   }
 
-  function enhanceToast(el) {
+  /**
+   * Adds role/aria-live. A close button is opt-in ({dismissible: true}) so
+   * existing toasts keep their look and stay tap-through where they were.
+   */
+  function enhanceToast(el, options) {
     if (!el) {
       return el;
     }
@@ -94,7 +107,9 @@
     if (!el.getAttribute('aria-live')) {
       el.setAttribute('aria-live', 'polite');
     }
-    ensureDismiss(el);
+    if (options && options.dismissible) {
+      ensureDismiss(el);
+    }
     return el;
   }
 
@@ -105,6 +120,7 @@
     }
     el = document.createElement('div');
     el.id = 'bakery-ui-toast';
+    el._bakeryUiOwned = true;
     el.setAttribute('role', 'status');
     el.setAttribute('aria-live', 'polite');
     el.style.cssText = 'position:fixed;left:50%;bottom:1.25rem;transform:translateX(-50%);z-index:10050;max-width:calc(100vw - 24px);padding:12px 14px;background:#1c1917;color:#fafaf9;border-radius:8px;font:600 16px/1.35 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.25);display:none;';
@@ -124,7 +140,7 @@
     if (!el) {
       el = fallbackToast();
     }
-    enhanceToast(el);
+    enhanceToast(el, { dismissible: !!el._bakeryUiOwned });
     var text = el.querySelector ? el.querySelector('[data-bakery-ui-text]') : null;
     if (!text) {
       text = document.createElement('span');
