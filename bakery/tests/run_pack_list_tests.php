@@ -286,5 +286,171 @@ if (bakery_inventory_ready($db)) {
     echo "SKIP inventory backfill — finished-goods tables missing\n";
 }
 
+// Pack-time truth: unrouted chip, unchanged totals, statement count stable.
+require_once $root . '/includes/demand_review.php';
+require_once $root . '/includes/production_plan.php';
+require_once $root . '/includes/demand_confirmation.php';
+
+$truthDate = '2097-09-18';
+$truthCustomerIds = [];
+$truthOrderIds = [];
+$wipeTruth = static function () use ($db, $truthDate, &$truthCustomerIds, &$truthOrderIds): void {
+    if ($truthOrderIds !== []) {
+        $in = implode(',', array_map('intval', $truthOrderIds));
+        if (table_exists($db, 'daily_order_assignments')) {
+            $db->exec("DELETE FROM daily_order_assignments WHERE daily_order_id IN ({$in})");
+        }
+        $db->exec("DELETE FROM daily_order_items WHERE daily_order_id IN ({$in})");
+        $db->exec("DELETE FROM daily_orders WHERE id IN ({$in})");
+    }
+    if (table_exists($db, 'production_plan_commits')) {
+        $db->prepare('DELETE FROM production_plan_commits WHERE delivery_date = ?')->execute([$truthDate]);
+    }
+    if (table_exists($db, 'operational_events')) {
+        $db->prepare('DELETE FROM operational_events WHERE operational_date = ?')->execute([$truthDate]);
+    }
+    if ($truthCustomerIds !== []) {
+        $cin = implode(',', array_map('intval', $truthCustomerIds));
+        $db->exec("DELETE FROM customers WHERE id IN ({$cin})");
+    }
+    $truthCustomerIds = [];
+    $truthOrderIds = [];
+};
+
+$renderPack = static function (string $date) use ($db): array {
+    $dannyId = (int)$db->query("SELECT id FROM users WHERE display_name = 'Danny' ORDER BY id LIMIT 1")->fetchColumn();
+    $_SESSION = [
+        'user_id' => $dannyId,
+        'user_role_slug' => 'administrator',
+        'user_display_name' => 'Danny',
+        'user_email' => 'danny@example.test',
+    ];
+    $_GET = ['date' => $date, 'view' => 'product'];
+    $_REQUEST = $_GET;
+    $_POST = [];
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['PHP_SELF'] = '/pack_list.php';
+    if (function_exists('bakery_demand_review_memo_clear')) {
+        bakery_demand_review_memo_clear();
+    }
+    $before = (int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetchColumn(1);
+    $previous = getcwd();
+    chdir(dirname(__DIR__));
+    ob_start();
+    try {
+        @include 'pack_list.php';
+    } finally {
+        $html = (string)ob_get_clean();
+        if ($previous !== false) {
+            chdir($previous);
+        }
+    }
+    $after = (int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetchColumn(1);
+    return [
+        'html' => $html,
+        'statements' => $after - $before - 1,
+        'bytes' => strlen($html),
+        'total_units' => $totalUnits ?? null,
+    ];
+};
+
+try {
+    $wipeTruth();
+    $driverId = (int)$db->query('SELECT id FROM drivers ORDER BY id LIMIT 1')->fetchColumn();
+    $productId = (int)$db->query('SELECT id FROM products ORDER BY id LIMIT 1')->fetchColumn();
+    $assert($driverId > 0 && $productId > 0, 'fixture driver and product exist for off-route chip');
+
+    $insertCustomer = $db->prepare(
+        'INSERT INTO customers (name, zone, email, payment_collection, is_active) VALUES (?, ?, ?, ?, 1)'
+    );
+    $insertOrder = $db->prepare(
+        "INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 0)"
+    );
+    $insertItem = $db->prepare(
+        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, ?, 1.00, ?)'
+    );
+    $insertAssign = $db->prepare(
+        "INSERT INTO daily_order_assignments
+         (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, ?, ?)"
+    );
+
+    $insertCustomer->execute(['__pack_truth_onroute', 'Truth', 'pack-truth-on@example.test', 'signature']);
+    $onRoute = (int)$db->lastInsertId();
+    $truthCustomerIds[] = $onRoute;
+    $insertOrder->execute([$onRoute, $truthDate]);
+    $orderOn = (int)$db->lastInsertId();
+    $truthOrderIds[] = $orderOn;
+    $insertItem->execute([$orderOn, $productId, 6, 6]);
+    $insertAssign->execute([$orderOn, $driverId, $truthDate, 1, 'pending']);
+
+    $insertCustomer->execute(['__pack_truth_offroute', 'Truth', 'pack-truth-off@example.test', 'signature']);
+    $offRoute = (int)$db->lastInsertId();
+    $truthCustomerIds[] = $offRoute;
+    $insertOrder->execute([$offRoute, $truthDate]);
+    $orderOff = (int)$db->lastInsertId();
+    $truthOrderIds[] = $orderOff;
+    $insertItem->execute([$orderOff, $productId, 9, 9]);
+    $insertAssign->execute([$orderOff, $driverId, $truthDate, 2, 'cancelled']);
+
+    $pageOff = $renderPack($truthDate);
+    $assert(strpos($pageOff['html'], 'pack-chip--offroute') !== false, 'store with no open stop on a built route gets the off-route chip');
+    $assert(strpos($pageOff['html'], '__pack_truth_offroute') !== false, 'off-route store still appears on the pack list');
+    $demandLines = bakery_operating_demand_lines($db, $truthDate);
+    $pieceTotal = 0;
+    foreach ($demandLines as $line) {
+        if ((int)$line['customer_id'] === $onRoute || (int)$line['customer_id'] === $offRoute) {
+            $pieceTotal += (int)$line['quantity'];
+        }
+    }
+    $assert($pieceTotal === 15, 'off-route pieces still count: 6 + 9 = 15');
+    $assert(strpos($pageOff['html'], bakery_t('pack_list.not_on_route')) !== false, 'off-route chip uses the localized label');
+
+    $makeLines = static function (int $count) use (
+        $db,
+        $truthDate,
+        $productId,
+        $driverId,
+        $insertCustomer,
+        $insertOrder,
+        $insertItem,
+        $insertAssign,
+        &$truthCustomerIds,
+        &$truthOrderIds
+    ): void {
+        for ($i = 0; $i < $count; $i++) {
+            $insertCustomer->execute(['__pack_truth_n' . $count . '_' . $i, 'Truth', 'pack-truth-' . $count . '-' . $i . '@example.test', 'signature']);
+            $cid = (int)$db->lastInsertId();
+            $truthCustomerIds[] = $cid;
+            $insertOrder->execute([$cid, $truthDate]);
+            $oid = (int)$db->lastInsertId();
+            $truthOrderIds[] = $oid;
+            $insertItem->execute([$oid, $productId, 2, 2]);
+            $insertAssign->execute([$oid, $driverId, $truthDate, 10 + $i, 'pending']);
+        }
+    };
+
+    $wipeTruth();
+    $makeLines(10);
+    $renderPack($truthDate);
+    $ten = $renderPack($truthDate);
+    $wipeTruth();
+    $makeLines(40);
+    $renderPack($truthDate);
+    $forty = $renderPack($truthDate);
+    $assert($ten['statements'] > 0 && $forty['statements'] > 0, 'pack list statement counts were measured');
+    $assert(
+        $ten['statements'] === $forty['statements'],
+        'pack list statement count stays ' . $ten['statements'] . ' with 10 lines and ' . $forty['statements'] . ' with 40 lines'
+    );
+    $assert($forty['bytes'] > $ten['bytes'], '40-line pack list HTML is larger than the 10-line page');
+    $assert(substr_count($ten['html'], 'data-check-key=') >= 10, '10-line fixture renders at least 10 pack lines');
+    $assert(substr_count($forty['html'], 'data-check-key=') >= 40, '40-line fixture renders at least 40 pack lines');
+    echo 'PACK_LIST_STATEMENTS_10=' . $ten['statements'] . ' BYTES_10=' . $ten['bytes'] . "\n";
+    echo 'PACK_LIST_STATEMENTS_40=' . $forty['statements'] . ' BYTES_40=' . $forty['bytes'] . "\n";
+} finally {
+    $wipeTruth();
+}
+
 echo "\n$pass passed, $fail failed\n";
 exit($fail > 0 ? 1 : 0);

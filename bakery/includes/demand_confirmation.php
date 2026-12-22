@@ -70,6 +70,11 @@ function bakery_demand_confirmation_get(PDO $db, string $date): ?array
 /**
  * Event types that mean "demand for this date changed". Status progression
  * and delivery events are deliberately excluded — they are execution, not demand.
+ *
+ * Day skip / unskip, production cut, and production assign are included because
+ * those writers already record them. Production cut and assign also write
+ * per-store quantity events; the change list drops the summary row when those
+ * store lines are present so one cut is not counted twice.
  */
 function bakery_demand_change_event_types(): array
 {
@@ -78,50 +83,388 @@ function bakery_demand_change_event_types(): array
         'daily_order_quantity_changed',
         'daily_order_item_added',
         'daily_order_cleared',
+        'daily_order_day_skipped',
+        'daily_order_day_unskipped',
         'portal_daily_changed',
         'portal_delivery_skipped',
         'portal_delivery_unskipped',
         'portal_pause_created',
         'portal_pause_removed',
         'portal_change_requested',
+        'production_cut',
+        'production_assigned',
     ];
+}
+
+/**
+ * Soft late label: a change on or after this many days before delivery.
+ * Label only — never a block. Owner default is the day before delivery.
+ */
+function bakery_demand_late_cutoff_days(): int
+{
+    return 1;
+}
+
+function bakery_demand_change_is_late(string $deliveryDate, string $occurredAt): bool
+{
+    $cutDays = bakery_demand_late_cutoff_days();
+    $cutoff = date('Y-m-d', strtotime($deliveryDate . ' -' . $cutDays . ' day'));
+    $occurredDay = substr($occurredAt, 0, 10);
+    return $occurredDay !== '' && $occurredDay >= $cutoff;
+}
+
+/**
+ * @return array<string,mixed>
+ */
+function bakery_demand_event_metadata($raw): array
+{
+    if (is_array($raw)) {
+        return $raw;
+    }
+    if (!is_string($raw) || $raw === '') {
+        return [];
+    }
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) ? $decoded : [];
+}
+
+/**
+ * One query of demand events since $sinceAt, plus one grouped read of skip
+ * snapshots when an unskip needs the pieces that came back.
+ *
+ * @return array{
+ *   count:int,
+ *   late_count:int,
+ *   latest:?string,
+ *   examples:list<string>,
+ *   changes:list<array<string,mixed>>,
+ *   net_by_line:array<string,int>
+ * }
+ */
+function bakery_demand_change_list_since(PDO $db, string $date, string $sinceAt): array
+{
+    $empty = [
+        'count' => 0,
+        'late_count' => 0,
+        'latest' => null,
+        'examples' => [],
+        'changes' => [],
+        'net_by_line' => [],
+    ];
+    if (!function_exists('bakery_operational_events_ready') || !bakery_operational_events_ready($db)) {
+        return $empty;
+    }
+
+    $types = bakery_demand_change_event_types();
+    $placeholders = implode(',', array_fill(0, count($types), '?'));
+    $stmt = $db->prepare("
+        SELECT e.id, e.event_type, e.occurred_at, e.customer_id, e.product_id,
+               e.daily_order_id, e.summary, e.metadata,
+               COALESCE(c.name, '') AS customer_name,
+               COALESCE(p.name, '') AS product_name
+        FROM operational_events e
+        LEFT JOIN customers c ON c.id = e.customer_id
+        LEFT JOIN products p ON p.id = e.product_id
+        WHERE e.operational_date = ?
+          AND e.occurred_at > ?
+          AND e.event_type IN ({$placeholders})
+        ORDER BY e.occurred_at ASC, e.id ASC
+    ");
+    $stmt->execute(array_merge([$date, $sinceAt], $types));
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $needSnapshots = [];
+    $assignProducts = [];
+    foreach ($rows as $row) {
+        $type = (string)$row['event_type'];
+        $meta = bakery_demand_event_metadata($row['metadata'] ?? null);
+        if ($type === 'daily_order_day_unskipped' || $type === 'portal_delivery_skipped' || $type === 'portal_delivery_unskipped') {
+            $orderId = (int)($row['daily_order_id'] ?? 0);
+            if ($orderId > 0) {
+                $needSnapshots[$orderId] = true;
+            }
+        }
+        if ($type === 'daily_order_quantity_changed' && (($meta['source'] ?? '') === 'production_assign')) {
+            $pid = (int)($row['product_id'] ?? 0);
+            if ($pid > 0) {
+                $assignProducts[$pid] = true;
+            }
+        }
+    }
+
+    $snapshotsByOrder = [];
+    $productNames = [];
+    $missingNameIds = [];
+    foreach ($rows as $row) {
+        $meta = bakery_demand_event_metadata($row['metadata'] ?? null);
+        if (empty($meta['lines']) || !is_array($meta['lines'])) {
+            continue;
+        }
+        foreach ($meta['lines'] as $line) {
+            $pid = (int)($line['product_id'] ?? 0);
+            if ($pid > 0) {
+                $missingNameIds[$pid] = true;
+            }
+        }
+    }
+    if ($needSnapshots !== []) {
+        $orderIds = array_map('intval', array_keys($needSnapshots));
+        $in = implode(',', array_fill(0, count($orderIds), '?'));
+        $snapStmt = $db->prepare("
+            SELECT daily_order_id, metadata
+            FROM operational_events
+            WHERE daily_order_id IN ({$in})
+              AND event_type IN ('daily_order_day_skipped', 'portal_delivery_skipped')
+            ORDER BY id DESC
+        ");
+        $snapStmt->execute($orderIds);
+        foreach ($snapStmt->fetchAll(PDO::FETCH_ASSOC) as $snap) {
+            $orderId = (int)$snap['daily_order_id'];
+            if (isset($snapshotsByOrder[$orderId])) {
+                continue;
+            }
+            $meta = bakery_demand_event_metadata($snap['metadata'] ?? null);
+            if (!empty($meta['lines']) && is_array($meta['lines'])) {
+                $snapshotsByOrder[$orderId] = $meta['lines'];
+                foreach ($meta['lines'] as $line) {
+                    $pid = (int)($line['product_id'] ?? 0);
+                    if ($pid > 0) {
+                        $missingNameIds[$pid] = true;
+                    }
+                }
+            }
+        }
+    } elseif ($missingNameIds !== []) {
+        $pids = array_map('intval', array_keys($missingNameIds));
+        $pin = implode(',', array_fill(0, count($pids), '?'));
+        $nameStmt = $db->prepare("SELECT id, name FROM products WHERE id IN ({$pin})");
+        $nameStmt->execute($pids);
+        foreach ($nameStmt->fetchAll(PDO::FETCH_ASSOC) as $nameRow) {
+            $productNames[(int)$nameRow['id']] = (string)$nameRow['name'];
+        }
+    }
+    if ($needSnapshots !== [] && $missingNameIds !== [] && $productNames === []) {
+        $pids = array_map('intval', array_keys($missingNameIds));
+        $pin = implode(',', array_fill(0, count($pids), '?'));
+        $nameStmt = $db->prepare("SELECT id, name FROM products WHERE id IN ({$pin})");
+        $nameStmt->execute($pids);
+        foreach ($nameStmt->fetchAll(PDO::FETCH_ASSOC) as $nameRow) {
+            $productNames[(int)$nameRow['id']] = (string)$nameRow['name'];
+        }
+    }
+
+    $changes = [];
+    foreach ($rows as $row) {
+        $type = (string)$row['event_type'];
+        $meta = bakery_demand_event_metadata($row['metadata'] ?? null);
+        $productId = (int)($row['product_id'] ?? 0);
+        if (($type === 'production_cut' || $type === 'production_assigned')
+            && $productId > 0
+            && isset($assignProducts[$productId])
+        ) {
+            continue;
+        }
+        foreach (bakery_demand_expand_event_changes($row, $meta, $snapshotsByOrder) as $change) {
+            $pid = (int)($change['product_id'] ?? 0);
+            if (($change['product_name'] ?? '') === '' && $pid > 0 && isset($productNames[$pid])) {
+                $change['product_name'] = $productNames[$pid];
+            }
+            $change['late'] = bakery_demand_change_is_late($date, (string)$change['occurred_at']);
+            $changes[] = $change;
+        }
+    }
+
+    $netByLine = [];
+    $lateCount = 0;
+    $examples = [];
+    foreach ($changes as $change) {
+        if (!empty($change['late'])) {
+            $lateCount++;
+        }
+        $customerId = (int)($change['customer_id'] ?? 0);
+        $pid = (int)($change['product_id'] ?? 0);
+        $delta = (int)($change['pieces_delta'] ?? 0);
+        if ($customerId > 0 && $pid > 0 && $delta !== 0) {
+            $key = 'c' . $customerId . '_p' . $pid;
+            $netByLine[$key] = ($netByLine[$key] ?? 0) + $delta;
+        }
+        if (count($examples) < 3) {
+            $examples[] = (string)($change['summary'] ?? '');
+        }
+    }
+
+    $latest = null;
+    if ($changes !== []) {
+        $latest = (string)$changes[count($changes) - 1]['occurred_at'];
+    }
+
+    return [
+        'count' => count($changes),
+        'late_count' => $lateCount,
+        'latest' => $latest,
+        'examples' => $examples,
+        'changes' => $changes,
+        'net_by_line' => $netByLine,
+    ];
+}
+
+/**
+ * @param array<string,mixed> $row
+ * @param array<string,mixed> $meta
+ * @param array<int,list<array<string,mixed>>> $snapshotsByOrder
+ * @return list<array<string,mixed>>
+ */
+function bakery_demand_expand_event_changes(array $row, array $meta, array $snapshotsByOrder): array
+{
+    $type = (string)($row['event_type'] ?? '');
+    $base = [
+        'event_type' => $type,
+        'occurred_at' => (string)($row['occurred_at'] ?? ''),
+        'customer_id' => (int)($row['customer_id'] ?? 0),
+        'customer_name' => (string)($row['customer_name'] ?? ''),
+        'product_id' => (int)($row['product_id'] ?? 0),
+        'product_name' => (string)($row['product_name'] ?? ($meta['product_name'] ?? '')),
+        'summary' => (string)($row['summary'] ?? ''),
+        'pieces_delta' => 0,
+        'late' => false,
+    ];
+
+    $fromLines = static function (array $lines, int $sign) use ($base): array {
+        $out = [];
+        foreach ($lines as $line) {
+            if (!is_array($line)) {
+                continue;
+            }
+            $qty = (int)($line['quantity'] ?? 0);
+            $pid = (int)($line['product_id'] ?? 0);
+            if ($pid <= 0 || $qty === 0) {
+                continue;
+            }
+            $item = $base;
+            $item['product_id'] = $pid;
+            $item['pieces_delta'] = $sign * $qty;
+            $out[] = $item;
+        }
+        return $out !== [] ? $out : [$base];
+    };
+
+    switch ($type) {
+        case 'daily_order_quantity_changed':
+        case 'portal_daily_changed':
+            $old = (int)($meta['old_quantity'] ?? 0);
+            $new = (int)($meta['new_quantity'] ?? 0);
+            $base['pieces_delta'] = $new - $old;
+            if ($base['product_name'] === '' && !empty($meta['product_name'])) {
+                $base['product_name'] = (string)$meta['product_name'];
+            }
+            return [$base];
+        case 'daily_order_item_added':
+            if (!empty($meta['products']) && is_array($meta['products'])) {
+                $expanded = [];
+                foreach ($meta['products'] as $prod) {
+                    if (!is_array($prod)) {
+                        continue;
+                    }
+                    $item = $base;
+                    $item['product_id'] = (int)($prod['product_id'] ?? $prod['id'] ?? 0);
+                    $item['product_name'] = (string)($prod['product_name'] ?? $prod['name'] ?? $item['product_name']);
+                    $item['pieces_delta'] = (int)($prod['quantity'] ?? 0);
+                    if ($item['product_id'] > 0 && $item['pieces_delta'] !== 0) {
+                        $expanded[] = $item;
+                    }
+                }
+                return $expanded !== [] ? $expanded : [$base];
+            }
+            $base['pieces_delta'] = (int)($meta['quantity'] ?? 0);
+            return [$base];
+        case 'daily_order_day_skipped':
+            $lines = (!empty($meta['lines']) && is_array($meta['lines'])) ? $meta['lines'] : [];
+            return $fromLines($lines, -1);
+        case 'daily_order_day_unskipped':
+        case 'portal_delivery_unskipped':
+            $orderId = (int)($row['daily_order_id'] ?? 0);
+            $lines = $snapshotsByOrder[$orderId] ?? [];
+            return $fromLines(is_array($lines) ? $lines : [], 1);
+        case 'portal_delivery_skipped':
+            $orderId = (int)($row['daily_order_id'] ?? 0);
+            $lines = (!empty($meta['lines']) && is_array($meta['lines']))
+                ? $meta['lines']
+                : ($snapshotsByOrder[$orderId] ?? []);
+            return $fromLines(is_array($lines) ? $lines : [], -1);
+        case 'production_cut':
+            $base['pieces_delta'] = -1 * (int)($meta['cut_units'] ?? 0);
+            return [$base];
+        case 'production_assigned':
+            return [$base];
+        case 'daily_order_generated':
+        case 'daily_order_cleared':
+        case 'portal_pause_created':
+        case 'portal_pause_removed':
+        case 'portal_change_requested':
+            return [$base];
+        default:
+            return [$base];
+    }
 }
 
 /**
  * Demand-affecting events recorded after a confirmation.
  *
- * @return array{count:int, latest:?string, examples:list<string>}
+ * count is the number of listed per-product changes, so Daily Run and the
+ * pack banner stay on the same number.
+ *
+ * @return array{count:int, latest:?string, examples:list<string>, late_count:int, changes:list<array<string,mixed>>, net_by_line:array<string,int>}
  */
 function bakery_demand_changes_since(PDO $db, string $date, string $confirmedAt): array
 {
-    $empty = ['count' => 0, 'latest' => null, 'examples' => []];
-    if (!function_exists('bakery_operational_events_ready') || !bakery_operational_events_ready($db)) {
+    $list = bakery_demand_change_list_since($db, $date, $confirmedAt);
+    return [
+        'count' => (int)$list['count'],
+        'latest' => $list['latest'],
+        'examples' => $list['examples'],
+        'late_count' => (int)$list['late_count'],
+        'changes' => $list['changes'],
+        'net_by_line' => $list['net_by_line'],
+    ];
+}
+
+/**
+ * Changes since the bake sheet for this date was committed.
+ * Empty when the date is not committed.
+ *
+ * @return array{
+ *   count:int,
+ *   late_count:int,
+ *   latest:?string,
+ *   examples:list<string>,
+ *   changes:list<array<string,mixed>>,
+ *   net_by_line:array<string,int>,
+ *   committed_at:?string
+ * }
+ */
+function bakery_pack_sheet_changes(PDO $db, string $date): array
+{
+    $empty = [
+        'count' => 0,
+        'late_count' => 0,
+        'latest' => null,
+        'examples' => [],
+        'changes' => [],
+        'net_by_line' => [],
+        'committed_at' => null,
+    ];
+    if (!function_exists('table_exists') || !table_exists($db, 'production_plan_commits')) {
         return $empty;
     }
-    $types = bakery_demand_change_event_types();
-    $placeholders = implode(',', array_fill(0, count($types), '?'));
-    $stmt = $db->prepare("
-        SELECT summary, occurred_at
-        FROM operational_events
-        WHERE operational_date = ?
-          AND occurred_at > ?
-          AND event_type IN ({$placeholders})
-        ORDER BY occurred_at DESC
-        LIMIT 50
-    ");
-    $stmt->execute(array_merge([$date, $confirmedAt], $types));
-    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-    $examples = [];
-    foreach (array_slice($rows, 0, 3) as $row) {
-        $examples[] = (string)$row['summary'];
+    $stmt = $db->prepare('SELECT committed_at FROM production_plan_commits WHERE delivery_date = ? LIMIT 1');
+    $stmt->execute([$date]);
+    $committedAt = $stmt->fetchColumn();
+    if ($committedAt === false || $committedAt === null || $committedAt === '') {
+        return $empty;
     }
-
-    return [
-        'count' => count($rows),
-        'latest' => $rows[0]['occurred_at'] ?? null,
-        'examples' => $examples,
-    ];
+    $list = bakery_demand_change_list_since($db, $date, (string)$committedAt);
+    $list['committed_at'] = (string)$committedAt;
+    return $list;
 }
 
 /**

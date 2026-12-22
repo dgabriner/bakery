@@ -9,6 +9,8 @@ require_once 'includes/exception_desk.php';
 require_once 'includes/operational_exceptions.php';
 require_once 'includes/product_pack_yields.php';
 require_once 'includes/pack_list.php';
+require_once 'includes/ui.php';
+require_once 'includes/demand_confirmation.php';
 require_once 'includes/login_usage.php';
 require_once 'includes/production_plan.php';
 require_once 'includes/kitchen_segments.php';
@@ -148,6 +150,15 @@ $loadedByProduct = [];
 $producedByProduct = [];
 $doughByProduct = [];
 $customerRouteById = []; // customer_id => [driver_id, driver_name, route_order]
+$datedOpenStopCustomerIds = [];
+$builtDriverIds = [];
+$offRouteCustomerIds = [];
+$sheetChanges = [
+    'count' => 0,
+    'late_count' => 0,
+    'changes' => [],
+    'net_by_line' => [],
+];
 $error = null;
 $packDeskError = $packDeskError ?? null;
 $packDeskNotice = !empty($_GET['notice']) ? substr(trim((string)$_GET['notice']), 0, 160) : null;
@@ -188,7 +199,8 @@ try {
     // Dated assignments win; standing routes fill gaps for customers not yet assigned today.
     if (table_exists($db, 'daily_order_assignments') && table_exists($db, 'daily_orders')) {
         $assignSql = 'SELECT do.customer_id, doa.driver_id, d.name AS driver_name,
-                    COALESCE(doa.route_order, 2147483647) AS route_order
+                    COALESCE(doa.route_order, 2147483647) AS route_order,
+                    doa.delivery_status
              FROM daily_orders do
              JOIN daily_order_assignments doa
                ON doa.daily_order_id = do.id AND doa.delivery_date = do.order_date
@@ -204,11 +216,19 @@ try {
         $assignStmt->execute($assignParams);
         foreach ($assignStmt->fetchAll(PDO::FETCH_ASSOC) as $assign) {
             $cid = (int)$assign['customer_id'];
+            $driverId = (int)$assign['driver_id'];
+            $status = (string)($assign['delivery_status'] ?? 'pending');
+            if ($status !== 'cancelled') {
+                $datedOpenStopCustomerIds[$cid] = true;
+                if ($driverId > 0) {
+                    $builtDriverIds[$driverId] = true;
+                }
+            }
             if (isset($customerRouteById[$cid])) {
                 continue;
             }
             $customerRouteById[$cid] = [
-                'driver_id' => (int)$assign['driver_id'],
+                'driver_id' => $driverId,
                 'driver_name' => (string)$assign['driver_name'],
                 'route_order' => (int)$assign['route_order'],
             ];
@@ -242,6 +262,16 @@ try {
                 'route_order' => (int)$route['route_order'],
             ];
         }
+    }
+    $offRouteCustomerIds = bakery_pack_off_route_customer_ids(
+        $customerRouteById,
+        $datedOpenStopCustomerIds,
+        $builtDriverIds
+    );
+    try {
+        $sheetChanges = bakery_pack_sheet_changes($db, $selectedDate);
+    } catch (Throwable $e) {
+        error_log('pack_list sheet changes: ' . $e->getMessage());
     }
 
     if ($inventoryReady) {
@@ -785,6 +815,7 @@ require_once 'includes/nav.php';
         <?php if ($planUncommitted): ?>
             <p class="pack-plan-note" role="status"><?php bakery_te('pack_list.plan_not_committed'); ?></p>
         <?php endif; ?>
+        <?php echo bakery_pack_sheet_changes_banner_html($sheetChanges); ?>
         <?php
         if (!$isBaker && function_exists('bakery_production_workflow_strip_css')) {
             echo bakery_production_workflow_strip_css();
@@ -1231,6 +1262,17 @@ require_once 'includes/nav.php';
                                             </span>
                                         <?php endif; ?>
                                     </span>
+                                    <?php
+                                    $lineTruth = bakery_pack_line_truth_chips_html(
+                                        (int)$line['customer_id'],
+                                        $pid,
+                                        $sheetChanges['net_by_line'] ?? [],
+                                        $offRouteCustomerIds
+                                    );
+                                    if ($lineTruth !== '') {
+                                        echo '<span class="pack-line__chips">' . $lineTruth . '</span>';
+                                    }
+                                    ?>
                                 </div>
                                 <?php echo bakery_pack_qty_html($db, $pid, (int)$line['quantity']); ?>
                             </div>
@@ -1278,6 +1320,17 @@ require_once 'includes/nav.php';
                                 <div class="pack-line__main">
                                     <span class="pack-line__label"><?php echo htmlspecialchars($line['product_name'], ENT_QUOTES, 'UTF-8'); ?></span>
                                     <span class="pack-line__meta"><?php echo htmlspecialchars($line['dough_type'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                    <?php
+                                    $lineTruth = bakery_pack_line_truth_chips_html(
+                                        (int)$customer['customer_id'],
+                                        (int)$line['product_id'],
+                                        $sheetChanges['net_by_line'] ?? [],
+                                        $offRouteCustomerIds
+                                    );
+                                    if ($lineTruth !== '') {
+                                        echo '<span class="pack-line__chips">' . $lineTruth . '</span>';
+                                    }
+                                    ?>
                                 </div>
                                 <?php echo bakery_pack_qty_html($db, (int)$line['product_id'], (int)$line['quantity']); ?>
                             </div>
@@ -1364,6 +1417,17 @@ require_once 'includes/nav.php';
                                                     </span>
                                                 <?php endif; ?>
                                             </span>
+                                            <?php
+                                            $lineTruth = bakery_pack_line_truth_chips_html(
+                                                (int)$line['customer_id'],
+                                                $rollPid,
+                                                $sheetChanges['net_by_line'] ?? [],
+                                                $offRouteCustomerIds
+                                            );
+                                            if ($lineTruth !== '') {
+                                                echo '<span class="pack-line__chips">' . $lineTruth . '</span>';
+                                            }
+                                            ?>
                                         </div>
                                         <?php echo bakery_pack_qty_html($db, $rollPid, (int)$line['quantity']); ?>
                                     </div>
