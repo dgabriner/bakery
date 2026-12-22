@@ -72,7 +72,7 @@ $qBefore = portal_order_questions($db);
 $baselineHome = bakery_portal_cmd_home_deliveries($db, $customerId);
 $homeStatements = portal_order_questions($db) - $qBefore - 1;
 echo "NOTE  Home statements after change: {$homeStatements}\n";
-portal_order_assert($homeStatements <= 20, 'Home stays batched (statements ' . $homeStatements . ')');
+portal_order_assert($homeStatements <= 10, 'Home stays batched (statements ' . $homeStatements . ')');
 
 $cardDate = $baselineHome['next']['date'] ?? date('Y-m-d', strtotime('+1 day'));
 $qBefore = portal_order_questions($db);
@@ -80,7 +80,7 @@ $ctx = bakery_portal_cmd_assert_delivery_date($db, $customerId, $cardDate);
 bakery_portal_cmd_build_delivery_card($db, $customerId, $cardDate, $ctx);
 $deliveryStatements = portal_order_questions($db) - $qBefore - 1;
 echo "NOTE  Delivery screen statements after change: {$deliveryStatements}\n";
-portal_order_assert($deliveryStatements <= 25, 'Delivery screen stays bounded (statements ' . $deliveryStatements . ')');
+portal_order_assert($deliveryStatements <= 10, 'Delivery screen stays bounded (statements ' . $deliveryStatements . ')');
 
 $deliveryDate = '2026-12-30';
 $beforeCutoff = new DateTimeImmutable('2026-12-29 11:59:00', $tz);
@@ -92,6 +92,18 @@ portal_order_assert(bakery_portal_order_is_open($deliveryDate, $atCutoff) === fa
 portal_order_assert(bakery_portal_order_is_open($deliveryDate, $onDeliveryDay) === false, 'Closed on the delivery day');
 portal_order_assert(bakery_portal_order_cutoff($deliveryDate)->format('Y-m-d H:i') === '2026-12-29 12:00', 'Cut-off is noon the day before');
 portal_order_assert(bakery_portal_catalog_next_quantity(24, 12) === 36, 'Catalog add 12 to 24 gives 36');
+$previousLocale = bakery_locale();
+bakery_set_locale('en', false);
+portal_order_assert(
+    bakery_portal_cutoff_error($deliveryDate) === 'Changes for this delivery closed at Tue 12:00.',
+    'English cut-off error uses only the day and time'
+);
+bakery_set_locale('es', false);
+portal_order_assert(
+    bakery_portal_cutoff_error($deliveryDate) === 'Los cambios para esta entrega cerraron a las mar 12:00.',
+    'Spanish cut-off error uses only the day and time'
+);
+bakery_set_locale($previousLocale, false);
 
 $openDate = date('Y-m-d', strtotime('+10 days'));
 while (!bakery_portal_order_is_open($openDate)) {
@@ -185,17 +197,40 @@ if ($skipOrder && table_exists($db, 'daily_order_assignments')) {
     $assignCountBefore = (int)$aStmt->fetchColumn();
 }
 
+$notifyBeforeUnskip = 0;
+if (table_exists($db, 'customer_notifications')) {
+    $nStmt = $db->prepare('SELECT COUNT(*) FROM customer_notifications WHERE customer_id = ?');
+    $nStmt->execute([$customerId]);
+    $notifyBeforeUnskip = (int)$nStmt->fetchColumn();
+}
 bakery_customer_unskip_delivery($db, $customer, $skipDate);
 $restored = 0;
+$restoredLines = 0;
 $restoredOrder = bakery_customer_daily_order_row($db, $customerId, $skipDate);
 if ($restoredOrder) {
     foreach (bakery_customer_daily_items($db, (int)$restoredOrder['id']) as $line) {
+        if ((int)$line['quantity'] > 0) {
+            $restoredLines++;
+        }
         if ((int)$line['product_id'] === $productId) {
             $restored = (int)$line['quantity'];
         }
     }
 }
+$standingLineCount = 0;
+foreach (bakery_customer_standing_lines($db, $customerId, bakery_standing_day_from_date($skipDate)) as $standingLine) {
+    if ((int)$standingLine['quantity'] > 0) {
+        $standingLineCount++;
+    }
+}
+$notifyAfterUnskip = $notifyBeforeUnskip;
+if (table_exists($db, 'customer_notifications')) {
+    $nStmt->execute([$customerId]);
+    $notifyAfterUnskip = (int)$nStmt->fetchColumn();
+}
 portal_order_assert($restored === 20, 'Unskip restores standing quantity 20');
+portal_order_assert($restoredLines === $standingLineCount, 'Unskip restores every standing line');
+portal_order_assert($notifyAfterUnskip - $notifyBeforeUnskip === 1, 'Unskip sends one restore notification');
 portal_order_assert(!bakery_customer_delivery_is_skipped($db, $customerId, $skipDate), 'Unskip clears the skip row');
 
 if ($skipOrder && table_exists($db, 'daily_order_assignments')) {
@@ -336,6 +371,90 @@ bakery_customer_pause_week($db, $customer, $pauseWeek, 'ordering test');
 portal_order_assert(bakery_customer_week_is_paused($db, $customerId, $pauseWeek), 'Checked week pause writes the pause');
 bakery_customer_unpause_week($db, $customer, $pauseWeek);
 portal_order_assert(!bakery_customer_week_is_paused($db, $customerId, $pauseWeek), 'Checked week unpause removes the pause');
+
+$closedPauseStart = date('Y-m-d', strtotime('-2 days'));
+$closedPauseEnd = date('Y-m-d');
+$db->prepare(
+    'INSERT INTO customer_delivery_pauses (customer_id, pause_start, pause_end, note) VALUES (?, ?, ?, ?)'
+)->execute([$customerId, $closedPauseStart, $closedPauseEnd, 'closed pause']);
+$closedPauseId = (int)$db->lastInsertId();
+$closedRemoveRefused = false;
+try {
+    bakery_customer_remove_pause_range($db, $customer, $closedPauseId);
+} catch (Throwable $e) {
+    $closedRemoveRefused = true;
+}
+$closedPauseStill = $db->prepare('SELECT pause_end FROM customer_delivery_pauses WHERE id = ?');
+$closedPauseStill->execute([$closedPauseId]);
+portal_order_assert($closedRemoveRefused, 'Removing a fully closed pause is refused');
+portal_order_assert((string)$closedPauseStill->fetchColumn() === $closedPauseEnd, 'Refused pause remove leaves the pause row');
+$db->prepare('DELETE FROM customer_delivery_pauses WHERE id = ?')->execute([$closedPauseId]);
+
+$openPauseEnd = date('Y-m-d', strtotime('+10 days'));
+while (!bakery_portal_order_is_open($openPauseEnd)) {
+    $openPauseEnd = date('Y-m-d', strtotime($openPauseEnd . ' +1 day'));
+}
+$db->prepare(
+    'INSERT INTO customer_delivery_pauses (customer_id, pause_start, pause_end, note) VALUES (?, ?, ?, ?)'
+)->execute([$customerId, $closedPauseStart, $openPauseEnd, 'started pause']);
+$startedPauseId = (int)$db->lastInsertId();
+$shortened = bakery_customer_remove_pause_range($db, $customer, $startedPauseId);
+$startedPauseEnd = $db->prepare('SELECT pause_end FROM customer_delivery_pauses WHERE id = ?');
+$startedPauseEnd->execute([$startedPauseId]);
+$keptEnd = (string)$startedPauseEnd->fetchColumn();
+portal_order_assert(!empty($shortened['shortened']), 'An in-progress pause is shortened instead of deleted');
+portal_order_assert($keptEnd === bakery_portal_last_closed_delivery_date(), 'Shortened pause ends on the last closed date');
+$db->prepare('DELETE FROM customer_delivery_pauses WHERE id = ?')->execute([$startedPauseId]);
+
+$thisWeek = bakery_week_start_monday(date('Y-m-d'));
+$db->prepare(
+    'INSERT INTO standing_order_pauses (customer_id, week_start, note) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE note = VALUES(note)'
+)->execute([$customerId, $thisWeek, 'current week pause']);
+if (function_exists('bakery_customer_paused_week_starts_forget')) {
+    bakery_customer_paused_week_starts_forget();
+}
+$weekResumeRefused = false;
+$weekResumeMessage = '';
+try {
+    bakery_customer_unpause_week($db, $customer, $thisWeek);
+} catch (Throwable $e) {
+    $weekResumeRefused = true;
+    $weekResumeMessage = $e->getMessage();
+}
+portal_order_assert($weekResumeRefused, 'A week pause that contains today cannot be resumed online');
+portal_order_assert(strpos($weekResumeMessage, 'Ask for a change') !== false, 'Week resume refusal points the store to Ask for a change');
+portal_order_assert(bakery_customer_week_is_paused($db, $customerId, $thisWeek), 'Refused week resume leaves the week pause');
+$db->prepare('DELETE FROM standing_order_pauses WHERE customer_id = ? AND week_start = ?')->execute([$customerId, $thisWeek]);
+
+$catalogDate = $openDate;
+$originalCatalogStanding = bakery_customer_standing_qty($db, $customerId, $productId, bakery_standing_day_from_date($catalogDate));
+bakery_customer_save_standing_line($db, $customer, $productId, bakery_standing_day_from_date($catalogDate), 24);
+bakery_customer_ensure_daily_order($db, $customer, $catalogDate);
+bakery_customer_save_daily_line($db, $customer, $catalogDate, $productId, 0);
+$catalogRows = bakery_portal_upcoming_deliveries($db, $customerId, $customer, 21);
+$catalogExisting = null;
+foreach ($catalogRows as $catalogRow) {
+    if (($catalogRow['date'] ?? '') === $catalogDate) {
+        $catalogExisting = (int)(($catalogRow['quantities'][$productId] ?? 0));
+    }
+}
+portal_order_assert($catalogExisting === 0, 'Catalog uses zero for an emptied dated order');
+$catalogAddQty = bakery_portal_catalog_next_quantity((int)$catalogExisting, 12);
+bakery_customer_save_daily_line($db, $customer, $catalogDate, $productId, $catalogAddQty);
+$catalogStored = 0;
+$catalogOrder = bakery_customer_daily_order_row($db, $customerId, $catalogDate);
+if ($catalogOrder) {
+    foreach (bakery_customer_daily_items($db, (int)$catalogOrder['id']) as $catalogLine) {
+        if ((int)$catalogLine['product_id'] === $productId) {
+            $catalogStored = (int)$catalogLine['quantity'];
+        }
+    }
+}
+portal_order_assert($catalogStored === 12, 'Catalog add after a zeroed dated order stores 12');
+if ($originalCatalogStanding > 0) {
+    bakery_customer_save_standing_line($db, $customer, $productId, bakery_standing_day_from_date($catalogDate), $originalCatalogStanding);
+}
 
 $creditSkipDate = date('Y-m-d', strtotime($openDate . ' +14 days'));
 while (!bakery_portal_order_is_open($creditSkipDate)) {

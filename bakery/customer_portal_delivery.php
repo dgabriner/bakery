@@ -431,7 +431,7 @@ $portalCustomerName = $customer['name'];
         'issue_submitted' => bakery_t('issue.confirm_submitted_title'),
         'issue_failed' => bakery_t('issue.submit_failed'),
         'skip_confirm' => bakery_portal_text('portal.skip_confirm', [], 'Skip this delivery? Your regular order will not change.', '¿Omitir esta entrega? Su pedido regular no cambia.'),
-        'issue_qty_facts' => bakery_t('issue.qty_facts'),
+        'issue_qty_facts' => bakery_portal_text('issue.qty_facts', [], 'Ordered: :ordered · Driver recorded: :delivered', 'Pedido: :ordered · El repartidor registró: :delivered'),
     ], JSON_UNESCAPED_UNICODE); ?>;
   </script>
   <?php echo bakery_ui_script_tag(); ?>

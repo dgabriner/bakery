@@ -64,38 +64,11 @@ function bakery_portal_order_is_open(string $deliveryDate, ?DateTimeImmutable $n
  * Customer-facing date label in the current portal language.
  */
 function bakery_portal_date_label(string $date, string $pattern = 'long'): string {
-    $spanish = function_exists('bakery_locale') && bakery_locale() === 'es';
-    if (class_exists('IntlDateFormatter')) {
-        $fmt = new IntlDateFormatter(
-            $spanish ? 'es_MX' : 'en_US',
-            IntlDateFormatter::NONE,
-            IntlDateFormatter::NONE,
-            'America/Los_Angeles',
-            null,
-            $pattern === 'short'
-                ? ($spanish ? 'EEE d MMM' : 'EEE MMM d')
-                : ($spanish ? "EEEE, d 'de' MMMM" : 'EEEE, MMMM d')
-        );
-        $formatted = $fmt ? $fmt->format(new DateTimeImmutable($date . ' 12:00:00', new DateTimeZone('America/Los_Angeles'))) : false;
-        if (is_string($formatted) && $formatted !== '') {
-            return $formatted;
-        }
+    $dt = new DateTimeImmutable($date . ' 12:00:00', bakery_portal_timezone());
+    if ($pattern === 'short') {
+        return bakery_localized_compact_date($dt);
     }
-    $ts = strtotime($date);
-    if ($spanish) {
-        $days = [1 => 'lunes', 2 => 'martes', 3 => 'miércoles', 4 => 'jueves', 5 => 'viernes', 6 => 'sábado', 7 => 'domingo'];
-        $daysShort = [1 => 'lun', 2 => 'mar', 3 => 'mié', 4 => 'jue', 5 => 'vie', 6 => 'sáb', 7 => 'dom'];
-        $months = [1 => 'enero', 2 => 'febrero', 3 => 'marzo', 4 => 'abril', 5 => 'mayo', 6 => 'junio', 7 => 'julio', 8 => 'agosto', 9 => 'septiembre', 10 => 'octubre', 11 => 'noviembre', 12 => 'diciembre'];
-        $monthsShort = [1 => 'ene', 2 => 'feb', 3 => 'mar', 4 => 'abr', 5 => 'may', 6 => 'jun', 7 => 'jul', 8 => 'ago', 9 => 'sep', 10 => 'oct', 11 => 'nov', 12 => 'dic'];
-        $n = (int)date('N', $ts);
-        $m = (int)date('n', $ts);
-        $j = (int)date('j', $ts);
-        if ($pattern === 'short') {
-            return ($daysShort[$n] ?? '') . ' ' . $j . ' ' . ($monthsShort[$m] ?? '');
-        }
-        return ($days[$n] ?? '') . ', ' . $j . ' de ' . ($months[$m] ?? '');
-    }
-    return $pattern === 'short' ? date('D M j', $ts) : date('l, F j', $ts);
+    return bakery_localized_date_label($dt, false, true);
 }
 
 /**
@@ -132,7 +105,7 @@ function bakery_portal_staff_can_override_cutoff(): bool {
 /**
  * Customer-facing cut-off label, for example "Changes close Tue 12:00".
  */
-function bakery_portal_cutoff_label(string $deliveryDate): string {
+function bakery_portal_cutoff_when(string $deliveryDate): string {
     $cutoff = bakery_portal_order_cutoff($deliveryDate);
     $when = $cutoff->format('D H:i');
     $spanish = function_exists('bakery_locale') && bakery_locale() === 'es';
@@ -140,11 +113,42 @@ function bakery_portal_cutoff_label(string $deliveryDate): string {
         $days = [1 => 'lun', 2 => 'mar', 3 => 'mié', 4 => 'jue', 5 => 'vie', 6 => 'sáb', 7 => 'dom'];
         $when = ($days[(int)$cutoff->format('N')] ?? $cutoff->format('D')) . ' ' . $cutoff->format('H:i');
     }
+    return $when;
+}
+
+function bakery_portal_cutoff_label(string $deliveryDate): string {
+    $when = bakery_portal_cutoff_when($deliveryDate);
+    $spanish = function_exists('bakery_locale') && bakery_locale() === 'es';
     $label = bakery_t('portal.cutoff_label', ['when' => $when]);
     if ($label === 'portal.cutoff_label') {
         return ($spanish ? 'Los cambios cierran el ' : 'Changes close ') . $when;
     }
     return $label;
+}
+
+function bakery_portal_cutoff_error(string $deliveryDate): string {
+    return bakery_portal_text(
+        'portal.error_cutoff',
+        ['when' => bakery_portal_cutoff_when($deliveryDate)],
+        'Changes for this delivery closed at :when.',
+        'Los cambios para esta entrega cerraron a las :when.'
+    );
+}
+
+/**
+ * Latest delivery date whose customer change window is already closed.
+ */
+function bakery_portal_last_closed_delivery_date(): string {
+    $cursor = date('Y-m-d');
+    for ($i = 0; $i < 3; $i++) {
+        $next = date('Y-m-d', strtotime($cursor . ' +1 day'));
+        if (!bakery_portal_order_is_open($next)) {
+            $cursor = $next;
+            continue;
+        }
+        break;
+    }
+    return $cursor;
 }
 
 /**
@@ -155,9 +159,7 @@ function bakery_portal_assert_customer_write_open(string $deliveryDate): void {
         return;
     }
     if (!bakery_portal_order_is_open($deliveryDate)) {
-        throw new RuntimeException(bakery_t('portal.error_cutoff', [
-            'when' => bakery_portal_cutoff_label($deliveryDate),
-        ]));
+        throw new RuntimeException(bakery_portal_cutoff_error($deliveryDate));
     }
 }
 

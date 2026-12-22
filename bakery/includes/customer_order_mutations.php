@@ -1178,7 +1178,7 @@ function bakery_customer_save_standing_line(PDO $db, array $customer, $productId
     ];
 }
 
-function bakery_customer_save_daily_line(PDO $db, array $customer, $date, $productId, $quantity) {
+function bakery_customer_save_daily_line(PDO $db, array $customer, $date, $productId, $quantity, $quiet = false) {
     bakery_customer_order_ensure_schema($db);
     $customerId = (int)$customer['id'];
     $productId = (int)$productId;
@@ -1246,7 +1246,7 @@ function bakery_customer_save_daily_line(PDO $db, array $customer, $date, $produ
     }
     bakery_audit_daily_line_diff($db, $auditBefore, bakery_audit_daily_line_lookup($db, $dailyOrderId, $productId));
 
-    if ($oldQty !== $quantity) {
+    if ($oldQty !== $quantity && !$quiet) {
         bakery_portal_record_event($db, BAKERY_OP_PORTAL_DAILY_CHANGED,
             $customer['name'] . ' changed delivery ' . $date . ' ' . $product['name'] . ': ' . $oldQty . ' → ' . $quantity,
             $customerId,
@@ -1300,6 +1300,10 @@ function bakery_customer_skip_delivery(PDO $db, array $customer, $date, $note = 
         throw new RuntimeException(bakery_t('portal.delivery_locked_notice'));
     }
     if (in_array((string)($state['assignment_status'] ?? ''), ['delivered', 'failed'], true)) {
+        throw new RuntimeException(bakery_t('portal.delivery_locked_notice'));
+    }
+    if (!empty($state['daily_order_id']) && function_exists('bakery_billing_header_is_historical')
+        && bakery_billing_header_is_historical($db, (int)$state['daily_order_id'])) {
         throw new RuntimeException(bakery_t('portal.delivery_locked_notice'));
     }
 
@@ -1382,27 +1386,47 @@ function bakery_customer_unskip_delivery(PDO $db, array $customer, $date) {
         || in_array((string)($state['assignment_status'] ?? ''), ['delivered'], true)) {
         throw new RuntimeException(bakery_t('portal.delivery_locked_notice'));
     }
+    if (!empty($state['daily_order_id']) && function_exists('bakery_billing_header_is_historical')
+        && bakery_billing_header_is_historical($db, (int)$state['daily_order_id'])) {
+        throw new RuntimeException(bakery_t('portal.delivery_locked_notice'));
+    }
 
-    $stmt = $db->prepare(
-        'DELETE FROM customer_delivery_skips WHERE customer_id = ? AND skip_date = ?'
-    );
-    $stmt->execute([$customerId, $date]);
-    bakery_customer_delivery_blocks_forget();
+    $started = false;
+    if (!$db->inTransaction()) {
+        $db->beginTransaction();
+        $started = true;
+    }
+    try {
+        $stmt = $db->prepare(
+            'DELETE FROM customer_delivery_skips WHERE customer_id = ? AND skip_date = ?'
+        );
+        $stmt->execute([$customerId, $date]);
+        bakery_customer_delivery_blocks_forget();
 
-    $dailyOrderId = bakery_customer_ensure_daily_order($db, $customer, $date);
-    $dayOfWeek = bakery_standing_day_from_date($date);
-    foreach (bakery_customer_standing_lines($db, $customerId, $dayOfWeek) as $line) {
-        $qty = (int)$line['quantity'];
-        if ($qty <= 0) {
-            continue;
+        $dailyOrderId = bakery_customer_ensure_daily_order($db, $customer, $date);
+        $dayOfWeek = bakery_standing_day_from_date($date);
+        foreach (bakery_customer_standing_lines($db, $customerId, $dayOfWeek) as $line) {
+            $qty = (int)$line['quantity'];
+            if ($qty <= 0) {
+                continue;
+            }
+            bakery_customer_save_daily_line($db, $customer, $date, (int)$line['product_id'], $qty, true);
         }
-        bakery_customer_save_daily_line($db, $customer, $date, (int)$line['product_id'], $qty);
+        if (function_exists('bakery_daily_order_set_standing_fill_blocked')) {
+            bakery_daily_order_set_standing_fill_blocked($db, (int)$dailyOrderId, false);
+        }
+        $db->prepare('UPDATE daily_orders SET notes = NULL WHERE id = ? AND notes = ?')
+            ->execute([(int)$dailyOrderId, 'Customer skipped delivery']);
+        if ($started) {
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($started && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        bakery_customer_delivery_blocks_forget();
+        throw $e;
     }
-    if (function_exists('bakery_daily_order_set_standing_fill_blocked')) {
-        bakery_daily_order_set_standing_fill_blocked($db, (int)$dailyOrderId, false);
-    }
-    $db->prepare('UPDATE daily_orders SET notes = NULL WHERE id = ? AND notes = ?')
-        ->execute([(int)$dailyOrderId, 'Customer skipped delivery']);
 
     bakery_portal_record_event($db, BAKERY_OP_PORTAL_DELIVERY_UNSKIPPED,
         $customer['name'] . ' restored delivery ' . $date,
@@ -1413,6 +1437,7 @@ function bakery_customer_unskip_delivery(PDO $db, array $customer, $date) {
             'metadata' => ['restored_from_standing' => true],
         ]
     );
+    bakery_customer_notify_delivery_restored($db, $customer, $date, (int)$dailyOrderId);
 
     return ['date' => $date, 'skipped' => false, 'daily_order_id' => (int)$dailyOrderId];
 }
@@ -1480,31 +1505,55 @@ function bakery_customer_remove_pause_range(PDO $db, array $customer, $pauseId) 
         throw new InvalidArgumentException('Pause not found');
     }
 
-    $db->prepare('DELETE FROM customer_delivery_pauses WHERE id = ? AND customer_id = ?')
-        ->execute([$pauseId, $customerId]);
-    bakery_customer_delivery_blocks_forget();
-
     bakery_portal_ensure_cutoff_helpers();
-    $cursor = (string)$row['pause_start'] < date('Y-m-d') ? date('Y-m-d') : (string)$row['pause_start'];
+    $pauseStart = (string)$row['pause_start'];
     $pauseEnd = (string)$row['pause_end'];
-    while ($cursor <= $pauseEnd) {
-        bakery_portal_assert_customer_write_open($cursor);
-        $cursor = date('Y-m-d', strtotime($cursor . ' +1 day'));
+    $lastClosed = bakery_portal_last_closed_delivery_date();
+
+    if ($pauseEnd <= $lastClosed) {
+        throw new RuntimeException(bakery_portal_cutoff_error($pauseEnd < date('Y-m-d') ? date('Y-m-d') : $pauseEnd));
     }
 
+    if ($pauseStart > $lastClosed) {
+        $cursor = $pauseStart < date('Y-m-d') ? date('Y-m-d') : $pauseStart;
+        while ($cursor <= $pauseEnd) {
+            bakery_portal_assert_customer_write_open($cursor);
+            $cursor = date('Y-m-d', strtotime($cursor . ' +1 day'));
+        }
+        $db->prepare('DELETE FROM customer_delivery_pauses WHERE id = ? AND customer_id = ?')
+            ->execute([$pauseId, $customerId]);
+        bakery_customer_delivery_blocks_forget();
+        bakery_portal_record_event($db, BAKERY_OP_PORTAL_PAUSE_REMOVED,
+            $customer['name'] . ' resumed deliveries (removed pause ' . $pauseStart . ' ' . bakery_locale_range_word() . ' ' . $pauseEnd . ')',
+            $customerId,
+            [
+                'metadata' => [
+                    'pause_id' => $pauseId,
+                    'pause_start' => $pauseStart,
+                    'pause_end' => $pauseEnd,
+                ],
+            ]
+        );
+        return ['pause_id' => $pauseId, 'removed' => true];
+    }
+
+    $db->prepare('UPDATE customer_delivery_pauses SET pause_end = ? WHERE id = ? AND customer_id = ?')
+        ->execute([$lastClosed, $pauseId, $customerId]);
+    bakery_customer_delivery_blocks_forget();
     bakery_portal_record_event($db, BAKERY_OP_PORTAL_PAUSE_REMOVED,
-        $customer['name'] . ' resumed deliveries (removed pause ' . $row['pause_start'] . ' ' . bakery_locale_range_word() . ' ' . $row['pause_end'] . ')',
+        $customer['name'] . ' resumed deliveries after ' . $lastClosed,
         $customerId,
         [
             'metadata' => [
                 'pause_id' => $pauseId,
-                'pause_start' => $row['pause_start'],
-                'pause_end' => $row['pause_end'],
+                'pause_start' => $pauseStart,
+                'pause_end' => $lastClosed,
+                'shortened' => true,
             ],
         ]
     );
 
-    return ['pause_id' => $pauseId, 'removed' => true];
+    return ['pause_id' => $pauseId, 'removed' => false, 'shortened' => true, 'pause_end' => $lastClosed];
 }
 
 /**
@@ -1558,8 +1607,14 @@ function bakery_customer_unpause_week(PDO $db, array $customer, $weekStart) {
     bakery_portal_ensure_cutoff_helpers();
     $cursor = $weekStart < date('Y-m-d') ? date('Y-m-d') : $weekStart;
     while ($cursor <= $weekEnd) {
-        if ($cursor >= date('Y-m-d')) {
-            bakery_portal_assert_customer_write_open($cursor);
+        if ($cursor >= date('Y-m-d') && !bakery_portal_staff_can_override_cutoff()
+            && !bakery_portal_order_is_open($cursor)) {
+            throw new RuntimeException(bakery_portal_text(
+                'portal.error_week_pause_closed',
+                [],
+                'This week can no longer be resumed online. Ask for a change.',
+                'Esta semana ya no se puede reanudar en línea. Pida un cambio.'
+            ));
         }
         $cursor = date('Y-m-d', strtotime($cursor . ' +1 day'));
     }

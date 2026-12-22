@@ -1008,10 +1008,13 @@ function bakery_portal_upcoming_deliveries(PDO $db, $customerId, array $customer
             continue;
         }
 
-        $quantities = $qtyByDate[$date] ?? ($standingByDay[$dow] ?? []);
+        $quantities = $order ? ($qtyByDate[$date] ?? []) : ($standingByDay[$dow] ?? []);
+        $dateLabel = function_exists('bakery_localized_date_label')
+            ? bakery_localized_date_label(new DateTimeImmutable($date . ' 12:00:00'), false, true)
+            : date('l, M j', strtotime($date));
         $deliveries[] = [
             'date' => $date,
-            'label' => date('l, M j', strtotime($date)),
+            'label' => $dateLabel,
             'day_of_week' => $dow,
             'day_label' => $dayLabels[$dow] ?? '',
             'daily_order_id' => $order ? (int)$order['id'] : null,

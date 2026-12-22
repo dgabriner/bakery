@@ -167,6 +167,12 @@
           inputEl.blur();
         }
       });
+
+      window.addEventListener('pagehide', function () {
+        clearTimeout(timer);
+        var qty = parseQty(inputEl);
+        if (qty !== lastSaved) commitQty(qty);
+      });
     });
 
     var addSel = document.getElementById('add-daily-product');
