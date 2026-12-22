@@ -7467,6 +7467,8 @@ return [
     'signup.activity_confirmed_routes' => 'Entregas confirmadas: :count líneas de pedido recurrente, :routes días con ruta',
     'signup.alert_route_title' => 'Cliente nuevo sin ruta: :name',
     'signup.alert_route_detail' => 'Pedidos sin repartidor el :days.',
+    'nav.find_page' => 'Buscar página',
+    'nav.find_page_none' => 'Ninguna página coincide con esa búsqueda.',
 
     'ux.stage.demand' => 'Demanda',
     'ux.stage.production' => 'Producción',
