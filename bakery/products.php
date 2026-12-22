@@ -157,17 +157,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($productId <= 0 || $days === false || $days < 0 || $days > 6) {
                         throw new RuntimeException(bakery_t('products.make_ahead_invalid'));
                     }
-                    $exists = $db->prepare('SELECT id FROM products WHERE id = ?');
+                    $exists = $db->prepare('SELECT id, make_ahead_days FROM products WHERE id = ?');
                     $exists->execute([$productId]);
-                    if (!$exists->fetchColumn()) {
+                    $existing = $exists->fetch(PDO::FETCH_ASSOC);
+                    if (!$existing) {
                         throw new RuntimeException(bakery_t('products.make_ahead_invalid'));
                     }
+                    $oldDays = (int)($existing['make_ahead_days'] ?? 0);
                     $stmt = $db->prepare('UPDATE products SET make_ahead_days = ? WHERE id = ?');
                     $stmt->execute([$days, $productId]);
+                    bakery_audit_product_fields(
+                        $db,
+                        $productId,
+                        ['make_ahead_days' => $oldDays],
+                        ['make_ahead_days' => $days]
+                    );
                     if (!function_exists('bakery_production_make_ahead_forget')) {
                         require_once __DIR__ . '/includes/production_cadence.php';
                     }
                     bakery_production_make_ahead_forget();
+                    if (function_exists('bakery_production_plan_write_forget')) {
+                        bakery_production_plan_write_forget();
+                    } elseif (is_file(__DIR__ . '/includes/production_plan.php')) {
+                        require_once __DIR__ . '/includes/production_plan.php';
+                        bakery_production_plan_write_forget();
+                    }
                     header('Location: products.php?success=make_ahead');
                     exit;
                 } catch (Exception $e) {

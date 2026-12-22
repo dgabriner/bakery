@@ -8,6 +8,7 @@ require_once 'includes/database.php';
 require_once 'includes/customer_order_mutations.php';
 require_once 'includes/product_inventory.php';
 require_once 'includes/demand_review.php';
+if (in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true) && function_exists('bakery_demand_review_memo_enable')) { bakery_demand_review_memo_enable(); }
 
 // Set page title
 $page_title = bakery_t('page.product_distribution');

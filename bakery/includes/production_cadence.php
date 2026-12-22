@@ -347,7 +347,7 @@ function bakery_production_make_ahead_window(int $days, string $deliveryDate): ?
  */
 function &bakery_production_make_ahead_cache(): array
 {
-    static $cache = ['days' => null, 'ahead' => []];
+    static $cache = ['days' => null, 'ahead' => [], 'demand' => []];
     return $cache;
 }
 
@@ -356,6 +356,10 @@ function bakery_production_make_ahead_forget(): void
     $cache = &bakery_production_make_ahead_cache();
     $cache['days'] = null;
     $cache['ahead'] = [];
+    $cache['demand'] = [];
+    if (function_exists('bakery_production_plan_read_forget')) {
+        bakery_production_plan_read_forget();
+    }
 }
 
 /**
@@ -406,6 +410,7 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
     }
     $daysMap = bakery_production_make_ahead_days_map($db);
     if ($daysMap === []) {
+        $cache['ahead'][$bakeDate] = [];
         return [];
     }
     if (!function_exists('bakery_operating_demand_by_product')) {
@@ -429,12 +434,16 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
         }
     }
     if ($windows === []) {
+        $cache['ahead'][$bakeDate] = [];
         return [];
     }
 
     $demandByDate = [];
     foreach (array_keys($neededDates) as $coverDate) {
-        $demandByDate[$coverDate] = bakery_operating_demand_by_product($db, $coverDate);
+        if (!isset($cache['demand'][$coverDate])) {
+            $cache['demand'][$coverDate] = bakery_operating_demand_by_product($db, $coverDate);
+        }
+        $demandByDate[$coverDate] = $cache['demand'][$coverDate];
     }
 
     $out = [];
