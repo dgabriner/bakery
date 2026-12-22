@@ -19,6 +19,7 @@ require_once $root . '/includes/i18n.php';
 require_once $root . '/includes/baker_day.php';
 require_once $root . '/includes/ingredient_requirements.php';
 require_once $root . '/includes/production_cadence.php';
+require_once $root . '/includes/production_plan.php';
 require_once $root . '/includes/admin_workspace_mode.php';
 
 $_SESSION['user_id'] = 1;
@@ -531,6 +532,9 @@ $fridayCleanup = static function () use ($db, $fridayCover, $conchaId, $fridayCu
     foreach ($fridayCover as $coverDate) {
         $db->prepare('DELETE FROM daily_order_items WHERE daily_order_id IN (SELECT id FROM daily_orders WHERE order_date = ? AND customer_id = ?)')->execute([$coverDate, $fridayCustomer]);
         $db->prepare('DELETE FROM daily_orders WHERE order_date = ? AND customer_id = ?')->execute([$coverDate, $fridayCustomer]);
+        if (table_exists($db, 'product_inventory_days')) {
+            $db->prepare('DELETE FROM product_inventory_days WHERE delivery_date = ? AND product_id = ?')->execute([$coverDate, $conchaId]);
+        }
     }
     foreach ($fridayStanding as $row) {
         $db->prepare('DELETE FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?')
@@ -551,6 +555,18 @@ $fridayCleanup = static function () use ($db, $fridayCover, $conchaId, $fridayCu
 
 try {
     $fridayCleanup();
+    $otherStanding = $db->prepare('SELECT customer_id, product_id, day_of_week, quantity FROM standing_orders WHERE product_id = ? AND day_of_week IN (1, 6, 7) AND customer_id <> ?');
+    $otherStanding->execute([$conchaId, $fridayCustomer]);
+    foreach ($otherStanding->fetchAll(PDO::FETCH_ASSOC) as $otherRow) {
+        $fridayStanding[] = [
+            'customer_id' => (int)$otherRow['customer_id'],
+            'product_id' => (int)$otherRow['product_id'],
+            'day_of_week' => (int)$otherRow['day_of_week'],
+            'quantity' => (int)$otherRow['quantity'],
+        ];
+        $db->prepare('DELETE FROM standing_orders WHERE customer_id = ? AND product_id = ? AND day_of_week = ?')
+            ->execute([(int)$otherRow['customer_id'], (int)$otherRow['product_id'], (int)$otherRow['day_of_week']]);
+    }
     $want = ['2026-12-12' => 300, '2026-12-13' => 220, '2026-12-14' => 260];
     foreach ($want as $coverDate => $qty) {
         $day = (int)date('N', strtotime($coverDate));
@@ -581,19 +597,39 @@ try {
     bakery_production_make_ahead_forget();
     $cache = &bakery_baker_day_bake_list_cache();
     $cache = [];
+    $satBake = bakery_production_bake_list($db, '2026-12-12');
+    $satItem = null;
+    foreach ($satBake['items'] ?? [] as $satRow) {
+        if ((int)($satRow['product_id'] ?? 0) === $conchaId) {
+            $satItem = $satRow;
+            break;
+        }
+    }
+    assert_true(is_array($satItem), 'Saturday bake list includes the make-ahead concha');
+    $satPooled = (int)($satItem['ahead_quantity'] ?? $satItem['bake_quantity'] ?? -1);
+    assert_eq(780, (int)($satItem['bake_quantity'] ?? -1), 'Saturday bake_quantity is the pooled Friday bake of 780');
+    assert_eq(780, $satPooled, 'Saturday ahead_quantity matches the pooled bake of 780');
+    if (table_exists($db, 'product_inventory_days')) {
+        $satNeed = (int)(bakery_operating_demand_by_product($db, '2026-12-12')['by_product'][$conchaId] ?? 0);
+        $db->prepare('DELETE FROM product_inventory_days WHERE delivery_date = ? AND product_id = ?')->execute(['2026-12-12', $conchaId]);
+        $db->prepare('INSERT INTO product_inventory_days (delivery_date, product_id, available_quantity, produced_quantity, loaded_quantity) VALUES (?, ?, ?, 0, 0)')
+            ->execute(['2026-12-12', $conchaId, max(0, $satNeed)]);
+    }
     $fridayView = bakery_baker_day_view($db, '2026-12-12', null, false);
     $split = $fridayView['bake_splits'][$conchaId] ?? null;
     assert_true(is_array($split), 'Friday bake lists a split for make-ahead conchas');
     $labels = [];
-    $sum = 0;
+    $partQty = [];
     foreach (($split['parts'] ?? []) as $part) {
         $labels[] = (string)$part['label'];
-        $sum += (int)$part['quantity'];
+        $partQty[] = (int)$part['quantity'];
     }
     assert_eq(['Sat', 'Sun', 'Mon'], $labels, 'the Friday concha split names Sat, Sun, and Mon');
-    assert_eq($sum, (int)($split['total'] ?? -1), 'the Sat Sun Mon parts add up to the bake total');
-    assert_true(strpos((string)($split['text'] ?? ''), 'Sat') !== false && strpos((string)$split['text'], 'Sun') !== false && strpos((string)$split['text'], 'Mon') !== false, 'the bake split text shows Sat + Sun + Mon');
-    assert_true(strpos((string)$split['text'], (string)$sum) !== false, 'the bake split text ends with the bake total');
+    assert_eq([300, 220, 260], $partQty, 'the Friday concha split parts are 300, 220, and 260');
+    assert_eq(780, (int)($split['total'] ?? -1), 'the Friday concha split total is 780');
+    assert_eq(780, $satPooled, 'the split total equals Saturday bake-list pooled quantity');
+    assert_true(strpos((string)($split['text'] ?? ''), 'Sat 300') !== false && strpos((string)$split['text'], 'Sun 220') !== false && strpos((string)$split['text'], 'Mon 260') !== false, 'the bake split text shows Sat 300 + Sun 220 + Mon 260');
+    assert_true(strpos((string)$split['text'], '780') !== false, 'the bake split text ends with 780');
     $shapeText = '';
     $conchaShort = null;
     $conchaNeeded = 0;
@@ -609,8 +645,26 @@ try {
         }
     }
     assert_eq((string)$split['text'], $shapeText, 'Mix and Shape read the same bake split');
-    assert_true($conchaNeeded > 0 && $conchaMade < $conchaNeeded, 'Friday concha is below the bake target before anything is marked made');
-    assert_true($conchaShort === true, 'Baker Day sets short_flag when made is below the bake target');
+    assert_true($conchaNeeded > 0 && $conchaMade === 0, 'Friday concha has a bake target and nothing made yet');
+    $handlerQuiet = bakery_exception_desk_product_shortages($db, '2026-12-12', [$conchaId]);
+    assert_eq([], $handlerQuiet, 'the shortage handler stays quiet when Saturday stock already covers demand');
+    assert_true($conchaShort === false, 'nothing made yet is not flagged when the shortage handler is quiet');
+    if (table_exists($db, 'product_inventory_days')) {
+        $db->prepare('UPDATE product_inventory_days SET available_quantity = 0, loaded_quantity = 0 WHERE delivery_date = ? AND product_id = ?')
+            ->execute(['2026-12-12', $conchaId]);
+    }
+    $handlerShort = bakery_exception_desk_product_shortages($db, '2026-12-12', [$conchaId]);
+    assert_true($handlerShort !== [], 'the shortage handler reports a Saturday concha shortage when stock is empty');
+    $shortView = bakery_baker_day_view($db, '2026-12-12', null, false);
+    $handlerFlag = null;
+    foreach ($shortView['batches'] as $batch) {
+        foreach ($batch['products'] as $product) {
+            if ((int)$product['product_id'] === $conchaId) {
+                $handlerFlag = !empty($product['short_flag']);
+            }
+        }
+    }
+    assert_true($handlerFlag === true, 'Baker Day sets short_flag when the shortage handler reports a shortage');
     $christmasView = bakery_baker_day_view($db, '2026-12-26', null, false);
     $holidayNames = array_column($christmasView['holidays'] ?? [], 'name');
     assert_true(in_array('Christmas', $holidayNames, true) || in_array('Navidad', $holidayNames, true), 'a Friday Christmas bake shows a holiday chip on Saturday');
@@ -664,6 +718,26 @@ try {
         $byWhen = bakery_baker_day_by_when($db, '2026-12-12');
         assert_true(is_array($byWhen), 'the by-when line appears when driver clock-ins exist');
         assert_eq(315, (int)($byWhen['median_minutes'] ?? -1), 'the by-when median of 5:00, 5:10, 5:20, and 5:40 is 5:15');
+        $savedRoute = null;
+        if (table_exists($db, 'route_load_settings')) {
+            $savedRoute = $db->query('SELECT * FROM route_load_settings WHERE id = 1')->fetch(PDO::FETCH_ASSOC) ?: null;
+            try {
+                $db->exec('DELETE FROM route_load_settings WHERE id = 1');
+                $noRoute = bakery_baker_day_by_when($db, '2026-12-12');
+                assert_eq('', (string)($noRoute['route_start_label'] ?? 'missing'), 'no saved route_load_settings row drops the route-start half');
+                $db->prepare('INSERT INTO route_load_settings (id, route_start) VALUES (1, ?)')->execute(['06:40:00']);
+                $setRoute = bakery_baker_day_by_when($db, '2026-12-12');
+                assert_true((string)($setRoute['route_start_label'] ?? '') !== '', 'a saved non-empty route_start shows beside the driver median');
+            } finally {
+                $db->exec('DELETE FROM route_load_settings WHERE id = 1');
+                if (is_array($savedRoute)) {
+                    $cols = array_keys($savedRoute);
+                    $marks = implode(',', array_fill(0, count($cols), '?'));
+                    $db->prepare('INSERT INTO route_load_settings (`' . implode('`,`', $cols) . '`) VALUES (' . $marks . ')')
+                        ->execute(array_values($savedRoute));
+                }
+            }
+        }
         $emptyWhen = bakery_baker_day_by_when($db, '2026-12-16');
         assert_true($emptyWhen === null, 'a weekday with no driver clock-ins shows no by-when line');
     } else {
@@ -765,6 +839,13 @@ assert_true(strpos($pageSource, '// inventory-tab: button') !== false, 'Baker Da
 assert_true(strpos($pageSource, '// inventory-tab: panel') !== false, 'Baker Day marks the inventory tab panel hook');
 assert_true(strpos($pageSource, '// inventory-tab: post') !== false, 'Baker Day marks the inventory tab POST hook');
 assert_true(strpos($pageSource, "\$craftRole !== 'administrator'") !== false, 'plan edits check the administrator role');
+assert_true(strpos($pageSource, "Drivers usually start about :time") !== false, 'Baker Day keeps the English driver-start fallback');
+assert_true(strpos($pageSource, 'Los conductores suelen empezar hacia las :time') !== false, 'Baker Day keeps the Spanish driver-start fallback');
+assert_true(strpos($pageSource, "'Short?'") !== false && strpos($pageSource, "'¿Falta?'") !== false, 'Baker Day keeps the English and Spanish short-flag fallbacks');
+$helperSource = (string)file_get_contents($root . '/includes/baker_day.php');
+assert_true(strpos($helperSource, 'function bakery_baker_day_label') !== false, 'Baker Day keeps the English and Spanish label fallbacks');
+assert_true(strpos($helperSource, 'bakery_exception_desk_product_shortages') !== false, 'Baker Day shortage flags read the exception-desk handler');
+assert_true(strpos($helperSource, '$neededNow > 0 && $madeNow < $neededNow') === false, 'Baker Day does not flag Short? merely because nothing is made yet');
 
 $roleBaker = (int)$db->query("SELECT id FROM roles WHERE slug = 'baker' LIMIT 1")->fetchColumn();
 if ($roleBaker <= 0) {
@@ -896,6 +977,14 @@ assert_true(
 
 $loginAs($adminCode, $adminCookie);
 $adminPage = $http('http://127.0.0.1:' . $port . '/baker_day.php?date=' . rawurlencode($postDate) . '&stage=mix', null, $adminCookie);
+assert_true(strpos($adminPage['body'], 'bd-bake-splits') !== false, 'stage=mix still renders the Mix bake-split block');
+$inventoryPage = $http('http://127.0.0.1:' . $port . '/baker_day.php?date=' . rawurlencode($postDate) . '&stage=inventory', null, $adminCookie);
+assert_true(strpos($inventoryPage['body'], 'bd-screen') !== false, 'stage=inventory still renders Baker Day');
+assert_true(strpos($inventoryPage['body'], 'bd-bake-splits') === false, 'stage=inventory renders without the Mix bake-split block');
+assert_true(strpos($inventoryPage['body'], 'bd-shapes') === false, 'stage=inventory renders without the Shape block');
+assert_true(strpos($inventoryPage['body'], 'bd-pack-view') === false, 'stage=inventory renders without the Pack block');
+assert_true(strpos($inventoryPage['body'], 'class="bd-add"') === false, 'stage=inventory hides the admin add-dough form');
+assert_true(strpos($inventoryPage['body'], 'bd-progress__cta') === false, 'stage=inventory hides the all-done banner');
 $adminPost = $http('http://127.0.0.1:' . $port . '/baker_day.php', [
     'csrf_token' => $csrfFrom($adminPage['body']),
     'action' => 'set_batches',

@@ -1286,9 +1286,7 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
         foreach ($batchForSplit['products'] as &$prodForSplit) {
             $splitPid = (int)$prodForSplit['product_id'];
             $prodForSplit['bake_split_text'] = (string)($bakeSplits[$splitPid]['text'] ?? '');
-            $madeNow = max(0, (int)($prodForSplit['made_quantity'] ?? 0));
-            $neededNow = max(0, (int)($prodForSplit['planned_quantity'] ?? 0));
-            $prodForSplit['short_flag'] = isset($shortageIds[$splitPid]) || ($neededNow > 0 && $madeNow < $neededNow);
+            $prodForSplit['short_flag'] = isset($shortageIds[$splitPid]);
         }
         unset($prodForSplit);
     }
@@ -1704,10 +1702,6 @@ function bakery_baker_day_bake_cover_dates(string $deliveryDate): array
             $dates[(string)$coverDate] = true;
         }
     }
-    if (function_exists('bakery_production_make_ahead_window')) {
-        // Make-ahead windows are product-specific; the cadence legs already
-        // name the usual bake. Extra make-ahead dates are added by the split.
-    }
     if ($dates === []) {
         $dates[$deliveryDate] = true;
     }
@@ -1897,9 +1891,10 @@ function bakery_baker_day_by_when(PDO $db, string $deliveryDate): ?array
         : sprintf('%d:%02d', intdiv($median, 60), $median % 60);
 
     $routeLabel = '';
-    if (function_exists('bakery_route_load_ready') && bakery_route_load_ready($db)) {
-        $settings = bakery_route_load_settings($db);
-        $routeStart = trim((string)($settings['route_start'] ?? ''));
+    if (function_exists('table_exists') && table_exists($db, 'route_load_settings')
+        && function_exists('column_exists') && column_exists($db, 'route_load_settings', 'route_start')) {
+        $savedRoute = $db->query('SELECT route_start FROM route_load_settings WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
+        $routeStart = is_array($savedRoute) ? trim((string)($savedRoute['route_start'] ?? '')) : '';
         if ($routeStart !== '') {
             $routeLabel = function_exists('bakery_locale_time')
                 ? bakery_locale_time('2000-01-01 ' . $routeStart)

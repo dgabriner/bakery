@@ -428,9 +428,7 @@ require_once 'includes/nav.php';
         <?php if ($bakeHolidays !== []): ?>
             <p class="bd-holiday-row">
                 <?php foreach ($bakeHolidays as $holidayChip): ?>
-                    <span class="bd-holiday-chip"><?php echo bakery_ui_h(bakery_baker_day_label('baker_day.holiday_chip', [
-                        'name' => (string)$holidayChip['name'],
-                    ], ':name', ':name')); ?></span>
+                    <span class="bd-holiday-chip"><?php echo bakery_ui_h((string)$holidayChip['name']); ?></span>
                 <?php endforeach; ?>
             </p>
         <?php endif; ?>
@@ -514,7 +512,7 @@ require_once 'includes/nav.php';
                 <div class="bd-progress__track" role="progressbar" aria-valuemin="0" aria-valuemax="<?php echo (int)$progress['target_units']; ?>" aria-valuenow="<?php echo (int)$progress['made_units']; ?>">
                     <span class="bd-progress__fill" id="bdProgressFill" style="width: <?php echo (int)$progress['percent']; ?>%;"></span>
                 </div>
-                <?php if (!empty($progress['all_complete']) && $stage !== 'pack'): ?>
+                <?php if (!empty($progress['all_complete']) && ($stage === 'mix' || $stage === 'shape')): ?>
                     <a class="bd-progress__cta" href="<?php echo htmlspecialchars($bdHref($selectedDate, 'pack'), ENT_QUOTES, 'UTF-8'); ?>">
                         <?php bakery_te('baker_day.next_pack_cta'); ?> &rarr;
                     </a>
@@ -1460,7 +1458,7 @@ require_once 'includes/nav.php';
     <?php endif; ?>
     <?php // inventory-tab: panel ?>
 
-    <?php if ($craftRole === 'administrator' && $stage !== 'pack' && $view['addable'] !== []): ?>
+    <?php if ($craftRole === 'administrator' && ($stage === 'mix' || $stage === 'shape') && $view['addable'] !== []): ?>
         <form method="post" action="baker_day.php" class="bd-add">
             <?php echo bakery_csrf_field(); ?>
             <input type="hidden" name="action" value="add_dough">
