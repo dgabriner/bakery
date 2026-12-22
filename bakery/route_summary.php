@@ -1,5 +1,5 @@
 <?php
-/** Route Summary — photo-first day review for the Route Manager. */
+/** Route Summary: each driver's day in delivery order, with photos, drive time and time in store. */
 define('ACCESS_ALLOWED', true);
 require_once 'includes/config.php';
 require_once 'includes/database.php';
@@ -42,7 +42,7 @@ require_once 'includes/nav.php';
     <div class="rs-header__copy">
       <p class="rs-eyebrow"><?php bakery_te('route_summary.eyebrow'); ?></p>
       <h1><?php bakery_te('page.route_summary'); ?></h1>
-      <p class="rs-subtitle"><?php bakery_te('route_summary.subtitle'); ?></p>
+      <p class="rs-subtitle"><?php bakery_te('route_summary.subtitle_timeline'); ?></p>
     </div>
     <div class="rs-header__actions">
       <a class="sf-btn sf-btn--outline" href="<?php echo htmlspecialchars(BASE_URL . 'route_photo_journey.php?date=' . urlencode($selectedDate)); ?>"><?php bakery_te('page.route_photo_journey'); ?></a>
@@ -112,76 +112,120 @@ require_once 'includes/nav.php';
       <p><?php bakery_te('route_summary.no_matches_body'); ?></p>
     </section>
   <?php else: ?>
+    <p class="rs-help"><?php bakery_te('route_summary.time_help'); ?></p>
+    <div class="rs-drivers">
     <?php foreach ($day['drivers'] as $driver): ?>
+      <?php
+        $clock = $driver['clock'];
+        $clockParts = [];
+        if ($clock['first_at'] !== null && (int)$clock['span_minutes'] > 0) {
+            $clockParts[] = bakery_t('route_summary.day_span', [
+                'start' => bakery_route_summary_format_time($clock['first_at']),
+                'end' => bakery_route_summary_format_time($clock['last_at']),
+                'duration' => bakery_route_summary_duration_label((int)$clock['span_minutes']),
+            ]);
+        }
+        if ((int)$clock['store_stops'] > 0) {
+            $clockParts[] = bakery_t('route_summary.day_store', ['duration' => bakery_route_summary_duration_label((int)$clock['store_minutes'])]);
+        }
+        if ((int)$clock['drives'] > 0) {
+            $clockParts[] = bakery_t('route_summary.day_drive', ['duration' => bakery_route_summary_duration_label((int)$clock['drive_minutes'])]);
+        }
+        $groups = ['visited' => [], 'waiting' => []];
+        foreach ($driver['stops'] as $stop) {
+            $groups[$stop['visit_number'] !== null ? 'visited' : 'waiting'][] = $stop;
+        }
+      ?>
       <section class="rs-driver" aria-labelledby="rs-driver-<?php echo (int)$driver['id']; ?>">
         <header class="rs-driver__head">
-          <div>
-            <h2 id="rs-driver-<?php echo (int)$driver['id']; ?>"><?php echo htmlspecialchars((string)$driver['name']); ?></h2>
-            <p><?php echo (int)$driver['stop_count']; ?> <?php bakery_te('route_summary.stops'); ?> · <?php echo htmlspecialchars(bakery_route_summary_format_money((float)$driver['sold'])); ?> · <?php echo (int)$driver['pod_photo_count']; ?> <?php bakery_te('route_summary.proof_photos'); ?><?php if ((int)$driver['arrival_only'] > 0): ?> · <?php echo (int)$driver['arrival_only']; ?> <?php bakery_te('route_summary.arrival_only_short'); ?><?php elseif ((int)$driver['missing_photos'] > 0): ?> · <?php echo (int)$driver['missing_photos']; ?> <?php bakery_te('route_summary.missing_short'); ?><?php endif; ?></p>
-          </div>
+          <h2 id="rs-driver-<?php echo (int)$driver['id']; ?>"><?php echo htmlspecialchars((string)$driver['name']); ?></h2>
+          <p><?php echo (int)$driver['stop_count']; ?> <?php bakery_te('route_summary.stops'); ?> · <?php echo htmlspecialchars(bakery_route_summary_format_money((float)$driver['sold'])); ?> · <?php echo (int)$driver['pod_photo_count']; ?> <?php bakery_te('route_summary.proof_photos'); ?><?php if ((int)$driver['arrival_only'] > 0): ?> · <?php echo (int)$driver['arrival_only']; ?> <?php bakery_te('route_summary.arrival_only_short'); ?><?php elseif ((int)$driver['missing_photos'] > 0): ?> · <?php echo (int)$driver['missing_photos']; ?> <?php bakery_te('route_summary.missing_short'); ?><?php endif; ?></p>
         </header>
-        <div class="rs-grid">
-          <?php foreach ($driver['stops'] as $stop): ?>
-            <?php
-              $hero = $stop['hero_photo'];
-              $status = (string)$stop['delivery_status'];
-              $payment = (string)$stop['payment_collection'];
-              $photoPayload = [];
-              foreach ($stop['photos'] as $photo) {
-                  $photoPayload[] = [
-                      'url' => (string)$photo['url'],
-                      'fallback_url' => (string)($photo['fallback_url'] ?? ''),
-                      'photo_type' => bakery_t(bakery_route_summary_photo_type_key((string)$photo['photo_type'])),
-                      'created_at' => bakery_route_summary_format_time($photo['created_at'] ?? null),
-                  ];
-              }
-              $cardLabel = $stop['customer_name'] . ' - ' . bakery_route_summary_format_money((float)$stop['sold_amount']);
-            ?>
-            <?php
-              $visitState = (string)($stop['visit_state'] ?? $status);
-              $visitClass = preg_replace('/[^a-z_]/', '', $visitState) ?: 'pending';
-              $visitKey = bakery_route_summary_visit_status_key($visitState);
-            ?>
-            <article class="rs-card status-<?php echo htmlspecialchars($visitClass); ?><?php echo !empty($stop['arrival_only']) ? ' is-arrival-only' : ''; ?><?php echo $hero ? ' has-photo' : ' no-photo'; ?>" data-stop-id="<?php echo (int)$stop['daily_order_id']; ?>">
-              <button type="button" class="rs-card__photo" data-photos="<?php echo htmlspecialchars(json_encode($photoPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>" data-customer="<?php echo htmlspecialchars((string)$stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php echo htmlspecialchars($hero ? bakery_t('route_summary.view_photos') . ': ' . $cardLabel : $cardLabel); ?>">
-                <?php if ($hero): ?>
-                  <img src="<?php echo htmlspecialchars((string)$hero['url']); ?>" alt="" loading="lazy" data-fallback="<?php echo htmlspecialchars((string)($hero['fallback_url'] ?? '')); ?>" onerror="if(this.dataset.fallback && !this.dataset.tried){this.dataset.tried='1';this.src=this.dataset.fallback;}">
-                  <span class="rs-card__photo-meta">
-                    <span>#<?php echo (int)$stop['route_order']; ?></span>
-                    <span><?php bakery_te(bakery_route_summary_photo_type_key((string)$hero['photo_type'])); ?></span>
-                    <?php if ((int)$stop['photo_count'] > 1): ?>
-                      <span><?php echo (int)$stop['photo_count']; ?> <?php bakery_te('route_summary.photos'); ?></span>
+        <?php if ($clockParts !== []): ?>
+          <p class="rs-driver__clock"><?php echo htmlspecialchars(implode(' · ', $clockParts)); ?></p>
+        <?php endif; ?>
+        <?php foreach ($groups as $groupKey => $groupStops): ?>
+          <?php if ($groupStops === []) { continue; } ?>
+          <?php if ($groupKey === 'waiting'): ?>
+            <h3 class="rs-subhead"><?php bakery_te('route_summary.not_visited'); ?> <span><?php echo count($groupStops); ?></span></h3>
+          <?php endif; ?>
+          <ol class="rs-timeline<?php echo $groupKey === 'waiting' ? ' rs-timeline--waiting' : ''; ?>"<?php echo $groupKey === 'visited' ? ' aria-label="' . htmlspecialchars(bakery_t('route_summary.timeline_label')) . '"' : ''; ?>>
+            <?php foreach ($groupStops as $stop): ?>
+              <?php
+                $hero = $stop['hero_photo'];
+                $status = (string)$stop['delivery_status'];
+                $payment = (string)$stop['payment_collection'];
+                $photoPayload = [];
+                foreach ($stop['photos'] as $photo) {
+                    $photoPayload[] = [
+                        'url' => (string)$photo['url'],
+                        'fallback_url' => (string)($photo['fallback_url'] ?? ''),
+                        'photo_type' => bakery_t(bakery_route_summary_photo_type_key((string)$photo['photo_type'])),
+                        'created_at' => bakery_route_summary_format_time($photo['created_at'] ?? null),
+                    ];
+                }
+                $cardLabel = $stop['customer_name'] . ' - ' . bakery_route_summary_format_money((float)$stop['sold_amount']);
+                $visitState = (string)($stop['visit_state'] ?? $status);
+                $visitClass = preg_replace('/[^a-z_]/', '', $visitState) ?: 'pending';
+                $visitKey = bakery_route_summary_visit_status_key($visitState);
+                $visitNumber = $stop['visit_number'];
+                $routeOrder = (int)$stop['route_order'];
+                $gapLabel = bakery_route_summary_gap_label($stop);
+                $times = [];
+                if ($stop['arrived_at'] !== null) {
+                    $times[] = bakery_t('route_summary.time_arrived', ['time' => bakery_route_summary_format_time($stop['arrived_at'])]);
+                }
+                if ($stop['left_at'] !== null) {
+                    $times[] = bakery_t($status === 'delivered' ? 'route_summary.time_delivered' : 'route_summary.time_left', ['time' => bakery_route_summary_format_time($stop['left_at'])]);
+                }
+              ?>
+              <li class="rs-stop<?php echo $gapLabel !== '' ? ' has-gap' : ''; ?>">
+                <?php if ($gapLabel !== ''): ?>
+                  <p class="rs-gap rs-gap--<?php echo htmlspecialchars((string)$stop['gap_kind']); ?>"><?php echo htmlspecialchars($gapLabel); ?></p>
+                <?php endif; ?>
+                <article class="rs-card status-<?php echo htmlspecialchars($visitClass); ?><?php echo !empty($stop['arrival_only']) ? ' is-arrival-only' : ''; ?><?php echo $hero ? ' has-photo' : ' no-photo'; ?>" data-stop-id="<?php echo (int)$stop['daily_order_id']; ?>">
+                  <button type="button" class="rs-card__photo" data-photos="<?php echo htmlspecialchars(json_encode($photoPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>" data-customer="<?php echo htmlspecialchars((string)$stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php echo htmlspecialchars($hero ? bakery_t('route_summary.view_photos') . ': ' . $cardLabel : $cardLabel); ?>"<?php echo $hero ? '' : ' tabindex="-1"'; ?>>
+                    <?php if ($hero): ?>
+                      <img src="<?php echo htmlspecialchars((string)$hero['url']); ?>" alt="" loading="lazy" data-fallback="<?php echo htmlspecialchars((string)($hero['fallback_url'] ?? '')); ?>" onerror="if(this.dataset.fallback && !this.dataset.tried){this.dataset.tried='1';this.src=this.dataset.fallback;}">
+                      <?php if ((int)$stop['photo_count'] > 1): ?>
+                        <span class="rs-card__photo-count"><?php echo (int)$stop['photo_count']; ?> <?php bakery_te('route_summary.photos'); ?></span>
+                      <?php endif; ?>
+                    <?php else: ?>
+                      <span class="rs-card__placeholder"><?php bakery_te('route_summary.no_photo'); ?></span>
                     <?php endif; ?>
-                  </span>
-                <?php else: ?>
-                  <span class="rs-card__placeholder">
-                    <span class="rs-card__stop-num">#<?php echo (int)$stop['route_order']; ?></span>
-                    <strong><?php bakery_te('route_summary.no_photo'); ?></strong>
-                    <em><?php bakery_te($visitKey); ?></em>
-                  </span>
-                <?php endif; ?>
-              </button>
-              <div class="rs-card__body">
-                <div class="rs-card__title">
-                  <a class="rs-card__customer" href="<?php echo htmlspecialchars(BASE_URL . 'customer_record.php?customer_id=' . (int)$stop['customer_id'] . '&date=' . urlencode($selectedDate)); ?>"><?php echo htmlspecialchars((string)$stop['customer_name']); ?></a>
-                  <span class="rs-status rs-status--<?php echo htmlspecialchars($visitClass); ?>"><?php bakery_te($visitKey); ?></span>
-                </div>
-                <?php if (!empty($stop['arrival_only'])): ?>
-                  <p class="rs-flag"><?php bakery_te('route_summary.arrival_only'); ?></p>
-                <?php endif; ?>
-                <p class="rs-card__sold"><?php echo htmlspecialchars(bakery_route_summary_format_money((float)$stop['sold_amount'])); ?><?php if ((int)$stop['pieces'] > 0): ?> <span>· <?php echo (int)$stop['pieces']; ?> <?php bakery_te('route_summary.stat_pieces'); ?></span><?php endif; ?></p>
-                <p class="rs-card__meta">
-                  <span><?php echo htmlspecialchars((string)$stop['driver_name']); ?></span>
-                  <?php if ($stop['show_time'] !== ''): ?><span><?php echo htmlspecialchars($stop['show_time']); ?></span><?php endif; ?>
-                  <span><?php bakery_te($payment === 'signature' ? 'route_summary.signature' : 'route_summary.cod'); ?></span>
-                  <?php if ((string)$stop['zone'] !== '' && (string)$stop['zone'] !== 'No Zone'): ?><span><?php echo htmlspecialchars((string)$stop['zone']); ?></span><?php endif; ?>
-                </p>
-              </div>
-            </article>
-          <?php endforeach; ?>
-        </div>
+                  </button>
+                  <div class="rs-card__body">
+                    <div class="rs-card__title">
+                      <span class="rs-card__name">
+                        <span class="rs-card__num"><?php echo $visitNumber !== null ? (int)$visitNumber : '#' . $routeOrder; ?></span>
+                        <a class="rs-card__customer" href="<?php echo htmlspecialchars(BASE_URL . 'customer_record.php?customer_id=' . (int)$stop['customer_id'] . '&date=' . urlencode($selectedDate)); ?>"><?php echo htmlspecialchars((string)$stop['customer_name']); ?></a>
+                      </span>
+                      <span class="rs-status rs-status--<?php echo htmlspecialchars($visitClass); ?>"><?php bakery_te($visitKey); ?></span>
+                    </div>
+                    <?php if ($times !== []): ?>
+                      <p class="rs-card__times">
+                        <?php foreach ($times as $timeLabel): ?><span><?php echo htmlspecialchars($timeLabel); ?></span><?php endforeach; ?>
+                        <?php if ($stop['store_minutes'] !== null): ?><strong class="rs-card__stay"><?php echo htmlspecialchars(bakery_t('route_summary.in_store', ['duration' => bakery_route_summary_duration_label((int)$stop['store_minutes'])])); ?></strong><?php endif; ?>
+                      </p>
+                    <?php endif; ?>
+                    <?php if (!empty($stop['arrival_only'])): ?>
+                      <p class="rs-flag"><?php bakery_te('route_summary.arrival_only'); ?></p>
+                    <?php endif; ?>
+                    <p class="rs-card__sold"><?php echo htmlspecialchars(bakery_route_summary_format_money((float)$stop['sold_amount'])); ?><?php if ((int)$stop['pieces'] > 0): ?> <span>· <?php echo (int)$stop['pieces']; ?> <?php bakery_te('route_summary.stat_pieces'); ?></span><?php endif; ?></p>
+                    <p class="rs-card__meta">
+                      <span><?php bakery_te($payment === 'signature' ? 'route_summary.signature' : 'route_summary.cod'); ?></span>
+                      <?php if ((string)$stop['zone'] !== '' && (string)$stop['zone'] !== 'No Zone'): ?><span><?php echo htmlspecialchars((string)$stop['zone']); ?></span><?php endif; ?>
+                      <?php if ($visitNumber !== null && $routeOrder > 0 && $routeOrder !== (int)$visitNumber): ?><span><?php echo htmlspecialchars(bakery_t('route_summary.route_number', ['n' => $routeOrder])); ?></span><?php endif; ?>
+                    </p>
+                  </div>
+                </article>
+              </li>
+            <?php endforeach; ?>
+          </ol>
+        <?php endforeach; ?>
       </section>
     <?php endforeach; ?>
+    </div>
   <?php endif; ?>
 </main>
 
