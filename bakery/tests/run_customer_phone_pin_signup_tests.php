@@ -58,21 +58,23 @@ try {
     // a wholesale account with no portal code stays unclaimed.
     $claimPhone = (string)random_int(3000000000, 3999999999);
     $db->prepare(
-        "INSERT INTO customers (name, phone, pricing_tier, is_active, portal_enabled, portal_code)
-         VALUES (?, ?, 'wholesale', 1, 0, NULL)"
+        "INSERT INTO customers (name, phone, address, pricing_tier, is_active, portal_enabled, portal_code)
+         VALUES (?, ?, '100 Claim Street', 'wholesale', 1, 0, NULL)"
     )->execute(['Phone claim test ' . $claimPhone, '(' . substr($claimPhone, 0, 3) . ') ' . substr($claimPhone, 3, 3) . '-' . substr($claimPhone, 6)]);
     $claimTargetId = (int)$db->lastInsertId();
     try {
         $claim = bakery_portal_sign_in_or_register($db, $claimPhone, '8642');
         phone_pin_test(empty($claim['success']) && bakery_portal_customer_id() !== $claimTargetId, 'signup cannot claim an existing account that has no portal code');
+        phone_pin_test(!empty($claim['store_invite']), 'a store phone tells the owner to ask for an invite link');
+        phone_pin_test(strpos((string)($claim['error'] ?? ''), '415') !== false || strpos((string)($claim['error'] ?? ''), 'store_phone_invite') !== false || strpos((string)($claim['error'] ?? ''), 'tienda') !== false || strpos((string)($claim['error'] ?? ''), 'store') !== false, 'the store invite message names the bakery or the invite');
         $claimRow = $db->prepare('SELECT portal_code, portal_enabled FROM customers WHERE id = ?');
         $claimRow->execute([$claimTargetId]);
         $claimState = $claimRow->fetch(PDO::FETCH_ASSOC) ?: [];
         phone_pin_test(($claimState['portal_code'] ?? null) === null && (int)($claimState['portal_enabled'] ?? 0) === 0, 'refused claim leaves the existing account without a code');
         $withCode = bakery_portal_sign_in_or_register($db, $phone, '1357');
         phone_pin_test(
-            ($claim['error'] ?? 'a') === ($withCode['error'] ?? 'b'),
-            'phone already on file reads the same with or without an existing code'
+            empty($withCode['success']),
+            'phone already on file is still refused when the account already has a code'
         );
     } finally {
         bakery_portal_logout();
