@@ -10,6 +10,7 @@ define('ACCESS_ALLOWED', true);
 
 require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
+require_once __DIR__ . '/includes/portal_command_center.php';
 
 $customer = bakery_portal_require_customer($db);
 $customerId = (int)$customer['id'];
@@ -60,6 +61,7 @@ $catalogI18n = [
     'history_none' => bakery_t('portal.cat_history_none'),
     'history_link' => bakery_t('portal.catalog_complete_history'),
     'saved_delivery' => bakery_t('portal.catalog_saved_delivery'),
+    'add_preview' => bakery_portal_text('portal.catalog_add_preview', [], ':from → :to', ':from → :to'),
     'saved_standing' => bakery_t('portal.catalog_saved_standing'),
     'less' => bakery_t('portal.decrease'),
     'more' => bakery_t('portal.increase'),
@@ -268,7 +270,8 @@ $catalogI18n = [
         ? '<div class="pick-row" data-pick="date">' + deliveries.map(function (d, i) {
             return '<button type="button" class="pick' + (i === 0 ? ' is-on' : '') + '" data-value="' + esc(d.date) + '">' + esc(d.day_label + ' ' + niceDate(d.date)) + '</button>';
           }).join('') + '</div><div class="add-row">' + stepper('qtyDelivery', p.default_quantity) +
-          '<button type="button" class="btn" data-add="delivery">' + esc(t.add_to_delivery) + '</button></div>'
+          '<button type="button" class="btn" data-add="delivery">' + esc(t.add_to_delivery) + '</button></div>' +
+          '<p class="sheet-hint" id="deliveryAddPreview"></p>'
         : '<p class="sheet-hint">' + esc(t.no_deliveries) + '</p>') + '</section>';
       var regularBlock = '<section class="sheet-block"><h3>' + esc(t.add_to_standing_heading) + '</h3>' + (standingDays.length
         ? '<div class="pick-row" data-pick="day">' + standingDays.map(function (d, i) {
@@ -287,6 +290,27 @@ $catalogI18n = [
       document.body.style.overflow = 'hidden';
       var close = sheet.querySelector('[data-close]');
       if (close) close.focus();
+      updateAddPreview();
+      var qtyDelivery = document.getElementById('qtyDelivery');
+      if (qtyDelivery) qtyDelivery.addEventListener('input', updateAddPreview);
+    }
+    function currentExistingQty() {
+      if (!current) return 0;
+      var dateRow = deliveries.find(function (d) { return d.date === picked('date'); });
+      return dateRow && dateRow.quantities ? (parseInt(dateRow.quantities[current.id], 10) || 0) : 0;
+    }
+    function updateAddPreview() {
+      var preview = document.getElementById('deliveryAddPreview');
+      var input = document.getElementById('qtyDelivery');
+      if (!preview || !input || !current) return;
+      var existing = currentExistingQty();
+      var addQty = Math.max(0, parseInt(input.value, 10) || 0);
+      var next = existing + addQty;
+      var label = fill(t.add_preview || ':from → :to', { from: existing, to: next });
+      if (!label || label.indexOf('catalog_add_preview') !== -1) {
+        label = existing + ' → ' + next;
+      }
+      preview.textContent = label;
     }
     function closeSheet() {
       backdrop.classList.remove('is-open');
@@ -317,19 +341,32 @@ $catalogI18n = [
           var btn = sheet.querySelector('[data-add="regular"]');
           if (btn) btn.textContent = fill(t.add_to_standing, { day: pick.textContent });
         }
+        updateAddPreview();
         return;
       }
       var step = e.target.closest('[data-step]');
       if (step) {
         var input = document.getElementById(step.getAttribute('data-for'));
         input.value = Math.min(999, Math.max(1, (parseInt(input.value, 10) || 0) + parseInt(step.getAttribute('data-step'), 10)));
+        updateAddPreview();
         return;
       }
       var add = e.target.closest('[data-add]');
       if (!add || !current) return;
       var product = current;
       var kind = add.getAttribute('data-add');
-      var qty = document.getElementById(kind === 'delivery' ? 'qtyDelivery' : 'qtyRegular').value;
+      var addQty = parseInt(document.getElementById(kind === 'delivery' ? 'qtyDelivery' : 'qtyRegular').value, 10) || 0;
+      var existing = 0;
+      if (kind === 'delivery') {
+        var dateRow = deliveries.find(function (d) { return d.date === picked('date'); });
+        existing = dateRow && dateRow.quantities ? (parseInt(dateRow.quantities[product.id], 10) || 0) : 0;
+      } else {
+        var standing = (product.standing_orders || []).find(function (row) {
+          return String(row.day_of_week) === String(picked('day'));
+        });
+        existing = standing ? (parseInt(standing.quantity, 10) || 0) : 0;
+      }
+      var qty = existing + Math.max(0, addQty);
       add.disabled = true;
       var request = kind === 'delivery'
         ? post('save_daily_item', { date: picked('date'), product_id: product.id, quantity: qty })
@@ -338,6 +375,11 @@ $catalogI18n = [
         if (!res.success) { showToast(res.error || t.add_failed, true); add.disabled = false; return; }
         var r = res.result || {};
         if (kind === 'delivery') {
+          var savedDate = deliveries.find(function (d) { return d.date === picked('date'); });
+          if (savedDate) {
+            savedDate.quantities = savedDate.quantities || {};
+            savedDate.quantities[product.id] = qty;
+          }
           showToast(fill(t.saved_delivery, { product: product.name, quantity: qty, date: niceDate(picked('date')) }));
         } else {
           var day = sheet.querySelector('[data-pick="day"] .pick.is-on');

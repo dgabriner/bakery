@@ -247,6 +247,31 @@
     }
   });
 
+  document.querySelectorAll('.request-day-form').forEach(function (form) {
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var btn = form.querySelector('button[type="submit"]');
+      var message = (form.querySelector('[name="message"]') || {}).value || '';
+      var dayLabel = form.getAttribute('data-day-label') || '';
+      btn.disabled = true;
+      postAction('request_change', {
+        date: form.getAttribute('data-date') || '',
+        message: (dayLabel ? dayLabel + ': ' : '') + message
+      }).then(function (res) {
+        if (res.success) {
+          if (res.confirmation) showConfirmation(res.confirmation);
+          form.reset();
+        } else {
+          showToast(res.error || i18n.save_failed, true);
+        }
+        btn.disabled = false;
+      }).catch(function () {
+        showToast(i18n.network_error, true);
+        btn.disabled = false;
+      });
+    });
+  });
+
   document.querySelectorAll('.add-product-select').forEach(function (sel) {
     sel.addEventListener('change', function () {
       var productId = sel.value;

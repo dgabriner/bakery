@@ -38,7 +38,41 @@ function bakery_customer_delivery_status_meta() {
             'label_key' => 'delivery.status_skipped',
             'message_key' => 'delivery.msg_skipped',
         ],
+        'paused' => [
+            'label_key' => 'delivery.status_paused',
+            'message_key' => 'delivery.msg_paused',
+        ],
+        'failed' => [
+            'label_key' => 'delivery.status_failed',
+            'message_key' => 'delivery.msg_failed',
+        ],
+        'modified' => [
+            'label_key' => 'delivery.status_modified',
+            'message_key' => 'delivery.msg_modified',
+        ],
+        'upcoming' => [
+            'label_key' => 'delivery.status_upcoming',
+            'message_key' => 'delivery.msg_upcoming',
+        ],
     ];
+}
+
+/**
+ * Tone for a customer-facing status key.
+ */
+function bakery_customer_delivery_status_tone($key) {
+    $map = [
+        'delivered' => 'ok',
+        'confirmed' => 'ok',
+        'preparing' => 'warn',
+        'out_for_delivery' => 'info',
+        'skipped' => 'muted',
+        'paused' => 'muted',
+        'failed' => 'danger',
+        'modified' => 'warn',
+        'upcoming' => 'info',
+    ];
+    return $map[(string)$key] ?? 'muted';
 }
 
 /**
@@ -56,15 +90,36 @@ function bakery_customer_delivery_derive_status(array $order, ?array $assignment
 
     $build = static function ($key) use ($meta) {
         $m = $meta[$key] ?? $meta['confirmed'];
+        $label = bakery_t($m['label_key']);
+        if ($label === $m['label_key']) {
+            $fallback = [
+                'upcoming' => 'Upcoming',
+                'modified' => 'Modified',
+                'paused' => 'Paused',
+                'failed' => 'Delivery issue',
+            ];
+            $fallbackEs = [
+                'upcoming' => 'Próxima',
+                'modified' => 'Modificada',
+                'paused' => 'Pausada',
+                'failed' => 'Problema con la entrega',
+            ];
+            $spanish = function_exists('bakery_locale') && bakery_locale() === 'es';
+            $label = $spanish ? ($fallbackEs[$key] ?? $key) : ($fallback[$key] ?? $key);
+        }
         return [
             'key' => $key,
-            'label' => bakery_t($m['label_key']),
+            'label' => $label,
             'message' => bakery_t($m['message_key']),
+            'tone' => bakery_customer_delivery_status_tone($key),
         ];
     };
 
     if ($assignStatus === 'cancelled') {
         return $build('skipped');
+    }
+    if ($assignStatus === 'failed') {
+        return $build('failed');
     }
 
     if ($confirmed || $assignStatus === 'delivered'
@@ -80,22 +135,86 @@ function bakery_customer_delivery_derive_status(array $order, ?array $assignment
         return $build('preparing');
     }
 
-    return $build('confirmed');
+    if ($orderStatus === 'confirmed') {
+        return $build('confirmed');
+    }
+
+    return $build('upcoming');
 }
 
-/** Customer-facing status including portal skip records. */
+/**
+ * Customer-facing status including portal skip and pause records.
+ *
+ * @param array<string, mixed> $order daily_orders row, optionally with paused/skipped flags
+ * @param array<string, mixed>|null $assignment
+ * @return array{key:string,label:string,message:string,tone:string}
+ */
 function bakery_customer_delivery_public_status(PDO $db, array $order, ?array $assignment) {
-    if (function_exists('bakery_customer_delivery_is_skipped')
-        && !empty($order['customer_id']) && !empty($order['order_date'])
-        && bakery_customer_delivery_is_skipped($db, (int)$order['customer_id'], (string)$order['order_date'])) {
-        $meta = bakery_customer_delivery_status_meta()['skipped'];
+    $meta = bakery_customer_delivery_status_meta();
+    $build = static function ($key) use ($meta) {
+        $m = $meta[$key] ?? $meta['upcoming'];
+        $label = bakery_t($m['label_key']);
+        if ($label === $m['label_key']) {
+            $fallback = [
+                'upcoming' => 'Upcoming',
+                'modified' => 'Modified',
+                'paused' => 'Paused',
+                'failed' => 'Delivery issue',
+                'skipped' => 'Skipped',
+            ];
+            $fallbackEs = [
+                'upcoming' => 'Próxima',
+                'modified' => 'Modificada',
+                'paused' => 'Pausada',
+                'failed' => 'Problema con la entrega',
+                'skipped' => 'Omitida',
+            ];
+            $spanish = function_exists('bakery_locale') && bakery_locale() === 'es';
+            $label = $spanish ? ($fallbackEs[$key] ?? $key) : ($fallback[$key] ?? $key);
+        }
+        $message = bakery_t($m['message_key']);
+        if ($message === $m['message_key'] && $key === 'paused') {
+            $message = (function_exists('bakery_locale') && bakery_locale() === 'es')
+                ? 'Las entregas están pausadas para esta fecha.'
+                : 'Deliveries are paused for this date.';
+        }
         return [
-            'key' => 'skipped',
-            'label' => bakery_t($meta['label_key']),
-            'message' => bakery_t($meta['message_key']),
+            'key' => $key,
+            'label' => $label,
+            'message' => $message,
+            'tone' => bakery_customer_delivery_status_tone($key),
         ];
+    };
+
+    $customerId = (int)($order['customer_id'] ?? 0);
+    $orderDate = (string)($order['order_date'] ?? '');
+    $skipped = !empty($order['customer_skipped']);
+    $paused = !empty($order['paused']) || !empty($order['range_paused']) || !empty($order['week_paused']);
+    $flagsProvided = array_key_exists('customer_skipped', $order)
+        || array_key_exists('paused', $order)
+        || array_key_exists('range_paused', $order)
+        || array_key_exists('week_paused', $order);
+    if (!$flagsProvided && $customerId > 0 && $orderDate !== '') {
+        if (function_exists('bakery_customer_delivery_is_skipped')) {
+            $skipped = bakery_customer_delivery_is_skipped($db, $customerId, $orderDate);
+        }
+        if (!$skipped && function_exists('bakery_customer_delivery_is_paused')) {
+            $paused = bakery_customer_delivery_is_paused($db, $customerId, $orderDate);
+        }
     }
-    return bakery_customer_delivery_derive_status($order, $assignment);
+    if ($skipped) {
+        return $build('skipped');
+    }
+    if ($paused && empty($order['delivery_confirmed_at'])
+        && !in_array((string)($order['status'] ?? ''), ['delivered', 'invoiced'], true)) {
+        return $build('paused');
+    }
+
+    $status = bakery_customer_delivery_derive_status($order, $assignment);
+    if (($order['state'] ?? '') === 'changed' && in_array($status['key'], ['upcoming', 'confirmed'], true)) {
+        return $build('modified');
+    }
+    return $status;
 }
 
 /**

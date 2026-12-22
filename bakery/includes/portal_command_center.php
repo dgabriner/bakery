@@ -11,6 +11,163 @@ require_once __DIR__ . '/billing.php';
 require_once __DIR__ . '/customer_order_mutations.php';
 require_once __DIR__ . '/customer_delivery.php';
 
+/** Noon the day before delivery, America/Los_Angeles. */
+if (!defined('BAKERY_PORTAL_CUTOFF_HOUR')) {
+    define('BAKERY_PORTAL_CUTOFF_HOUR', 12);
+}
+
+/**
+ * Hour (0–23) when customer changes close on the day before delivery.
+ * A settings helper may override the constant when one already exists.
+ */
+function bakery_portal_cutoff_hour(): int {
+    $hour = (int)BAKERY_PORTAL_CUTOFF_HOUR;
+    if (function_exists('bakery_setting')) {
+        $raw = bakery_setting('portal_cutoff_hour', $hour);
+        if (is_numeric($raw)) {
+            $hour = (int)$raw;
+        }
+    }
+    if ($hour < 0 || $hour > 23) {
+        $hour = 12;
+    }
+    return $hour;
+}
+
+function bakery_portal_timezone(): DateTimeZone {
+    return new DateTimeZone('America/Los_Angeles');
+}
+
+/**
+ * Instant when customer changes close for a delivery date.
+ */
+function bakery_portal_order_cutoff(string $deliveryDate): DateTimeImmutable {
+    $tz = bakery_portal_timezone();
+    $day = DateTimeImmutable::createFromFormat('!Y-m-d', $deliveryDate, $tz);
+    if (!$day || $day->format('Y-m-d') !== $deliveryDate) {
+        throw new InvalidArgumentException('Invalid delivery date');
+    }
+    return $day->modify('-1 day')->setTime(bakery_portal_cutoff_hour(), 0, 0);
+}
+
+/**
+ * True while a customer may still change this delivery.
+ * Open at 11:59 the day before; closed at 12:00 that day and on the delivery day.
+ */
+function bakery_portal_order_is_open(string $deliveryDate, ?DateTimeImmutable $now = null): bool {
+    $tz = bakery_portal_timezone();
+    $now = $now ? $now->setTimezone($tz) : new DateTimeImmutable('now', $tz);
+    return $now < bakery_portal_order_cutoff($deliveryDate);
+}
+
+/**
+ * Customer-facing date label in the current portal language.
+ */
+function bakery_portal_date_label(string $date, string $pattern = 'long'): string {
+    $spanish = function_exists('bakery_locale') && bakery_locale() === 'es';
+    if (class_exists('IntlDateFormatter')) {
+        $fmt = new IntlDateFormatter(
+            $spanish ? 'es_MX' : 'en_US',
+            IntlDateFormatter::NONE,
+            IntlDateFormatter::NONE,
+            'America/Los_Angeles',
+            null,
+            $pattern === 'short'
+                ? ($spanish ? 'EEE d MMM' : 'EEE MMM d')
+                : ($spanish ? "EEEE, d 'de' MMMM" : 'EEEE, MMMM d')
+        );
+        $formatted = $fmt ? $fmt->format(new DateTimeImmutable($date . ' 12:00:00', new DateTimeZone('America/Los_Angeles'))) : false;
+        if (is_string($formatted) && $formatted !== '') {
+            return $formatted;
+        }
+    }
+    $ts = strtotime($date);
+    if ($spanish) {
+        $days = [1 => 'lunes', 2 => 'martes', 3 => 'miércoles', 4 => 'jueves', 5 => 'viernes', 6 => 'sábado', 7 => 'domingo'];
+        $daysShort = [1 => 'lun', 2 => 'mar', 3 => 'mié', 4 => 'jue', 5 => 'vie', 6 => 'sáb', 7 => 'dom'];
+        $months = [1 => 'enero', 2 => 'febrero', 3 => 'marzo', 4 => 'abril', 5 => 'mayo', 6 => 'junio', 7 => 'julio', 8 => 'agosto', 9 => 'septiembre', 10 => 'octubre', 11 => 'noviembre', 12 => 'diciembre'];
+        $monthsShort = [1 => 'ene', 2 => 'feb', 3 => 'mar', 4 => 'abr', 5 => 'may', 6 => 'jun', 7 => 'jul', 8 => 'ago', 9 => 'sep', 10 => 'oct', 11 => 'nov', 12 => 'dic'];
+        $n = (int)date('N', $ts);
+        $m = (int)date('n', $ts);
+        $j = (int)date('j', $ts);
+        if ($pattern === 'short') {
+            return ($daysShort[$n] ?? '') . ' ' . $j . ' ' . ($monthsShort[$m] ?? '');
+        }
+        return ($days[$n] ?? '') . ', ' . $j . ' de ' . ($months[$m] ?? '');
+    }
+    return $pattern === 'short' ? date('D M j', $ts) : date('l, F j', $ts);
+}
+
+/**
+ * Translate a portal string, with a plain fallback until the language files catch up.
+ */
+function bakery_portal_text(string $key, array $params, string $english, string $spanish): string {
+    $text = bakery_t($key, $params);
+    if ($text !== $key) {
+        return $text;
+    }
+    $fallback = (function_exists('bakery_locale') && bakery_locale() === 'es') ? $spanish : $english;
+    foreach ($params as $name => $value) {
+        $token = ltrim((string)$name, ':');
+        if ($token === '') {
+            continue;
+        }
+        $fallback = str_replace(':' . $token, (string)$value, $fallback);
+    }
+    return $fallback;
+}
+
+/** Managers and administrators may still edit after the customer cut-off. */
+function bakery_portal_staff_can_override_cutoff(): bool {
+    if (!function_exists('bakery_current_user') || !function_exists('bakery_user_has_role')) {
+        return false;
+    }
+    $user = bakery_current_user();
+    if (!$user) {
+        return false;
+    }
+    return bakery_user_has_role(['administrator', 'manager']);
+}
+
+/**
+ * Customer-facing cut-off label, for example "Changes close Tue 12:00".
+ */
+function bakery_portal_cutoff_label(string $deliveryDate): string {
+    $cutoff = bakery_portal_order_cutoff($deliveryDate);
+    $when = $cutoff->format('D H:i');
+    $spanish = function_exists('bakery_locale') && bakery_locale() === 'es';
+    if ($spanish) {
+        $days = [1 => 'lun', 2 => 'mar', 3 => 'mié', 4 => 'jue', 5 => 'vie', 6 => 'sáb', 7 => 'dom'];
+        $when = ($days[(int)$cutoff->format('N')] ?? $cutoff->format('D')) . ' ' . $cutoff->format('H:i');
+    }
+    $label = bakery_t('portal.cutoff_label', ['when' => $when]);
+    if ($label === 'portal.cutoff_label') {
+        return ($spanish ? 'Los cambios cierran el ' : 'Changes close ') . $when;
+    }
+    return $label;
+}
+
+/**
+ * Refuse a customer write after the cut-off. Staff sessions skip this check.
+ */
+function bakery_portal_assert_customer_write_open(string $deliveryDate): void {
+    if (bakery_portal_staff_can_override_cutoff()) {
+        return;
+    }
+    if (!bakery_portal_order_is_open($deliveryDate)) {
+        throw new RuntimeException(bakery_t('portal.error_cutoff', [
+            'when' => bakery_portal_cutoff_label($deliveryDate),
+        ]));
+    }
+}
+
+/**
+ * Catalog add: existing quantity plus the amount the store asked to add.
+ */
+function bakery_portal_catalog_next_quantity(int $existing, int $add): int {
+    return max(0, $existing) + max(0, $add);
+}
+
 /**
  * Load a daily order only if it belongs to the authenticated customer.
  *
@@ -71,49 +228,6 @@ function bakery_portal_cmd_assert_delivery_date(PDO $db, $customerId, $date) {
 }
 
 /**
- * Customer-readable delivery status derived from stored operational data.
- *
- * @return array{key:string,label:string,tone:string}
- */
-function bakery_portal_cmd_customer_delivery_status(array $context) {
-    if (!empty($context['paused']) && empty($context['daily_order_id'])) {
-        return ['key' => 'skipped', 'label' => 'Skipped', 'tone' => 'muted'];
-    }
-
-    $assignment = $context['dated_route']['assignment_status'] ?? null;
-    $orderStatus = (string)($context['status'] ?? '');
-
-    if ($assignment === 'cancelled') {
-        return ['key' => 'skipped', 'label' => 'Skipped', 'tone' => 'muted'];
-    }
-    if ($assignment === 'failed') {
-        return ['key' => 'failed', 'label' => 'Delivery issue', 'tone' => 'danger'];
-    }
-    if ($assignment === 'delivered' || $orderStatus === 'delivered' || $orderStatus === 'invoiced') {
-        return ['key' => 'delivered', 'label' => 'Delivered', 'tone' => 'ok'];
-    }
-    if ($assignment === 'in_transit' || $orderStatus === 'out_for_delivery') {
-        return ['key' => 'out_for_delivery', 'label' => 'Out for delivery', 'tone' => 'info'];
-    }
-    if (in_array($orderStatus, ['in_production', 'ready'], true)) {
-        return ['key' => 'preparing', 'label' => 'Preparing', 'tone' => 'warn'];
-    }
-    if ($orderStatus === 'confirmed') {
-        return ['key' => 'confirmed', 'label' => 'Confirmed', 'tone' => 'ok'];
-    }
-
-    $state = (string)($context['state'] ?? '');
-    if ($state === 'changed') {
-        return ['key' => 'modified', 'label' => 'Modified', 'tone' => 'warn'];
-    }
-    if ($state === 'paused') {
-        return ['key' => 'skipped', 'label' => 'Skipped', 'tone' => 'muted'];
-    }
-
-    return ['key' => 'upcoming', 'label' => 'Upcoming', 'tone' => 'info'];
-}
-
-/**
  * Customer-facing status explanation (honest, non-operational).
  */
 function bakery_portal_cmd_delivery_status_message($statusKey) {
@@ -123,6 +237,7 @@ function bakery_portal_cmd_delivery_status_message($statusKey) {
         'out_for_delivery' => 'delivery.msg_out',
         'delivered' => 'delivery.msg_delivered',
         'skipped' => 'delivery.msg_skipped',
+        'paused' => 'delivery.msg_paused',
         'failed' => 'delivery.msg_failed',
         'modified' => 'delivery.msg_modified',
         'upcoming' => 'delivery.msg_upcoming',
@@ -138,8 +253,11 @@ function bakery_portal_cmd_delivery_can_edit($date, array $context) {
     if ($date < date('Y-m-d')) {
         return false;
     }
+    if (!bakery_portal_staff_can_override_cutoff() && !bakery_portal_order_is_open((string)$date)) {
+        return false;
+    }
     if (!empty($context['paused']) || !empty($context['customer_skipped'])
-        || !empty($context['range_paused'])) {
+        || !empty($context['range_paused']) || !empty($context['week_paused'])) {
         return false;
     }
 
@@ -152,24 +270,59 @@ function bakery_portal_cmd_delivery_can_edit($date, array $context) {
     if (in_array($orderStatus, ['in_production', 'ready', 'out_for_delivery', 'delivered', 'invoiced'], true)) {
         return false;
     }
+    if (!empty($context['delivery_confirmed_at'])) {
+        return false;
+    }
 
     return true;
+}
+
+/**
+ * Translated status for one portal delivery card.
+ *
+ * @return array{key:string,label:string,message:string,tone:string}
+ */
+function bakery_portal_cmd_card_status(PDO $db, $customerId, $date, array $context) {
+    $order = [
+        'customer_id' => (int)$customerId,
+        'order_date' => (string)$date,
+        'status' => $context['status'] ?? '',
+        'delivery_confirmed_at' => $context['delivery_confirmed_at'] ?? null,
+        'customer_skipped' => !empty($context['customer_skipped']),
+        'paused' => !empty($context['paused']),
+        'range_paused' => !empty($context['range_paused']),
+        'week_paused' => !empty($context['week_paused']),
+        'state' => $context['state'] ?? '',
+    ];
+    $assignment = [
+        'delivery_status' => $context['dated_route']['assignment_status'] ?? null,
+    ];
+    return bakery_customer_delivery_public_status($db, $order, $assignment);
 }
 
 /**
  * Human label for standing vs daily comparison state.
  */
 function bakery_portal_cmd_schedule_note(array $context) {
+    if (!empty($context['customer_skipped'])) {
+        return bakery_portal_text('portal.delivery_skipped_notice', [], 'You skipped this delivery. Your regular order is unchanged.', 'Omitió esta entrega. Su pedido regular no cambia.');
+    }
+    if (!empty($context['paused']) || !empty($context['range_paused']) || !empty($context['week_paused'])) {
+        return bakery_portal_text('portal.delivery_paused_notice', [], 'Deliveries are paused for this date.', 'Las entregas están pausadas para esta fecha.');
+    }
     $state = (string)($context['state'] ?? '');
     $map = [
-        'matches' => 'Matches your regular order',
-        'changed' => 'Modified from your regular order',
-        'missing_daily' => 'Based on your regular order',
-        'one_off' => 'Custom delivery (not from regular schedule)',
-        'empty_daily' => 'Delivery scheduled with no items yet',
-        'paused' => 'Delivery paused this week',
+        'matches' => ['portal.schedule_matches', 'Matches your regular order', 'Coincide con su pedido regular'],
+        'changed' => ['portal.schedule_changed', 'Modified from your regular order', 'Modificado respecto a su pedido regular'],
+        'missing_daily' => ['portal.schedule_missing_daily', 'Based on your regular order', 'Basado en su pedido regular'],
+        'one_off' => ['portal.schedule_one_off', 'Custom delivery (not from regular schedule)', 'Entrega especial (no viene del pedido regular)'],
+        'empty_daily' => ['portal.schedule_empty_daily', 'Delivery scheduled with no items yet', 'Entrega programada sin productos todavía'],
+        'paused' => ['portal.schedule_paused', 'Delivery paused this week', 'Entrega pausada esta semana'],
     ];
-    return $map[$state] ?? bakery_customer_record_state_label($state);
+    if (isset($map[$state])) {
+        return bakery_portal_text($map[$state][0], [], $map[$state][1], $map[$state][2]);
+    }
+    return bakery_customer_record_state_label($state);
 }
 
 /**
@@ -229,9 +382,23 @@ function bakery_portal_cmd_delivery_total_units(array $context) {
  */
 function bakery_portal_cmd_build_delivery_card(PDO $db, $customerId, $date, array $context) {
     $dateObject = DateTime::createFromFormat('!Y-m-d', $date);
-    $status = bakery_portal_cmd_customer_delivery_status($context);
-    $lines = bakery_portal_cmd_delivery_display_lines($context);
-    $totalUnits = bakery_portal_cmd_delivery_total_units($context);
+    $status = bakery_portal_cmd_card_status($db, $customerId, $date, $context);
+    $blocked = in_array($status['key'], ['skipped', 'paused'], true);
+    $lines = $blocked ? [] : bakery_portal_cmd_delivery_display_lines($context);
+    $totalUnits = 0;
+    foreach ($lines as $line) {
+        $totalUnits += (int)$line['quantity'];
+    }
+    $canEdit = bakery_portal_cmd_delivery_can_edit($date, $context);
+    $isOpen = bakery_portal_order_is_open((string)$date);
+    $cutoff = bakery_portal_order_cutoff((string)$date);
+    $delivered = in_array($status['key'], ['delivered'], true)
+        || in_array((string)($context['status'] ?? ''), ['delivered', 'invoiced'], true)
+        || !empty($context['delivery_confirmed_at']);
+    $canSkip = $canEdit && !$blocked;
+    $canRestore = !empty($context['customer_skipped']) && !$delivered
+        && (bakery_portal_staff_can_override_cutoff() || $isOpen);
+    $canRequest = !$canEdit && !$delivered && $date >= date('Y-m-d');
 
     $progress = null;
     if ($status['key'] === 'out_for_delivery' && !empty($context['daily_order_id'])) {
@@ -259,8 +426,8 @@ function bakery_portal_cmd_build_delivery_card(PDO $db, $customerId, $date, arra
 
     return [
         'date' => $date,
-        'date_label' => $dateObject ? $dateObject->format('l, F j') : $date,
-        'date_short' => $dateObject ? $dateObject->format('D M j') : $date,
+        'date_label' => bakery_portal_date_label((string)$date, 'long'),
+        'date_short' => bakery_portal_date_label((string)$date, 'short'),
         'day_of_week' => (int)($context['day_of_week'] ?? bakery_standing_day_from_date($date)),
         'daily_order_id' => $context['daily_order_id'] ?? null,
         'status' => $status,
@@ -270,20 +437,30 @@ function bakery_portal_cmd_build_delivery_card(PDO $db, $customerId, $date, arra
         'schedule_note' => bakery_portal_cmd_schedule_note($context),
         'lines' => $lines,
         'total_units' => $totalUnits,
-        'can_edit' => bakery_portal_cmd_delivery_can_edit($date, $context),
-        'paused' => !empty($context['paused']),
+        'can_edit' => $canEdit,
+        'cutoff_at' => $cutoff->format(DateTimeInterface::ATOM),
+        'cutoff_label' => bakery_portal_cutoff_label((string)$date),
+        'is_open' => $isOpen,
+        'can_skip' => $canSkip,
+        'can_restore' => $canRestore,
+        'can_request_change' => $canRequest,
+        'paused' => !empty($context['paused']) || !empty($context['customer_skipped'])
+            || !empty($context['range_paused']) || !empty($context['week_paused']),
+        'customer_skipped' => !empty($context['customer_skipped']),
         'delivery_confirmed_at' => $context['delivery_confirmed_at'] ?? null,
         'invoice_number' => !empty($context['daily_order_id'])
             ? bakery_billing_invoice_number((int)$context['daily_order_id'], $date)
             : null,
-        'has_proof' => !empty($context['daily_order_id'])
-            ? bakery_portal_cmd_delivery_has_proof(
-                $db,
-                (int)$context['daily_order_id'],
-                (int)$customerId,
-                $date
-            )
-            : false,
+        'has_proof' => array_key_exists('has_proof', $context)
+            ? !empty($context['has_proof'])
+            : (!empty($context['daily_order_id'])
+                ? bakery_portal_cmd_delivery_has_proof(
+                    $db,
+                    (int)$context['daily_order_id'],
+                    (int)$customerId,
+                    $date
+                )
+                : false),
     ];
 }
 
@@ -334,6 +511,53 @@ function bakery_portal_cmd_prefetch_dated_routes(PDO $db, array $orderIds, $star
     return $routes;
 }
 
+/**
+ * Skip dates for one customer in a range, keyed by Y-m-d.
+ *
+ * @return array<string, true>
+ */
+function bakery_portal_cmd_customer_skip_dates(PDO $db, $customerId, $startDate, $endDate) {
+    $dates = [];
+    if (!table_exists($db, 'customer_delivery_skips')) {
+        return $dates;
+    }
+    $stmt = $db->prepare(
+        'SELECT skip_date FROM customer_delivery_skips
+         WHERE customer_id = ? AND skip_date BETWEEN ? AND ?'
+    );
+    $stmt->execute([(int)$customerId, (string)$startDate, (string)$endDate]);
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $date) {
+        $dates[(string)$date] = true;
+    }
+    return $dates;
+}
+
+/**
+ * Dates inside a vacation pause for one customer, keyed by Y-m-d.
+ *
+ * @return array<string, true>
+ */
+function bakery_portal_cmd_customer_range_pause_dates(PDO $db, $customerId, $startDate, $endDate) {
+    $dates = [];
+    if (!table_exists($db, 'customer_delivery_pauses')) {
+        return $dates;
+    }
+    $stmt = $db->prepare(
+        'SELECT pause_start, pause_end FROM customer_delivery_pauses
+         WHERE customer_id = ? AND pause_end >= ? AND pause_start <= ?'
+    );
+    $stmt->execute([(int)$customerId, (string)$startDate, (string)$endDate]);
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $cursor = max((string)$startDate, (string)$row['pause_start']);
+        $last = min((string)$endDate, (string)$row['pause_end']);
+        while ($cursor <= $last) {
+            $dates[$cursor] = true;
+            $cursor = date('Y-m-d', strtotime($cursor . ' +1 day'));
+        }
+    }
+    return $dates;
+}
+
 function bakery_portal_cmd_schedule_deliveries(PDO $db, $customerId, $daysAhead = 28, $limit = 12) {
     static $cache = [];
     $cacheKey = (int)$customerId . ':' . (int)$daysAhead . ':' . (int)$limit;
@@ -367,6 +591,9 @@ function bakery_portal_cmd_schedule_deliveries(PDO $db, $customerId, $daysAhead 
 
     $itemsByOrderId = bakery_portal_cmd_history_items_by_order($db, $orderIds);
     $routesByOrderDate = bakery_portal_cmd_prefetch_dated_routes($db, $orderIds, $today, $endDate);
+    $skipDates = bakery_portal_cmd_customer_skip_dates($db, $customerId, $today, $endDate);
+    $rangePauseDates = bakery_portal_cmd_customer_range_pause_dates($db, $customerId, $today, $endDate);
+    $proofDates = bakery_portal_cmd_proof_dates($db, $customerId, array_keys($dailyByDate));
 
     for ($offset = 0; $offset <= $daysAhead; $offset++) {
         $date = date('Y-m-d', strtotime($today . ' +' . $offset . ' days'));
@@ -380,7 +607,10 @@ function bakery_portal_cmd_schedule_deliveries(PDO $db, $customerId, $daysAhead 
         }
 
         $weekStart = bakery_week_start_monday($date);
-        $paused = !empty($pausedWeeks[(string)$weekStart]);
+        $weekPaused = !empty($pausedWeeks[(string)$weekStart]);
+        $rangePaused = !empty($rangePauseDates[$date]);
+        $customerSkipped = !empty($skipDates[$date]);
+        $paused = $weekPaused || $rangePaused || $customerSkipped;
 
         try {
             $routeKey = $dailyOrder ? ((int)$dailyOrder['id'] . '|' . $date) : '';
@@ -403,8 +633,12 @@ function bakery_portal_cmd_schedule_deliveries(PDO $db, $customerId, $daysAhead 
         }
 
         $context['paused'] = $paused;
+        $context['week_paused'] = $weekPaused;
+        $context['range_paused'] = $rangePaused;
+        $context['customer_skipped'] = $customerSkipped;
         $context['week_start'] = $weekStart;
         $context['day_of_week'] = $dow;
+        $context['has_proof'] = !empty($proofDates[$date]);
 
         $cards[] = bakery_portal_cmd_build_delivery_card($db, $customerId, $date, $context);
 
@@ -442,7 +676,11 @@ function bakery_portal_cmd_home_deliveries(PDO $db, $customerId) {
     $cards = bakery_portal_cmd_schedule_deliveries($db, $customerId, 42, 20);
     $next = null;
     foreach ($cards as $card) {
-        if ($card['paused'] && empty($card['daily_order_id'])) {
+        $statusKey = (string)($card['status']['key'] ?? '');
+        if (in_array($statusKey, ['skipped', 'paused'], true)) {
+            continue;
+        }
+        if (!empty($card['paused']) && empty($card['daily_order_id'])) {
             continue;
         }
         $next = $card;
@@ -601,7 +839,7 @@ function bakery_portal_cmd_history_row_card(
 
     return [
         'date' => $orderDate,
-        'date_label' => $dateObject ? $dateObject->format('l, F j') : $orderDate,
+        'date_label' => bakery_portal_date_label($orderDate, 'long'),
         'daily_order_id' => $orderId,
         'status' => [
             'key' => $publicStatus['key'],
@@ -614,7 +852,7 @@ function bakery_portal_cmd_history_row_card(
         'variance' => $deliveredUnits - $orderedUnits,
         'delivery_confirmed_at' => $row['delivery_confirmed_at'] ?? null,
         'invoice_number' => bakery_billing_invoice_number($orderId, $orderDate),
-        'has_proof' => bakery_portal_cmd_delivery_has_proof($db, $orderId, (int)$customerId, $orderDate),
+        'has_proof' => !empty($row['has_proof']),
         'display_amount' => isset($row['delivery_order_total']) && $row['delivery_order_total'] !== null
             ? (float)$row['delivery_order_total']
             : (float)($row['total_amount'] ?? 0),
@@ -727,13 +965,19 @@ function bakery_portal_cmd_history_search(PDO $db, $customerId, array $filters =
         : 'COALESCE(SUM(doi.quantity), 0)';
 
     try {
-        $countStmt = $db->prepare("SELECT COUNT(*) FROM daily_orders do WHERE {$whereSql}");
+        $countStmt = $db->prepare("SELECT COUNT(DISTINCT do.order_date) FROM daily_orders do WHERE {$whereSql}");
         $countStmt->execute($params);
         $total = (int)$countStmt->fetchColumn();
 
         $sql = "
             SELECT do.id, do.customer_id, do.order_date, do.status, do.total_amount{$extraCols},
-                   doa.delivery_status AS assignment_delivery_status,
+                   (
+                       SELECT doa.delivery_status
+                       FROM daily_order_assignments doa
+                       WHERE doa.daily_order_id = do.id
+                       ORDER BY (doa.delivery_date = do.order_date) DESC, doa.id DESC
+                       LIMIT 1
+                   ) AS assignment_delivery_status,
                    (
                        SELECT COALESCE(SUM(doi.quantity), 0)
                        FROM daily_order_items doi WHERE doi.daily_order_id = do.id{$goodsSql}
@@ -743,7 +987,6 @@ function bakery_portal_cmd_history_search(PDO $db, $customerId, array $filters =
                        FROM daily_order_items doi WHERE doi.daily_order_id = do.id{$goodsSql}
                    ) AS delivered_units
             FROM daily_orders do
-            LEFT JOIN daily_order_assignments doa ON doa.daily_order_id = do.id
             WHERE {$whereSql}
             ORDER BY do.order_date DESC, do.id DESC
             LIMIT {$limit} OFFSET {$offset}
@@ -751,6 +994,17 @@ function bakery_portal_cmd_history_search(PDO $db, $customerId, array $filters =
         $stmt = $db->prepare($sql);
         $stmt->execute($params);
         $orderRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $seenDates = [];
+        $deduped = [];
+        foreach ($orderRows as $orderRow) {
+            $orderDate = (string)$orderRow['order_date'];
+            if (isset($seenDates[$orderDate])) {
+                continue;
+            }
+            $seenDates[$orderDate] = true;
+            $deduped[] = $orderRow;
+        }
+        $orderRows = $deduped;
     } catch (Throwable $e) {
         error_log('portal_cmd_history_search: ' . $e->getMessage());
         return [
@@ -766,10 +1020,16 @@ function bakery_portal_cmd_history_search(PDO $db, $customerId, array $filters =
         $db,
         array_column($orderRows, 'id')
     );
+    $proofDates = bakery_portal_cmd_proof_dates(
+        $db,
+        (int)$customerId,
+        array_column($orderRows, 'order_date')
+    );
 
     $rows = [];
     foreach ($orderRows as $row) {
         try {
+            $row['has_proof'] = !empty($proofDates[(string)$row['order_date']]);
             $rows[] = bakery_portal_cmd_history_row_card($db, $customerId, $row, $itemsByOrder);
         } catch (Throwable $e) {
             error_log('portal_cmd_history_search row: ' . $e->getMessage());
@@ -782,6 +1042,30 @@ function bakery_portal_cmd_history_search(PDO $db, $customerId, array $filters =
         'start_date' => $startDate,
         'end_date' => $endDate,
     ];
+}
+
+/**
+ * Dates that have a proof photo, from one query.
+ *
+ * @param array<int, string> $dates
+ * @return array<string, true>
+ */
+function bakery_portal_cmd_proof_dates(PDO $db, $customerId, array $dates) {
+    $found = [];
+    $dates = array_values(array_unique(array_filter(array_map('strval', $dates))));
+    if ($dates === [] || !function_exists('table_exists') || !table_exists($db, 'driver_photos')) {
+        return $found;
+    }
+    $placeholders = implode(',', array_fill(0, count($dates), '?'));
+    $stmt = $db->prepare(
+        "SELECT DISTINCT delivery_date FROM driver_photos
+         WHERE customer_id = ? AND delivery_date IN ({$placeholders})"
+    );
+    $stmt->execute(array_merge([(int)$customerId], $dates));
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $date) {
+        $found[(string)$date] = true;
+    }
+    return $found;
 }
 
 /**
@@ -841,14 +1125,6 @@ function bakery_portal_cmd_delivery_photos(PDO $db, $customerId, $dailyOrderId) 
 }
 
 /**
- * Save one dated delivery line for the authenticated customer.
- */
-function bakery_portal_cmd_save_daily_item(PDO $db, array $customer, $date, $productId, $quantity) {
-    bakery_customer_save_daily_line($db, $customer, $date, $productId, $quantity);
-    return bakery_portal_cmd_assert_delivery_date($db, (int)$customer['id'], $date);
-}
-
-/**
  * Use a previous delivery as the starting point for a future dated order.
  *
  * @return array Updated target delivery context
@@ -860,9 +1136,10 @@ function bakery_portal_cmd_apply_reorder(PDO $db, array $customer, $sourceOrderI
         throw new RuntimeException('Source delivery not found');
     }
 
+    bakery_portal_assert_customer_write_open((string)$targetDate);
     $targetContext = bakery_portal_cmd_assert_delivery_date($db, $customerId, $targetDate);
     if (!bakery_portal_cmd_delivery_can_edit($targetDate, $targetContext)) {
-        throw new RuntimeException('Changes are no longer allowed for the target delivery');
+        throw new RuntimeException(bakery_t('portal.changes_locked'));
     }
 
     $itemsStmt = $db->prepare(
