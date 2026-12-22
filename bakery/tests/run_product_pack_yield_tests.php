@@ -18,6 +18,7 @@ require_once $root . '/includes/database.php';
 require_once $root . '/includes/test_target_guard.php';
 require_once $root . '/includes/schema_sql.php';
 require_once $root . '/includes/product_pack_yields.php';
+require_once $root . '/includes/i18n.php';
 
 if (!IS_LOCAL) {
     fwrite(STDERR, "Refusing: tests must run with APP_ENV=local\n");
@@ -248,6 +249,17 @@ if ($colHasBox) {
     $db->prepare('UPDATE product_pack_yields SET pieces_per_box = NULL WHERE product_id = ?')->execute([$conchas]);
     bakery_pack_yields_forget();
 }
+
+echo "\n=== Pack-yield labels in Spanish ===\n";
+bakery_set_locale('en', false);
+$assert(bakery_pack_batch_label($db, $budin, 400) === '10 trays · 400 pcs', 'English Budín label stays 10 trays · 400 pcs');
+bakery_set_locale('es', false);
+$esBudin = bakery_pack_batch_label($db, $budin, 400);
+$assert(strpos($esBudin, '400') !== false, 'Spanish Budín label keeps 400 pieces');
+$assert(strpos($esBudin, 'charola') !== false, 'Spanish Budín label says charola');
+$assert(strpos($esBudin, ' trays') === false && strpos($esBudin, ' pcs') === false, 'Spanish Budín label has no English trays/pcs');
+$assert(bakery_pack_label_text('pack_yield.gal_pcs', ['gal' => '3', 'pcs' => '880'], ':gal gal · :pcs pcs', ':gal gal · :pcs pzas') === '3 gal · 880 pzas', 'Spanish gallon label uses pzas');
+bakery_set_locale('en', false);
 
 echo "\n$pass passed, $fail failed\n";
 exit($fail > 0 ? 1 : 0);

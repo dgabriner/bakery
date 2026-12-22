@@ -483,6 +483,204 @@ function bakery_production_center_action_cut_apply(PDO $db, array $input, ?array
     ];
 }
 
+/**
+ * Translate a Production Center key. Until the integrator adds lang rows,
+ * Spanish pages use the Spanish fallback instead of the English catalog.
+ *
+ * @param array<string, scalar|null> $params
+ */
+function bakery_production_center_copy(string $key, string $en, string $es, array $params = []): string
+{
+    $locale = function_exists('bakery_locale') ? bakery_locale() : 'en';
+    if (function_exists('bakery_i18n_catalog')) {
+        $catalog = bakery_i18n_catalog();
+        if (isset($catalog[$key]) && is_string($catalog[$key]) && $catalog[$key] !== '') {
+            return bakery_t($key, $params);
+        }
+    }
+    $text = $locale === 'es' ? $es : $en;
+    foreach ($params as $name => $value) {
+        $token = ltrim((string)$name, ':');
+        if ($token === '') {
+            continue;
+        }
+        $text = str_replace(':' . $token, (string)$value, $text);
+    }
+    return $text;
+}
+
+function bakery_production_center_copy_e(string $key, string $en, string $es, array $params = []): void
+{
+    echo htmlspecialchars(bakery_production_center_copy($key, $en, $es, $params), ENT_QUOTES, 'UTF-8');
+}
+
+/**
+ * True when the kitchen list and the orders differ by more than 10% or 12 pieces.
+ */
+function bakery_production_center_list_diff_warns(int $listQty, int $orderQty): bool
+{
+    $diff = abs($listQty - $orderQty);
+    if ($diff > 12) {
+        return true;
+    }
+    if ($orderQty <= 0) {
+        return $listQty !== 0;
+    }
+    return $diff > (0.10 * $orderQty);
+}
+
+/**
+ * Delivery days this bake covers for one product.
+ * Friday Pan Dulce covers Saturday, Sunday, and Monday.
+ * A make-ahead product uses its own window when that window is the longer one.
+ *
+ * @return array{bake_date:string,cover_dates:list<string>,pooled:bool}
+ */
+function bakery_production_center_cover_days(PDO $db, string $deliveryDate, int $productId, string $family): array
+{
+    if (!function_exists('bakery_production_cadence_bake_date_for_delivery')) {
+        require_once __DIR__ . '/production_cadence.php';
+    }
+    $bakeDate = bakery_production_cadence_bake_date_for_delivery($family, $deliveryDate) ?: $deliveryDate;
+    $cover = bakery_production_cadence_cover_dates($family, $bakeDate);
+    if ($cover === []) {
+        $cover = [$deliveryDate];
+    }
+    $pooled = count($cover) > 1;
+    $daysMap = bakery_production_make_ahead_days_map($db);
+    if (isset($daysMap[$productId])) {
+        $window = bakery_production_make_ahead_window((int)$daysMap[$productId], $deliveryDate);
+        if ($window !== null && count($window['cover_dates']) > 1) {
+            if (count($cover) <= 1 || $window['cover_dates'] === $cover) {
+                return [
+                    'bake_date' => (string)$window['bake_date'],
+                    'cover_dates' => $window['cover_dates'],
+                    'pooled' => true,
+                ];
+            }
+        }
+    }
+    return [
+        'bake_date' => $bakeDate,
+        'cover_dates' => $cover,
+        'pooled' => $pooled,
+    ];
+}
+
+/**
+ * Laura's list beside the orders for each delivery day this bake covers.
+ *
+ * @param array<int,int> $listByProduct product_id => pieces on her list
+ * @param list<array<string,mixed>> $products
+ * @return list<array<string,mixed>>
+ */
+function bakery_production_center_list_vs_orders(
+    PDO $db,
+    string $deliveryDate,
+    array $listByProduct,
+    array $products,
+    array $demandByDate = []
+): array {
+    $productMeta = [];
+    foreach ($products as $product) {
+        $productMeta[(int)$product['id']] = $product;
+    }
+    $productIds = array_values(array_unique(array_merge(
+        array_map('intval', array_keys($listByProduct)),
+        array_keys($productMeta)
+    )));
+
+    $coverByProduct = [];
+    $neededDates = [];
+    foreach ($productIds as $productId) {
+        if ($productId <= 0) {
+            continue;
+        }
+        $family = bakery_production_cadence_family($productMeta[$productId]['product_line_name'] ?? null);
+        $cover = bakery_production_center_cover_days($db, $deliveryDate, $productId, $family);
+        $coverByProduct[$productId] = $cover;
+        foreach ($cover['cover_dates'] as $coverDate) {
+            $neededDates[$coverDate] = true;
+        }
+    }
+
+    foreach (array_keys($neededDates) as $coverDate) {
+        if (!isset($demandByDate[$coverDate])) {
+            $demandByDate[$coverDate] = bakery_operating_demand_by_product($db, $coverDate);
+        }
+    }
+
+    $rows = [];
+    foreach ($productIds as $productId) {
+        if ($productId <= 0 || !isset($coverByProduct[$productId])) {
+            continue;
+        }
+        $cover = $coverByProduct[$productId];
+        $byDate = [];
+        $orderSum = 0;
+        foreach ($cover['cover_dates'] as $coverDate) {
+            $qty = (int)($demandByDate[$coverDate]['by_product'][$productId] ?? 0);
+            $byDate[$coverDate] = $qty;
+            $orderSum += $qty;
+        }
+        $onList = array_key_exists($productId, $listByProduct);
+        $listQty = $onList ? (int)$listByProduct[$productId] : 0;
+        if (!$onList && $orderSum <= 0) {
+            continue;
+        }
+        $diff = $listQty - $orderSum;
+        $batch = '';
+        if ($onList && $listQty > 0 && function_exists('bakery_pack_batch_label')) {
+            $batch = bakery_pack_batch_label($db, $productId, $listQty);
+        }
+        $rows[] = [
+            'product_id' => $productId,
+            'product_name' => (string)($productMeta[$productId]['name'] ?? ('#' . $productId)),
+            'on_list' => $onList,
+            'list_qty' => $listQty,
+            'batch_label' => $batch,
+            'orders_by_date' => $byDate,
+            'orders_sum' => $orderSum,
+            'pooled' => !empty($cover['pooled']),
+            'bake_date' => (string)$cover['bake_date'],
+            'cover_dates' => $cover['cover_dates'],
+            'diff' => $diff,
+            'warn' => $onList && bakery_production_center_list_diff_warns($listQty, $orderSum),
+        ];
+    }
+    usort($rows, static function (array $a, array $b): int {
+        return strcasecmp((string)$a['product_name'], (string)$b['product_name']);
+    });
+    return $rows;
+}
+
+/**
+ * Who sent the committed list, and when.
+ *
+ * @return array{name:string,at:string,user_id:int}|null
+ */
+function bakery_production_center_commit_sender(PDO $db, ?array $commit): ?array
+{
+    if ($commit === null || empty($commit['committed_at'])) {
+        return null;
+    }
+    $userId = (int)($commit['committed_by_user_id'] ?? 0);
+    $name = '';
+    if ($userId > 0) {
+        $stmt = $db->prepare('SELECT display_name FROM users WHERE id = ? LIMIT 1');
+        $stmt->execute([$userId]);
+        $name = trim((string)$stmt->fetchColumn());
+    }
+    $stamp = function_exists('bakery_format_user_stamp')
+        ? bakery_format_user_stamp(strtotime((string)$commit['committed_at']), 'M j, g:i A')
+        : (string)$commit['committed_at'];
+    return [
+        'name' => $name,
+        'at' => $stamp,
+        'user_id' => $userId,
+    ];
+}
+
 function bakery_production_center_action_commit_plan(PDO $db, array $input, ?array $user, array $context): array
 {
     $postedFocus = bakery_production_center_resolve_focus('', (string)($input['week'] ?? ''), $context['default_date']);
@@ -514,25 +712,104 @@ function bakery_production_center_action_sync_plan_to_demand(PDO $db, array $inp
     if ($syncDate !== $context['selected_date']) {
         throw new InvalidArgumentException('Sync the day you are viewing.');
     }
-    $commitAfter = ((string)($input['commit_after'] ?? '0')) === '1';
+    // Match orders fills gaps only. Sending to bakers is a separate tap.
     $userId = isset($user['id']) ? (int)$user['id'] : null;
-    $result = bakery_production_plan_sync_to_demand($db, $syncDate, $userId, $commitAfter);
+    $result = bakery_production_plan_sync_to_demand($db, $syncDate, $userId, false);
 
-    $notice = $commitAfter
-        ? bakery_t('production_center.sync_committed_notice', [
+    $notice = bakery_production_center_copy(
+        'production_center.match_saved_notice',
+        'Filled :take products from the orders for :date. :keep of your numbers stayed.',
+        'Se llenaron :take productos con los pedidos del :date. Se quedaron :keep números suyos.',
+        [
             'date' => date('l, M j', strtotime($syncDate)),
-            'products' => (int)$result['products_count'],
-            'units' => number_format((int)$result['units_count']),
-        ])
-        : bakery_t('production_center.sync_saved_notice', [
-            'date' => date('l, M j', strtotime($syncDate)),
-            'products' => (int)$result['products_count'],
-            'units' => number_format((int)$result['units_count']),
-        ]);
+            'take' => (int)$result['take_order'],
+            'keep' => (int)$result['keep_list'],
+        ]
+    );
 
     return [
         'response' => 'page',
         'notice' => $notice,
+    ];
+}
+
+function bakery_production_center_action_save_and_send(PDO $db, array $input, ?array $user, array $context): array
+{
+    if (!$context['plan_table_ready']) {
+        throw new RuntimeException('Saved production plans are not installed yet. Run scripts/run_migrations.php first.');
+    }
+    $selectedDate = $context['selected_date'];
+    $allowedProductIds = $context['allowed_product_ids'];
+    $userId = isset($user['id']) ? (int)$user['id'] : null;
+
+    $planned = $input['planned'] ?? [];
+    if (is_array($planned) && $planned !== []) {
+        foreach (array_keys($planned) as $postedDate) {
+            if ((string)$postedDate !== $selectedDate) {
+                throw new InvalidArgumentException('A submitted plan item is outside the selected day.');
+            }
+        }
+        bakery_production_plan_save_targets($db, $planned, $allowedProductIds, $userId);
+    }
+
+    $kitchenNote = trim((string)($input['kitchen_note'] ?? $context['kitchen_note'] ?? ''));
+    if ($kitchenNote !== '') {
+        if (!bakery_pack_yields_ready($db)) {
+            throw new RuntimeException(bakery_t('pan_dulce.err_pack_not_ready'));
+        }
+        $kitchenParse = bakery_pack_parse_kitchen_note($db, $kitchenNote);
+        if ($kitchenParse['by_product'] !== []) {
+            $planQtys = $kitchenParse['by_product'];
+            bakery_production_plan_save_targets($db, [$selectedDate => $planQtys], $allowedProductIds, $userId);
+        }
+    }
+
+    $before = 0;
+    if (bakery_production_plan_commits_ready($db)) {
+        $countStmt = $db->prepare('SELECT COUNT(*) FROM production_plan_commits WHERE delivery_date = ?');
+        $countStmt->execute([$selectedDate]);
+        $before = (int)$countStmt->fetchColumn();
+    }
+
+    $result = bakery_production_plan_commit_working($db, $selectedDate, $userId);
+
+    $after = $before;
+    if (bakery_production_plan_commits_ready($db)) {
+        $countStmt = $db->prepare('SELECT COUNT(*) FROM production_plan_commits WHERE delivery_date = ?');
+        $countStmt->execute([$selectedDate]);
+        $after = (int)$countStmt->fetchColumn();
+    }
+    if ($after !== 1) {
+        throw new RuntimeException('The bake list was not sent.');
+    }
+
+    $commit = bakery_production_plan_commit_get($db, $selectedDate);
+    $sender = bakery_production_center_commit_sender($db, $commit);
+    $who = $sender && $sender['name'] !== '' ? $sender['name'] : bakery_production_center_copy(
+        'production_center.sender_unknown',
+        'a manager',
+        'un encargado'
+    );
+    $when = $sender['at'] ?? '';
+    $notice = bakery_production_center_copy(
+        'production_center.send_notice',
+        'Sent to bakers by :who at :when. :products products · :units pieces.',
+        'Enviado a los panaderos por :who a las :when. :products productos · :units piezas.',
+        [
+            'who' => $who,
+            'when' => $when,
+            'products' => (int)$result['products_count'],
+            'units' => number_format((int)$result['units_count']),
+        ]
+    );
+
+    $view = ((string)($input['view'] ?? '')) === 'list' ? '&view=list' : '';
+    return [
+        'response' => 'redirect',
+        'redirect' => 'production_center.php?date=' . rawurlencode($selectedDate) . $view . '&sent=1',
+        'notice' => $notice,
+        'commits_before' => $before,
+        'commits_after' => $after,
     ];
 }
 
@@ -573,6 +850,8 @@ function bakery_production_center_dispatch(PDO $db, array $input, ?array $user =
             return bakery_production_center_action_commit_plan($db, $input, $user, $context);
         case 'sync_plan_to_demand':
             return bakery_production_center_action_sync_plan_to_demand($db, $input, $user, $context);
+        case 'save_and_send':
+            return bakery_production_center_action_save_and_send($db, $input, $user, $context);
         default:
             throw new InvalidArgumentException('Unknown action');
     }

@@ -813,44 +813,38 @@ function bakery_production_plan_commit_working(PDO $db, string $date, ?int $user
 }
 
 /**
- * Sync saved production_plan_items to current operating demand (standing + dated customer changes),
- * optionally committing immediately so the baker's sheet updates in one action.
+ * What Match orders would change. A saved row, including 0, is Laura's number
+ * and stays. Products with orders and no saved number take the order quantity.
  *
- * @return array{saved:int,committed:bool,products_count:int,units_count:int,delivery_date:string}
+ * @return array{
+ *   take_order:int,
+ *   keep_list:int,
+ *   take_order_ids:list<int>,
+ *   keep_list_ids:list<int>,
+ *   order_quantities:array<int,int>
+ * }
  */
-function bakery_production_plan_sync_to_demand(
-    PDO $db,
-    string $date,
-    ?int $userId = null,
-    bool $commitAfter = false
-): array {
-    // Orders may have changed earlier in this request; pool make-ahead fresh.
-    if (function_exists('bakery_production_make_ahead_forget')) {
-        bakery_production_make_ahead_forget();
-    }
+function bakery_production_plan_match_preview(PDO $db, string $date): array
+{
     $dateObject = DateTime::createFromFormat('!Y-m-d', $date);
     if (!$dateObject || $dateObject->format('Y-m-d') !== $date) {
         throw new InvalidArgumentException('Invalid delivery date');
     }
-    if (!table_exists($db, 'production_plan_items')) {
-        throw new RuntimeException('Saved production plans are not installed. Run database migrations.');
-    }
-
-    $demand = bakery_operating_demand_by_product($db, $date);
-    $byProduct = $demand['by_product'] ?? [];
-    $existing = bakery_production_plan_draft_quantities($db, $date);
     if (!function_exists('bakery_production_make_ahead_bake_map')) {
         require_once __DIR__ . '/production_cadence.php';
     }
+
+    $demand = bakery_operating_demand_by_product($db, $date);
+    $existing = bakery_production_plan_draft_quantities($db, $date);
     $demandByProduct = [];
-    foreach ($byProduct as $productId => $qty) {
+    foreach ($demand['by_product'] ?? [] as $productId => $qty) {
         $demandByProduct[(int)$productId] = max(0, (int)$qty);
     }
     $bakeMap = bakery_production_make_ahead_bake_map($db, $date, $demandByProduct);
     $daysMap = bakery_production_make_ahead_days_map($db);
 
-    $planned = [];
-    $allowed = [];
+    $takeIds = [];
+    $orderQuantities = [];
     foreach ($bakeMap as $productId => $qty) {
         $productId = (int)$productId;
         if ($productId <= 0) {
@@ -861,15 +855,63 @@ function bakery_production_plan_sync_to_demand(
         if (isset($daysMap[$productId]) && $qty <= 0 && $demandQty <= 0 && !array_key_exists($productId, $existing)) {
             continue;
         }
-        $planned[$productId] = $qty;
-        $allowed[$productId] = true;
-    }
-    foreach ($existing as $productId => $oldQty) {
-        $productId = (int)$productId;
-        if ($productId > 0 && !array_key_exists($productId, $planned)) {
-            $planned[$productId] = 0;
-            $allowed[$productId] = true;
+        if (array_key_exists($productId, $existing)) {
+            continue;
         }
+        if ($qty <= 0 && $demandQty <= 0) {
+            continue;
+        }
+        $takeIds[] = $productId;
+        $orderQuantities[$productId] = $qty;
+    }
+
+    $keepIds = [];
+    foreach ($existing as $productId => $unusedQty) {
+        $productId = (int)$productId;
+        if ($productId > 0) {
+            $keepIds[] = $productId;
+        }
+    }
+
+    return [
+        'take_order' => count($takeIds),
+        'keep_list' => count($keepIds),
+        'take_order_ids' => $takeIds,
+        'keep_list_ids' => $keepIds,
+        'order_quantities' => $orderQuantities,
+    ];
+}
+
+/**
+ * Fill products that are not on the saved kitchen list from current orders.
+ * Saved numbers, including an intentional 0, stay exactly as saved.
+ * Does not zero extra rows that orders no longer name.
+ * Commits only when the caller asks; Production Center Match orders does not.
+ *
+ * @return array{saved:int,committed:bool,products_count:int,units_count:int,delivery_date:string,take_order:int,keep_list:int}
+ */
+function bakery_production_plan_sync_to_demand(
+    PDO $db,
+    string $date,
+    ?int $userId = null,
+    bool $commitAfter = false
+): array {
+    $dateObject = DateTime::createFromFormat('!Y-m-d', $date);
+    if (!$dateObject || $dateObject->format('Y-m-d') !== $date) {
+        throw new InvalidArgumentException('Invalid delivery date');
+    }
+    if (!table_exists($db, 'production_plan_items')) {
+        throw new RuntimeException('Saved production plans are not installed. Run database migrations.');
+    }
+
+    if (function_exists('bakery_production_make_ahead_forget')) {
+        bakery_production_make_ahead_forget();
+    }
+    $preview = bakery_production_plan_match_preview($db, $date);
+    $planned = $preview['order_quantities'];
+    $allowed = [];
+    foreach ($planned as $productId => $unusedQty) {
+        $allowed[(int)$productId] = true;
     }
 
     $saved = 0;
@@ -881,19 +923,25 @@ function bakery_production_plan_sync_to_demand(
         bakery_record_operational_event(
             $db,
             BAKERY_OP_PRODUCTION_PLAN_SAVED,
-            'Synced production plan to customer orders for ' . date('D, M j', strtotime($date)),
+            'Filled kitchen-list gaps from customer orders for ' . date('D, M j', strtotime($date)),
             [
                 'operational_date' => $date,
                 'actor_user_id' => $userId,
-                'metadata' => ['targets_saved' => $saved, 'source' => 'sync_to_demand'],
+                'metadata' => [
+                    'targets_saved' => $saved,
+                    'source' => 'sync_to_demand',
+                    'kept_list' => (int)$preview['keep_list'],
+                    'took_orders' => (int)$preview['take_order'],
+                ],
             ]
         );
     }
 
+    $draft = bakery_production_plan_draft_quantities($db, $date);
     $committed = false;
-    $productsCount = count(array_filter($planned, static fn(int $q): bool => $q > 0));
-    $unitsCount = (int)array_sum($planned);
-    if ($commitAfter && $planned !== []) {
+    $productsCount = count(array_filter($draft, static fn(int $q): bool => $q > 0));
+    $unitsCount = (int)array_sum($draft);
+    if ($commitAfter && $draft !== []) {
         $commitResult = bakery_production_plan_commit($db, $date, $userId);
         $committed = true;
         $productsCount = (int)$commitResult['products_count'];
@@ -906,6 +954,8 @@ function bakery_production_plan_sync_to_demand(
         'products_count' => $productsCount,
         'units_count' => $unitsCount,
         'delivery_date' => $date,
+        'take_order' => (int)$preview['take_order'],
+        'keep_list' => (int)$preview['keep_list'],
     ];
 }
 

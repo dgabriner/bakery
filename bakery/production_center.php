@@ -117,6 +117,7 @@ $weekDates = $focus['week_dates'];
 $weekEnd = end($weekDates);
 $showAll = ($_GET['show_all'] ?? '') === '1';
 $attentionOnly = (string)($_GET['attention'] ?? '') === '1';
+$viewList = ((string)($_GET['view'] ?? $_POST['view'] ?? '')) === 'list';
 $focusDate = $selectedDate;
 $returnTarget = bakery_ops_return_resolve($_GET['return'] ?? null, $selectedDate);
 $pageReturnKey = $returnTarget['key'] ?? null;
@@ -210,6 +211,21 @@ $allowedProductIds = array_fill_keys($productIds, true);
 
 if (($_GET['from_kitchen'] ?? '') === '1' && $notice === '') {
     $notice = bakery_t('production_center.kitchen_landed');
+}
+if (($_GET['sent'] ?? '') === '1' && $notice === '') {
+    $sentCommit = bakery_production_plan_commit_get($db, $selectedDate);
+    $sentBy = bakery_production_center_commit_sender($db, $sentCommit);
+    if ($sentBy !== null) {
+        $notice = bakery_production_center_copy(
+            'production_center.send_notice',
+            'Sent to bakers by :who at :when.',
+            'Enviado a los panaderos por :who a las :when.',
+            [
+                'who' => $sentBy['name'] !== '' ? $sentBy['name'] : bakery_production_center_copy('production_center.sender_unknown', 'a manager', 'un encargado'),
+                'when' => $sentBy['at'],
+            ]
+        );
+    }
 }
 
 $standingByWeekday = $actualByDate = $actualDayExists = $inventoryByDate = $plansByDate = [];
@@ -597,6 +613,152 @@ $loadHref = function_exists('bakery_ops_link_driver_load')
 
 
 $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word() . ' ' . date('M j, Y', strtotime($weekEnd));
+
+$listForCompare = [];
+if (is_array($kitchenParse) && !empty($kitchenParse['by_product'])) {
+    foreach ($kitchenParse['by_product'] as $pid => $pcs) {
+        $listForCompare[(int)$pid] = (int)$pcs;
+    }
+} else {
+    foreach (($plansByDate[$selectedDate] ?? []) as $pid => $qty) {
+        $listForCompare[(int)$pid] = (int)$qty;
+    }
+}
+$listVsOrders = bakery_production_center_list_vs_orders($db, $selectedDate, $listForCompare, $products, $operatingDemandByDate);
+$matchPreview = ($planTableReady && function_exists('bakery_production_plan_match_preview'))
+    ? bakery_production_plan_match_preview($db, $selectedDate)
+    : ['take_order' => 0, 'keep_list' => 0];
+$dayCommitRow = $commitsByDate[$selectedDate] ?? null;
+$dayCommitSender = bakery_production_center_commit_sender($db, is_array($dayCommitRow) ? $dayCommitRow : null);
+$dayDriftCount = (int)(($commitDriftByDate[$selectedDate]['count'] ?? 0));
+$matchConfirm = bakery_production_center_copy(
+    'production_center.match_confirm',
+    ':take products take the order number; :keep of yours stay.',
+    ':take productos toman el número del pedido; :keep de los suyos se quedan.',
+    [
+        'take' => (int)$matchPreview['take_order'],
+        'keep' => (int)$matchPreview['keep_list'],
+    ]
+);
+$listViewHref = 'production_center.php?date=' . rawurlencode($selectedDate) . '&view=list';
+$deskViewHref = 'production_center.php?date=' . rawurlencode($selectedDate);
+?>
+<?php if ($viewList): ?>
+<main class="production-center pc-list-view container">
+    <?php if ($notice): ?><div class="pc-notice success"><?php echo htmlspecialchars($notice); ?></div><?php endif; ?>
+    <?php if ($error): ?><div class="pc-notice error"><?php echo htmlspecialchars($error); ?></div><?php endif; ?>
+    <div class="pc-heading">
+        <div>
+            <p class="pc-eyebrow"><?php bakery_production_center_copy_e('production_center.list_eyebrow', 'Kitchen list', 'Lista de cocina'); ?></p>
+            <h1><?php bakery_production_center_copy_e('production_center.list_title', 'Your list for the bakers', 'Su lista para los panaderos'); ?></h1>
+            <p><?php echo htmlspecialchars(production_center_cadence_day_label($selectedDate)); ?></p>
+        </div>
+        <a class="btn btn-outline" href="<?php echo htmlspecialchars($deskViewHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_production_center_copy_e('production_center.list_full_page', 'Full Production Center', 'Centro de producción completo'); ?></a>
+    </div>
+    <?php if ($dayCommitSender): ?>
+        <p class="pc-sent-stamp"><?php echo htmlspecialchars(bakery_production_center_copy(
+            'production_center.sent_stamp',
+            'Sent by :who at :when',
+            'Enviado por :who a las :when',
+            ['who' => $dayCommitSender['name'] !== '' ? $dayCommitSender['name'] : bakery_production_center_copy('production_center.sender_unknown', 'a manager', 'un encargado'), 'when' => $dayCommitSender['at']]
+        ), ENT_QUOTES, 'UTF-8'); ?></p>
+        <?php if ($dayDriftCount > 0): ?>
+            <p class="pc-notice warning"><?php echo htmlspecialchars(bakery_production_center_copy(
+                'production_center.orders_changed_since_sent',
+                'Orders changed since you sent (:count)',
+                'Los pedidos cambiaron desde que envió (:count)',
+                ['count' => $dayDriftCount]
+            ), ENT_QUOTES, 'UTF-8'); ?></p>
+        <?php endif; ?>
+    <?php else: ?>
+        <p class="pc-sent-stamp"><?php bakery_production_center_copy_e('production_center.not_sent_yet', 'Not sent to bakers yet. Saving is not sending.', 'Todavía no se envió a los panaderos. Guardar no es enviar.'); ?></p>
+    <?php endif; ?>
+
+    <form method="post" class="pc-kitchen-form" id="pc-list-kitchen">
+        <?php echo bakery_csrf_field(); ?>
+        <input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>">
+        <input type="hidden" name="view" value="list">
+        <label for="pc-kitchen-note"><strong><?php bakery_te('production_center.kitchen_title'); ?></strong></label>
+        <textarea id="pc-kitchen-note" name="kitchen_note" rows="8" spellcheck="false"><?php echo htmlspecialchars($kitchenNote); ?></textarea>
+        <div class="pc-kitchen-actions">
+            <button class="btn btn-outline" type="submit" name="action" value="parse_kitchen_note"><?php bakery_te('production_center.kitchen_parse'); ?></button>
+        </div>
+    </form>
+
+    <?php if ($listVsOrders): ?>
+        <section class="pc-list-compare" aria-label="<?php echo htmlspecialchars(bakery_production_center_copy('production_center.compare_aria', 'Your list beside the orders', 'Su lista junto a los pedidos')); ?>">
+            <h2><?php bakery_production_center_copy_e('production_center.compare_title', 'Your list beside the orders', 'Su lista junto a los pedidos'); ?></h2>
+            <?php foreach ($listVsOrders as $cmp): ?>
+                <article class="pc-list-card<?php echo !empty($cmp['warn']) ? ' is-warn' : ''; ?>">
+                    <strong><?php echo htmlspecialchars((string)$cmp['product_name']); ?></strong>
+                    <p><?php bakery_production_center_copy_e('production_center.compare_list', 'Your list', 'Su lista'); ?>:
+                        <?php echo $cmp['on_list'] ? number_format((int)$cmp['list_qty']) : htmlspecialchars(bakery_production_center_copy('production_center.not_on_list', 'Not on the list', 'No está en la lista'), ENT_QUOTES, 'UTF-8'); ?>
+                        <?php if ($cmp['batch_label'] !== ''): ?><small><?php echo htmlspecialchars((string)$cmp['batch_label']); ?></small><?php endif; ?>
+                    </p>
+                    <ul class="pc-list-days">
+                        <?php foreach ($cmp['orders_by_date'] as $coverDate => $coverQty): ?>
+                            <li><?php echo htmlspecialchars(production_center_cadence_day_label((string)$coverDate, true)); ?>: <?php echo number_format((int)$coverQty); ?></li>
+                        <?php endforeach; ?>
+                    </ul>
+                    <p><?php bakery_production_center_copy_e('production_center.compare_orders', 'Orders', 'Pedidos'); ?>: <?php echo number_format((int)$cmp['orders_sum']); ?></p>
+                    <p class="<?php echo !empty($cmp['warn']) ? 'pc-warn' : ''; ?>"><?php bakery_production_center_copy_e('production_center.compare_diff', 'Difference', 'Diferencia'); ?>: <?php echo ((int)$cmp['diff'] > 0 ? '+' : '') . number_format((int)$cmp['diff']); ?></p>
+                </article>
+            <?php endforeach; ?>
+        </section>
+    <?php endif; ?>
+
+    <form method="post" class="pc-list-form" id="pc-list-form">
+        <?php echo bakery_csrf_field(); ?>
+        <input type="hidden" name="action" value="save_and_send">
+        <input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>">
+        <input type="hidden" name="view" value="list">
+        <?php foreach ($products as $product): ?>
+            <?php
+            if (empty($product['dough_type_id'])) {
+                continue;
+            }
+            $listPid = (int)$product['id'];
+            $listHasPlan = isset($plansByDate[$selectedDate]) && array_key_exists($listPid, $plansByDate[$selectedDate]);
+            $listValue = $listHasPlan
+                ? (int)$plansByDate[$selectedDate][$listPid]
+                : (int)($operatingDemandByDate[$selectedDate]['by_product'][$listPid] ?? 0);
+            ?>
+            <label class="pc-list-row">
+                <span><?php echo htmlspecialchars((string)$product['name']); ?></span>
+                <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    inputmode="numeric"
+                    name="planned[<?php echo htmlspecialchars($selectedDate); ?>][<?php echo $listPid; ?>]"
+                    value="<?php echo $listValue; ?>"
+                    <?php echo !$planTableReady ? 'disabled' : ''; ?>
+                >
+            </label>
+        <?php endforeach; ?>
+        <div class="pc-list-sticky">
+            <button class="btn btn-primary" type="submit"><?php bakery_production_center_copy_e('production_center.save_and_send', 'Save and send to bakers', 'Guardar y enviar a panaderos'); ?></button>
+        </div>
+    </form>
+</main>
+<style>
+.pc-list-view{max-width:640px;padding-bottom:96px}
+.pc-list-view h1{margin:0;color:#193b29}
+.pc-list-card,.pc-list-row{display:block;background:#fff;border:1px solid #d2ecde;border-radius:10px;padding:12px 14px;margin:10px 0}
+.pc-list-card.is-warn{border-color:#e8b08a;background:#fff8de}
+.pc-list-days{margin:6px 0;padding-left:18px}
+.pc-list-row{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px}
+.pc-list-row input{width:7.5rem;min-height:44px;font-size:16px;padding:8px 10px;border:1px solid #d9d3ce;border-radius:8px}
+.pc-list-sticky{position:sticky;bottom:0;padding:12px 0 16px;background:linear-gradient(transparent,#f7f4ee 30%)}
+.pc-list-sticky .btn{width:100%;min-height:48px;font-size:16px}
+.pc-warn{color:#7f590d;font-weight:700}
+.pc-sent-stamp{font-weight:700;color:#193b29}
+.pc-kitchen-form textarea{width:100%;font-size:16px;padding:10px 12px;border:1px solid #ddc28a;border-radius:8px}
+</style>
+<?php
+require_once 'includes/footer.php';
+exit;
+endif;
 ?>
 <main class="production-center container">
     <?php echo bakery_ops_render_return_banner($returnTarget, $attentionLabel); ?>
@@ -725,12 +887,12 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
     <?php endif; ?>
 
     <section class="pc-summary" aria-label="<?php echo htmlspecialchars(bakery_t('production_center.day_summary')); ?>">
-        <div><span>Demand</span><strong><?php echo number_format($totals['demand']); ?></strong><small>committed or forecast</small></div>
-        <div><span>On hand</span><strong><?php echo number_format($totals['on_hand']); ?></strong><small>available + loaded</small></div>
-        <div><span>Planned</span><strong><?php echo number_format($totals['planned']); ?></strong><small>desired FG total</small></div>
-        <div class="<?php echo $totals['make_need'] ? 'pc-short' : 'pc-covered'; ?>"><span>Still to make</span><strong><?php echo number_format($totals['make_need']); ?></strong><small>to reach plan</small></div>
-        <div class="<?php echo $totals['shortfall'] ? 'pc-short' : 'pc-covered'; ?>"><span>Delivery shortfall</span><strong><?php echo number_format($totals['shortfall']); ?></strong><small><?php echo $totals['shortfall'] ? 'plan/stock cannot cover' : 'demand covered'; ?></small></div>
-        <div class="<?php echo $totals['attention'] ? 'pc-short' : 'pc-covered'; ?>"><span>Needs attention</span><strong><?php echo number_format($totals['attention']); ?></strong><small>product-day rows</small></div>
+        <div><span><?php bakery_production_center_copy_e('production_center.summary_demand', 'Demand', 'Pedidos'); ?></span><strong><?php echo number_format($totals['demand']); ?></strong><small><?php bakery_production_center_copy_e('production_center.summary_demand_hint', 'committed or forecast', 'pedidos o pronóstico'); ?></small></div>
+        <div><span><?php bakery_production_center_copy_e('production_center.summary_on_hand', 'On hand', 'En existencia'); ?></span><strong><?php echo number_format($totals['on_hand']); ?></strong><small><?php bakery_production_center_copy_e('production_center.summary_on_hand_hint', 'available + loaded', 'disponible + cargado'); ?></small></div>
+        <div><span><?php bakery_production_center_copy_e('production_center.summary_planned', 'Planned', 'Su lista'); ?></span><strong><?php echo number_format($totals['planned']); ?></strong><small><?php bakery_production_center_copy_e('production_center.summary_planned_hint', 'desired FG total', 'piezas de la lista'); ?></small></div>
+        <div class="<?php echo $totals['make_need'] ? 'pc-short' : 'pc-covered'; ?>"><span><?php bakery_production_center_copy_e('production_center.summary_make', 'Still to make', 'Falta hornear'); ?></span><strong><?php echo number_format($totals['make_need']); ?></strong><small><?php bakery_production_center_copy_e('production_center.summary_make_hint', 'to reach plan', 'para llegar a la lista'); ?></small></div>
+        <div class="<?php echo $totals['shortfall'] ? 'pc-short' : 'pc-covered'; ?>"><span><?php bakery_production_center_copy_e('production_center.summary_short', 'Delivery shortfall', 'Faltante de entrega'); ?></span><strong><?php echo number_format($totals['shortfall']); ?></strong><small><?php echo $totals['shortfall'] ? htmlspecialchars(bakery_production_center_copy('production_center.summary_short_hint', 'plan/stock cannot cover', 'la lista y lo que hay no alcanzan'), ENT_QUOTES, 'UTF-8') : htmlspecialchars(bakery_production_center_copy('production_center.summary_covered_hint', 'demand covered', 'alcanza para los pedidos'), ENT_QUOTES, 'UTF-8'); ?></small></div>
+        <div class="<?php echo $totals['attention'] ? 'pc-short' : 'pc-covered'; ?>"><span><?php bakery_production_center_copy_e('production_center.summary_attention', 'Needs attention', 'Hay que revisar'); ?></span><strong><?php echo number_format($totals['attention']); ?></strong><small><?php bakery_production_center_copy_e('production_center.summary_attention_hint', 'product-day rows', 'productos de este día'); ?></small></div>
     </section>
 
     <?php if (is_array($orderSummary)): ?>
@@ -760,38 +922,48 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
                 </div>
                 <?php if ($commitsReady && $planTableReady): ?>
                     <div class="pc-order-drive__actions">
-                        <?php if (!$osCommitted || $osDrift > 0): ?>
-                            <button type="submit" class="btn btn-primary" form="pc-commit-<?php echo htmlspecialchars($selectedDate); ?>">
-                                <?php bakery_te($osCommitted ? 'production_center.commit_again' : 'production_center.commit'); ?>
+                        <form method="post" action="production_center.php" class="pc-inline-action" id="pc-save-send-form">
+                            <?php echo bakery_csrf_field(); ?>
+                            <input type="hidden" name="action" value="save_and_send">
+                            <input type="hidden" name="week" value="<?php echo htmlspecialchars($weekStart); ?>">
+                            <input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>">
+                            <button type="submit" class="btn btn-primary">
+                                <?php bakery_production_center_copy_e('production_center.save_and_send', 'Save and send to bakers', 'Guardar y enviar a panaderos'); ?>
                             </button>
-                        <?php endif; ?>
-                        <?php if ($osDrift > 0 || (int)$orderSummary['working_plan_units'] !== (int)$orderSummary['demand_units']): ?>
-                            <form method="post" action="production_center.php" class="pc-inline-action">
+                        </form>
+                        <?php if ((int)$matchPreview['take_order'] > 0): ?>
+                            <form method="post" action="production_center.php" class="pc-inline-action" onsubmit="return confirm(<?php echo json_encode($matchConfirm); ?>);">
                                 <?php echo bakery_csrf_field(); ?>
                                 <input type="hidden" name="action" value="sync_plan_to_demand">
                                 <input type="hidden" name="week" value="<?php echo htmlspecialchars($weekStart); ?>">
                                 <input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>">
                                 <input type="hidden" name="delivery_date" value="<?php echo htmlspecialchars($selectedDate); ?>">
-                                <input type="hidden" name="commit_after" value="1">
-                                <button type="submit" class="btn <?php echo $osDrift > 0 ? 'btn-primary' : 'btn-outline'; ?>">
-                                    <?php bakery_te('production_center.sync_and_commit'); ?>
-                                </button>
-                            </form>
-                            <form method="post" action="production_center.php" class="pc-inline-action">
-                                <?php echo bakery_csrf_field(); ?>
-                                <input type="hidden" name="action" value="sync_plan_to_demand">
-                                <input type="hidden" name="week" value="<?php echo htmlspecialchars($weekStart); ?>">
-                                <input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>">
-                                <input type="hidden" name="delivery_date" value="<?php echo htmlspecialchars($selectedDate); ?>">
-                                <input type="hidden" name="commit_after" value="0">
                                 <button type="submit" class="btn btn-outline">
-                                    <?php bakery_te('production_center.sync_draft_only'); ?>
+                                    <?php bakery_production_center_copy_e('production_center.match_orders', 'Match orders', 'Igualar a pedidos'); ?>
                                 </button>
                             </form>
                         <?php endif; ?>
+                        <a class="btn btn-outline" href="<?php echo htmlspecialchars($listViewHref, ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_production_center_copy_e('production_center.open_list_view', 'Phone list', 'Lista para el teléfono'); ?></a>
                     </div>
                 <?php endif; ?>
             </div>
+
+            <?php if ($dayCommitSender): ?>
+                <p class="pc-sent-stamp"><?php echo htmlspecialchars(bakery_production_center_copy(
+                    'production_center.sent_stamp',
+                    'Sent by :who at :when',
+                    'Enviado por :who a las :when',
+                    ['who' => $dayCommitSender['name'] !== '' ? $dayCommitSender['name'] : bakery_production_center_copy('production_center.sender_unknown', 'a manager', 'un encargado'), 'when' => $dayCommitSender['at']]
+                ), ENT_QUOTES, 'UTF-8'); ?></p>
+                <?php if ($dayDriftCount > 0): ?>
+                    <p class="pc-notice warning"><?php echo htmlspecialchars(bakery_production_center_copy(
+                        'production_center.orders_changed_since_sent',
+                        'Orders changed since you sent (:count)',
+                        'Los pedidos cambiaron desde que envió (:count)',
+                        ['count' => $dayDriftCount]
+                    ), ENT_QUOTES, 'UTF-8'); ?></p>
+                <?php endif; ?>
+            <?php endif; ?>
 
             <?php if ($osOutShort !== []): ?>
                 <div class="pc-output-alert">
@@ -881,7 +1053,12 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
                             <?php
                             echo htmlspecialchars((string)($kLine['raw'] ?? ''));
                             if (!empty($kLine['pieces'])) {
-                                echo ' → ' . number_format((int)$kLine['pieces']) . ' pcs';
+                                echo ' → ' . htmlspecialchars(bakery_pack_label_text(
+                                    'pack_yield.pcs_only',
+                                    ['pcs' => number_format((int)$kLine['pieces'])],
+                                    ':pcs pcs',
+                                    ':pcs pzas'
+                                ), ENT_QUOTES, 'UTF-8');
                             }
                             if (!empty($kLine['unit'])) {
                                 echo ' (' . htmlspecialchars((string)$kLine['unit']) . ')';
@@ -893,26 +1070,94 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
                         </li>
                     <?php endforeach; ?>
                 </ul>
-                <?php if (!empty($kitchenParse['by_product'])): ?>
-                    <p><strong><?php bakery_te('production_center.kitchen_totals'); ?></strong></p>
-                    <ul>
-                        <?php
-                        foreach ($kitchenParse['by_product'] as $pid => $pcs) {
-                            $pname = '';
-                            foreach ($products as $p) {
-                                if ((int)$p['id'] === (int)$pid) {
-                                    $pname = (string)$p['name'];
-                                    break;
-                                }
-                            }
-                            echo '<li>' . htmlspecialchars($pname !== '' ? $pname : ('#' . $pid)) . ': ' . number_format((int)$pcs) . '</li>';
-                        }
-                        ?>
-                    </ul>
+                <?php if ($listVsOrders): ?>
+                    <p><strong><?php bakery_production_center_copy_e('production_center.compare_title', 'Your list beside the orders', 'Su lista junto a los pedidos'); ?></strong></p>
+                    <div class="pc-table-wrap">
+                        <table class="pc-table pc-compare-table">
+                            <thead>
+                                <tr>
+                                    <th><?php bakery_production_center_copy_e('production_center.col_product', 'Product', 'Producto'); ?></th>
+                                    <th><?php bakery_production_center_copy_e('production_center.compare_list', 'Your list', 'Su lista'); ?></th>
+                                    <th><?php bakery_production_center_copy_e('production_center.compare_orders', 'Orders', 'Pedidos'); ?></th>
+                                    <th><?php bakery_production_center_copy_e('production_center.compare_diff', 'Difference', 'Diferencia'); ?></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($listVsOrders as $cmp): ?>
+                                    <tr class="<?php echo !empty($cmp['warn']) ? 'pc-row-attention' : ''; ?>">
+                                        <td><?php echo htmlspecialchars((string)$cmp['product_name']); ?></td>
+                                        <td>
+                                            <?php echo $cmp['on_list'] ? number_format((int)$cmp['list_qty']) : htmlspecialchars(bakery_production_center_copy('production_center.not_on_list', 'Not on the list', 'No está en la lista'), ENT_QUOTES, 'UTF-8'); ?>
+                                            <?php if ($cmp['batch_label'] !== ''): ?><small><?php echo htmlspecialchars((string)$cmp['batch_label']); ?></small><?php endif; ?>
+                                        </td>
+                                        <td>
+                                            <?php echo number_format((int)$cmp['orders_sum']); ?>
+                                            <small>
+                                                <?php
+                                                $dayBits = [];
+                                                foreach ($cmp['orders_by_date'] as $coverDate => $coverQty) {
+                                                    $dayBits[] = production_center_cadence_day_label((string)$coverDate, true) . ' ' . number_format((int)$coverQty);
+                                                }
+                                                echo htmlspecialchars(implode(' · ', $dayBits), ENT_QUOTES, 'UTF-8');
+                                                ?>
+                                            </small>
+                                        </td>
+                                        <td class="<?php echo !empty($cmp['warn']) ? 'pc-warn' : ''; ?>">
+                                            <?php echo ((int)$cmp['diff'] > 0 ? '+' : '') . number_format((int)$cmp['diff']); ?>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
                 <?php endif; ?>
             </div>
         <?php endif; ?>
     </form>
+
+    <?php if (!is_array($kitchenParse) && $listVsOrders): ?>
+        <section class="pc-kitchen-preview" id="pc-list-compare">
+            <h3><?php bakery_production_center_copy_e('production_center.compare_title', 'Your list beside the orders', 'Su lista junto a los pedidos'); ?></h3>
+            <div class="pc-table-wrap">
+                <table class="pc-table pc-compare-table">
+                    <thead>
+                        <tr>
+                            <th><?php bakery_production_center_copy_e('production_center.col_product', 'Product', 'Producto'); ?></th>
+                            <th><?php bakery_production_center_copy_e('production_center.compare_list', 'Your list', 'Su lista'); ?></th>
+                            <th><?php bakery_production_center_copy_e('production_center.compare_orders', 'Orders', 'Pedidos'); ?></th>
+                            <th><?php bakery_production_center_copy_e('production_center.compare_diff', 'Difference', 'Diferencia'); ?></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($listVsOrders as $cmp): ?>
+                            <tr class="<?php echo !empty($cmp['warn']) ? 'pc-row-attention' : ''; ?>">
+                                <td><?php echo htmlspecialchars((string)$cmp['product_name']); ?></td>
+                                <td>
+                                    <?php echo $cmp['on_list'] ? number_format((int)$cmp['list_qty']) : htmlspecialchars(bakery_production_center_copy('production_center.not_on_list', 'Not on the list', 'No está en la lista'), ENT_QUOTES, 'UTF-8'); ?>
+                                    <?php if ($cmp['batch_label'] !== ''): ?><small><?php echo htmlspecialchars((string)$cmp['batch_label']); ?></small><?php endif; ?>
+                                </td>
+                                <td>
+                                    <?php echo number_format((int)$cmp['orders_sum']); ?>
+                                    <small>
+                                        <?php
+                                        $dayBits = [];
+                                        foreach ($cmp['orders_by_date'] as $coverDate => $coverQty) {
+                                            $dayBits[] = production_center_cadence_day_label((string)$coverDate, true) . ' ' . number_format((int)$coverQty);
+                                        }
+                                        echo htmlspecialchars(implode(' · ', $dayBits), ENT_QUOTES, 'UTF-8');
+                                        ?>
+                                    </small>
+                                </td>
+                                <td class="<?php echo !empty($cmp['warn']) ? 'pc-warn' : ''; ?>">
+                                    <?php echo ((int)$cmp['diff'] > 0 ? '+' : '') . number_format((int)$cmp['diff']); ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    <?php endif; ?>
 
     <?php if ($bakeBoard): ?>
         <section class="pc-kitchen-preview pc-bake-board" id="pc-bake-board">
@@ -1065,7 +1310,7 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
             <section class="pc-day-card<?php echo $dayAttention ? ' pc-day-attention' : ''; ?>" id="day-<?php echo htmlspecialchars($dayDate); ?>">
                 <header class="pc-day-header">
                     <div>
-                        <h2><?php echo htmlspecialchars(date('l, M j', strtotime($dayDate))); ?></h2>
+                        <h2><?php echo htmlspecialchars(production_center_cadence_day_label($dayDate)); ?></h2>
                         <div class="pc-day-badges">
                             <span class="pc-source <?php echo $day['hasActualOrders'] ? 'real' : 'standing'; ?>">
                                 <?php echo $day['hasActualOrders'] ? 'Committed demand (real orders)' : 'Forecast demand (standing)'; ?>
@@ -1111,18 +1356,20 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
                         </div>
                     </div>
                     <div class="pc-day-metrics">
-                        <span>Demand <?php echo number_format($day['summary']['demand']); ?></span>
-                        <span>On hand <?php echo number_format($day['summary']['on_hand']); ?></span>
-                        <span>Planned <?php echo number_format($day['summary']['planned']); ?></span>
-                        <span class="<?php echo $day['summary']['make_need'] ? 'pc-short' : ''; ?>">Make <?php echo number_format($day['summary']['make_need']); ?></span>
+                        <span><?php bakery_production_center_copy_e('production_center.summary_demand', 'Demand', 'Pedidos'); ?> <?php echo number_format($day['summary']['demand']); ?></span>
+                        <span><?php bakery_production_center_copy_e('production_center.summary_on_hand', 'On hand', 'En existencia'); ?> <?php echo number_format($day['summary']['on_hand']); ?></span>
+                        <span><?php bakery_production_center_copy_e('production_center.summary_planned', 'Planned', 'Su lista'); ?> <?php echo number_format($day['summary']['planned']); ?></span>
+                        <span class="<?php echo $day['summary']['make_need'] ? 'pc-short' : ''; ?>"><?php bakery_production_center_copy_e('production_center.summary_make', 'Still to make', 'Falta hornear'); ?> <?php echo number_format($day['summary']['make_need']); ?></span>
                         <span class="<?php echo $day['summary']['shortfall'] ? 'pc-short' : 'pc-covered'; ?>">
-                            <?php echo $day['summary']['shortfall'] ? number_format($day['summary']['shortfall']) . ' short' : 'Covered'; ?>
+                            <?php echo $day['summary']['shortfall']
+                                ? number_format($day['summary']['shortfall']) . ' ' . htmlspecialchars(bakery_production_center_copy('production_center.short_word', 'short', 'faltan'), ENT_QUOTES, 'UTF-8')
+                                : htmlspecialchars(bakery_production_center_copy('production_center.covered_word', 'Covered', 'Alcanza'), ENT_QUOTES, 'UTF-8'); ?>
                         </span>
                         <?php if ($dayAttention): ?>
-                            <span class="pc-short"><?php echo number_format($dayAttention); ?> need attention</span>
+                            <span class="pc-short"><?php echo htmlspecialchars(bakery_production_center_copy('production_center.need_attention_count', ':count need attention', ':count hay que revisar', ['count' => $dayAttention]), ENT_QUOTES, 'UTF-8'); ?></span>
                         <?php endif; ?>
-                        <a class="pc-day-link" href="<?php echo htmlspecialchars($dayHref); ?>">Daily Production →</a>
-                        <a class="pc-day-link" href="ingredient_requirements.php?date=<?php echo urlencode($dayDate); ?>&amp;source=plan">Ingredient Planner →</a>
+                        <a class="pc-day-link" href="<?php echo htmlspecialchars($dayHref); ?>"><?php bakery_te('production_center.link_bake'); ?> →</a>
+                        <a class="pc-day-link" href="ingredient_requirements.php?date=<?php echo urlencode($dayDate); ?>&amp;source=plan"><?php bakery_te('production_center.link_ingredients'); ?> →</a>
                         <?php
                         $dayCutProducts = 0;
                         foreach ($day['rows'] as $cutRow) {
@@ -1154,15 +1401,15 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
                         <table class="pc-table">
                             <thead>
                                 <tr>
-                                    <th>Product</th>
-                                    <th>Demand</th>
-                                    <th>On hand</th>
-                                    <th>Planned</th>
-                                    <th>Still to make</th>
-                                    <th>Confirmed</th>
-                                    <th>Variance</th>
-                                    <th>After delivery</th>
-                                    <th>Status</th>
+                                    <th><?php bakery_production_center_copy_e('production_center.col_product', 'Product', 'Producto'); ?></th>
+                                    <th><?php bakery_production_center_copy_e('production_center.col_demand', 'Demand', 'Pedidos'); ?></th>
+                                    <th><?php bakery_production_center_copy_e('production_center.col_on_hand', 'On hand', 'En existencia'); ?></th>
+                                    <th><?php bakery_production_center_copy_e('production_center.col_planned', 'Planned', 'Su lista'); ?></th>
+                                    <th><?php bakery_production_center_copy_e('production_center.col_make', 'Still to make', 'Falta hornear'); ?></th>
+                                    <th><?php bakery_production_center_copy_e('production_center.col_confirmed', 'Confirmed', 'Confirmado'); ?></th>
+                                    <th><?php bakery_production_center_copy_e('production_center.col_variance', 'Variance', 'Diferencia'); ?></th>
+                                    <th><?php bakery_production_center_copy_e('production_center.col_after', 'After delivery', 'Después de entregar'); ?></th>
+                                    <th><?php bakery_production_center_copy_e('production_center.col_status', 'Status', 'Estado'); ?></th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -1357,9 +1604,13 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
                         </table>
                     </div>
                     <p class="pc-day-foot">
-                        Baker handoff uses Daily Production for <strong><?php echo htmlspecialchars(date('l, M j', strtotime($dayDate))); ?></strong>
-                        (<a href="<?php echo htmlspecialchars($dayHref); ?>">Open bake schedule for this delivery day</a>).
-                        Saved targets are a draft until a manager commits this delivery day.
+                        <?php echo htmlspecialchars(bakery_production_center_copy(
+                            'production_center.day_foot',
+                            'Bakers see Daily Production for :day. Saved numbers stay a draft until you send them.',
+                            'Los panaderos ven Producción diaria del :day. Los números guardados siguen en borrador hasta que los envíe.',
+                            ['day' => production_center_cadence_day_label($dayDate)]
+                        ), ENT_QUOTES, 'UTF-8'); ?>
+                        <a href="<?php echo htmlspecialchars($dayHref); ?>"><?php bakery_production_center_copy_e('production_center.open_bake_day', 'Open the bake schedule', 'Abrir la hoja de horneado'); ?></a>
                     </p>
                 <?php else: ?>
                     <p class="pc-empty">
@@ -1559,6 +1810,9 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
 .pc-forecast-value{color:#8e681e;font-weight:600}
 .pc-covered{color:#247048!important;font-weight:700}
 .pc-short{color:#b1362a!important;font-weight:700}
+.pc-warn{color:#7f590d!important;font-weight:700}
+.pc-sent-stamp{margin:8px 0 0;font-weight:700;color:#193b29}
+.pc-compare-table{min-width:0}
 .pc-muted{color:#9f9184}
 .pc-status-cell{min-width:140px}
 .pc-status{display:inline-block;font-size:.7rem;font-weight:700;padding:2px 7px;border-radius:999px;margin:0 4px 4px 0;white-space:nowrap}
@@ -1635,23 +1889,30 @@ $weekLabel = date('M j', strtotime($weekStart)) . ' ' . bakery_locale_range_word
         var row = input.closest('tr');
         var label = row ? row.querySelector('.pc-batch-label') : null;
         if (!label || qty === null || isNaN(qty) || qty < 0) return;
+        var words = {
+            pcs: <?php echo json_encode(bakery_pack_label_text('pack_yield.pcs_word', [], 'pcs', 'pzas')); ?>,
+            tray: <?php echo json_encode(bakery_pack_label_text('pack_yield.tray_word', [], 'tray', 'charola')); ?>,
+            trays: <?php echo json_encode(bakery_pack_label_text('pack_yield.trays_word', [], 'trays', 'charolas')); ?>,
+            gal: <?php echo json_encode(bakery_pack_label_text('pack_yield.gal_word', [], 'gal', 'gal')); ?>,
+            barras: <?php echo json_encode(bakery_pack_label_text('pack_yield.barras_word', [], 'barras', 'barras')); ?>
+        };
         if (!pcsPer || pcsPer <= 0 || unit === 'piece') {
-            label.textContent = String(qty) + ' pcs';
+            label.textContent = String(qty) + ' ' + words.pcs;
             return;
         }
         if (unit === 'tray') {
             var trays = Math.floor(qty / pcsPer);
             var loose = qty % pcsPer;
-            var text = trays + ' tray' + (trays === 1 ? '' : 's');
-            if (loose > 0) text += ' + ' + loose + ' pcs';
-            label.textContent = text + ' · ' + qty.toLocaleString() + ' pcs';
+            var text = trays + ' ' + (trays === 1 ? words.tray : words.trays);
+            if (loose > 0) text += ' + ' + loose + ' ' + words.pcs;
+            label.textContent = text + ' · ' + qty.toLocaleString() + ' ' + words.pcs;
             return;
         }
         if (unit === 'barra') {
-            label.textContent = qty.toLocaleString() + ' barras';
+            label.textContent = qty.toLocaleString() + ' ' + words.barras;
             return;
         }
-        label.textContent = formatBatchQty(qty / pcsPer) + ' gal · ' + qty.toLocaleString() + ' pcs';
+        label.textContent = formatBatchQty(qty / pcsPer) + ' ' + words.gal + ' · ' + qty.toLocaleString() + ' ' + words.pcs;
     }
 
     function csrfToken() {
