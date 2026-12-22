@@ -331,6 +331,8 @@ if (isset($GLOBALS['zz_plan_usage_mode'])) {
 $usageMap = bakery_ingredient_stock_plan_usage_map($db, $today);
 if (isset($GLOBALS['zz_plan_usage_id'])) {
     $near(4000, $usageMap[$flourId] ?? 0, 'planner array signature fills daily grams');
+    $wrongDate = bakery_ingredient_stock_plan_usage_from_planner(bakery_ingredient_plan_usage($db, [$today]), '1999-01-01');
+    $assert($wrongDate === [], 'planner grams keyed by another bake date are not used');
 }
 $usageList = bakery_ingredient_stock_list($db, ['include_inactive' => true, 'date' => $today]);
 $assert($usageList !== [], 'list still works when the planner returns usage');

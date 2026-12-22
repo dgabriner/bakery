@@ -1,7 +1,3 @@
-.bd-stages {
-    grid-template-columns: repeat(4, 1fr);
-}
-
 .bs-panel {
     margin: 0 0 5rem;
 }

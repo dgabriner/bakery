@@ -489,11 +489,10 @@ function bakery_ingredient_stock_plan_usage_from_planner(array $raw, string $dat
     foreach ($rows as $key => $value) {
         if (is_array($value)) {
             $id = (int)($value['ingredient_id'] ?? $key);
-            if (isset($value['by_date']) && is_array($value['by_date']) && array_key_exists($date, $value['by_date'])) {
-                $qty = $value['by_date'][$date];
-            } else {
-                $qty = $value['quantity'] ?? $value['qty'] ?? $value['grams'] ?? $value['daily_use'] ?? $value['use'] ?? $value['total_grams'] ?? null;
+            if (!isset($value['by_date']) || !is_array($value['by_date']) || !array_key_exists($date, $value['by_date'])) {
+                continue;
             }
+            $qty = $value['by_date'][$date];
         } else {
             $id = (int)$key;
             $qty = $value;
