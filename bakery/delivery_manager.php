@@ -134,7 +134,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $postDate,
                     $userId
                 );
-                $flash['text'] = bakery_t('delivery_manager.flash.assigned', [
+                $flash['text'] = bakery_dm_t('delivery_manager.flash.assigned', [
                     'count' => (int)$assigned['stop_count'],
                     'limit' => (int)$assigned['max_stops'],
                 ]);
@@ -311,10 +311,10 @@ $h = static function ($value): string {
 $t = static function (string $key, array $params = []) use ($h): string {
     $full = 'delivery_manager.' . $key;
     // A string with a count of exactly 1 uses its _one form when there is one.
-    if (isset($params['count']) && (int)$params['count'] === 1 && bakery_t($full . '_one') !== $full . '_one') {
+    if (isset($params['count']) && (int)$params['count'] === 1 && bakery_dm_t($full . '_one') !== $full . '_one') {
         $full .= '_one';
     }
-    return $h(bakery_t($full, $params));
+    return $h(bakery_dm_t($full, $params));
 };
 $csrf = bakery_csrf_field();
 $driverName = static function (int $id) use ($driverNames): string {
