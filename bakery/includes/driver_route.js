@@ -1321,6 +1321,7 @@
                 }
             }
             refreshRouteUi();
+            markSweepStopDone(dailyOrderId);
             showSuccessToast(message || di.delivery_saved_next, photoAction);
         },
         afterStopSkipped: function (dailyOrderId, message) {
@@ -1370,9 +1371,18 @@
                 moveStopToPastList(stop);
             }
             refreshRouteUi();
+            markSweepStopDone(dailyOrderId);
             showSuccessToast(message || di.fail_success);
         }
     };
+
+    function markSweepStopDone(dailyOrderId) {
+        var row = document.querySelector('[data-sweep-stop][data-order-id="' + String(dailyOrderId || '').replace(/"/g, '') + '"]');
+        if (!row || row.getAttribute('data-sweep-done') === '1') return;
+        row.setAttribute('data-sweep-done', '1');
+        row.hidden = true;
+        refreshSweepChrome();
+    }
 
     var skipModalState = { dailyOrderId: 0, submitting: false };
 
@@ -2837,7 +2847,29 @@
                     row.setAttribute('data-sweep-request-id', String(result.id));
                 }
                 if (result && result.duplicate) {
-                    sweepLock(row, false);
+                    var adopt = function (jobs) {
+                        var existing = null;
+                        (jobs || []).forEach(function (job) {
+                            if (job && String(job.id) === String(result.id)) existing = job;
+                        });
+                        var existingOutcome = existing && /(?:^|&)action=report_failed_stop(?:&|$)/.test(String(existing.body || ''))
+                            ? 'failed'
+                            : 'delivered';
+                        if (existing) {
+                            row.setAttribute('data-sweep-outcome', existingOutcome);
+                        }
+                        sweepLock(row, false);
+                        if (existing && existingOutcome === outcome) {
+                            markQueued();
+                        }
+                    };
+                    if (typeof outbox.list === 'function') {
+                        outbox.list().then(adopt).catch(function () {
+                            sweepLock(row, false);
+                        });
+                    } else {
+                        sweepLock(row, false);
+                    }
                     return;
                 }
                 markQueued();
@@ -2887,6 +2919,7 @@
     }
 
     window.bakeryPostSweep = postSweep;
+    window.bakeryConfirmSweepDelivered = confirmSweepDelivered;
 
     function confirmSweepDelivered(row, proofReason) {
         if (row.getAttribute('data-needs-sheet') === '1') {

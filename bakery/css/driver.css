@@ -3450,6 +3450,10 @@ body.photo-mode-open {
     touch-action: manipulation;
 }
 
+body.driver-sweep-open #deliveryPhotoModal.photo-modal {
+    z-index: 11010;
+}
+
 #deliveryPhotoModal.photo-modal {
     z-index: 10050;
     padding: 12px;

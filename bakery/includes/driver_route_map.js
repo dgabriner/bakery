@@ -692,6 +692,15 @@
    * last remaining stops stay fixed when the driver's position is unknown.
    * Google ignores delivery windows, so moved stops with a deadline are named.
    */
+  function deadlineOnlyPlan(stops, directionsReady) {
+    var deadlines = (stops || []).map(function (stop) { return String((stop && stop.deliverBy) || ''); });
+    var everyDeadline = deadlines.length > 0 && deadlines.every(function (value) { return value !== ''; });
+    var distinct = everyDeadline && deadlines.filter(function (value, index) {
+      return deadlines.indexOf(value) === index;
+    }).length === deadlines.length;
+    return everyDeadline && (distinct || !directionsReady);
+  }
+
   function suggestOrder() {
     return new Promise(function (resolve, reject) {
       if (!map || typeof google === 'undefined') {
@@ -703,17 +712,9 @@
         reject(new Error('maps_unavailable'));
         return;
       }
-      // A route whose remaining stops all have a deliver-by time can be ordered
-      // from those clocks. Waiting on Google would not use the deadlines.
-      var deadlines = remaining.map(function (stop) { return String(stop.deliverBy || ''); });
-      var everyDeadline = deadlines.every(function (value) { return value !== ''; });
-      var distinctDeadlines = everyDeadline && deadlines.filter(function (value, index) {
-        return deadlines.indexOf(value) === index;
-      }).length === deadlines.length;
       // Shared deadlines still need the driving order. Use the clocks alone
       // only when every deadline is different, or Directions is not available.
-      var deadlineOnly = everyDeadline && (distinctDeadlines || !directionsService);
-      if (deadlineOnly) {
+      if (deadlineOnlyPlan(remaining, !!directionsService)) {
         var currentIds = remaining.map(function (stop) { return stop.id; });
         var ordered = remaining.slice().sort(function (a, b) {
           var by = String(a.deliverBy).localeCompare(String(b.deliverBy));
@@ -1290,14 +1291,7 @@
     },
     setViewMode: setViewMode,
     suggestOrder: suggestOrder,
-    deadlineOnly: function (stops, directionsReady) {
-      var deadlines = (stops || []).map(function (stop) { return String((stop && stop.deliverBy) || ''); });
-      var everyDeadline = deadlines.length > 0 && deadlines.every(function (value) { return value !== ''; });
-      var distinct = everyDeadline && deadlines.filter(function (value, index) {
-        return deadlines.indexOf(value) === index;
-      }).length === deadlines.length;
-      return everyDeadline && (distinct || !directionsReady);
-    },
+    deadlineOnly: deadlineOnlyPlan,
     isReady: function () { return !!map; },
     fail: function () {
       window.__driverMapScriptPending = false;

@@ -1227,8 +1227,8 @@ driver_ux_assert(
     'suggest order hides unknown minutes and can sort a deadline-only route without Directions',
     strpos($routeJs, 'suggest_preview_plain') !== false
         && strpos($routeJs, "savedSeconds == null ? '?'") === false
-        && strpos($mapJs, 'deadlineOnly') !== false
-        && strpos($mapJs, 'distinctDeadlines') !== false
+        && strpos($mapJs, 'deadlineOnlyPlan') !== false
+        && strpos($mapJs, 'suggestOrder') !== false
 );
 driver_ux_assert(
     'the stop modal seeds photos from the page and the load error is translated',
@@ -1326,7 +1326,8 @@ const sandbox = {
     __DRIVER_ROUTE_BOOT__: { routeDate: '2026-12-11' },
     BakeryDriverOutbox: {
       newId: function () { return 'confirm-new'; },
-      enqueueConfirm: function () { return Promise.resolve({ id: 'confirm-existing', queued: true, duplicate: true }); }
+      enqueueConfirm: function () { return Promise.resolve({ id: 'confirm-existing', queued: true, duplicate: true }); },
+      list: function () { return Promise.resolve([{ id: 'confirm-existing', body: 'action=confirm_delivery&daily_order_id=13' }]); }
     }
   },
   document: {
@@ -1382,9 +1383,10 @@ setTimeout(function () {
   post(queued, 'action=report_failed_stop', 'fail-new', 'failed');
   setTimeout(function () {
     if (queued.getAttribute('data-sweep-request-id') !== 'confirm-existing') bad('duplicate adopts the existing job id');
+    if (queued.getAttribute('data-sweep-outcome') !== 'delivered') bad('duplicate keeps the queued delivered outcome');
     if (queued.error.textContent === 'Queued') bad('duplicate not delivered does not show Queued');
     if (queued.getAttribute('aria-busy') !== 'false') bad('duplicate unlocks the row');
-  }, 0);
+  }, 20);
 }, 0);
 JS;
 $behaviorFile = tempnam(sys_get_temp_dir(), 'bakery-sweep-behavior-');
@@ -1540,6 +1542,165 @@ if ($mapFile !== false) {
 driver_ux_assert(
     'suggest order uses clocks only when every deadline is distinct or Directions is missing',
     $mapOk
+);
+
+$sheetScript = <<<'JS'
+const fs = require('fs');
+const vm = require('vm');
+function bad(message) { console.error(message); process.exit(1); }
+const opened = [];
+const posts = [];
+const rowAttrs = { 'data-needs-sheet': '1', 'data-order-id': '21', 'data-has-proof': '1', 'data-send-cash': '1', 'data-pieces': '4', 'data-total': '8.00' };
+const row = {
+  getAttribute: function (key) { return Object.prototype.hasOwnProperty.call(rowAttrs, key) ? rowAttrs[key] : null; },
+  setAttribute: function (key, value) { rowAttrs[key] = String(value); },
+  querySelector: function () { return { hidden: true, textContent: '' }; },
+  querySelectorAll: function () { return []; }
+};
+const stop = {
+  getAttribute: function (key) {
+    if (key === 'data-daily-order-id') return '21';
+    if (key === 'data-status') return 'pending';
+    if (key === 'data-customer-id') return '3';
+    return '';
+  },
+  querySelector: function () { return null; }
+};
+const sandbox = {
+  window: {
+    __DRIVER_PAGE_I18N__: {},
+    __DRIVER_ROUTE_BOOT__: { routeDate: '2026-12-11' },
+    DriverDelivery: { openModal: function (opts) { opened.push(opts); } }
+  },
+  document: {
+    addEventListener: function () {},
+    getElementById: function () { return null; },
+    querySelector: function (sel) { return String(sel).indexOf('data-daily-order-id="21"') !== -1 ? stop : null; },
+    querySelectorAll: function () { return []; },
+    documentElement: { classList: { toggle: function () {} } },
+    body: { classList: { add: function () {}, remove: function () {}, contains: function () { return false; }, toggle: function () {} }, style: { setProperty: function () {} } }
+  },
+  history: { replaceState: function () {}, pushState: function () {}, back: function () {}, state: null },
+  location: { search: '', pathname: '/driver.php', hash: '', assign: function () {} },
+  URLSearchParams: URLSearchParams,
+  console: console,
+  navigator: { onLine: true },
+  fetch: function (url) { posts.push(String(url)); return Promise.resolve({ text: function () { return Promise.resolve('{}'); } }); },
+  setTimeout: function () {},
+  clearTimeout: function () {},
+  localStorage: { getItem: function () { return null; }, setItem: function () {} },
+  sessionStorage: { getItem: function () { return null; }, setItem: function () {} }
+};
+sandbox.window.window = sandbox.window;
+sandbox.window.document = sandbox.document;
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
+if (typeof sandbox.window.bakeryConfirmSweepDelivered !== 'function') bad('confirm helper missing');
+sandbox.window.bakeryConfirmSweepDelivered(row, '');
+if (opened.length !== 1) bad('flagged row opens the stop sheet');
+if (posts.length !== 0) bad('flagged row posts nothing');
+JS;
+$sheetFile = tempnam(sys_get_temp_dir(), 'bakery-sweep-sheet-');
+$sheetOk = false;
+if ($sheetFile !== false) {
+    file_put_contents($sheetFile, $sheetScript);
+    $sheetOut = (string)shell_exec('node ' . escapeshellarg($sheetFile) . ' ' . escapeshellarg($root . '/includes/driver_route.js') . ' 2>&1');
+    $sheetOk = $sheetOut === '';
+    if (!$sheetOk && $sheetOut !== '') {
+        echo $sheetOut;
+    }
+    @unlink($sheetFile);
+}
+driver_ux_assert(
+    'a sweep row that needs the stop sheet opens it and posts nothing',
+    $sheetOk
+);
+
+$syncScript = <<<'JS'
+const fs = require('fs');
+const vm = require('vm');
+function bad(message) { console.error(message); process.exit(1); }
+const listeners = {};
+const rowAttrs = { 'data-order-id': '31', 'data-sweep-outcome': '' };
+const error = { hidden: true, textContent: '' };
+const row = {
+  hidden: false,
+  getAttribute: function (key) { return Object.prototype.hasOwnProperty.call(rowAttrs, key) ? rowAttrs[key] : null; },
+  setAttribute: function (key, value) { rowAttrs[key] = String(value); },
+  querySelector: function (sel) { return sel === '[data-sweep-error]' ? error : null; },
+  querySelectorAll: function () { return []; }
+};
+const panel = {
+  getAttribute: function () { return null; },
+  setAttribute: function () {},
+  addEventListener: function () {},
+  querySelector: function (sel) { return String(sel).indexOf('confirm-existing') !== -1 ? row : null; }
+};
+const sandbox = {
+  window: {
+    __DRIVER_PAGE_I18N__: { outbox_queued: 'Queued', outbox_synced: 'Saved' },
+    __DRIVER_ROUTE_BOOT__: { routeDate: '2026-12-11' },
+    BakeryDriverOutbox: {
+      newId: function () { return 'fail-new'; },
+      enqueueConfirm: function () { return Promise.resolve({ id: 'confirm-existing', queued: true, duplicate: true }); },
+      list: function () { return Promise.resolve([{ id: 'confirm-existing', body: 'action=confirm_delivery&daily_order_id=31' }]); }
+    }
+  },
+  document: {
+    readyState: 'complete',
+    addEventListener: function (name, fn) { listeners[name] = fn; },
+    getElementById: function (id) { return id === 'driverSweep' ? panel : null; },
+    querySelector: function () { return null; },
+    querySelectorAll: function () { return []; },
+    documentElement: { classList: { toggle: function () {} } },
+    body: { classList: { add: function () {}, remove: function () {}, contains: function () { return false; }, toggle: function () {} }, style: { setProperty: function () {} } }
+  },
+  history: { replaceState: function () {}, pushState: function () {}, back: function () {}, state: null },
+  location: { search: '', pathname: '/driver.php', hash: '', assign: function () {} },
+  URLSearchParams: URLSearchParams,
+  console: console,
+  navigator: { onLine: false },
+  fetch: function () { return Promise.resolve({ text: function () { return Promise.resolve('{}'); } }); },
+  setTimeout: function () {},
+  clearTimeout: function () {},
+  setInterval: function () {},
+  localStorage: { getItem: function () { return null; }, setItem: function () {} },
+  sessionStorage: { getItem: function () { return null; }, setItem: function () {} }
+};
+sandbox.window.window = sandbox.window;
+sandbox.window.document = sandbox.document;
+sandbox.window.location = sandbox.location;
+sandbox.window.addEventListener = function (name, fn) { listeners[name] = fn; };
+sandbox.window.setTimeout = sandbox.setTimeout;
+sandbox.window.setInterval = sandbox.setInterval;
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
+if (typeof listeners.DOMContentLoaded === 'function') listeners.DOMContentLoaded();
+if (typeof sandbox.window.bakeryPostSweep !== 'function') bad('postSweep missing');
+sandbox.window.bakeryPostSweep(row, 'action=report_failed_stop&daily_order_id=31', 'fail-new', 'failed');
+setTimeout(function () {
+  if (row.getAttribute('data-sweep-outcome') !== 'delivered') bad('not-delivered tap keeps the queued delivered outcome');
+  if (error.textContent === 'Queued') bad('mismatched duplicate does not show Queued');
+  if (typeof listeners['bakery-outbox'] !== 'function') bad('outbox listener missing');
+  listeners['bakery-outbox']({ detail: { status: 'synced', id: 'confirm-existing' } });
+  if (row.getAttribute('data-sweep-done') !== '1') bad('synced delivered job finishes the row');
+  if (row.getAttribute('data-sweep-outcome') !== 'delivered') bad('row finishes as delivered');
+}, 30);
+JS;
+$syncFile = tempnam(sys_get_temp_dir(), 'bakery-sweep-sync-');
+$syncOk = false;
+if ($syncFile !== false) {
+    file_put_contents($syncFile, $syncScript);
+    $syncOut = (string)shell_exec('node ' . escapeshellarg($syncFile) . ' ' . escapeshellarg($root . '/includes/driver_route.js') . ' 2>&1');
+    $syncOk = $syncOut === '';
+    if (!$syncOk && $syncOut !== '') {
+        echo $syncOut;
+    }
+    @unlink($syncFile);
+}
+driver_ux_assert(
+    'a not-delivered tap on a queued delivered job finishes the row as delivered when it syncs',
+    $syncOk
 );
 
 if ($failures > 0) {
