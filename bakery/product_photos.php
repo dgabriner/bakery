@@ -1055,10 +1055,6 @@ require_once __DIR__ . '/includes/nav.php';
   function openCrop(file) {
     if (!file) return;
     cropState.file = file;
-    if (file.size > 10 * 1024 * 1024) {
-      uploadStatus.textContent = <?php echo json_encode(bakery_t('product_photos.file_too_large')); ?>;
-      return;
-    }
     if (!cropOverlay || !cropCanvas) {
       uploadOriginalOrReject(file);
       return;

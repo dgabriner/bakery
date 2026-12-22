@@ -269,7 +269,8 @@ class ProductPhotoHandler {
     private function rejectOversizedPixels($path) {
         $info = @getimagesize($path);
         if (!$info) {
-            return null;
+            // No size means no pixel cap, so refuse before any decode.
+            return 'Could not read photo';
         }
         $pixels = (int)$info[0] * (int)$info[1];
         if ($pixels > 40000000) {
@@ -415,10 +416,55 @@ function bakery_product_photo_is_generic_path($relativePath) {
  * @return array<string, string> relative path => sha256
  */
 function bakery_product_photo_hash_tree($uploadDir) {
-    $root = rtrim(str_replace('\\', '/', (string)$uploadDir), '/');
     $hashes = [];
+    foreach (bakery_product_photo_image_files($uploadDir) as $relative => $full) {
+        $hash = @hash_file('sha256', $full);
+        if ($hash) {
+            $hashes[$relative] = $hash;
+        }
+    }
+    return $hashes;
+}
+
+/**
+ * Hashes only the files that share a byte size with another file. Files of
+ * different sizes cannot be copies, so the page skips hashing almost every
+ * photo on each visit. The dedupe script still uses the full tree.
+ *
+ * @return array<string, string> relative path => sha256
+ */
+function bakery_product_photo_duplicate_candidate_hashes($uploadDir) {
+    $bySize = [];
+    foreach (bakery_product_photo_image_files($uploadDir) as $relative => $full) {
+        $size = @filesize($full);
+        if ($size === false) {
+            continue;
+        }
+        $bySize[$size][$relative] = $full;
+    }
+    $hashes = [];
+    foreach ($bySize as $files) {
+        if (count($files) < 2) {
+            continue;
+        }
+        foreach ($files as $relative => $full) {
+            $hash = @hash_file('sha256', $full);
+            if ($hash) {
+                $hashes[$relative] = $hash;
+            }
+        }
+    }
+    return $hashes;
+}
+
+/**
+ * @return array<string, string> relative path => full path, image files only
+ */
+function bakery_product_photo_image_files($uploadDir) {
+    $root = rtrim(str_replace('\\', '/', (string)$uploadDir), '/');
+    $files = [];
     if (!is_dir($root)) {
-        return $hashes;
+        return $files;
     }
     $iterator = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)
@@ -436,12 +482,9 @@ function bakery_product_photo_hash_tree($uploadDir) {
         if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) {
             continue;
         }
-        $hash = @hash_file('sha256', $full);
-        if ($hash) {
-            $hashes[$relative] = $hash;
-        }
+        $files[$relative] = $full;
     }
-    return $hashes;
+    return $files;
 }
 
 /**
@@ -509,7 +552,7 @@ function bakery_product_photo_needs_real_report(PDO $db, $uploadDir = null, $upl
          ORDER BY p.name"
     )->fetchAll(PDO::FETCH_ASSOC);
 
-    $hashes = bakery_product_photo_hash_tree($uploadDir);
+    $hashes = bakery_product_photo_duplicate_candidate_hashes($uploadDir);
     $groups = bakery_product_photo_hash_groups($hashes);
     $duplicateHashes = [];
     foreach ($groups as $hash => $paths) {
@@ -531,7 +574,7 @@ function bakery_product_photo_needs_real_report(PDO $db, $uploadDir = null, $upl
  */
 function bakery_product_photo_needs_from_rows(array $rows, $uploadDir, $uploadUrl, $hashes = null, $duplicateHashes = null) {
     if ($hashes === null) {
-        $hashes = bakery_product_photo_hash_tree($uploadDir);
+        $hashes = bakery_product_photo_duplicate_candidate_hashes($uploadDir);
     }
     if ($duplicateHashes === null) {
         $duplicateHashes = [];
@@ -576,7 +619,8 @@ function bakery_product_photo_needs_from_rows(array $rows, $uploadDir, $uploadUr
             } elseif (($pathCounts[$normalized] ?? 0) > 1) {
                 $reason = 'duplicate';
             } else {
-                $hash = $hashes[$normalized] ?? @hash_file('sha256', $full);
+                // A file missing from the map has a unique size, so it has no copy.
+                $hash = $hashes[$normalized] ?? null;
                 if ($hash && isset($duplicateHashes[$hash])) {
                     $reason = 'duplicate';
                 }
