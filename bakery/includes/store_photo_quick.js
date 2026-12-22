@@ -38,12 +38,7 @@
   }
 
   function escapeHtml(val) {
-    return String(val == null ? '' : val)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+    return window.BakeryUI.escapeHtml(val);
   }
 
   function currentCsrfToken() {

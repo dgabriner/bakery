@@ -674,6 +674,7 @@ $driversBoot = [
 <script>
 window.__DRIVERS__ = <?php echo bakery_json_for_html($driversBoot, '{}'); ?>;
 </script>
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script src="<?php echo bakery_asset_href('includes/drivers.js'); ?>" defer></script>
 
 <?php if (defined('GOOGLE_MAPS_API_KEY') && GOOGLE_MAPS_API_KEY !== ''): ?>

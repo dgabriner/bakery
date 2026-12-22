@@ -66,9 +66,7 @@
     }
 
     function escapeHtml(value) {
-        return String(value == null ? '' : value)
-            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        return window.BakeryUI.escapeHtml(value);
     }
 
     // ---------------------------------------------------------------- time
@@ -1206,6 +1204,9 @@
         document.getElementById('messageText').textContent = message;
         bar.className = 'message-bar ' + type;
         bar.style.display = 'block';
+        if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+            window.BakeryUI.enhanceToast(bar);
+        }
         clearTimeout(messageTimer);
         messageTimer = setTimeout(() => { bar.style.display = 'none'; }, type === 'error' ? 6000 : 2500);
     }

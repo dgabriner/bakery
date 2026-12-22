@@ -187,11 +187,7 @@
     }
 
     function escapeHtml(str) {
-        return String(str || '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
+        return window.BakeryUI.escapeHtml(str);
     }
 
     function actionIcon(name) {
@@ -627,6 +623,9 @@
                 action.run();
             });
             toast.appendChild(button);
+        }
+        if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
+            window.BakeryUI.enhanceToast(toast);
         }
         toast.hidden = false;
         toast.classList.add('is-visible');

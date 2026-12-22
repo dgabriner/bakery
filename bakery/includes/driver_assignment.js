@@ -28,9 +28,7 @@ function daText(key, params) {
 }
 
 function escapeRouteHtml(value) {
-    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
-        return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch];
-    });
+    return window.BakeryUI.escapeHtml(value);
 }
 
 function daStopsLabel(count) {
