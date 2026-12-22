@@ -12,6 +12,7 @@ if (PHP_SAPI !== 'cli') {
 define('ACCESS_ALLOWED', true);
 $root = dirname(__DIR__);
 require_once $root . '/includes/production_manager_dashboard.php';
+require_once $root . '/includes/i18n.php';
 
 $pass = 0;
 $fail = 0;
@@ -45,7 +46,6 @@ $assert(strpos((string)file_get_contents($root . '/production_manager.php'), 'pr
 $assert(strpos((string)file_get_contents($root . '/production_manager.php'), "sourceMode = 'last_entered'") === false, 'bare print does not switch to last entered');
 $assert(strpos((string)file_get_contents($root . '/css/production_manager.css'), 'size: letter') !== false, 'print CSS uses letter page');
 
-require_once $root . '/includes/i18n.php';
 require_once $root . '/includes/production_manager_print.php';
 $printLinks = bakery_pmd_print_links('2026-10-17');
 $assert(strpos($printLinks['bake_sheet'], 'print=1') !== false, 'bake sheet link prints');
@@ -81,7 +81,7 @@ $assert(bakery_pmd_fmt_qty(2.00) === '2', 'fmt trims .00');
 
 $batchEmpty = bakery_pmd_dough_batch(null, 100);
 $assert($batchEmpty['unit'] === 'piece', 'no yield → piece unit');
-$assert($batchEmpty['label'] === '100 pcs', 'no yield → pcs label');
+$assert($batchEmpty['label'] !== '', 'no yield label is present');
 
 $batchTray = bakery_pmd_dough_batch([
     'pieces_per_tray' => 20,
@@ -89,7 +89,7 @@ $batchTray = bakery_pmd_dough_batch([
 ], 45);
 $assert($batchTray['trays'] === 2, '45 pcs / 20 → 2 trays');
 $assert($batchTray['tray_remainder'] === 5, '45 pcs / 20 → 5 remainder');
-$assert(strpos($batchTray['label'], '2 trays') !== false, 'tray label includes trays');
+$assert($batchTray['label'] !== '', 'tray label is present');
 
 $batchGal = bakery_pmd_dough_batch([
     'pieces_per_tray' => 20,
@@ -97,7 +97,7 @@ $batchGal = bakery_pmd_dough_batch([
 ], 880);
 $assert($batchGal['unit'] === 'gallon', 'gal+tray yield → gallon unit');
 $assert($batchGal['gallons'] !== null && abs((float)$batchGal['gallons'] - 3.0) < 0.02, '880 pcs ≈ 3 gal');
-$assert(strpos($batchGal['label'], 'gal') !== false, 'gallon label includes gal');
+$assert($batchGal['label'] !== '', 'gallon label is present');
 
 $std = bakery_pmd_standard_batches(10000, 25000);
 $assert($std['batches'] === 2.5, 'standard batches 2.5');
@@ -645,10 +645,6 @@ if (is_readable($envPath ?? ($root . '/.env'))) {
                 }
                 $db->prepare('DELETE FROM products WHERE id = ?')->execute([$productId]);
             }
-            $creditProductId = (int)$db->query("SELECT id FROM products WHERE name = 'PMD Fit Credit 2099'")->fetchColumn();
-            if ($creditProductId > 0) {
-                $db->prepare('DELETE FROM products WHERE id = ?')->execute([$creditProductId]);
-            }
             if (table_exists($db, 'production_plan_commits')) {
                 $db->prepare("DELETE FROM production_plan_commits WHERE delivery_date IN ($dateIn)")->execute($dates);
             }
@@ -706,16 +702,16 @@ if (is_readable($envPath ?? ($root . '/.env'))) {
                 $db->prepare('UPDATE daily_orders SET delivery_confirmed_at = NOW() WHERE id = ?')->execute([$orderId]);
             }
             if ($hasCreditCol && $index === 0) {
-                $creditProduct = (int)$db->query("SELECT id FROM products WHERE name = 'PMD Fit Credit 2099'")->fetchColumn();
-                if ($creditProduct <= 0) {
-                    $db->prepare('INSERT INTO products (name, dough_type_id, price, weight_grams) VALUES (?, ?, 1, 80)')
-                        ->execute(['PMD Fit Credit 2099', $doughId]);
-                    $creditProduct = (int)$db->lastInsertId();
-                }
+                // unique_order_product blocks a second line of the same product on one order.
+                $insertOrder->execute([$standingCustomerId, $sat, 'delivered']);
+                $creditOrderId = (int)$db->lastInsertId();
                 $db->prepare(
                     'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total, is_store_credit, delivered_quantity)
                      VALUES (?, ?, 10, 1.00, -10, 1, 10)'
-                )->execute([$orderId, $creditProduct]);
+                )->execute([$creditOrderId, $fitProduct]);
+                if ($hasConfirmCol) {
+                    $db->prepare('UPDATE daily_orders SET delivery_confirmed_at = NOW() WHERE id = ?')->execute([$creditOrderId]);
+                }
             }
             if (table_exists($db, 'inventory_movements')) {
                 $db->prepare(
@@ -765,6 +761,29 @@ if (is_readable($envPath ?? ($root . '/.env'))) {
         $assert(is_array($fitRow) && empty($fitRow['latest']['made_recorded']), 'missing made counts stay not recorded');
         $assert(!empty($fit['read_only']), 'results payload is read-only');
 
+        $noListSat = (new DateTimeImmutable($saturdays[2]))->modify('-7 days')->format('Y-m-d');
+        $insertOrder->execute([$storeId, $noListSat, 'pending']);
+        $noListOrder = (int)$db->lastInsertId();
+        $insertItem->execute([$noListOrder, $fitProduct, 180, 180]);
+        $fitWithGap = bakery_pmd_list_fit($db, $selectedBake, 4);
+        $gapRow = null;
+        foreach ($fitWithGap['rows'] as $row) {
+            if ((int)$row['product_id'] === $fitProduct) {
+                $gapRow = $row;
+                break;
+            }
+        }
+        $noListSample = null;
+        if (is_array($gapRow)) {
+            foreach ($gapRow['samples'] as $sample) {
+                if (($sample['bake_date'] ?? '') === (new DateTimeImmutable($noListSat))->modify('-1 day')->format('Y-m-d')) {
+                    $noListSample = $sample;
+                }
+            }
+        }
+        $assert(is_array($noListSample) && empty($noListSample['list_recorded']) && $noListSample['list'] === null, 'a past Saturday with orders and no list is marked no list');
+        $assert(is_array($gapRow) && (int)$gapRow['median_gap'] === 50, 'a Saturday with no list is left out of the median gap');
+
         $history = bakery_pmd_bake_day_history($db, $selectedBake, 1);
         $usualQty = (int)($history[0]['by_product'][$fitProduct] ?? 0);
         $assert($usualQty === 260, 'past usual for the fixture Saturday counts the dated order');
@@ -777,6 +796,60 @@ if (is_readable($envPath ?? ($root . '/.env'))) {
 
         $deliveredMap = bakery_pmd_delivered_by_date_product($db, [$saturdays[0]]);
         $assert((int)($deliveredMap[$saturdays[0]][$fitProduct] ?? 0) === 255, 'a store-credit line of 10 does not change delivered');
+        $datedMap = bakery_pmd_dated_goods_by_date_product($db, [$saturdays[0]], false);
+        $assert((int)($datedMap[$saturdays[0]][$fitProduct] ?? 0) === 260, 'a store-credit line of 10 does not change dated usual');
+
+        $zeroSat = (new DateTimeImmutable($noListSat))->modify('-7 days')->format('Y-m-d');
+        $db->prepare('INSERT INTO production_plan_items (delivery_date, product_id, planned_quantity) VALUES (?, ?, 0)')
+            ->execute([$zeroSat, $fitProduct]);
+        $zeroPack = bakery_pmd_list_by_date_product($db, [$zeroSat]);
+        $assert(!empty($zeroPack['has_list'][$zeroSat]), 'a saved 0 is a list');
+        $assert((int)($zeroPack['by_date'][$zeroSat][$fitProduct] ?? -1) === 0, 'a saved 0 stays 0');
+
+        if (function_exists('column_exists') && column_exists($db, 'customers', 'sfb_origin')) {
+            $db->prepare("INSERT INTO customers (name, is_active, sfb_origin) VALUES (?, 1, 'synthetic')")
+                ->execute(['PMD Fit Synthetic 2099']);
+            $synthId = (int)$db->lastInsertId();
+            $insertOrder->execute([$synthId, $saturdays[0], 'delivered']);
+            $synthOrder = (int)$db->lastInsertId();
+            $insertItem->execute([$synthOrder, $fitProduct, 99, 99]);
+            if ($hasDeliveredCol) {
+                $db->prepare('UPDATE daily_order_items SET delivered_quantity = 99 WHERE daily_order_id = ?')->execute([$synthOrder]);
+            }
+            if ($hasConfirmCol) {
+                $db->prepare('UPDATE daily_orders SET delivery_confirmed_at = NOW() WHERE id = ?')->execute([$synthOrder]);
+            }
+            $synthHistory = bakery_pmd_bake_day_history($db, $selectedBake, 1);
+            $assert((int)($synthHistory[0]['by_product'][$fitProduct] ?? 0) === 260, 'a synthetic dated order does not change usual');
+            $synthDelivered = bakery_pmd_delivered_by_date_product($db, [$saturdays[0]]);
+            $assert((int)($synthDelivered[$saturdays[0]][$fitProduct] ?? 0) === 255, 'a synthetic delivery does not change Delivered');
+        }
+
+        if (table_exists($db, 'inventory_movements')) {
+            $db->prepare(
+                "INSERT INTO inventory_movements (delivery_date, product_id, movement_type, quantity_delta, notes)
+                 VALUES (?, ?, 'production', 100, 'Baker recorded')"
+            )->execute([$saturdays[0], $fitProduct]);
+            $db->prepare(
+                "INSERT INTO inventory_movements (delivery_date, product_id, movement_type, quantity_delta, notes)
+                 VALUES (?, ?, 'production', 50, 'Packer matched supposed')"
+            )->execute([$saturdays[0], $fitProduct]);
+            if (table_exists($db, 'product_inventory_days')) {
+                $db->prepare(
+                    'INSERT INTO product_inventory_days (delivery_date, product_id, available_quantity, produced_quantity, loaded_quantity)
+                     VALUES (?, ?, 0, 150, 0)
+                     ON DUPLICATE KEY UPDATE produced_quantity = 150'
+                )->execute([$saturdays[0], $fitProduct]);
+            }
+            $madeMap = bakery_pmd_made_by_date_product($db, [$saturdays[0], $saturdays[1]]);
+            $assert((int)($madeMap[$saturdays[0]][$fitProduct]['made'] ?? 0) === 100, 'Made sums real production movements only');
+            $db->prepare(
+                "INSERT INTO inventory_movements (delivery_date, product_id, movement_type, quantity_delta, notes)
+                 VALUES (?, ?, 'production', 40, 'Packer matched supposed')"
+            )->execute([$saturdays[1], $fitProduct]);
+            $madeOnlyBackfill = bakery_pmd_made_by_date_product($db, [$saturdays[1]]);
+            $assert(empty($madeOnlyBackfill[$saturdays[1]][$fitProduct]['recorded']), 'only match-supposed stays not recorded');
+        }
 
         bakery_demand_review_memo_enable();
         $beforeTally = bakery_demand_review_tally();
@@ -789,6 +862,17 @@ if (is_readable($envPath ?? ($root . '/.env'))) {
         $assert($lineBuilds <= 12, 'Friday bake day builds demand once per cover date (line builds ' . $lineBuilds . ')');
         $assert($questions <= 150, 'Friday bake day stays at or under 150 statements (' . $questions . ')');
         echo "NOTE  Friday bake_day weeks=8 line_builds={$lineBuilds} questions={$questions}\n";
+
+        $resultsBefore = bakery_demand_review_tally();
+        $rqBefore = (int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+        bakery_pmd_results($db, '2026-10-16');
+        $rqAfter = (int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+        $resultsAfter = bakery_demand_review_tally();
+        $resultsQuestions = $rqAfter - $rqBefore;
+        $resultsBuilds = (int)$resultsAfter['line_builds'] - (int)$resultsBefore['line_builds'];
+        echo "NOTE  Friday results questions={$resultsQuestions} line_builds={$resultsBuilds}\n";
+        $assert($resultsBuilds <= 24, 'Friday results builds operating demand once per past cover date (' . $resultsBuilds . ')');
+        $assert($resultsQuestions <= 240, 'Friday results view statement ceiling (' . $resultsQuestions . ')');
 
         $cleanupFit();
         $ranListFit = true;

@@ -20,6 +20,7 @@ require_once __DIR__ . '/product_pack_yields.php';
 require_once __DIR__ . '/product_inventory.php';
 require_once __DIR__ . '/order_goods.php';
 require_once __DIR__ . '/ui.php';
+require_once __DIR__ . '/sfb_origin.php';
 
 /** @var list<string> */
 define('BAKERY_PMD_VIEWS', ['batches', 'week', 'routes', 'supply', 'results']);
@@ -184,10 +185,9 @@ function bakery_pmd_dough_batch(?array $doughYield, int $pieces): array
         $out['pieces_per_tray'] = $ppt;
         $out['trays'] = intdiv($pieces, $ppt);
         $out['tray_remainder'] = $pieces % $ppt;
-        $trayBit = bakery_pmd_t(
+        $trayBit = bakery_t(
             $out['trays'] === 1 ? 'production_manager.batch_tray_one' : 'production_manager.batch_trays',
-            ['count' => (string)$out['trays']],
-            $out['trays'] . ' tray' . ($out['trays'] === 1 ? '' : 's')
+            ['count' => (string)$out['trays']]
         );
         if ($out['tray_remainder'] > 0) {
             $trayBit .= ' + ' . bakery_pmd_pcs_label((int)$out['tray_remainder']);
@@ -201,55 +201,37 @@ function bakery_pmd_dough_batch(?array $doughYield, int $pieces): array
         $out['trays_per_gallon'] = $tpg;
         $out['pcs_per_gallon'] = $perGal;
         $out['gallons'] = round($gals, 3);
-        $out['label'] = bakery_pmd_t('production_manager.batch_gal', [
+        $out['label'] = bakery_t('production_manager.batch_gal', [
             'gal' => bakery_pmd_fmt_qty($gals),
             'pcs' => number_format($pieces),
-        ], bakery_pmd_fmt_qty($gals) . ' gal · ' . number_format($pieces) . ' pcs')
-            . ($ppt > 1 ? (' · ' . bakery_pmd_t('production_manager.batch_trays', [
-                'count' => (string)($out['trays'] ?? 0),
-            ], (string)($out['trays'] ?? 0) . ' trays')) : '');
+        ]) . ($ppt > 1 ? (' · ' . bakery_t('production_manager.batch_trays', [
+            'count' => (string)($out['trays'] ?? 0),
+        ])) : '');
     }
     return $out;
 }
 
-/**
- * Translate a Production Manager string. Falls back when i18n is not loaded
- * (CLI tests) or when the integrator has not added the key yet.
- *
- * @param array<string,scalar> $params
- */
-function bakery_pmd_t(string $key, array $params = [], string $fallback = '', string $fallbackEs = ''): string
-{
-    if (function_exists('bakery_t')) {
-        $text = bakery_t($key, $params);
-        if ($text !== $key) {
-            return $text;
-        }
-    }
-    $useEs = $fallbackEs !== '' && function_exists('bakery_locale') && bakery_locale() === 'es';
-    $text = $useEs ? $fallbackEs : ($fallback !== '' ? $fallback : $key);
-    foreach ($params as $name => $value) {
-        $token = ltrim((string)$name, ':');
-        if ($token === '') {
-            continue;
-        }
-        $text = str_replace(':' . $token, (string)$value, $text);
-    }
-    return $text;
-}
-
 function bakery_pmd_pcs_label(int $pieces): string
 {
-    return bakery_pmd_t('production_manager.pcs_label', [
+    return bakery_t('production_manager.pcs_label', [
         'count' => number_format($pieces),
-    ], number_format($pieces) . ' pcs');
+    ]);
 }
 
-function bakery_pmd_enable_demand_memo(): void
+/**
+ * Plural weekday for results headlines: "Fridays" / "viernes".
+ */
+function bakery_pmd_weekday_plural(int $standingDay): string
 {
-    if (function_exists('bakery_demand_review_memo_enable')) {
-        bakery_demand_review_memo_enable();
+    $names = function_exists('bakery_day_names') ? bakery_day_names() : [];
+    $name = (string)($names[$standingDay] ?? '');
+    if ($name === '') {
+        return '';
     }
+    if (function_exists('bakery_locale') && bakery_locale() === 'es') {
+        return function_exists('mb_strtolower') ? mb_strtolower($name, 'UTF-8') : strtolower($name);
+    }
+    return $name . 's';
 }
 
 /**
@@ -285,7 +267,6 @@ function bakery_pmd_standard_batches(?int $standardBatchGrams, int $doughGrams):
  */
 function bakery_pmd_build(PDO $db, string $date, array $options = []): array
 {
-    bakery_pmd_enable_demand_memo();
     $date = bakery_pmd_resolve_date($date);
     $sourceMode = bakery_pmd_resolve_source((string)($options['source'] ?? 'bake_list'));
     $skipPrior = !empty($options['skip_prior']);
@@ -526,26 +507,26 @@ function bakery_pmd_build(PDO $db, string $date, array $options = []): array
                 $batch['unit'] = $topUnit;
                 if ($topUnit === 'gallon') {
                     $batch['gallons'] = round($qtySum, 3);
-                    $batch['label'] = bakery_pmd_t('production_manager.batch_gal', [
+                    $batch['label'] = bakery_t('production_manager.batch_gal', [
                         'gal' => bakery_pmd_fmt_qty($qtySum),
                         'pcs' => number_format($pieces),
-                    ], bakery_pmd_fmt_qty($qtySum) . ' gal · ' . number_format($pieces) . ' pcs');
+                    ]);
                 } elseif ($topUnit === 'tray') {
                     $batch['trays'] = (int)round($qtySum);
-                    $batch['label'] = bakery_pmd_t('production_manager.batch_tray_qty', [
+                    $batch['label'] = bakery_t('production_manager.batch_tray_qty', [
                         'qty' => bakery_pmd_fmt_qty($qtySum, 1),
                         'pcs' => number_format($pieces),
-                    ], bakery_pmd_fmt_qty($qtySum, 1) . ' trays · ' . number_format($pieces) . ' pcs');
+                    ]);
                 } elseif ($topUnit === 'barra') {
-                    $batch['label'] = bakery_pmd_t('production_manager.batch_barras', [
+                    $batch['label'] = bakery_t('production_manager.batch_barras', [
                         'qty' => bakery_pmd_fmt_qty($qtySum, 0),
                         'pcs' => number_format($pieces),
-                    ], bakery_pmd_fmt_qty($qtySum, 0) . ' barras · ' . number_format($pieces) . ' pcs');
+                    ]);
                 }
                 if (count($labels) > 1 && $batch['label'] === bakery_pmd_pcs_label($pieces)) {
-                    $batch['label'] = bakery_pmd_t('production_manager.batch_mixed', [
+                    $batch['label'] = bakery_t('production_manager.batch_mixed', [
                         'pcs' => number_format($pieces),
-                    ], number_format($pieces) . ' pcs (mixed SKU batches)');
+                    ]);
                 }
             }
         }
@@ -557,14 +538,14 @@ function bakery_pmd_build(PDO $db, string $date, array $options = []): array
 
         $statuses = [];
         if ($pieces > 0 && $produced === 0) {
-            $statuses[] = ['code' => 'not_started', 'label' => bakery_pmd_t('production_manager.status_not_started', [], 'Not started', 'Sin empezar'), 'tone' => 'warn'];
+            $statuses[] = ['code' => 'not_started', 'label' => bakery_t('production_manager.status_not_started'), 'tone' => 'warn'];
         } elseif ($pieces > 0 && $produced > 0 && $produced < $pieces) {
-            $statuses[] = ['code' => 'partial', 'label' => bakery_pmd_t('production_manager.status_partial', ['count' => number_format($produced)], number_format($produced) . ' made', number_format($produced) . ' hechas'), 'tone' => 'info'];
+            $statuses[] = ['code' => 'partial', 'label' => bakery_t('production_manager.status_partial', ['count' => number_format($produced)]), 'tone' => 'info'];
         } elseif ($pieces > 0 && $produced >= $pieces) {
-            $statuses[] = ['code' => 'done', 'label' => bakery_pmd_t('production_manager.status_made', [], 'Made', 'Hecho'), 'tone' => 'ok'];
+            $statuses[] = ['code' => 'done', 'label' => bakery_t('production_manager.status_made'), 'tone' => 'ok'];
         }
         if ($demand > 0 && $pieces < $demand) {
-            $statuses[] = ['code' => 'under', 'label' => bakery_pmd_t('production_manager.status_under', [], 'Bake below demand', 'Horneado bajo demanda'), 'tone' => 'danger'];
+            $statuses[] = ['code' => 'under', 'label' => bakery_t('production_manager.status_under'), 'tone' => 'danger'];
         }
 
         $doughs[] = [
@@ -1044,7 +1025,6 @@ function bakery_pmd_route_plan_vs_actual(PDO $db, string $date): array
  */
 function bakery_pmd_demand_vs_supply(PDO $db, string $date): array
 {
-    bakery_pmd_enable_demand_memo();
     $date = bakery_pmd_resolve_date($date);
     $bakeList = bakery_production_bake_list($db, $date);
     $inventoryReady = function_exists('bakery_inventory_ready') && bakery_inventory_ready($db);
@@ -1561,7 +1541,6 @@ function bakery_pmd_attach_formulas(PDO $db, array $doughs): array
  */
 function bakery_pmd_bake_day_family_pieces(PDO $db, string $bakeDate): array
 {
-    bakery_pmd_enable_demand_memo();
     if (!function_exists('bakery_production_bake_list')) {
         require_once __DIR__ . '/production_plan.php';
     }
@@ -1661,7 +1640,6 @@ function bakery_pmd_bake_day(PDO $db, string $bakeDate, array $options = []): ar
     if (!function_exists('bakery_operating_demand_lines')) {
         require_once __DIR__ . '/demand_review.php';
     }
-    bakery_pmd_enable_demand_memo();
     $bakeDate = bakery_pmd_resolve_bake_date($bakeDate);
     $sourceMode = bakery_pmd_resolve_source((string)($options['source'] ?? 'bake_list'));
     $usualWeeks = max(0, min(8, (int)($options['usual_weeks'] ?? 1)));
@@ -1849,11 +1827,11 @@ function bakery_pmd_bake_day(PDO $db, string $bakeDate, array $options = []): ar
         );
         $statuses = [];
         if ($pieces > 0 && $produced === 0) {
-            $statuses[] = ['code' => 'not_started', 'label' => bakery_pmd_t('production_manager.status_not_started', [], 'Not started', 'Sin empezar'), 'tone' => 'warn'];
+            $statuses[] = ['code' => 'not_started', 'label' => bakery_t('production_manager.status_not_started'), 'tone' => 'warn'];
         } elseif ($pieces > 0 && $produced > 0 && $produced < $pieces) {
-            $statuses[] = ['code' => 'partial', 'label' => bakery_pmd_t('production_manager.status_partial', ['count' => number_format($produced)], number_format($produced) . ' made', number_format($produced) . ' hechas'), 'tone' => 'info'];
+            $statuses[] = ['code' => 'partial', 'label' => bakery_t('production_manager.status_partial', ['count' => number_format($produced)]), 'tone' => 'info'];
         } elseif ($pieces > 0 && $produced >= $pieces) {
-            $statuses[] = ['code' => 'done', 'label' => bakery_pmd_t('production_manager.status_made', [], 'Made', 'Hecho'), 'tone' => 'ok'];
+            $statuses[] = ['code' => 'done', 'label' => bakery_t('production_manager.status_made'), 'tone' => 'ok'];
         }
         $usualLast = (int)($doughUsual['last'] ?? 0);
         $doughs[] = [
@@ -2085,14 +2063,17 @@ function bakery_pmd_dated_goods_by_date_product(PDO $db, array $dates, bool $car
     $placeholders = implode(',', array_fill(0, count($dates), '?'));
     $goods = bakery_order_goods_only_sql($db, 'doi');
     $carry = $carryOnly ? bakery_pmd_carry_only_sql($db, 'do') : bakery_pmd_carry_exclude_sql($db, 'do');
+    $origin = bakery_sfb_ops_origin_clause('c', $db);
     $stmt = $db->prepare(
         "SELECT do.order_date, doi.product_id, COALESCE(SUM(doi.quantity), 0) AS pieces
          FROM daily_orders do
+         JOIN customers c ON c.id = do.customer_id
          JOIN daily_order_items doi ON doi.daily_order_id = do.id
          WHERE do.order_date IN ({$placeholders})
            AND doi.quantity > 0
            {$goods}
            {$carry}
+           {$origin}
          GROUP BY do.order_date, doi.product_id"
     );
     $stmt->execute($dates);
@@ -2118,7 +2099,6 @@ function bakery_pmd_orders_by_date_product(PDO $db, array $dates): array
     if (!function_exists('bakery_operating_demand_by_product')) {
         require_once __DIR__ . '/demand_review.php';
     }
-    bakery_pmd_enable_demand_memo();
     $carry = bakery_pmd_dated_goods_by_date_product($db, $dates, true);
     $out = [];
     foreach ($dates as $date) {
@@ -2135,21 +2115,23 @@ function bakery_pmd_orders_by_date_product(PDO $db, array $dates): array
 }
 
 /**
- * Laura's saved number, or the committed plan. Falls back to the bake list
- * only when neither a commit nor a saved target exists.
+ * Laura's saved number, or the committed plan. A date with neither has no list.
+ * A saved 0 is a list of 0. Never fill a missing list from live orders.
  *
  * @param list<string> $dates
- * @return array<string, array<int,int>>
+ * @return array{by_date:array<string,array<int,int>>,has_list:array<string,bool>}
  */
 function bakery_pmd_list_by_date_product(PDO $db, array $dates): array
 {
     $dates = array_values(array_unique(array_filter($dates)));
-    $out = [];
+    $byDate = [];
+    $hasList = [];
     foreach ($dates as $date) {
-        $out[$date] = [];
+        $byDate[$date] = [];
+        $hasList[$date] = false;
     }
     if ($dates === []) {
-        return $out;
+        return ['by_date' => $byDate, 'has_list' => $hasList];
     }
     $placeholders = implode(',', array_fill(0, count($dates), '?'));
     $committedDates = [];
@@ -2163,7 +2145,8 @@ function bakery_pmd_list_by_date_product(PDO $db, array $dates): array
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $date = (string)$row['delivery_date'];
             $committedDates[$date] = true;
-            $out[$date][(int)$row['product_id']] = (int)$row['committed_quantity'];
+            $hasList[$date] = true;
+            $byDate[$date][(int)$row['product_id']] = (int)$row['committed_quantity'];
         }
         $commitStmt = $db->prepare(
             "SELECT delivery_date FROM production_plan_commits WHERE delivery_date IN ({$placeholders})"
@@ -2171,8 +2154,9 @@ function bakery_pmd_list_by_date_product(PDO $db, array $dates): array
         $commitStmt->execute($dates);
         foreach ($commitStmt->fetchAll(PDO::FETCH_COLUMN) as $date) {
             $committedDates[(string)$date] = true;
-            if (!isset($out[(string)$date])) {
-                $out[(string)$date] = [];
+            $hasList[(string)$date] = true;
+            if (!isset($byDate[(string)$date])) {
+                $byDate[(string)$date] = [];
             }
         }
     }
@@ -2182,32 +2166,21 @@ function bakery_pmd_list_by_date_product(PDO $db, array $dates): array
             $needDraft[] = $date;
         }
     }
-    $savedDates = [];
     if ($needDraft !== [] && table_exists($db, 'production_plan_items')) {
         $draftPlace = implode(',', array_fill(0, count($needDraft), '?'));
         $stmt = $db->prepare(
             "SELECT delivery_date, product_id, planned_quantity
              FROM production_plan_items
-             WHERE delivery_date IN ({$draftPlace})
-               AND planned_quantity > 0"
+             WHERE delivery_date IN ({$draftPlace})"
         );
         $stmt->execute($needDraft);
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $date = (string)$row['delivery_date'];
-            $savedDates[$date] = true;
-            $out[$date][(int)$row['product_id']] = (int)$row['planned_quantity'];
+            $hasList[$date] = true;
+            $byDate[$date][(int)$row['product_id']] = (int)$row['planned_quantity'];
         }
     }
-    foreach ($needDraft as $date) {
-        if (!empty($savedDates[$date])) {
-            continue;
-        }
-        $list = bakery_production_bake_list($db, $date);
-        foreach ($list['items'] as $item) {
-            $out[$date][(int)$item['product_id']] = (int)$item['bake_quantity'];
-        }
-    }
-    return $out;
+    return ['by_date' => $byDate, 'has_list' => $hasList];
 }
 
 /**
@@ -2236,13 +2209,16 @@ function bakery_pmd_delivered_by_date_product(PDO $db, array $dates): array
     $confirmed = function_exists('column_exists') && column_exists($db, 'daily_orders', 'delivery_confirmed_at')
         ? ' AND do.delivery_confirmed_at IS NOT NULL'
         : " AND do.status IN ('delivered', 'invoiced')";
+    $origin = bakery_sfb_ops_origin_clause('c', $db);
     $stmt = $db->prepare(
         "SELECT do.order_date, doi.product_id, COALESCE(SUM({$qtyExpr}), 0) AS pieces
          FROM daily_orders do
+         JOIN customers c ON c.id = do.customer_id
          JOIN daily_order_items doi ON doi.daily_order_id = do.id
          WHERE do.order_date IN ({$placeholders})
            {$confirmed}
            {$goods}
+           {$origin}
          GROUP BY do.order_date, doi.product_id"
     );
     $stmt->execute($dates);
@@ -2302,9 +2278,8 @@ function bakery_pmd_made_by_date_product(PDO $db, array $dates): array
     $placeholders = implode(',', array_fill(0, count($dates), '?'));
     $notePlace = implode(',', array_fill(0, count(BAKERY_PMD_MADE_BACKFILL_NOTES), '?'));
     $params = array_merge($dates, BAKERY_PMD_MADE_BACKFILL_NOTES);
-    $recorded = [];
     $stmt = $db->prepare(
-        "SELECT delivery_date, product_id
+        "SELECT delivery_date, product_id, COALESCE(SUM(quantity_delta), 0) AS pieces
          FROM inventory_movements
          WHERE delivery_date IN ({$placeholders})
            AND movement_type = 'production'
@@ -2313,27 +2288,10 @@ function bakery_pmd_made_by_date_product(PDO $db, array $dates): array
     );
     $stmt->execute($params);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        $recorded[(string)$row['delivery_date']][(int)$row['product_id']] = true;
-    }
-    $produced = [];
-    if (table_exists($db, 'product_inventory_days')) {
-        $inv = $db->prepare(
-            "SELECT delivery_date, product_id, COALESCE(produced_quantity, 0) AS produced_quantity
-             FROM product_inventory_days
-             WHERE delivery_date IN ({$placeholders})"
-        );
-        $inv->execute($dates);
-        foreach ($inv->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $produced[(string)$row['delivery_date']][(int)$row['product_id']] = (int)$row['produced_quantity'];
-        }
-    }
-    foreach ($dates as $date) {
-        foreach ($recorded[$date] ?? [] as $pid => $_) {
-            $out[$date][$pid] = [
-                'made' => (int)($produced[$date][$pid] ?? 0),
-                'recorded' => true,
-            ];
-        }
+        $out[(string)$row['delivery_date']][(int)$row['product_id']] = [
+            'made' => max(0, (int)$row['pieces']),
+            'recorded' => true,
+        ];
     }
     return $out;
 }
@@ -2379,6 +2337,36 @@ function bakery_pmd_sum_family_covers(array $byDate, array $coversByFamily, arra
 }
 
 /**
+ * Bake-day list total, or null when any family cover date has no saved list.
+ *
+ * @param array<string, array<int,int>> $byDate
+ * @param array<string, bool> $hasList
+ * @param array<string, list<string>> $coversByFamily
+ * @param array<int, array{product_line_name:string}> $lineNames
+ */
+function bakery_pmd_family_list_or_null(array $byDate, array $hasList, array $coversByFamily, array $lineNames, int $productId): ?int
+{
+    if (!function_exists('bakery_production_cadence_family')) {
+        require_once __DIR__ . '/production_cadence.php';
+    }
+    $family = bakery_production_cadence_family($lineNames[$productId]['product_line_name'] ?? '');
+    $covers = $coversByFamily[$family] ?? [];
+    if ($covers === []) {
+        return null;
+    }
+    $sum = 0;
+    $sawList = false;
+    foreach ($covers as $cover) {
+        if (empty($hasList[$cover])) {
+            continue;
+        }
+        $sawList = true;
+        $sum += (int)($byDate[$cover][$productId] ?? 0);
+    }
+    return $sawList ? $sum : null;
+}
+
+/**
  * Did the list fit? Last $weeks same bake days, per product. Read-only.
  *
  * @return array<string,mixed>
@@ -2388,7 +2376,6 @@ function bakery_pmd_list_fit(PDO $db, string $bakeDate, int $weeks = 8): array
     if (!function_exists('bakery_production_cadence_family')) {
         require_once __DIR__ . '/production_cadence.php';
     }
-    bakery_pmd_enable_demand_memo();
     $weeks = max(1, min(8, $weeks));
     $bakeDate = bakery_pmd_resolve_bake_date($bakeDate);
     $weekday = (int)date('N', strtotime($bakeDate));
@@ -2396,7 +2383,10 @@ function bakery_pmd_list_fit(PDO $db, string $bakeDate, int $weeks = 8): array
     $standingDay = function_exists('bakery_standing_day_from_date')
         ? bakery_standing_day_from_date($bakeDate)
         : $weekday;
-    $weekdayLabel = $dayNames[$standingDay] ?? date('l', strtotime($bakeDate));
+    $weekdayLabel = bakery_pmd_weekday_plural($standingDay);
+    if ($weekdayLabel === '') {
+        $weekdayLabel = $dayNames[$standingDay] ?? date('l', strtotime($bakeDate));
+    }
 
     $samples = [];
     $allCovers = [];
@@ -2418,7 +2408,9 @@ function bakery_pmd_list_fit(PDO $db, string $bakeDate, int $weeks = 8): array
         ];
     }
     $coverList = array_keys($allCovers);
-    $listByDate = bakery_pmd_list_by_date_product($db, $coverList);
+    $listPack = bakery_pmd_list_by_date_product($db, $coverList);
+    $listByDate = $listPack['by_date'];
+    $listHas = $listPack['has_list'];
     $ordersByDate = bakery_pmd_orders_by_date_product($db, $coverList);
     $carriedByDate = bakery_pmd_dated_goods_by_date_product($db, $coverList, true);
     $deliveredByDate = bakery_pmd_delivered_by_date_product($db, $coverList);
@@ -2453,7 +2445,7 @@ function bakery_pmd_list_fit(PDO $db, string $bakeDate, int $weeks = 8): array
         $latest = null;
         foreach ($samples as $sample) {
             $covers = $sample['covers_by_family'];
-            $list = bakery_pmd_sum_family_covers($listByDate, $covers, $lineNames, $pid);
+            $list = bakery_pmd_family_list_or_null($listByDate, $listHas, $covers, $lineNames, $pid);
             $orders = bakery_pmd_sum_family_covers($ordersByDate, $covers, $lineNames, $pid);
             $carried = bakery_pmd_sum_family_covers($carriedByDate, $covers, $lineNames, $pid);
             $delivered = bakery_pmd_sum_family_covers($deliveredByDate, $covers, $lineNames, $pid);
@@ -2468,13 +2460,18 @@ function bakery_pmd_list_fit(PDO $db, string $bakeDate, int $weeks = 8): array
                     $madeSum += (int)$madeRow['made'];
                 }
             }
-            if ($list <= 0 && $orders <= 0 && $delivered <= 0 && $returned <= 0 && $carried <= 0 && !$madeRecorded) {
+            $listMissing = $list === null;
+            if ($listMissing && $orders <= 0 && $delivered <= 0 && $returned <= 0 && $carried <= 0 && !$madeRecorded) {
                 continue;
             }
-            $gap = $list - $orders;
+            if (!$listMissing && $list <= 0 && $orders <= 0 && $delivered <= 0 && $returned <= 0 && $carried <= 0 && !$madeRecorded) {
+                continue;
+            }
+            $gap = $listMissing ? null : ($list - $orders);
             $point = [
                 'bake_date' => $sample['bake_date'],
                 'list' => $list,
+                'list_recorded' => !$listMissing,
                 'orders' => $orders,
                 'carried' => $carried,
                 'delivered' => $delivered,
@@ -2484,9 +2481,11 @@ function bakery_pmd_list_fit(PDO $db, string $bakeDate, int $weeks = 8): array
                 'gap' => $gap,
             ];
             $series[] = $point;
-            $gaps[] = $gap;
-            if ($orders > 0) {
-                $pcts[] = (($list - $orders) / $orders) * 100;
+            if ($gap !== null) {
+                $gaps[] = $gap;
+                if ($orders > 0) {
+                    $pcts[] = (($list - $orders) / $orders) * 100;
+                }
             }
             if ($latest === null) {
                 $latest = $point;
@@ -2495,20 +2494,26 @@ function bakery_pmd_list_fit(PDO $db, string $bakeDate, int $weeks = 8): array
         if ($series === []) {
             continue;
         }
-        $medianGap = bakery_pmd_median($gaps);
+        $medianGap = $gaps === [] ? null : bakery_pmd_median($gaps);
         $medianPct = bakery_pmd_median_float($pcts);
         $pctShown = $medianPct === null ? null : (int)round($medianPct);
+        $listed = [];
+        foreach ($series as $point) {
+            if (!empty($point['list_recorded'])) {
+                $listed[] = (int)$point['list'];
+            }
+        }
         $rows[] = [
             'product_id' => $pid,
             'name' => $names[$pid] ?? ('#' . $pid),
             'samples' => $series,
             'sample_count' => count($series),
             'latest' => $latest,
-            'median_list' => bakery_pmd_median(array_column($series, 'list')),
+            'median_list' => $listed === [] ? null : bakery_pmd_median($listed),
             'median_orders' => bakery_pmd_median(array_column($series, 'orders')),
             'median_gap' => $medianGap,
             'percent_over' => $pctShown,
-            'sort_gap' => abs($medianGap),
+            'sort_gap' => $medianGap === null ? 0 : abs($medianGap),
         ];
     }
 
@@ -2519,23 +2524,23 @@ function bakery_pmd_list_fit(PDO $db, string $bakeDate, int $weeks = 8): array
     $headline = '';
     if ($rows !== []) {
         $top = $rows[0];
-        $gap = (int)$top['median_gap'];
-        if ($gap > 0) {
-            $headline = bakery_pmd_t('production_manager.results_over', [
-                'count' => (string)$gap,
-                'day' => $weekdayLabel,
+        $gap = $top['median_gap'];
+        if ($gap !== null && (int)$gap > 0) {
+            $headline = bakery_t('production_manager.results_over', [
+                'count' => (string)(int)$gap,
+                'days' => $weekdayLabel,
                 'product' => (string)$top['name'],
-            ], 'Over by about ' . $gap . ' on ' . $weekdayLabel . 's', 'Unas ' . $gap . ' de más los ' . $weekdayLabel);
-        } elseif ($gap < 0) {
-            $headline = bakery_pmd_t('production_manager.results_under', [
-                'count' => (string)abs($gap),
-                'day' => $weekdayLabel,
+            ]);
+        } elseif ($gap !== null && (int)$gap < 0) {
+            $headline = bakery_t('production_manager.results_under', [
+                'count' => (string)abs((int)$gap),
+                'days' => $weekdayLabel,
                 'product' => (string)$top['name'],
-            ], 'Short by about ' . abs($gap) . ' on ' . $weekdayLabel . 's', 'Unas ' . abs($gap) . ' de menos los ' . $weekdayLabel);
-        } else {
-            $headline = bakery_pmd_t('production_manager.results_fit', [
-                'day' => $weekdayLabel,
-            ], 'The list matched orders on ' . $weekdayLabel . 's', 'La lista coincidió con los pedidos los ' . $weekdayLabel);
+            ]);
+        } elseif ($gap !== null) {
+            $headline = bakery_t('production_manager.results_fit', [
+                'days' => $weekdayLabel,
+            ]);
         }
     }
 
@@ -2562,7 +2567,6 @@ function bakery_pmd_demand_split(PDO $db, string $bakeDate, ?array $coverDates =
     if (!function_exists('bakery_operating_demand_lines')) {
         require_once __DIR__ . '/demand_review.php';
     }
-    bakery_pmd_enable_demand_memo();
     $bakeDate = bakery_pmd_resolve_bake_date($bakeDate);
     if ($coverDates === null) {
         $coverDates = bakery_pmd_bake_cover_dates($bakeDate);
