@@ -149,7 +149,22 @@ try {
     $lines[] = bakery_t('staff_alerts.digest_footer', ['datetime' => date('Y-m-d H:i:s T')]);
     $body = implode("\n", $lines);
 
-    $channel = bakery_customer_notification_email_ready() ? 'smtp' : 'log';
+    $readyInfo = function_exists('bakery_email_ready')
+        ? bakery_email_ready()
+        : ['ready' => bakery_customer_notification_email_ready(), 'mode' => 'log', 'reason' => ''];
+    $channel = !empty($readyInfo['ready']) ? 'smtp' : 'log';
+    if (empty($readyInfo['ready']) && (string)($readyInfo['mode'] ?? '') !== 'log') {
+        $reason = trim((string)($readyInfo['reason'] ?? ''));
+        if ($reason === '') {
+            $reason = 'Email isn\'t set up yet';
+        }
+        bakery_cron_record_run($db, 'staff_alert_digest', 'failed', [
+            'status' => 'email_not_ready',
+            'reason' => $reason,
+        ]);
+        fwrite(STDERR, $reason . "\n");
+        exit(1);
+    }
     $sentTo = [];
     foreach ($recipients as $recipient) {
         if ($channel === 'smtp') {

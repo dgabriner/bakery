@@ -13,6 +13,8 @@ require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/text_comms.php';
 require_once __DIR__ . '/includes/text_comms_media.php';
+require_once __DIR__ . '/includes/customer_notifications.php';
+require_once __DIR__ . '/includes/ui.php';
 
 bakery_require_role(['administrator', 'manager']);
 
@@ -347,6 +349,8 @@ foreach ($composeCustomers as $c) {
     }
 }
 
+$noticeHealth = bakery_customer_notice_health($db);
+
 $banner = '';
 if (isset($_GET['sync'])) {
     $syncMsg = (string)bakery_t('texts.sync_done', [
@@ -594,6 +598,93 @@ require_once __DIR__ . '/includes/nav.php';
     <p class="subtitle"><?php bakery_te('texts.subtitle'); ?></p>
 </div>
 
+<?php
+$healthEmail = $noticeHealth['email'];
+$healthReady = !empty($healthEmail['ready']);
+?>
+<section class="tc-health" aria-label="<?php echo bakery_ui_h(bakery_customer_notice_t('texts.health_card_label', 'Message health', 'Salud de los mensajes')); ?>" style="max-width:1280px;margin:12px auto 0;padding:0 16px;">
+    <div class="tc-panel" style="padding:14px 16px;">
+        <div class="tc-panel-head" style="padding:0 0 10px;border:0;">
+            <?php echo bakery_ui_h(bakery_customer_notice_t('texts.health_card_title', 'Can messages go out?', '¿Pueden salir los mensajes?')); ?>
+        </div>
+        <p style="margin:0 0 10px;font-size:15px;">
+            <?php if ($healthReady): ?>
+                <?php echo bakery_ui_h(bakery_customer_notice_t('texts.health_email_ready', 'Email is ready.', 'El correo está listo.')); ?>
+                <span class="tc-hint">(<?php echo bakery_ui_h((string)$healthEmail['mode']); ?>)</span>
+            <?php else: ?>
+                <strong><?php echo bakery_ui_h(bakery_customer_notice_t('texts.health_email_not_setup', 'Email isn\'t set up yet.', 'El correo aún no está configurado.')); ?></strong>
+                <?php echo bakery_ui_h(bakery_email_ready_reason_text($healthEmail)); ?>
+            <?php endif; ?>
+        </p>
+        <div class="tc-strip" style="margin:0 0 10px;">
+            <span class="tc-chip"><strong><?php echo (int)$noticeHealth['queued_7d']; ?></strong> <?php echo bakery_ui_h(bakery_customer_notice_t('texts.health_queued', 'waiting (7 days)', 'en espera (7 días)')); ?></span>
+            <span class="tc-chip tc-chip-ok"><strong><?php echo (int)$noticeHealth['sent_7d']; ?></strong> <?php echo bakery_ui_h(bakery_customer_notice_t('texts.health_sent', 'sent (7 days)', 'enviados (7 días)')); ?></span>
+            <span class="tc-chip tc-chip-fail"><strong><?php echo (int)$noticeHealth['failed_7d']; ?></strong> <?php echo bakery_ui_h(bakery_customer_notice_t('texts.health_failed', 'failed (7 days)', 'fallidos (7 días)')); ?></span>
+            <span class="tc-chip tc-chip-warn"><strong><?php echo (int)$noticeHealth['expired_7d']; ?></strong> <?php echo bakery_ui_h(bakery_customer_notice_t('texts.health_expired', 'expired (7 days)', 'vencidos (7 días)')); ?></span>
+        </div>
+        <p class="tc-hint" style="margin:0 0 6px;">
+            <?php
+            if (!empty($noticeHealth['oldest_queued'])) {
+                echo bakery_ui_h(bakery_customer_notice_t('texts.health_oldest_queued', 'Oldest waiting notice:', 'Aviso en espera más antiguo:') . ' ' . format_date((string)$noticeHealth['oldest_queued'], 'M j, Y g:i A'));
+            } else {
+                echo bakery_ui_h(bakery_customer_notice_t('texts.health_no_queued', 'No notices are waiting to send.', 'No hay avisos esperando envío.'));
+            }
+            ?>
+        </p>
+        <p class="tc-hint" style="margin:0 0 6px;">
+            <?php
+            $smsQueued = (int)$noticeHealth['sms_queued'];
+            if ($smsQueued > 0) {
+                $since = !empty($noticeHealth['sms_queued_since'])
+                    ? format_date((string)$noticeHealth['sms_queued_since'], 'M j, Y g:i A')
+                    : '';
+                echo bakery_ui_h($smsQueued . ' ' . bakery_customer_notice_t('texts.health_sms_stuck', 'texts still waiting', 'textos que siguen en espera'));
+                if ($since !== '') {
+                    echo bakery_ui_h(' · ' . bakery_customer_notice_t('texts.health_sms_since', 'since', 'desde') . ' ' . $since);
+                }
+            } else {
+                echo bakery_ui_h(bakery_customer_notice_t('texts.health_sms_none_stuck', 'No texts are stuck waiting.', 'No hay textos atorados en espera.'));
+            }
+            ?>
+        </p>
+        <p class="tc-hint" style="margin:0 0 6px;">
+            <?php
+            echo bakery_ui_h(
+                !empty($noticeHealth['twilio_callback_seen'])
+                    ? bakery_customer_notice_t('texts.health_callback_yes', 'Twilio has sent a delivery update at least once.', 'Twilio ya envió al menos una actualización de entrega.')
+                    : bakery_customer_notice_t('texts.health_callback_no', 'Twilio has never sent a delivery update to this site.', 'Twilio nunca ha enviado una actualización de entrega a este sitio.')
+            );
+            ?>
+        </p>
+        <ul class="tc-hint" style="margin:8px 0 0;padding-left:18px;">
+            <?php
+            $cronLabels = [
+                'demand_scheduler' => bakery_customer_notice_t('texts.health_cron_demand', 'Overnight orders', 'Pedidos de la noche'),
+                'staff_alert_digest' => bakery_customer_notice_t('texts.health_cron_staff', 'Staff alert email', 'Correo de alertas del personal'),
+                'survey_dual_open' => bakery_customer_notice_t('texts.health_cron_survey', 'Evening survey links', 'Enlaces de encuesta de la tarde'),
+                'delivery_manager_suggestions' => bakery_customer_notice_t('texts.health_cron_routes', 'Route suggestions', 'Sugerencias de ruta'),
+                'log_retention' => bakery_customer_notice_t('texts.health_cron_logs', 'Old log cleanup', 'Limpieza de registros viejos'),
+                'customer_notice_send' => bakery_customer_notice_t('texts.health_cron_notices', 'Customer notice email', 'Correo de avisos al cliente'),
+            ];
+            foreach ($noticeHealth['cron'] as $cronName => $cronRow):
+                $label = $cronLabels[$cronName] ?? (string)$cronName;
+            ?>
+                <li>
+                    <?php
+                    if (is_array($cronRow) && !empty($cronRow['last_run_at'])) {
+                        $when = function_exists('bakery_cron_format_pt')
+                            ? bakery_cron_format_pt((string)$cronRow['last_run_at'])
+                            : (string)$cronRow['last_run_at'];
+                        echo bakery_ui_h($label . ': ' . $when);
+                    } else {
+                        echo bakery_ui_h($label . ': ' . bakery_customer_notice_t('texts.health_cron_never', 'never seen', 'nunca se ha visto'));
+                    }
+                    ?>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+    </div>
+</section>
 <?php echo $banner; ?>
 
 <div class="tc-strip">

@@ -65,15 +65,25 @@
     });
   }
 
+  var localeForm = document.querySelector('.js-notify-locale');
+  if (localeForm) {
+    localeForm.addEventListener('submit', function () {
+      var btn = localeForm.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = true;
+    });
+  }
+
   var prefsForm = document.querySelector('.js-notify-prefs');
   if (prefsForm) {
     prefsForm.addEventListener('submit', function (e) {
       e.preventDefault();
       var status = prefsForm.querySelector('.js-prefs-status');
+      var saveBtn = prefsForm.querySelector('button[type="submit"]');
       var payload = {};
       ['order_in_app', 'order_email', 'delivery_in_app', 'delivery_email', 'billing_in_app', 'billing_email'].forEach(function (key) {
         payload[key] = prefsForm.querySelector('[name="' + key + '"]') ? (prefsForm.querySelector('[name="' + key + '"]').checked ? '1' : '0') : '0';
       });
+      if (saveBtn) saveBtn.disabled = true;
       post('save_notification_preferences', payload).then(function (data) {
         if (status) {
           status.textContent = data.success ? (i18n.saved || 'Saved') : (data.error || i18n.saveFailed || 'Save failed');
@@ -84,6 +94,8 @@
           status.textContent = i18n.networkError || 'Network error';
           status.classList.add('is-error');
         }
+      }).then(function () {
+        if (saveBtn) saveBtn.disabled = false;
       });
     });
   }
