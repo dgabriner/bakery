@@ -8722,6 +8722,7 @@ return [
     'driver_assignment.ui.undo_done' => ':count stops are back where they were.',
     'driver_assignment.ui.undo_already' => 'That change was already undone.',
     'driver_assignment.ui.undo_kept' => 'Left where they are: :stores. They were delivered, skipped or moved again since.',
+    'driver_assignment.ui.build_kept_by_hand' => 'Kept where you moved them: :stores.',
     'driver_assignment.ui.nothing_to_move' => 'Nothing moved: those stops are delivered, skipped, already there, or were moved on another screen. The board was refreshed.',
     'driver_assignment.ui.someone' => 'someone',
 
