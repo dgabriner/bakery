@@ -348,7 +348,7 @@ require_once 'includes/nav.php';
                 <td><?= htmlspecialchars($a['product_name']) ?></td>
                 <td><?= htmlspecialchars((string)($a['notes'] ?? '')) ?></td>
                 <td>
-                    <form method="post" style="display:inline;" onsubmit="return confirm(<?= json_encode(bakery_t('pan_dulce.confirm_delete_alias')) ?>);">
+                    <form method="post" style="display:inline;" onsubmit="return confirm(<?= bakery_json_for_attr(bakery_t('pan_dulce.confirm_delete_alias')) ?>);">
                         <?php echo bakery_csrf_field(); ?>
                         <input type="hidden" name="form_action" value="aliases">
                         <input type="hidden" name="delete_alias_id" value="<?= (int)$a['id'] ?>">

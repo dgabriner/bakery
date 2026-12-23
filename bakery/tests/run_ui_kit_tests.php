@@ -74,7 +74,7 @@ foreach ($switched as $rel) {
 }
 
 $wrappers = [
-    'includes/planning_console.php' => 'function bakery_planning_h',
+    'includes/planning_console_config.php' => 'function bakery_planning_h',
     'includes/stop_closeout.php' => 'function bakery_stop_closeout_h',
     'includes/exception_desk.php' => 'function bakery_exception_desk_h',
     'includes/manager_phone.php' => 'function bakery_manager_phone_h',

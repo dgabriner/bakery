@@ -1382,13 +1382,13 @@ endif;
                         ?>
                         <?php if ($dayCutProducts > 0): ?>
                             <button type="submit" class="pc-day-link pc-cut-all-btn" form="pc-cut-all-<?php echo htmlspecialchars($dayDate); ?>"
-                                    onclick="return confirm(<?php echo json_encode(bakery_t('production_center.cut_apply_all_confirm', ['count' => $dayCutProducts])); ?>);">
+                                    onclick="return confirm(<?php echo bakery_json_for_attr(bakery_t('production_center.cut_apply_all_confirm', ['count' => $dayCutProducts])); ?>);">
                                 <?php bakery_te('production_center.cut_apply_all'); ?>
                             </button>
                         <?php endif; ?>
                         <?php if ($commitsReady && $planTableReady): ?>
                             <button type="submit" class="pc-day-link pc-commit-btn" form="pc-commit-<?php echo htmlspecialchars($dayDate); ?>"
-                                    onclick="return confirm(<?php echo json_encode(bakery_t($day['commit'] ? 'production_center.commit_again_prompt' : 'production_center.commit_prompt')); ?>);">
+                                    onclick="return confirm(<?php echo bakery_json_for_attr(bakery_t($day['commit'] ? 'production_center.commit_again_prompt' : 'production_center.commit_prompt')); ?>);">
                                 <?php bakery_te(!empty($day['commit']) ? 'production_center.commit_again' : 'production_center.commit'); ?>
                             </button>
                         <?php endif; ?>
