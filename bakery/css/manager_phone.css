@@ -777,6 +777,10 @@ body.workspace-manager {
 .morning-brief__row strong {
   font-size: 1.05rem;
 }
+.morning-brief__row--warn strong {
+  color: var(--sf-danger, #a3302b);
+  font-size: 0.98rem;
+}
 .morning-brief__list {
   list-style: none;
   margin: 0;

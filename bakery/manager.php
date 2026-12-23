@@ -354,6 +354,21 @@ try {
         }
     }
 
+    // An archived driver who still holds stops that day stays on the board,
+    // flagged, so those stops are never out of sight (they need a person).
+    $activeIds = [];
+    foreach ($drivers as $driver) {
+        $activeIds[(int)($driver['id'] ?? 0)] = true;
+    }
+    if (array_diff_key($assignmentCounts, $activeIds) !== [] && function_exists('bakery_get_drivers')) {
+        foreach (bakery_get_drivers($db, true) as $driver) {
+            $driverId = (int)($driver['id'] ?? 0);
+            if (!isset($activeIds[$driverId]) && isset($assignmentCounts[$driverId])) {
+                $driver['archived'] = 1;
+                $drivers[] = $driver;
+            }
+        }
+    }
     foreach ($drivers as $driver) {
         $driverId = (int)($driver['id'] ?? 0);
         if ($driverId <= 0) {
@@ -368,6 +383,7 @@ try {
             'in_transit' => (int)($counts['in_transit_count'] ?? 0),
             'delivered' => (int)($counts['delivered_count'] ?? 0),
             'failed' => (int)($counts['failed_count'] ?? 0),
+            'archived' => (int)($driver['archived'] ?? 0) === 1,
         ];
     }
 } catch (Throwable $e) {
@@ -377,6 +393,41 @@ try {
     }
 }
 
+// What changed since 6 PM yesterday: order and route events only (the
+// stream of delivery confirmations is left out), newest first.
+$recentSince = date('Y-m-d 18:00:00', strtotime('-1 day'));
+$recentChanges = [];
+$recentChangeCount = 0;
+if (function_exists('bakery_operational_events_ready') && bakery_operational_events_ready($db)
+    && function_exists('bakery_operational_timeline_from_events')) {
+    try {
+        $quiet = defined('BAKERY_OP_DELIVERY_COMPLETED') ? [BAKERY_OP_DELIVERY_COMPLETED] : [];
+        foreach (bakery_operational_timeline_from_events($db, ['since' => $recentSince, 'sql_limit' => 200]) as $entry) {
+            if (!in_array((string)($entry['category'] ?? ''), ['demand', 'delivery'], true)
+                || in_array((string)($entry['event_type'] ?? ''), $quiet, true)) {
+                continue;
+            }
+            $recentChangeCount++;
+            if (count($recentChanges) < 6) {
+                $recentChanges[] = $entry;
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('manager recent changes: ' . $e->getMessage());
+    }
+}
+
+$routeStopLimit = 0;
+if (is_file(__DIR__ . '/includes/route_load.php')) {
+    require_once __DIR__ . '/includes/route_load.php';
+    if (function_exists('bakery_route_load_settings')) {
+        try {
+            $routeStopLimit = (int)(bakery_route_load_settings($db)['max_stops'] ?? 0);
+        } catch (Throwable $e) {
+            $routeStopLimit = 0;
+        }
+    }
+}
 $driversWithWork = count(array_filter($driverRows, static function (array $row): bool {
     return $row['stops'] > 0;
 }));
@@ -724,6 +775,23 @@ if (!bakery_manager_is_phone_workspace()) {
         <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('nav.item.driver_assignment')); ?></a>
       </div>
     </div>
+    <div class="manager-recent-changes">
+      <p class="manager-recent-changes__head">
+        <strong><?php echo htmlspecialchars(bakery_t('manager.recent_changes', ['count' => $recentChangeCount])); ?></strong>
+        <a href="<?php echo htmlspecialchars(BASE_URL); ?>operational_timeline.php?context=day&amp;date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('manager.recent_changes_all')); ?></a>
+      </p>
+      <?php if ($recentChanges): ?>
+        <ul class="manager-recent-changes__list">
+          <?php foreach ($recentChanges as $change): ?>
+            <li>
+              <time datetime="<?php echo htmlspecialchars((string)$change['occurred_at']); ?>"><?php echo htmlspecialchars(date('D g:i A', strtotime((string)$change['occurred_at']))); ?></time>
+              <span><?php echo htmlspecialchars((string)($change['summary'] ?? '')); ?></span>
+              <?php if (!empty($change['actor_name'])): ?><small><?php echo htmlspecialchars((string)$change['actor_name']); ?></small><?php endif; ?>
+            </li>
+          <?php endforeach; ?>
+        </ul>
+      <?php endif; ?>
+    </div>
     <?php if ($driverRows): ?>
       <div class="sf-table-wrap">
         <table class="sf-table sf-table--stack-sm">
@@ -733,10 +801,11 @@ if (!bakery_manager_is_phone_workspace()) {
               <?php $open = $driver['pending'] + $driver['in_transit']; ?>
               <tr class="<?php echo $driver['failed'] > 0 ? 'manager-driver-row--issue' : ''; ?>">
                 <td data-label="Driver"><strong><?php echo htmlspecialchars($driver['name']); ?></strong><?php if ($driver['in_transit'] > 0): ?><small class="manager-live">In transit</small><?php endif; ?></td>
-                <td class="num" data-label="Stops"><?php echo number_format($driver['stops']); ?></td>
+                <?php $overLimit = $routeStopLimit > 0 && $driver['stops'] > $routeStopLimit; ?>
+                <td class="num" data-label="Stops"><?php echo number_format($driver['stops']); ?><?php if ($routeStopLimit > 0): ?><small class="manager-stop-limit<?php echo $overLimit ? ' is-over' : ''; ?>"> / <?php echo (int)$routeStopLimit; ?></small><?php endif; ?><?php if ($overLimit): ?> <span class="sf-badge sf-badge--warning"><?php echo htmlspecialchars(bakery_t('manager.routes_over_limit', ['limit' => $routeStopLimit])); ?></span><?php endif; ?></td>
                 <td class="num" data-label="Open"><?php echo number_format($open); ?></td>
                 <td class="num" data-label="Delivered"><?php echo number_format($driver['delivered']); ?></td>
-                <td data-label="Issue"><?php if ($driver['failed'] > 0): ?><span class="sf-badge sf-badge--danger"><?php echo number_format($driver['failed']); ?> failed</span><?php elseif ($driver['stops'] === 0): ?><span class="sf-badge sf-badge--neutral">No route</span><?php else: ?><span class="sf-badge sf-badge--success">On route</span><?php endif; ?></td>
+                <td data-label="Issue"><?php if (!empty($driver['archived']) && $open > 0): ?><a class="sf-badge sf-badge--danger" href="<?php echo htmlspecialchars(BASE_URL); ?>driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>#unassigned-orders"><?php echo htmlspecialchars(bakery_t('manager.routes_archived_driver', ['count' => $open])); ?></a><?php elseif ($driver['failed'] > 0): ?><span class="sf-badge sf-badge--danger"><?php echo number_format($driver['failed']); ?> failed</span><?php elseif ($driver['stops'] === 0): ?><span class="sf-badge sf-badge--neutral">No route</span><?php else: ?><span class="sf-badge sf-badge--success">On route</span><?php endif; ?></td>
                 <td data-label="Route">
                   <a href="<?php echo htmlspecialchars(BASE_URL); ?>driver.php?driver_id=<?php echo (int)$driver['id']; ?>&amp;date=<?php echo urlencode($selectedDate); ?>">Open route</a>
                   <?php

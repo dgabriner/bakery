@@ -899,8 +899,10 @@ function bakery_agent_work_map_core(): array
                 'tests/run_manager_phone_tests.php',
                 'includes/morning_brief.php',
                 'tests/run_morning_brief_tests.php',
+                'tests/run_manager_visibility_tests.php',
             ],
             'tests' => [
+                'tests/run_manager_visibility_tests.php',
                 'tests/run_manager_phone_tests.php',
                 'tests/run_manager_mode_tests.php',
                 'tests/run_morning_brief_tests.php',
