@@ -7,14 +7,14 @@ Claim: GitHub issue #289. Branches `claude/route-*`. Worktree on the owner's lap
 | PR | Branch | State |
 |---|---|---|
 | 1. Route writes keep their promises | `claude/route-command-center` | **#295**. CI green; reviewed; ready to integrate; not merged |
-| 2. Driver out today (split, preview, server Undo) | `claude/route-callout` | **#296**, stacked on #295. Schema `138_route_stop_changes`; reviewed and fixed; browser-checked |
-| 3. Build route plan keeps hand moves | `claude/route-rebuild-keeps-moves` | Stacked on #296; opened after #296 |
-| 4. Manager visibility on `manager.php` | not started | #285 confirmed there is no overlap in `manager.php`, `manager_phone.php` or `morning_brief.php`. The bell's double build is unclaimed |
+| 2. Driver out today (split, preview, server Undo) | `claude/route-callout` | **#296**, stacked on #295. CI green. Schema `138_route_stop_changes`; reviewed and fixed; browser-checked |
+| 3. Build route plan keeps hand moves | `claude/route-rebuild-keeps-moves` | **#298**, stacked on #296. CI green |
+| 4. Manager visibility | `claude/manager-visibility` | **#299**, off `main`. Archived-driver stops, N/limit, changes since 6 PM yesterday, cash to reconcile on the brief |
 | 5. Loaded/packed stage propagation | not started | |
 
 Golden Week: 8,924 passed, 0 failed, 0 known failures on `main` and on every branch tip.
 
-Merge order: #295, then #296 (retarget it to `main` first), then PR 3. Schema 138 must be applied on Staging and Live before Driver out's history and Undo work. The code runs without it.
+Merge order: #295, then #296, then #298 (retarget each to `main` after the one below it merges). #299 is independent. Schema 138 must be applied on Staging and Live before Driver out's history and Undo work. The code runs without it.
 
 Reviews: each PR had an adversarial review (reviewers plus verifiers), and every confirmed issue is fixed. The deepest lesson:
 - MySQL runs REPEATABLE READ, so the first plain read in a transaction fixes its snapshot.
@@ -70,12 +70,8 @@ Decisions taken (safe defaults, listed on the PR):
 
 ## Next steps, in order
 
-1. **Merge.** Once the owner OKs it, merge #295 then #296, and open PR 3 against `main`.
-2. **PR 4: manager visibility** in `manager.php` (admin desktop Routes board, about line 347):
-   - list drivers holding stops on the date even if archived, with a badge and "Move these stops" (link to `driver_assignment.php?date=` with the Driver out panel);
-   - N/15 per driver from `bakery_route_load_settings()['max_stops']`;
-   - a "Changes since 6 PM yesterday" card from `operational_events`;
-   - yesterday's cash recorded vs turned in per driver on the morning brief, via `money_day.php`.
+1. **Merge.** Once the owner OKs it, merge in order: #295, #296, #298 (and #299 at any time).
+2. **Per-user "since I last looked".** #299 uses a fixed 6 PM yesterday.
 3. **Bell speed (optional).** `staff_alerts_api.php` builds the command center twice per manager page.
 4. **PR 5: loaded/packed stage.**
    - `in_transit` is never written.
