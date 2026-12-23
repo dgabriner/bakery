@@ -685,9 +685,14 @@ function bakery_standing_route_save(PDO $db, int $customerId, int $driverId, int
                     'INSERT INTO standing_routes (driver_id, customer_id, day_of_week) VALUES (?, ?, ?)'
                 )->execute([$driverId, $customerId, $dayOfWeek]);
             }
-            // A new route day starts from the store's regular order.
-            require_once __DIR__ . '/customer_order_mutations.php';
-            bakery_customer_seed_route_day_standing($db, $customerId, $dayOfWeek);
+            // A new route day starts from the store's regular order. Changing
+            // the driver or position of a day that already had a route is a
+            // route-only change and never writes standing demand: an all-zero
+            // weekday there is a decision, not a gap.
+            if ($currentRow === null) {
+                require_once __DIR__ . '/customer_order_mutations.php';
+                bakery_customer_seed_route_day_standing($db, $customerId, $dayOfWeek);
+            }
         }
         bakery_standing_route_audit_write(
             $db,

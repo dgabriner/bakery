@@ -414,6 +414,255 @@ document.addEventListener('click', function (event) {
 window.addEventListener('resize', function () { if (daPickerState) { daClosePicker(); } });
 
 /* ------------------------------------------------------------------ */
+/* Driver out: spread a route across other drivers                     */
+/* ------------------------------------------------------------------ */
+
+function daNewChangeSet() {
+    var bytes = new Uint8Array(8);
+    (window.crypto || window.msCrypto).getRandomValues(bytes);
+    return Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+}
+
+var daSplit = null;
+
+/** Open the spread panel for a driver's open stops (or only the given ones). */
+function daSplitOpen(fromId, onlyIds) {
+    var opener = document.activeElement && document.activeElement.closest
+        ? document.activeElement.closest('details.da-menu') : null;
+    daSplit = {
+        from: Number(fromId),
+        only: onlyIds && onlyIds.length ? onlyIds.map(Number) : null,
+        receivers: [],
+        signature: '',
+        changeSet: daNewChangeSet(),
+        busy: false,
+        seq: 0,
+        notice: '',
+        opener: opener ? opener.querySelector('summary') : null
+    };
+    var panel = document.getElementById('da-split');
+    if (!panel) {
+        return;
+    }
+    document.getElementById('da-split-title').textContent = daSplit.only
+        ? daText('split_title_some', { count: daSplit.only.length, driver: daDriverName(fromId) })
+        : daText('split_title', { driver: daDriverName(fromId) });
+    document.getElementById('da-split-body').innerHTML = '<p class="da-split-loading">' + escapeRouteHtml(daText('split_loading')) + '</p>';
+    document.getElementById('da-split-apply').disabled = true;
+    panel.style.display = 'flex';
+    var close = panel.querySelector('.close-btn');
+    if (close) {
+        close.focus();
+    }
+    daSplitLoad();
+}
+
+function daSplitClose() {
+    var panel = document.getElementById('da-split');
+    var opener = daSplit ? daSplit.opener : null;
+    if (panel) {
+        panel.style.display = 'none';
+    }
+    daSplit = null;
+    if (opener && document.body.contains(opener)) {
+        opener.focus();
+    }
+}
+
+// Esc closes the panel; Tab stays inside it while it is open.
+document.addEventListener('keydown', function (event) {
+    var panel = document.getElementById('da-split');
+    if (!daSplit || !panel || panel.style.display === 'none') {
+        return;
+    }
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        daSplitClose();
+        return;
+    }
+    if (event.key === 'Tab') {
+        var focusable = Array.from(panel.querySelectorAll('button:not([disabled]), input:not([disabled])'));
+        if (!focusable.length) {
+            return;
+        }
+        var first = focusable[0];
+        var last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+        }
+    }
+}, true);
+
+function daSplitOptions() {
+    return {
+        from_driver_id: daSplit.from,
+        delivery_date: CFG.selectedDate,
+        receivers: daSplit.receivers,
+        only: daSplit.only
+    };
+}
+
+function daSplitLoad() {
+    var state = daSplit;
+    var seq = ++state.seq;
+    document.getElementById('da-split-apply').disabled = true;
+    var params = daSplitOptions();
+    params.action = 'split_plan';
+    return daPost(params).then(function (data) {
+        // Only the reply to the latest request counts.
+        if (daSplit !== state || seq !== state.seq) {
+            return;
+        }
+        if (!data.success) {
+            throw new Error(data.error || 'Could not plan the move');
+        }
+        state.signature = data.signature;
+        state.receivers = (data.receivers || []).map(Number);
+        daSplitRender(data);
+    }).catch(function (error) {
+        if (daSplit !== state || seq !== state.seq) {
+            return;
+        }
+        document.getElementById('da-split-body').innerHTML = '<p class="da-split-error" role="alert">' + escapeRouteHtml(error.message || String(error)) + '</p>'
+            + daSplitReceiverPicker(state.receivers);
+        document.getElementById('da-split-apply').disabled = true;
+    });
+}
+
+function daSplitReceiverPicker(selected) {
+    var html = '<fieldset class="da-split-receivers"><legend>' + escapeRouteHtml(daText('split_who')) + '</legend>';
+    (CFG.drivers || []).forEach(function (driver) {
+        var id = Number(driver.id);
+        if (!daSplit || id === daSplit.from) {
+            return;
+        }
+        var on = selected.indexOf(id) !== -1;
+        html += '<label class="da-split-chip" style="--da-driver:' + escapeRouteHtml(driver.color || '#55606b') + '">'
+            + '<input type="checkbox" data-da-split-receiver="' + id + '"' + (on ? ' checked' : '') + '> '
+            + escapeRouteHtml(driver.name) + ' <span class="da-split-chip-meta">' + escapeRouteHtml(daStopsLabel(daStopCount(id))) + '</span></label>';
+    });
+    return html + '</fieldset>';
+}
+
+function daSplitArrow(before, after, warn) {
+    var changed = String(before) !== String(after);
+    return '<span class="da-split-num' + (warn ? ' is-over' : '') + '">' + escapeRouteHtml(String(before === '' ? '–' : before))
+        + (changed ? ' → <strong>' + escapeRouteHtml(String(after === '' ? '–' : after)) + '</strong>' : '') + '</span>';
+}
+
+function daSplitRender(data) {
+    var html = '';
+    if (daSplit.notice) {
+        html += '<p class="da-split-error" role="alert">' + escapeRouteHtml(daSplit.notice) + '</p>';
+    }
+    html += daSplitReceiverPicker(daSplit.receivers);
+    html += '<table class="da-split-table"><thead><tr><th>' + escapeRouteHtml(daText('split_col_driver')) + '</th><th>'
+        + escapeRouteHtml(daText('split_col_stops')) + '</th><th>' + escapeRouteHtml(daText('split_col_pieces')) + '</th><th>'
+        + escapeRouteHtml(daText('split_col_done')) + '</th></tr></thead><tbody>';
+    (data.drivers || []).forEach(function (row) {
+        html += '<tr class="da-split-row-' + escapeRouteHtml(row.role) + '"><th scope="row">' + escapeRouteHtml(row.name) + '</th>'
+            + '<td>' + daSplitArrow(row.before.stops, row.after.stops, row.over_limit) + '</td>'
+            + '<td>' + daSplitArrow(row.before.pieces, row.after.pieces, false) + '</td>'
+            + '<td>' + daSplitArrow(row.before.finish, row.after.finish, false) + '</td></tr>';
+        if (row.added && row.added.length) {
+            html += '<tr class="da-split-added"><td colspan="4">+ ' + row.added.map(function (stop) {
+                return escapeRouteHtml(daText('split_added_stop', { store: stop.name, pieces: stop.pieces, position: stop.position }));
+            }).join(', ') + '</td></tr>';
+        }
+        if (row.over_limit) {
+            html += '<tr class="da-split-warn"><td colspan="4">' + escapeRouteHtml(daText('split_over', { driver: row.name, limit: data.max_stops })) + '</td></tr>';
+        }
+    });
+    html += '</tbody></table><ul class="da-split-facts">'
+        + '<li>' + escapeRouteHtml(daText('split_summary', { count: data.moved_stops, pieces: data.moved_pieces })) + '</li>'
+        + '<li>' + escapeRouteHtml(daText('split_no_standing')) + '</li>'
+        + '<li>' + escapeRouteHtml(daText('split_no_demand')) + '</li>';
+    if (data.kept && data.kept.length) {
+        html += '<li>' + escapeRouteHtml(daText('split_kept', { stores: data.kept.map(function (k) { return k.name; }).join(', ') })) + '</li>';
+    }
+    html += '<li class="da-split-estimate">' + escapeRouteHtml(daText('split_how', { limit: data.max_stops })) + ' '
+        + escapeRouteHtml(daText('split_estimate')) + '</li></ul>';
+    document.getElementById('da-split-body').innerHTML = html;
+    var apply = document.getElementById('da-split-apply');
+    apply.textContent = data.moved_stops === 1 ? daText('split_apply_one') : daText('split_apply', { count: data.moved_stops });
+    apply.disabled = !(data.moved_stops > 0);
+}
+
+function daSplitApply() {
+    if (!daSplit || daSplit.busy) {
+        return;
+    }
+    var state = daSplit;
+    state.busy = true;
+    var apply = document.getElementById('da-split-apply');
+    apply.disabled = true;
+    var params = daSplitOptions();
+    params.action = 'split_apply';
+    params.signature = state.signature;
+    params.change_set = state.changeSet;
+    daBusy(true);
+    daPost(params).then(function (data) {
+        if (!data.success) {
+            throw new Error(data.error || 'Could not move the stops');
+        }
+        daSplitClose();
+        daToast(data.message || daText('split_done', { count: data.moved_stops }), {
+            undo: (data.change_set && data.undo_available !== false) ? function () { daUndoChangeSet(data.change_set); } : null
+        });
+        return daRefresh();
+    }).catch(function (error) {
+        // The routes changed since the preview: say so inside the panel and
+        // show the new plan to approve.
+        state.busy = false;
+        if (daSplit === state) {
+            state.notice = (error && error.message) ? error.message : String(error);
+            state.changeSet = daNewChangeSet();
+            daSplitLoad();
+        } else {
+            daFail(error);
+        }
+    }).finally(function () { daBusy(false); });
+}
+
+/** Undo one saved route change on the server. */
+function daUndoChangeSet(changeSet) {
+    daBusy(true);
+    return daPost({ action: 'undo_change_set', change_set: changeSet }).then(function (data) {
+        if (!data.success) {
+            throw new Error(data.error || 'Could not undo');
+        }
+        daToast(data.message || daText('undone'));
+        if (data.kept_text) {
+            daToast(data.kept_text, { type: 'warn' });
+        }
+        return daRefresh();
+    }).catch(daFail).finally(function () { daBusy(false); });
+}
+
+document.addEventListener('change', function (event) {
+    var box = event.target.closest('[data-da-split-receiver]');
+    if (!box || !daSplit) {
+        return;
+    }
+    var ids = Array.from(document.querySelectorAll('[data-da-split-receiver]:checked')).map(function (cb) {
+        return Number(cb.getAttribute('data-da-split-receiver'));
+    });
+    daSplit.receivers = ids;
+    daSplit.changeSet = daNewChangeSet();
+    document.getElementById('da-split-apply').disabled = true;
+    if (!ids.length) {
+        document.getElementById('da-split-body').querySelectorAll('.da-split-table, .da-split-facts').forEach(function (n) { n.remove(); });
+        return;
+    }
+    daSplitLoad();
+});
+
+/* ------------------------------------------------------------------ */
 /* Moving stops between drivers                                        */
 /* ------------------------------------------------------------------ */
 
@@ -461,11 +710,33 @@ function daSaveOrder(driverId, assignments) {
         driver_id: driverId,
         delivery_date: CFG.selectedDate,
         assignments: assignments
+    }).then(function (data) {
+        if (data && data.warning) {
+            daToast(data.warning, { type: 'warn' });
+        }
+        return data;
     });
 }
 
-/** Put moved stops back where they were: back to each driver, then the old order. */
-function daRestoreSnapshot(snapshot) {
+/** Say which stops a move left alone, and which moved stops have no bread. */
+function daMoveNotes(data) {
+    if (!data) {
+        return;
+    }
+    if (data.skipped_text) {
+        daToast(data.skipped_text, { type: 'warn' });
+    }
+    if (data.empty_text) {
+        daToast(data.empty_text, { type: 'warn' });
+    }
+}
+
+/**
+ * Put moved stops back where they were: back to each driver, then the old
+ * order. movedTo is the driver the stops were moved to; a stop someone has
+ * moved again since is left where it is, and the reorder skips it.
+ */
+function daRestoreSnapshot(snapshot, movedTo) {
     var byDriver = {};
     Object.keys(snapshot.from).forEach(function (orderId) {
         var driverId = snapshot.from[orderId];
@@ -474,11 +745,23 @@ function daRestoreSnapshot(snapshot) {
     var chain = Promise.resolve();
     Object.keys(byDriver).forEach(function (driverId) {
         chain = chain.then(function () {
+            var expected = {};
+            if (movedTo) {
+                byDriver[driverId].forEach(function (id) { expected[id] = Number(movedTo); });
+            }
             return daPost({
                 action: 'transfer_assignments',
                 to_driver_id: driverId,
                 delivery_date: CFG.selectedDate,
-                daily_order_ids: byDriver[driverId]
+                daily_order_ids: byDriver[driverId],
+                expected_from: movedTo ? expected : null
+            }).then(function (data) {
+                daMoveNotes(data);
+                return data;
+            }).catch(function (error) {
+                // Those stops were moved again elsewhere; restore the rest.
+                daToast(error.message || String(error), { type: 'warn' });
+                return null;
             });
         }).then(function () {
             var previous = snapshot.lists[driverId] || [];
@@ -546,21 +829,34 @@ function daMoveStops(orderIds, toDriverId, options) {
         action: 'transfer_assignments',
         to_driver_id: toDriverId,
         delivery_date: CFG.selectedDate,
-        daily_order_ids: orderIds
+        daily_order_ids: orderIds,
+        expected_from: snapshot.from,
+        change_set: daNewChangeSet()
     }).then(function (data) {
+        daMoveNotes(data);
         if (options.beforeStop && target) {
             return daSaveOrder(toDriverId, daReorderPayload(target)).then(function () { return data; });
         }
         return data;
     }).then(function (data) {
         var moved = (data && data.transferred_count) || orderIds.length;
+        var skippedIds = ((data && data.skipped) || []).map(function (row) { return Number(row.daily_order_id); });
+        var firstMoved = orderIds.filter(function (id) { return skippedIds.indexOf(id) === -1; })[0];
+        var movedStop = firstMoved ? document.querySelector('.da-stop[data-order-id="' + firstMoved + '"]') : null;
+        if (movedStop) {
+            firstName = movedStop.getAttribute('data-name') || firstName;
+        }
         var message = moved === 1
             ? daText('moved_one', { store: firstName, driver: name })
             : daText('moved_many', { count: moved, driver: name });
         daToast(message, {
             undo: function () {
+                if (data && data.change_set) {
+                    daUndoChangeSet(data.change_set);
+                    return;
+                }
                 daBusy(true);
-                daRestoreSnapshot(snapshot)
+                daRestoreSnapshot(snapshot, toDriverId)
                     .then(function () { daToast(daText('undone')); return daRefresh(); })
                     .catch(daFail)
                     .finally(function () { daBusy(false); });
@@ -601,6 +897,7 @@ function daAssignUnrouted(orderIds, toDriverId) {
         request = daPost({
             action: 'assign_orders',
             mode: 'append',
+            expect_unassigned: 1,
             driver_id: toDriverId,
             delivery_date: CFG.selectedDate,
             assignments: orderIds.map(function (id) {
@@ -618,7 +915,10 @@ function daAssignUnrouted(orderIds, toDriverId) {
             daToast(line, { type: 'warn' });
         }
         return daRefresh();
-    }).catch(daFail).finally(function () { daBusy(false); });
+    }).catch(function (error) {
+        daFail(error);
+        return daRefresh();
+    }).finally(function () { daBusy(false); });
 }
 
 function daSaveReorder(list) {
@@ -1052,6 +1352,40 @@ document.addEventListener('click', function (event) {
     }
     if ((el = event.target.closest('[data-da-assign-to]'))) {
         daAssignUnrouted([Number(el.getAttribute('data-order'))], Number(el.getAttribute('data-da-assign-to')));
+        return;
+    }
+    if ((el = event.target.closest('[data-da-split]'))) {
+        var openMenu = el.closest('details');
+        if (openMenu) {
+            openMenu.open = false;
+        }
+        daSplitOpen(Number(el.getAttribute('data-da-split')), null);
+        return;
+    }
+    if ((el = event.target.closest('[data-da-split-selected]'))) {
+        var picked = daSelectedRouted();
+        var owners = {};
+        picked.forEach(function (id) {
+            var stop = document.querySelector('.da-stop[data-order-id="' + id + '"]');
+            var list = stop ? stop.closest('.da-stops') : null;
+            if (list) {
+                owners[list.getAttribute('data-driver-id')] = true;
+            }
+        });
+        var ownerIds = Object.keys(owners);
+        if (ownerIds.length !== 1) {
+            daToast(daText('split_one_driver'), { type: 'warn' });
+            return;
+        }
+        daSplitOpen(Number(ownerIds[0]), picked);
+        return;
+    }
+    if ((el = event.target.closest('[data-da-split-apply]'))) {
+        daSplitApply();
+        return;
+    }
+    if ((el = event.target.closest('[data-da-split-close]'))) {
+        daSplitClose();
         return;
     }
     if ((el = event.target.closest('[data-da-move-all]'))) {
@@ -1692,9 +2026,12 @@ function daEditRowInner(order, routeOrder, isLocked) {
         + '</div>';
 }
 
+var daEditSeenIds = [];
+
 function editAssignments(driverId) {
     currentDriverId = driverId;
     var driverOrders = (CFG.ordersByDriver || {})[driverId] || { orders: [] };
+    daEditSeenIds = driverOrders.orders.map(function (order) { return Number(order.id); });
     var html = '<div class="edit-assignments"><h4>' + escapeRouteHtml(daDriverName(driverId)) + '</h4><div class="assignments-list">';
     driverOrders.orders.forEach(function (order) {
         var isLocked = ['delivered', 'in_transit'].indexOf(order.delivery_status || '') !== -1;
@@ -1777,7 +2114,8 @@ function saveAssignments(assignments, mode) {
         mode: saveMode,
         driver_id: driverId,
         delivery_date: CFG.selectedDate,
-        assignments: assignments
+        assignments: assignments,
+        seen_order_ids: fromModal ? daEditSeenIds : null
     }).then(function (data) {
         if (!data.success) {
             throw new Error(data.error || 'Could not save');
@@ -1786,12 +2124,23 @@ function saveAssignments(assignments, mode) {
             closeEditModal();
         }
         daToast(data.message || daText('order_saved', { driver: daDriverName(driverId) }));
+        if (data.warning) {
+            daToast(data.warning, { type: 'warn' });
+        }
         var line = daStopLimitLine(daDriverName(driverId), Number(data.stop_count) || 0);
         if (line && saveMode !== 'append') {
             daToast(line, { type: 'warn' });
         }
         return daRefresh();
-    }).catch(daFail).finally(function () { daBusy(false); });
+    }).catch(function (error) {
+        // Refused because the route changed: close the editor and show the
+        // board as it is now, so the next edit starts from the truth.
+        daFail(error);
+        if (fromModal) {
+            closeEditModal();
+        }
+        return daRefresh();
+    }).finally(function () { daBusy(false); });
 }
 
 function closeEditModal() {

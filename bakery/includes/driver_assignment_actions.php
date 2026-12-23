@@ -10,6 +10,7 @@ if (!defined('ACCESS_ALLOWED')) {
 require_once __DIR__ . '/route_load.php';
 require_once __DIR__ . '/driver_assignments.php';
 require_once __DIR__ . '/common_functions.php';
+require_once __DIR__ . '/route_stop_changes.php';
 
 function bakery_driver_assignment_action_assign_orders(PDO $db, array $input, ?array $user = null): array
 {
@@ -28,9 +29,23 @@ function bakery_driver_assignment_action_assign_orders(PDO $db, array $input, ?a
         throw new Exception('Invalid assignments');
     }
 
-    $result = bakery_driver_assign_orders($db, $driverId, $deliveryDate, $assignments, $mode);
+    $options = [];
+    if (!empty($input['expect_unassigned'])) {
+        $options['expect_unassigned'] = true;
+    }
+    if (isset($input['seen_order_ids'])) {
+        $seen = json_decode((string)$input['seen_order_ids'], true);
+        if (is_array($seen)) {
+            $options['seen_order_ids'] = array_values(array_map('intval', $seen));
+        }
+    }
+
+    $result = bakery_driver_assign_orders($db, $driverId, $deliveryDate, $assignments, $mode, $options);
+    $stale = $result['stale_order_ids'] ?? [];
 
     return [
+        'stale_order_ids' => $stale,
+        'warning' => $stale !== [] ? bakery_driver_route_changed_message() : '',
         'success' => true,
         'message' => $result['mode'] === 'append'
             ? ($result['stop_count'] > 0
@@ -117,12 +132,25 @@ function bakery_driver_assignment_action_transfer_assignments(PDO $db, array $in
         throw new Exception('Invalid daily_order_ids');
     }
 
+    // expected_from: {daily_order_id: driver_id} as the screen showed it.
+    // A stop that has since moved to someone else is left alone.
+    $expectedFrom = [];
+    if (isset($input['expected_from'])) {
+        $decoded = json_decode((string)$input['expected_from'], true);
+        if (is_array($decoded)) {
+            $expectedFrom = $decoded;
+        }
+    }
+
     $result = bakery_driver_transfer_assignments(
         $db,
         $dailyOrderIds,
         $toDriverId,
         $deliveryDate,
-        $fromDriverId
+        $fromDriverId,
+        false,
+        $expectedFrom,
+        bakery_route_change_set_id((string)($input['change_set'] ?? ''))
     );
 
     $message = $result['transferred_count'] . ' stop'
@@ -137,6 +165,11 @@ function bakery_driver_assignment_action_transfer_assignments(PDO $db, array $in
         'message' => $message,
         'transferred_count' => $result['transferred_count'],
         'skipped' => $result['skipped'],
+        'skipped_text' => bakery_driver_assignment_skipped_text($db, $result['skipped']),
+        'empty_order_ids' => $result['empty_order_ids'] ?? [],
+        'empty_text' => bakery_driver_assignment_empty_text($db, $result['empty_order_ids'] ?? []),
+        'change_set' => $result['change_set'] ?? null,
+        'already_applied' => !empty($result['already_applied']),
     ];
 }
 
@@ -145,7 +178,7 @@ function bakery_driver_assignment_action_save_as_standing_route(PDO $db, array $
     $deliveryDate = bakery_driver_validate_delivery_date((string)($input['delivery_date'] ?? ''));
     $dayOfWeek = bakery_standing_day_from_date($deliveryDate);
     $stmt = $db->prepare("
-        SELECT doa.driver_id, do.customer_id, doa.route_order
+        SELECT doa.driver_id, do.customer_id, doa.route_order, doa.daily_order_id
         FROM daily_order_assignments doa
         JOIN daily_orders do ON do.id = doa.daily_order_id
         WHERE doa.delivery_date = ? AND do.order_date = ?
@@ -180,6 +213,15 @@ function bakery_driver_assignment_action_save_as_standing_route(PDO $db, array $
         $todayByDriver[$driverId][] = $customerId;
     }
 
+    // A store with no usual route on this weekday is a one-time stop today.
+    // Saving the day as usual must not make it a weekly delivery (and a
+    // weekly bake). The manager makes one regular on purpose with Add stop.
+    $usualCustomers = [];
+    foreach ($standingBefore as $row) {
+        $usualCustomers[(int)$row['customer_id']] = true;
+    }
+    $oneOffOrderIds = [];
+
     $keptByDriver = [];
     foreach ($standingBefore as $row) {
         $customerId = (int)$row['customer_id'];
@@ -200,8 +242,14 @@ function bakery_driver_assignment_action_save_as_standing_route(PDO $db, array $
             $archived = is_array($driverRow) && (int)($driverRow['archived'] ?? 0) === 1;
             $allowed = !function_exists('bakery_sfb_ops_customer_allowed')
                 || bakery_sfb_ops_customer_allowed($db, $customerId);
-            if ($archived || !$allowed) {
-                $skippedCount++;
+            $oneOff = !isset($usualCustomers[$customerId]);
+            if ($oneOff && $allowed && !$archived) {
+                $oneOffOrderIds[] = (int)$stop['daily_order_id'];
+            }
+            if ($archived || !$allowed || $oneOff) {
+                if (!$oneOff) {
+                    $skippedCount++;
+                }
                 if (isset($todayByDriver[$driverId])) {
                     $todayByDriver[$driverId] = array_values(array_filter(
                         $todayByDriver[$driverId],
@@ -271,19 +319,31 @@ function bakery_driver_assignment_action_save_as_standing_route(PDO $db, array $
         ? 'Se guardaron ' . $savedCount . ' paradas como la ruta habitual del ' . $dayName . '. Se conservaron ' . $keptCount . ' tiendas.'
         : 'Saved ' . $savedCount . ' stops as the usual ' . $dayName . ' route. Kept ' . $keptCount . ' stores.';
 
+    $message = bakery_route_load_text(
+        'driver_assignment.ui.save_weekday_done',
+        [
+            'count' => (string)$savedCount,
+            'day' => $dayName,
+            'kept' => (string)$keptCount,
+        ],
+        $doneFallback
+    );
+    $oneOffNames = array_values(bakery_driver_assignment_order_names($db, $oneOffOrderIds));
+    if ($oneOffNames !== []) {
+        $message .= ' ' . bakery_route_load_text(
+            'driver_assignment.ui.save_weekday_one_offs',
+            ['stores' => implode(', ', $oneOffNames), 'day' => $dayName],
+            'One-time stops stayed one-time: ' . implode(', ', $oneOffNames)
+                . '. To deliver one every ' . $dayName . ', use Add stop and choose every week.'
+        );
+    }
+
     return [
         'success' => true,
-        'message' => bakery_route_load_text(
-            'driver_assignment.ui.save_weekday_done',
-            [
-                'count' => (string)$savedCount,
-                'day' => $dayName,
-                'kept' => (string)$keptCount,
-            ],
-            $doneFallback
-        ),
+        'message' => $message,
         'saved_count' => $savedCount,
         'kept_count' => $keptCount,
+        'one_off_names' => $oneOffNames,
     ];
 }
 
@@ -380,13 +440,23 @@ function bakery_driver_assignment_action_create_orders_and_assign(PDO $db, array
 {
     $deliveryDate = $input['delivery_date'];
     $result = bakery_driver_assign_from_standing_routes($db, $deliveryDate);
+    $message = bakery_t('driver_assignment.build_success', [
+        'count' => $result['stop_count'],
+        'date' => date('l, F j, Y', strtotime($deliveryDate)),
+    ]);
+    $kept = array_values(bakery_driver_assignment_order_names($db, $result['kept_by_hand_order_ids'] ?? []));
+    if ($kept !== []) {
+        $message .= ' ' . bakery_route_load_text(
+            'driver_assignment.ui.build_kept_by_hand',
+            ['stores' => implode(', ', $kept)],
+            'Kept where you moved them: :stores.'
+        );
+    }
 
     return [
         'success' => true,
-        'message' => bakery_t('driver_assignment.build_success', [
-            'count' => $result['stop_count'],
-            'date' => date('l, F j, Y', strtotime($deliveryDate)),
-        ]),
+        'message' => $message,
+        'kept_by_hand' => $kept,
         'assignments' => $result['assignments'],
         'demand' => $result['demand'],
     ];
@@ -855,7 +925,7 @@ function bakery_driver_assignment_action_assign_unrouted(PDO $db, array $input, 
 
     bakery_driver_assign_orders($db, $driverId, $deliveryDate, [
         ['daily_order_id' => $dailyOrderId, 'route_order' => 0],
-    ], 'append');
+    ], 'append', ['expect_unassigned' => true]);
 
     $stmt = $db->prepare(
         "SELECT doa.daily_order_id, do.customer_id, c.latitude, c.longitude, doa.delivery_status, doa.route_order
@@ -930,10 +1000,162 @@ function bakery_driver_assignment_action_assign_unrouted(PDO $db, array $input, 
     ];
 }
 
+/**
+ * Store names for a list of dated orders, in the order given.
+ *
+ * @param list<int> $orderIds
+ * @return array<int,string>
+ */
+function bakery_driver_assignment_order_names(PDO $db, array $orderIds): array
+{
+    $orderIds = array_values(array_unique(array_filter(array_map('intval', $orderIds))));
+    if ($orderIds === []) {
+        return [];
+    }
+    $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
+    $stmt = $db->prepare(
+        "SELECT do.id, c.name FROM daily_orders do JOIN customers c ON c.id = do.customer_id WHERE do.id IN ($placeholders)"
+    );
+    $stmt->execute($orderIds);
+    $names = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $names[(int)$row['id']] = (string)$row['name'];
+    }
+    $ordered = [];
+    foreach ($orderIds as $id) {
+        if (isset($names[$id])) {
+            $ordered[$id] = $names[$id];
+        }
+    }
+    return $ordered;
+}
+
+/**
+ * One line saying which stops a move left alone and why.
+ *
+ * @param list<array{daily_order_id:int, reason:string}> $skipped
+ */
+function bakery_driver_assignment_skipped_text(PDO $db, array $skipped): string
+{
+    $kept = [];
+    foreach ($skipped as $row) {
+        $reason = (string)($row['reason'] ?? '');
+        if ($reason === 'already_on_target_driver') {
+            continue;
+        }
+        $kept[] = (int)($row['daily_order_id'] ?? 0);
+    }
+    if ($kept === []) {
+        return '';
+    }
+    $names = implode(', ', bakery_driver_assignment_order_names($db, $kept));
+    return bakery_route_load_text(
+        'driver_assignment.ui.move_kept',
+        ['stores' => $names],
+        'Not moved: ' . $names . '. They are delivered, skipped, or were moved on another screen.'
+    );
+}
+
+/**
+ * One line naming moved stops that have nothing on them today.
+ *
+ * @param list<int> $orderIds
+ */
+function bakery_driver_assignment_empty_text(PDO $db, array $orderIds): string
+{
+    if ($orderIds === []) {
+        return '';
+    }
+    $names = implode(', ', bakery_driver_assignment_order_names($db, $orderIds));
+    return bakery_route_load_text(
+        'driver_assignment.ui.move_empty',
+        ['stores' => $names],
+        $names . ': nothing ordered for this day. Moving the stop did not add bread; change the order in Daily Orders if they need some.'
+    );
+}
+
+/**
+ * Options shared by the split preview and apply: receivers, only, overrides.
+ *
+ * @return array{receivers:list<int>, only:?list<int>, overrides:array<int,int>}
+ */
+function bakery_driver_assignment_split_options(array $input): array
+{
+    $decode = static function ($raw) {
+        if (is_array($raw)) {
+            return $raw;
+        }
+        $value = json_decode((string)$raw, true);
+        return is_array($value) ? $value : null;
+    };
+    $receivers = $decode($input['receivers'] ?? '[]') ?? [];
+    $only = $decode($input['only'] ?? 'null');
+    $overrides = $decode($input['overrides'] ?? '{}') ?? [];
+    return [
+        'receivers' => array_values(array_map('intval', $receivers)),
+        'only' => is_array($only) ? array_values(array_map('intval', $only)) : null,
+        'overrides' => array_map('intval', $overrides),
+    ];
+}
+
+function bakery_driver_assignment_action_split_plan(PDO $db, array $input, ?array $user = null): array
+{
+    return bakery_route_split_plan(
+        $db,
+        (int)($input['from_driver_id'] ?? 0),
+        (string)($input['delivery_date'] ?? ''),
+        bakery_driver_assignment_split_options($input)
+    );
+}
+
+function bakery_driver_assignment_action_split_apply(PDO $db, array $input, ?array $user = null): array
+{
+    $result = bakery_route_split_apply(
+        $db,
+        (int)($input['from_driver_id'] ?? 0),
+        (string)($input['delivery_date'] ?? ''),
+        bakery_driver_assignment_split_options($input),
+        (string)($input['signature'] ?? ''),
+        (string)($input['change_set'] ?? '')
+    );
+    $count = (int)($result['moved_stops'] ?? 0);
+    $result['message'] = $count === 1
+        ? bakery_route_load_text('driver_assignment.ui.split_done_one', [], '1 stop moved.')
+        : bakery_route_load_text('driver_assignment.ui.split_done', ['count' => (string)$count], ':count stops moved.');
+    return $result;
+}
+
+function bakery_driver_assignment_action_undo_change_set(PDO $db, array $input, ?array $user = null): array
+{
+    $result = bakery_route_change_set_undo($db, (string)($input['change_set'] ?? ''));
+    $keptIds = array_map(static fn(array $row): int => (int)$row['daily_order_id'], $result['kept']);
+    $result['message'] = $result['already_undone']
+        ? bakery_route_load_text('driver_assignment.ui.undo_already', [], 'That change was already undone.')
+        : ((int)$result['restored'] === 1
+            ? bakery_route_load_text('driver_assignment.ui.undo_done_one', [], '1 stop is back where it was.')
+            : bakery_route_load_text(
+                'driver_assignment.ui.undo_done',
+                ['count' => (string)$result['restored']],
+                ':count stops are back where they were.'
+            ));
+    $result['kept_text'] = $keptIds === [] ? '' : bakery_route_load_text(
+        'driver_assignment.ui.undo_kept',
+        ['stores' => implode(', ', bakery_driver_assignment_order_names($db, $keptIds))],
+        'Left where they are: :stores. They were delivered, skipped or moved again since.'
+    );
+    return $result;
+}
+
 function bakery_driver_assignment_dispatch(PDO $db, array $input, ?array $user = null): array
 {
     $action = (string)($input['action'] ?? '');
     switch ($action) {
+        case 'split_plan':
+            return bakery_driver_assignment_action_split_plan($db, $input, $user);
+        case 'split_apply':
+            return bakery_driver_assignment_action_split_apply($db, $input, $user);
+        case 'undo_change_set':
+            return bakery_driver_assignment_action_undo_change_set($db, $input, $user);
         case 'assign_orders':
             return bakery_driver_assignment_action_assign_orders($db, $input, $user);
         case 'assign_unrouted':

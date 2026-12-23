@@ -102,10 +102,12 @@ if (' . ($alreadyFired ? 'true' : 'false') . ') {
 ob_start();
 require $root . "/includes/header.php";
 $html = ob_get_clean();
-$files = get_included_files();
+// Windows lists included files with backslashes; compare with forward slashes.
+$files = array_map(static fn ($f) => str_replace("\\\\", "/", $f), get_included_files());
+$rootFwd = str_replace("\\\\", "/", $root);
 echo json_encode([
-    "generation" => in_array($root . "/includes/daily_order_generation.php", $files, true),
-    "portal" => in_array($root . "/includes/customer_portal.php", $files, true),
+    "generation" => in_array($rootFwd . "/includes/daily_order_generation.php", $files, true),
+    "portal" => in_array($rootFwd . "/includes/customer_portal.php", $files, true),
     "beacon" => strpos($html, "demand_self_heal.php") !== false,
     "fired" => (string)($_SESSION["bakery_self_heal_beacon_day"] ?? ""),
 ]);

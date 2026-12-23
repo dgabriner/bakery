@@ -148,9 +148,11 @@ $blockedMove = false;
 try {
     bakery_driver_transfer_assignments($db, [$completedOrderId], 2, $date, 1);
 } catch (RuntimeException $e) {
-    $blockedMove = strpos($e->getMessage(), 'No eligible stops') !== false;
+    $blockedMove = true;
 }
-assert_true($blockedMove, 'completed stop cannot move to another driver');
+$completedHolder = $db->prepare('SELECT driver_id FROM daily_order_assignments WHERE daily_order_id = ? AND delivery_date = ?');
+$completedHolder->execute([$completedOrderId, $date]);
+assert_true($blockedMove && (int)$completedHolder->fetchColumn() === 1, 'completed stop cannot move to another driver');
 
 bakery_driver_assign_orders($db, 2, $date, [
     ['daily_order_id' => $extraOrderId, 'route_order' => 2],
@@ -795,6 +797,10 @@ $legacyId = (int)$db->lastInsertId();
 $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute([$datedName]);
 $datedId = (int)$db->lastInsertId();
 $db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (0, 1, ?, 1)')->execute([$legacyId]);
+// The dated store is a usual Sunday store (legacy day 0, on driver 2) that
+// rides with driver 1 today. Save as usual only rewrites usual stores; a
+// store with no usual Sunday route stays one-time (#289).
+$db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (0, 2, ?, 1)')->execute([$datedId]);
 $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 0)")->execute([$datedId, $sundayDate]);
 $sundayOrderId = (int)$db->lastInsertId();
 $db->prepare(
@@ -1138,7 +1144,12 @@ $keptStanding = $db->prepare('SELECT driver_id, route_order FROM standing_routes
 $keptStanding->execute([$standingKeepCustomer]);
 $keptStandingRow = $keptStanding->fetch(PDO::FETCH_ASSOC);
 assert_eq(1, (int)($keptStandingRow['driver_id'] ?? 0), 'the archived-driver stop keeps its standing driver');
-assert_eq(4, (int)($keptStandingRow['route_order'] ?? 0), 'the archived-driver stop keeps its standing place');
+// Today's other stops on driver 1 have no usual Saturday route, so they stay
+// one-time (#289) and nothing is put ahead of the kept store.
+assert_eq(1, (int)($keptStandingRow['route_order'] ?? 0), 'the archived-driver stop keeps its standing place');
+$oneOffSaved = $db->prepare('SELECT COUNT(*) FROM standing_routes sr JOIN daily_orders do ON do.customer_id = sr.customer_id WHERE sr.day_of_week = 6 AND do.id IN (?, ?)');
+$oneOffSaved->execute([$deliveredOrder, $pendingOrder]);
+assert_eq(0, (int)$oneOffSaved->fetchColumn(), 'one-time stops on driver 1 did not become usual Saturday stops');
 
 $db->prepare("UPDATE daily_order_assignments SET delivery_status = 'failed' WHERE daily_order_id = ? AND delivery_date = ?")->execute([$pendingOrder, $fixDate]);
 $chipReply = $http('GET', 'http://127.0.0.1:' . $port . '/driver_assignment.php?date=' . $fixDate . '&board=json');
