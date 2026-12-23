@@ -9,6 +9,19 @@ if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
 
+/**
+ * A confirm() message as JSON for a double-quoted on* attribute. Plain
+ * json_encode() there ends the attribute at its first quote, so the prompt
+ * never shows and the form posts without asking.
+ */
+function bakery_ops_confirm_attr_json(string $message): string
+{
+    if (function_exists('bakery_json_for_attr')) {
+        return bakery_json_for_attr($message);
+    }
+    return htmlspecialchars((string)json_encode($message, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8');
+}
+
 /** @var array<string, string> Safe internal return targets (key => page stem). */
 function bakery_ops_return_targets(): array
 {
@@ -609,7 +622,7 @@ function bakery_ops_render_exception_html(array $ex, array $options = []): strin
         $returnKey = htmlspecialchars((string)($options['return'] ?? $options['origin'] ?? ''));
         $orderId = (int)($ex['context']['daily_order_id'] ?? ($options['daily_order_id'] ?? 0));
         $inlineHtml = '<form class="ops-inline-action" method="post" action="' . htmlspecialchars((defined('BASE_URL') ? BASE_URL : '') . 'daily_run_api.php') . '"'
-            . ' onsubmit="return confirm(' . json_encode($ia['confirm'] ?? 'Proceed?') . ');">'
+            . ' onsubmit="return confirm(' . bakery_ops_confirm_attr_json((string)($ia['confirm'] ?? 'Proceed?')) . ');">'
             . (function_exists('bakery_csrf_field') ? bakery_csrf_field() : '')
             . '<input type="hidden" name="action" value="' . $iaAction . '">'
             . '<input type="hidden" name="operating_date" value="' . $date . '">'
@@ -991,7 +1004,7 @@ function bakery_ops_render_row_chip(array $exception, array $options = []): stri
     if ($canInline) {
         $confirm = (string)($catalog['confirm'] ?? 'Proceed?');
         $primary = '<form class="ops-row-chip-form" method="post" action="' . htmlspecialchars((defined('BASE_URL') ? BASE_URL : '') . 'daily_run_api.php') . '"'
-            . ' onsubmit="return confirm(' . json_encode($confirm) . ');">'
+            . ' onsubmit="return confirm(' . bakery_ops_confirm_attr_json($confirm) . ');">'
             . (function_exists('bakery_csrf_field') ? bakery_csrf_field() : '')
             . '<input type="hidden" name="action" value="' . htmlspecialchars($inlineAction) . '">'
             . '<input type="hidden" name="operating_date" value="' . htmlspecialchars($date) . '">'
