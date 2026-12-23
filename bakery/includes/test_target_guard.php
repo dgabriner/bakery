@@ -32,10 +32,123 @@ function bakery_assert_local_connection(PDO $db, array $allowedNames, bool $allo
     }
 }
 
+/**
+ * One user of bakerysf_test at a time.
+ *
+ * Every worktree on the laptop shares one local MariaDB, and the gate wipes
+ * bakerysf_test. So every CLI run that passes bakery_assert_local_test_target()
+ * takes this server-wide named lock for the rest of its process, on a
+ * connection of its own. A test gate holds it for its whole run through
+ * scripts/gate_db_lock.php and tells its child processes with
+ * BAKERY_TEST_DB_LOCK=held. The server drops the lock when the holding
+ * connection ends, so a run that crashes never leaves it stuck.
+ */
+if (!defined('BAKERY_TEST_DB_LOCK_NAME')) {
+    define('BAKERY_TEST_DB_LOCK_NAME', 'bakerysf_test_gate');
+}
+
+/** Where the current holder describes itself, for the message a second run prints. */
+function bakery_test_db_lock_info_path(): string
+{
+    return rtrim(sys_get_temp_dir(), '\\/') . DIRECTORY_SEPARATOR . 'bakerysf_test_lock.json';
+}
+
+/** A loopback server connection with no database selected, so DROP DATABASE never touches it. */
+function bakery_test_db_lock_connect(): PDO
+{
+    $port = defined('DB_PORT') ? DB_PORT : '3306';
+    $lockDb = new PDO(
+        'mysql:host=' . DB_HOST . ';port=' . $port . ';charset=utf8mb4',
+        DB_USER,
+        DB_PASS,
+        [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ]
+    );
+    bakery_assert_local_connection($lockDb, ['bakerysf_test'], true);
+    return $lockDb;
+}
+
+/** "MySQL connection 42 (pid 1234, run_auth_tests.php in C:\...\bakery, since 2026-12-23 08:10:00)" */
+function bakery_test_db_lock_holder_text(PDO $lockDb): string
+{
+    $stmt = $lockDb->prepare('SELECT IS_USED_LOCK(?)');
+    $stmt->execute([BAKERY_TEST_DB_LOCK_NAME]);
+    $holder = $stmt->fetchColumn();
+    if ($holder === null || $holder === false) {
+        return 'nobody (it was released a moment ago; try again)';
+    }
+    $text = 'MySQL connection ' . (int)$holder;
+    $raw = @file_get_contents(bakery_test_db_lock_info_path());
+    $info = is_string($raw) ? json_decode($raw, true) : null;
+    if (is_array($info) && (int)($info['connection_id'] ?? 0) === (int)$holder) {
+        $text .= sprintf(
+            ' (pid %d, %s, since %s)',
+            (int)($info['pid'] ?? 0),
+            (string)($info['label'] ?? 'unknown run'),
+            (string)($info['started_at'] ?? 'unknown time')
+        );
+    }
+    return $text;
+}
+
+/**
+ * Take the lock on $lockDb, waiting up to $waitSeconds.
+ *
+ * @return array{acquired: bool, holder: string}
+ */
+function bakery_test_db_lock_try(PDO $lockDb, int $waitSeconds, string $label): array
+{
+    $stmt = $lockDb->prepare('SELECT GET_LOCK(?, ?)');
+    $stmt->execute([BAKERY_TEST_DB_LOCK_NAME, max(0, $waitSeconds)]);
+    if ((int)$stmt->fetchColumn() !== 1) {
+        return ['acquired' => false, 'holder' => bakery_test_db_lock_holder_text($lockDb)];
+    }
+    $info = [
+        'connection_id' => (int)$lockDb->query('SELECT CONNECTION_ID()')->fetchColumn(),
+        'pid' => getmypid(),
+        'label' => $label,
+        'started_at' => date('Y-m-d H:i:s'),
+    ];
+    @file_put_contents(bakery_test_db_lock_info_path(), json_encode($info));
+    return ['acquired' => true, 'holder' => ''];
+}
+
+/**
+ * Hold the lock for the rest of this CLI process. Web requests (including
+ * php -S servers that suites start) and children of a run that already holds
+ * it (BAKERY_TEST_DB_LOCK=held) skip. BAKERY_TEST_DB_LOCK_WAIT=SECONDS queues
+ * behind another run instead of stopping at once.
+ */
+function bakery_test_db_lock_hold_for_process(): void
+{
+    static $lockDb = null;
+    if ($lockDb instanceof PDO || PHP_SAPI !== 'cli' || getenv('BAKERY_TEST_DB_LOCK') === 'held') {
+        return;
+    }
+    $script = (string)($_SERVER['SCRIPT_FILENAME'] ?? ($_SERVER['argv'][0] ?? 'php'));
+    $label = basename($script) . ' in ' . dirname(__DIR__);
+    $wait = (int)(getenv('BAKERY_TEST_DB_LOCK_WAIT') ?: 0);
+    $candidate = bakery_test_db_lock_connect();
+    $result = bakery_test_db_lock_try($candidate, $wait, $label);
+    if (!$result['acquired']) {
+        throw new RuntimeException(
+            'Refusing test target: bakerysf_test is in use by another test run, held by '
+            . $result['holder']
+            . '. Wait for it to finish, or set BAKERY_TEST_DB_LOCK_WAIT=900 to queue behind it.'
+        );
+    }
+    $lockDb = $candidate;
+    // Child processes of this run (sub-scripts, php -S servers) share its lock.
+    putenv('BAKERY_TEST_DB_LOCK=held');
+}
+
 /** Database-backed tests and resets must use the disposable production clone. */
 function bakery_assert_local_test_target(PDO $db, bool $allowNoSelectedDatabase = false): void
 {
     bakery_assert_local_connection($db, ['bakerysf_test'], $allowNoSelectedDatabase);
+    bakery_test_db_lock_hold_for_process();
 }
 
 /** Read-only local tools such as walkthrough recording may use the mirror/stage. */
