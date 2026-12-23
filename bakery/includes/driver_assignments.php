@@ -136,20 +136,22 @@ function bakery_driver_assign_orders(
     }
 
     $staleOrderIds = [];
+    // Read before the transaction (see bakery_driver_transfer_assignments):
+    // decisions are only made from reads taken after the locks.
+    $holderIds = [];
+    if ($normalized !== []) {
+        $holderPlaceholders = implode(',', array_fill(0, count($normalized), '?'));
+        $holderStmt = $db->prepare(
+            "SELECT DISTINCT driver_id FROM daily_order_assignments
+             WHERE daily_order_id IN ($holderPlaceholders) AND delivery_date = ?"
+        );
+        $holderStmt->execute(array_merge(array_column($normalized, 'daily_order_id'), [$deliveryDate]));
+        $holderIds = array_map('intval', $holderStmt->fetchAll(PDO::FETCH_COLUMN));
+    }
     $db->beginTransaction();
     try {
         // Queue behind other writes to these routes (lowest driver first),
         // then lock the orders, before any assignment row is locked.
-        $holderIds = [];
-        if ($normalized !== []) {
-            $holderPlaceholders = implode(',', array_fill(0, count($normalized), '?'));
-            $holderStmt = $db->prepare(
-                "SELECT DISTINCT driver_id FROM daily_order_assignments
-                 WHERE daily_order_id IN ($holderPlaceholders) AND delivery_date = ?"
-            );
-            $holderStmt->execute(array_merge(array_column($normalized, 'daily_order_id'), [$deliveryDate]));
-            $holderIds = array_map('intval', $holderStmt->fetchAll(PDO::FETCH_COLUMN));
-        }
         bakery_driver_route_mutex($db, array_merge([$driverId], $holderIds));
         bakery_driver_lock_orders($db, array_column($normalized, 'daily_order_id'));
         $insertStmt = $db->prepare('
@@ -272,6 +274,7 @@ function bakery_driver_assign_orders(
                 SELECT COALESCE(MAX(route_order), 0)
                 FROM daily_order_assignments
                 WHERE driver_id = ? AND delivery_date = ?
+                FOR UPDATE
             ');
             $maxStmt->execute([$driverId, $deliveryDate]);
             $nextRouteOrder = (int)$maxStmt->fetchColumn() + 1;
@@ -1331,6 +1334,15 @@ function bakery_driver_transfer_assignments(
         $changeSet = bakery_route_change_set_id($changeSet);
     }
     $placeholders = implode(',', array_fill(0, count($dailyOrderIds), '?'));
+    // Who holds these stops, read before the transaction: under REPEATABLE
+    // READ the first plain read inside a transaction fixes its snapshot, so
+    // every read that decides the write must come after the locks below.
+    $holderStmt = $db->prepare("
+        SELECT DISTINCT driver_id FROM daily_order_assignments
+        WHERE daily_order_id IN ($placeholders) AND delivery_date = ?
+    ");
+    $holderStmt->execute([...$dailyOrderIds, $deliveryDate]);
+    $holderIds = array_map('intval', $holderStmt->fetchAll(PDO::FETCH_COLUMN));
     $db->beginTransaction();
     try {
         // The same click sent twice: the first one already moved these.
@@ -1350,15 +1362,7 @@ function bakery_driver_transfer_assignments(
         // orders and their stops. Status is read under the lock: a driver
         // can mark a stop delivered, or another manager can move it, between
         // a plain read and the write.
-        $holderStmt = $db->prepare("
-            SELECT DISTINCT driver_id FROM daily_order_assignments
-            WHERE daily_order_id IN ($placeholders) AND delivery_date = ?
-        ");
-        $holderStmt->execute([...$dailyOrderIds, $deliveryDate]);
-        bakery_driver_route_mutex($db, array_merge(
-            [$toDriverId],
-            array_map('intval', $holderStmt->fetchAll(PDO::FETCH_COLUMN))
-        ));
+        bakery_driver_route_mutex($db, array_merge([$toDriverId], $holderIds));
         bakery_driver_lock_orders($db, $dailyOrderIds);
 
         $fetchStmt = $db->prepare("
@@ -1476,6 +1480,7 @@ function bakery_driver_transfer_assignments(
             SELECT COALESCE(MAX(route_order), 0)
             FROM daily_order_assignments
             WHERE driver_id = ? AND delivery_date = ?
+            FOR UPDATE
         ');
         $maxStmt->execute([$toDriverId, $deliveryDate]);
         $nextRouteOrder = (int)$maxStmt->fetchColumn() + 1;
@@ -1590,6 +1595,7 @@ function bakery_driver_renumber_route_orders(PDO $db, array $driverIds, string $
         SELECT id FROM daily_order_assignments
         WHERE driver_id = ? AND delivery_date = ?
         ORDER BY route_order, id
+        FOR UPDATE
     ');
     $updateStmt = $db->prepare('
         UPDATE daily_order_assignments SET route_order = ? WHERE id = ?
@@ -2193,6 +2199,7 @@ function bakery_driver_add_customer_to_route(
             SELECT COALESCE(MAX(route_order), 0)
             FROM daily_order_assignments
             WHERE driver_id = ? AND delivery_date = ?
+            FOR UPDATE
         ');
         $maxStmt->execute([$driverId, $deliveryDate]);
         $nextRouteOrder = (int)$maxStmt->fetchColumn() + 1;
@@ -2567,7 +2574,8 @@ function bakery_driver_plan_insert_assignment(
     $maxStmt = $db->prepare(
         'SELECT COALESCE(MAX(route_order), 0)
          FROM daily_order_assignments
-         WHERE driver_id = ? AND delivery_date = ?'
+         WHERE driver_id = ? AND delivery_date = ?
+         FOR UPDATE'
     );
     $maxStmt->execute([$driverId, $deliveryDate]);
     $nextRouteOrder = (int)$maxStmt->fetchColumn() + 1;
