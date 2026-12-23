@@ -582,7 +582,9 @@ function bakery_production_day_handle_post(PDO $db): void
             $pmdSaved = 'committed';
         } elseif ($action === 'sync_cover_to_demand') {
             $targetDate = bakery_pmd_resolve_date((string)($_POST['delivery_date'] ?? ''));
-            bakery_production_plan_sync_to_demand($db, $targetDate, $by > 0 ? $by : null, true);
+            // Same as Production Center's Match orders: refresh order-filled rows,
+            // keep Laura's saved numbers, and don't send anything to bakers.
+            bakery_production_plan_sync_to_demand($db, $targetDate, $by > 0 ? $by : null, false, true);
             $pmdSaved = 'synced';
         } elseif ($action === 'commit_all_covers') {
             $covers = bakery_pmd_bake_cover_dates($date);

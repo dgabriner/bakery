@@ -290,9 +290,30 @@ function bakery_daily_order_skip_public_lines(array $lines, ?int $forceQuantity 
  * @param array{id:int,role_slug:string} $staff
  * @return array<string,mixed>
  */
+/**
+ * Skip and undo-skip never change a delivered or invoiced order: its lines are
+ * what was billed. Daily Orders checks this before calling; other callers rely
+ * on this guard (runs inside the caller's lock).
+ */
+function bakery_daily_order_skip_refuse_locked(PDO $db, int $orderId): void
+{
+    if (!function_exists('bakery_order_lock_state')) {
+        require_once __DIR__ . '/order_reprice.php';
+    }
+    $lock = bakery_order_lock_state($db, $orderId);
+    $level = (string)($lock['level'] ?? '');
+    if ($level === 'invoiced') {
+        throw new RuntimeException(bakery_t('order_lock.invoiced_refused'));
+    }
+    if ($level === 'delivered') {
+        throw new RuntimeException(bakery_t('order_lock.delivered_bulk_refused'));
+    }
+}
+
 function bakery_daily_order_skip_write(PDO $db, array $locked, array $staff): array
 {
     $orderId = (int)$locked['id'];
+    bakery_daily_order_skip_refuse_locked($db, $orderId);
     $lines = $locked['lines'];
     if ($lines === []) {
         throw new RuntimeException(bakery_t('daily_orders.skip_day_none'));
@@ -397,6 +418,7 @@ function bakery_daily_order_skip_write(PDO $db, array $locked, array $staff): ar
 function bakery_daily_order_undo_skip_write(PDO $db, array $locked, array $staff): array
 {
     $orderId = (int)$locked['id'];
+    bakery_daily_order_skip_refuse_locked($db, $orderId);
     $meta = bakery_daily_order_skip_latest($db, $orderId);
     if ($meta === null || !bakery_daily_order_skip_snapshot_has_positive($meta)) {
         throw new RuntimeException(bakery_t('daily_orders.skip_day_undo_missing'));

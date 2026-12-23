@@ -328,7 +328,10 @@ $viewHelpKeys = [
     'followups' => 'leads.view_followups_help',
     'won' => 'leads.view_won_help',
 ];
-$duplicateIndex = $ready ? bakery_sales_leads_duplicate_index($db) : [];
+// The duplicate scan is only needed when editing, saving or cleaning up.
+$duplicateIndex = ($ready && ($editing || $_SERVER['REQUEST_METHOD'] === 'POST' || (string)($_GET['cleanup'] ?? '') === '1'))
+    ? bakery_sales_leads_duplicate_index($db)
+    : [];
 $recordWonReadOnly = $salesUser && is_array($lead) && (string)($lead['stage'] ?? '') === 'Won';
 $showWriterTools = !$salesUser || in_array($view, ['leads', 'prospects'], true);
 $canMerge = bakery_sales_leads_can_merge();
