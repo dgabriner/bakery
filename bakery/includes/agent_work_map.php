@@ -1143,6 +1143,7 @@ function bakery_agent_work_map_core(): array
             'files' => [
                 'planning_console.php',
                 'includes/planning_console.php',
+                'includes/planning_console_',
                 'includes/planning_console.js',
                 'css/planning_console.css',
                 'docs/PLANNING_CONSOLE.md',
