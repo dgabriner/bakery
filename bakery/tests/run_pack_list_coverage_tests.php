@@ -257,6 +257,10 @@ try {
             ->execute([$date]);
         $committedPage = pack_coverage_capture($date);
         assert_true(
+            strpos($committedPage['html'], 'pack-sheet-changes') === false,
+            'committed date with no later changes hides the sheet-change banner'
+        );
+        assert_true(
             strpos($committedPage['html'], 'class="pack-plan-note"') === false,
             'committed date drops the plan-not-committed first line'
         );

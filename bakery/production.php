@@ -14,6 +14,9 @@ require_once 'includes/operational_exceptions.php';
 require_once 'includes/exception_desk.php';
 require_once 'includes/formula_units.php';
 require_once 'includes/product_pack_yields.php';
+require_once 'includes/pack_list.php';
+require_once 'includes/ui.php';
+require_once 'includes/demand_confirmation.php';
 if (in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true) && function_exists('bakery_demand_review_memo_enable')) { bakery_demand_review_memo_enable(); }
 bakery_baker_redirect_to_day('shape');
 
@@ -661,6 +664,16 @@ $allProductionComplete = !empty($productionData) && $progressRemaining === 0;
 $orderSourceLabel = !empty($hasDailyOrders) ? bakery_t('production.from_daily_orders') : bakery_t('production.from_standing');
 $planCommitted = !empty($bakeList['committed']);
 $planDriftCount = (int)($bakeList['changed_since']['count'] ?? 0);
+$sheetChanges = [
+    'count' => 0,
+    'late_count' => 0,
+    'changes' => [],
+    'net_by_line' => [],
+];
+if ($planCommitted) {
+    $sheetChanges = $bakeList['changed_since'] ?? $sheetChanges;
+    $planDriftCount = (int)($sheetChanges['count'] ?? $planDriftCount);
+}
 $planAvailable = !empty($bakeList['available']);
 $bakerCommitStamp = '';
 if ($isBaker && $planCommitted && !empty($bakeList['commit']['committed_at'])) {
@@ -852,6 +865,7 @@ if (!empty($groupedData) && is_array($groupedData)) {
                 <?php endif; ?>
             </p>
         </form>
+        <?php echo bakery_pack_sheet_changes_banner_html($sheetChanges); ?>
         <?php if (!$isBaker && $planAvailable && !$planCommitted): ?>
             <div class="bp-alert bp-alert--warn" role="status">
                 <p><strong><?php bakery_te('production.uncommitted_banner_title'); ?></strong>
@@ -1403,6 +1417,13 @@ button.bp-pack-link { font: inherit; cursor: pointer; }
 .bp-plan-chip--uncommitted { background: #fff4c6; color: #745312; }
 .bp-plan-chip--committed { background: #d7f0e3; color: #195f39; }
 .bp-plan-chip--drift { background: #fdebe9; color: #992f26; }
+.pack-sheet-changes { background: #fff6ef; border: 1px solid #f3c5a7; border-radius: 12px; margin: 0 0 14px; }
+.pack-sheet-changes__summary { align-items: center; color: #7a3e12; cursor: pointer; display: flex; font-size: 1rem; font-weight: 750; min-block-size: 44px; padding: 12px 14px; }
+.pack-sheet-changes__list { list-style: none; margin: 0; padding: 0 14px 12px; }
+.pack-sheet-changes__item { border-top: 1px solid #f3c5a7; color: #543829; font-size: .95rem; padding: 10px 0; }
+.pack-sheet-changes__delta { font-weight: 800; }
+.pack-chip { border-radius: 999px; display: inline-block; font-size: .78rem; font-weight: 750; margin: 4px 6px 0 0; padding: 4px 10px; }
+.pack-chip--late { background: #fdebea; color: #c0382b; }
 .bp-progress { margin-top: 14px; background: rgba(255,255,255,.08); border-radius: 10px; padding: 12px; }
 .bp-progress__labels { display: flex; justify-content: space-between; gap: 10px; font-size: .95rem; margin-bottom: 8px; }
 .bp-progress__bar { height: 12px; background: rgba(255,255,255,.18); border-radius: 999px; overflow: hidden; }
