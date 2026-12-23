@@ -10,6 +10,7 @@ if (!defined('ACCESS_ALLOWED')) {
 require_once __DIR__ . '/route_load.php';
 require_once __DIR__ . '/driver_assignments.php';
 require_once __DIR__ . '/common_functions.php';
+require_once __DIR__ . '/route_stop_changes.php';
 
 function bakery_driver_assignment_action_assign_orders(PDO $db, array $input, ?array $user = null): array
 {
@@ -148,7 +149,8 @@ function bakery_driver_assignment_action_transfer_assignments(PDO $db, array $in
         $deliveryDate,
         $fromDriverId,
         false,
-        $expectedFrom
+        $expectedFrom,
+        bakery_route_change_set_id((string)($input['change_set'] ?? ''))
     );
 
     $message = $result['transferred_count'] . ' stop'
@@ -166,6 +168,8 @@ function bakery_driver_assignment_action_transfer_assignments(PDO $db, array $in
         'skipped_text' => bakery_driver_assignment_skipped_text($db, $result['skipped']),
         'empty_order_ids' => $result['empty_order_ids'] ?? [],
         'empty_text' => bakery_driver_assignment_empty_text($db, $result['empty_order_ids'] ?? []),
+        'change_set' => $result['change_set'] ?? null,
+        'already_applied' => !empty($result['already_applied']),
     ];
 }
 
@@ -1060,10 +1064,88 @@ function bakery_driver_assignment_empty_text(PDO $db, array $orderIds): string
     );
 }
 
+/**
+ * Options shared by the split preview and apply: receivers, only, overrides.
+ *
+ * @return array{receivers:list<int>, only:?list<int>, overrides:array<int,int>}
+ */
+function bakery_driver_assignment_split_options(array $input): array
+{
+    $decode = static function ($raw) {
+        if (is_array($raw)) {
+            return $raw;
+        }
+        $value = json_decode((string)$raw, true);
+        return is_array($value) ? $value : null;
+    };
+    $receivers = $decode($input['receivers'] ?? '[]') ?? [];
+    $only = $decode($input['only'] ?? 'null');
+    $overrides = $decode($input['overrides'] ?? '{}') ?? [];
+    return [
+        'receivers' => array_values(array_map('intval', $receivers)),
+        'only' => is_array($only) ? array_values(array_map('intval', $only)) : null,
+        'overrides' => array_map('intval', $overrides),
+    ];
+}
+
+function bakery_driver_assignment_action_split_plan(PDO $db, array $input, ?array $user = null): array
+{
+    return bakery_route_split_plan(
+        $db,
+        (int)($input['from_driver_id'] ?? 0),
+        (string)($input['delivery_date'] ?? ''),
+        bakery_driver_assignment_split_options($input)
+    );
+}
+
+function bakery_driver_assignment_action_split_apply(PDO $db, array $input, ?array $user = null): array
+{
+    $result = bakery_route_split_apply(
+        $db,
+        (int)($input['from_driver_id'] ?? 0),
+        (string)($input['delivery_date'] ?? ''),
+        bakery_driver_assignment_split_options($input),
+        (string)($input['signature'] ?? ''),
+        (string)($input['change_set'] ?? '')
+    );
+    $count = (int)($result['moved_stops'] ?? 0);
+    $result['message'] = $count === 1
+        ? bakery_route_load_text('driver_assignment.ui.split_done_one', [], '1 stop moved.')
+        : bakery_route_load_text('driver_assignment.ui.split_done', ['count' => (string)$count], ':count stops moved.');
+    return $result;
+}
+
+function bakery_driver_assignment_action_undo_change_set(PDO $db, array $input, ?array $user = null): array
+{
+    $result = bakery_route_change_set_undo($db, (string)($input['change_set'] ?? ''));
+    $keptIds = array_map(static fn(array $row): int => (int)$row['daily_order_id'], $result['kept']);
+    $result['message'] = $result['already_undone']
+        ? bakery_route_load_text('driver_assignment.ui.undo_already', [], 'That change was already undone.')
+        : ((int)$result['restored'] === 1
+            ? bakery_route_load_text('driver_assignment.ui.undo_done_one', [], '1 stop is back where it was.')
+            : bakery_route_load_text(
+                'driver_assignment.ui.undo_done',
+                ['count' => (string)$result['restored']],
+                ':count stops are back where they were.'
+            ));
+    $result['kept_text'] = $keptIds === [] ? '' : bakery_route_load_text(
+        'driver_assignment.ui.undo_kept',
+        ['stores' => implode(', ', bakery_driver_assignment_order_names($db, $keptIds))],
+        'Left where they are: :stores. They were delivered, skipped or moved again since.'
+    );
+    return $result;
+}
+
 function bakery_driver_assignment_dispatch(PDO $db, array $input, ?array $user = null): array
 {
     $action = (string)($input['action'] ?? '');
     switch ($action) {
+        case 'split_plan':
+            return bakery_driver_assignment_action_split_plan($db, $input, $user);
+        case 'split_apply':
+            return bakery_driver_assignment_action_split_apply($db, $input, $user);
+        case 'undo_change_set':
+            return bakery_driver_assignment_action_undo_change_set($db, $input, $user);
         case 'assign_orders':
             return bakery_driver_assignment_action_assign_orders($db, $input, $user);
         case 'assign_unrouted':

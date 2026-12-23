@@ -510,6 +510,26 @@ foreach ([
     'finish' => 'done ~:time',
     'moved_one' => 'Moved :store to :driver',
     'moved_many' => 'Moved :count stops to :driver',
+    'split_title' => ':driver is out: who takes the stops?',
+    'split_title_some' => 'Spread :count of :driver\'s stops',
+    'split_loading' => 'Working out the best split…',
+    'split_who' => 'Drivers who take the stops',
+    'split_col_driver' => 'Driver',
+    'split_col_stops' => 'Stops',
+    'split_col_pieces' => 'Pieces',
+    'split_col_done' => 'Done about',
+    'split_added_stop' => ':store (:pieces) as stop :position',
+    'split_over' => ':driver would be over the :limit-stop limit.',
+    'split_summary' => ':count stops and :pieces pieces change vans.',
+    'split_no_standing' => 'Only this day changes. Usual routes stay as they are.',
+    'split_no_demand' => 'What the bakery makes does not change.',
+    'split_kept' => 'Staying put: :stores (delivered or skipped).',
+    'split_estimate' => 'Times are estimates from past visits and straight-line distance.',
+    'split_how' => 'Each stop goes where it adds the least driving, keeping loads even and under :limit stops.',
+    'split_apply' => 'Move :count stops',
+    'split_apply_one' => 'Move 1 stop',
+    'split_done' => ':count stops moved.',
+    'split_one_driver' => 'Pick stops from one driver to spread them.',
     'assigned_one' => 'Put :store on :driver\'s route',
     'assigned_many' => 'Put :count stops on :driver\'s route',
     'order_saved' => 'New stop order saved for :driver',
@@ -955,6 +975,7 @@ exit;
                                 <summary class="da-btn da-btn-icon" aria-label="<?= da_h(da_t('more_for', ['name' => $driverName], 'More for :name')) ?>">&#8943;</summary>
                                 <div class="da-menu-panel" role="menu">
                                     <?php if ($stopCount > 0): ?>
+                                        <button type="button" role="menuitem" data-da-split="<?= $id ?>"><?= da_h(da_t('split_menu', [], 'Driver out: spread these stops…')) ?></button>
                                         <button type="button" role="menuitem" data-da-move-all="<?= $id ?>"><?= da_h(da_t('move_all', [], 'Move all stops to another driver')) ?></button>
                                         <button type="button" role="menuitem" data-da-select-all="<?= $id ?>"><?= da_h(da_t('select_all_route', [], 'Select all stops on this route')) ?></button>
                                     <?php endif; ?>
@@ -1125,10 +1146,24 @@ exit;
 <div class="da-selection" id="da-selection" hidden>
     <span class="da-selection-count" id="da-selection-count"></span>
     <button type="button" class="da-btn da-btn-primary" data-da-move-selected><?= da_h(da_t('move_selected', [], 'Move to…')) ?></button>
+    <button type="button" class="da-btn" data-da-split-selected><?= da_h(da_t('split_selected', [], 'Spread across drivers…')) ?></button>
     <button type="button" class="da-btn" data-da-unassign-selected><?= da_h(da_t('unassign_selected', [], 'Take off route')) ?></button>
     <button type="button" class="da-btn da-btn-quiet" data-da-clear-selection><?= da_h(da_t('clear_selection', [], 'Clear')) ?></button>
 </div>
 <div class="da-picker" id="da-picker" role="menu" hidden></div>
+<div id="da-split" class="modal-overlay da-split" style="display: none;">
+    <div class="modal da-split-modal" role="dialog" aria-modal="true" aria-labelledby="da-split-title">
+        <div class="modal-header">
+            <h3 id="da-split-title"><?= da_h(da_t('split_menu', [], 'Driver out: spread these stops…')) ?></h3>
+            <button type="button" class="close-btn" data-da-split-close aria-label="<?= da_h($daText['close']) ?>">&times;</button>
+        </div>
+        <div class="modal-body" id="da-split-body"></div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-primary" id="da-split-apply" data-da-split-apply disabled><?= da_h(da_t('split_apply', ['count' => '0'], 'Move :count stops')) ?></button>
+            <button type="button" class="btn btn-secondary" data-da-split-close><?= da_h(da_t('cancel', [], 'Cancel')) ?></button>
+        </div>
+    </div>
+</div>
 <div class="da-toasts" id="da-toasts" aria-live="polite"></div>
 
 <!-- Route Optimization Modal -->
