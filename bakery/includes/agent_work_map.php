@@ -105,6 +105,7 @@ function bakery_agent_work_map_core(): array
                 'tests/run_baker_mix_tests.php',
                 'tests/run_baker_day_tests.php',
                 'tests/run_daily_run_core_tests.php',
+                'tests/run_production_speed_tests.php',
             ],
             'invariants' => [
                 '§4 dated beats standing per customer',
@@ -271,6 +272,7 @@ function bakery_agent_work_map_core(): array
             'tests' => [
                 'tests/run_staff_alert_tests.php',
                 'tests/run_i18n_tests.php',
+                'tests/run_service_requests_tests.php',
             ],
             'invariants' => [
                 'Alerts derive from LIVE exceptions; completing work never suppresses a still-true fact',
@@ -313,6 +315,8 @@ function bakery_agent_work_map_core(): array
                 '.env.example',
                 'lang/en.php',
                 'lang/es.php',
+                'database/schema/134_customer_notice_delivery.sql',
+                'scripts/customer_notice_send.php',
             ],
             'tests' => [
                 'tests/run_text_comms_tests.php',
@@ -863,6 +867,7 @@ function bakery_agent_work_map_core(): array
                 'docs/catalog-image-sources.md',
                 'tests/run_product_photo_tests.php',
                 'scripts/log_retention.php',
+                'database/schema/137_user_session_version.sql',
             ],
             'tests' => [
                 'tests/run_auth_tests.php',
@@ -922,6 +927,12 @@ function bakery_agent_work_map_core(): array
                 'includes/google_analytics.php',
                 'qr_login.php',
                 'starter.php',
+                'includes/customer_portal_trust.php',
+                'database/schema/133_customer_trusted_devices.sql',
+                'includes/portal_error_beacon.js',
+                'includes/portal_command_center.php',
+                'customer_portal_delivery_photo.php',
+                'includes/customer_billing.php',
             ],
             'tests' => [
                 'tests/run_google_analytics_tests.php',
@@ -932,6 +943,10 @@ function bakery_agent_work_map_core(): array
                 'tests/run_customer_phone_pin_signup_tests.php',
                 'tests/run_customer_qr_login_tests.php',
                 'tests/run_starter_jar_tests.php',
+                'tests/run_portal_ordering_tests.php',
+                'tests/run_customer_portal_photo_tests.php',
+                'tests/run_customer_portal_trust_tests.php',
+                'tests/run_service_requests_tests.php',
             ],
             'invariants' => [
                 'Portal edits go through the same demand model staff use',
@@ -951,6 +966,7 @@ function bakery_agent_work_map_core(): array
                 'database/schema/065_product_pack_boxes.sql',
                 'css/pack_list.css',
                 'css/pack_list_print.css',
+                'includes/finished_goods_shelf.php',
             ],
             'tests' => [
                 'tests/run_pack_list_tests.php',
@@ -960,6 +976,7 @@ function bakery_agent_work_map_core(): array
                 'tests/run_i18n_tests.php',
                 'tests/run_golden_day_qa.php',
                 'tests/run_integrity_tests.php',
+                'tests/run_finished_goods_shelf_tests.php',
             ],
             'invariants' => [
                 'Baker home is Daily Production + Pack List',
@@ -1045,6 +1062,11 @@ function bakery_agent_work_map_core(): array
                 'dough_types.php',
                 'baker_mix.php',
                 'includes/baker_mix.php',
+                'includes/ingredient_stock.php',
+                'includes/baker_stock.php',
+                'includes/baker_stock.js',
+                'css/baker_stock.css',
+                'database/schema/136_ingredient_stock_fields.sql',
             ],
             'tests' => [
                 'tests/run_ingredient_planner_tests.php',
@@ -1053,6 +1075,7 @@ function bakery_agent_work_map_core(): array
                 'tests/run_formula_readout_tests.php',
                 'tests/run_formula_costing_tests.php',
                 'tests/run_baker_mix_tests.php',
+                'tests/run_ingredient_stock_tests.php',
             ],
             'invariants' => [
                 'Purchase numbers are hints, not purchase orders',
@@ -1333,6 +1356,7 @@ function bakery_agent_work_map_core(): array
                 'tests/run_integrity_tests.php',
                 'tests/run_zero_price_confirm_tests.php',
                 'tests/run_agent_work_map_tests.php',
+                'tests/run_order_lock_tests.php',
             ],
             'invariants' => [
                 'Dated lines keep daily_order_items.unit_price. Standing orders store quantity only.',
@@ -1421,6 +1445,11 @@ function bakery_agent_work_map_core(): array
                 'tests/run_lead_signup_tests.php',
                 'tests/run_sales_queue_tests.php',
                 'tests/run_sales_accounts_tests.php',
+                'includes/sales_touch.php',
+                'css/sales_touch.css',
+                'database/schema/135_lead_activity_kind.sql',
+                'includes/sales_board.php',
+                'includes/sales_data_checks.php',
             ],
             'tests' => [
                 'tests/run_sales_role_tests.php',
@@ -1430,6 +1459,8 @@ function bakery_agent_work_map_core(): array
                 'tests/run_sales_accounts_tests.php',
                 'tests/run_i18n_tests.php',
                 'tests/run_navigation_tests.php',
+                'tests/run_sales_touch_tests.php',
+                'tests/run_sales_board_tests.php',
             ],
             'invariants' => [
                 'Sales lands on Sales Home. The menu is Sales Home, Leads, and read-only Customers.',
