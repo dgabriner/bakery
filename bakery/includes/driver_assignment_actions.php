@@ -712,6 +712,10 @@ function bakery_driver_assignment_unrouted_board(
             ];
             $bestAdded = null;
             foreach ($activeById as $driverId => $driver) {
+                // Only drivers already working today; never suggest an empty route.
+                if (($routeStops[$driverId] ?? []) === []) {
+                    continue;
+                }
                 $insert = bakery_route_load_cheapest_insert($model, $routeStops[$driverId] ?? [], $newStop);
                 if ($bestAdded === null || $insert['added'] < $bestAdded || ($insert['added'] === $bestAdded && $driverId < $suggestId)) {
                     $bestAdded = $insert['added'];

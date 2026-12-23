@@ -907,8 +907,24 @@ function bakery_generate_daily_orders_from_standing(PDO $db, string $date, array
                         $driversAssigned++;
                         $standingRoutePlaced[(int)$customerId] = true;
                     } elseif ($assignRoutes) {
-                        $ordersWithoutRoute++;
-                        $ordersWithoutRouteIds[(int)$customerId] = true;
+                        // No usable standing route (none, or its driver is archived).
+                        // Count the store only if it has goods and no active driver
+                        // already carries it today, e.g. after a manager moved it.
+                        $existingAssignmentStmt->execute([$dailyOrderId, $date]);
+                        $gapDriverId = 0;
+                        foreach ($existingAssignmentStmt->fetchAll(PDO::FETCH_ASSOC) as $gapAssignment) {
+                            if ((string)($gapAssignment['delivery_status'] ?? '') !== 'cancelled') {
+                                $gapDriverId = (int)$gapAssignment['driver_id'];
+                                break;
+                            }
+                        }
+                        if (($gapDriverId <= 0 || bakery_generation_dated_driver_is_archived($db, $gapDriverId, $archivedByDriverId))
+                            && !isset($ordersWithoutRouteIds[(int)$customerId])
+                            && bakery_dated_order_has_positive_goods($db, (int)$dailyOrderId)
+                        ) {
+                            $ordersWithoutRoute++;
+                            $ordersWithoutRouteIds[(int)$customerId] = true;
+                        }
                     }
                 }
             }

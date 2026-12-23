@@ -755,7 +755,8 @@ function bakery_production_center_action_save_and_send(PDO $db, array $input, ?a
         }
         $kitchenParse = bakery_pack_parse_kitchen_note($db, $kitchenNote);
         if ($kitchenParse['by_product'] !== []) {
-            $planQtys = $kitchenParse['by_product'];
+            // Boxes she typed win over the pasted note.
+            $planQtys = array_diff_key($kitchenParse['by_product'], $kept);
             bakery_production_plan_save_targets($db, [$selectedDate => $planQtys], $allowedProductIds, $userId);
             foreach ($planQtys as $postedId => $postedQty) {
                 $hersQty[(int)$postedId] = max(0, (int)$postedQty);

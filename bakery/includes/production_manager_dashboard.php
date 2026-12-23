@@ -258,7 +258,9 @@ function bakery_pmd_weekday_plural(int $standingDay): string
         return '';
     }
     if (function_exists('bakery_locale') && bakery_locale() === 'es') {
-        return function_exists('mb_strtolower') ? mb_strtolower($name, 'UTF-8') : strtolower($name);
+        $lower = function_exists('mb_strtolower') ? mb_strtolower($name, 'UTF-8') : strtolower($name);
+        // sábado -> sábados, domingo -> domingos; lunes..viernes stay the same.
+        return substr($lower, -1) === 'o' ? $lower . 's' : $lower;
     }
     return $name . 's';
 }
@@ -2386,8 +2388,10 @@ function bakery_pmd_family_list_or_null(array $byDate, array $hasList, array $co
     $sum = 0;
     $sawList = false;
     foreach ($covers as $cover) {
+        // Every day of the bake needs a list; a partial list would compare
+        // against all of the bake's orders and show a made-up gap.
         if (empty($hasList[$cover])) {
-            continue;
+            return null;
         }
         $sawList = true;
         $sum += (int)($byDate[$cover][$productId] ?? 0);

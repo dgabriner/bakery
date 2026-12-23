@@ -8870,11 +8870,11 @@ return [
     'production_manager.status_under' => 'Horneado bajo demanda',
     'production_manager.pcs_label' => ':count pzas',
     'production_manager.batch_gal' => ':gal gal · :pcs pzas',
-    'production_manager.batch_trays' => ':count bandejas',
-    'production_manager.batch_tray_one' => ':count bandeja',
-    'production_manager.batch_tray_qty' => ':qty bandejas · :pcs pzas',
+    'production_manager.batch_trays' => ':count charolas',
+    'production_manager.batch_tray_one' => ':count charola',
+    'production_manager.batch_tray_qty' => ':qty charolas · :pcs pzas',
     'production_manager.batch_barras' => ':qty barras · :pcs pzas',
-    'production_manager.batch_mixed' => ':pcs pzas (bachas mixtas)',
+    'production_manager.batch_mixed' => ':pcs pzas (lotes mixtos)',
 
     // Work burst #274
     'baker_day.drivers_usually_start' => 'Los conductores suelen empezar hacia las :time',

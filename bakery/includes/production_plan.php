@@ -1186,9 +1186,9 @@ function bakery_production_plan_sync_to_demand(
     $saved = 0;
     if ($planned !== []) {
         $saved = bakery_production_plan_save_targets($db, [$date => $planned], $allowed, $userId);
-        if ($preserveSaved) {
-            bakery_production_plan_record_list_mark($db, $date, 'sync_to_demand', $planned, $userId);
-        }
+        // Always mark order-filled numbers, so Production Manager's sync never
+        // turns them into "Laura's list" rows that Match orders can't refresh.
+        bakery_production_plan_record_list_mark($db, $date, 'sync_to_demand', $planned, $userId);
     }
 
     if (function_exists('bakery_record_operational_event') && defined('BAKERY_OP_PRODUCTION_PLAN_SAVED')) {
