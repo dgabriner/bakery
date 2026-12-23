@@ -181,6 +181,7 @@ function bakery_planning_normalize_order(array $row): array
         'pcs' => (int)($row['pcs'] ?? 0),
         'ordered_value' => round((float)($row['ordered_value'] ?? 0), 2),
         'n_lines' => (int)($row['n_lines'] ?? 0),
+        'credit_lines' => (int)($row['credit_lines'] ?? 0),
         'unpriced_lines' => (int)($row['unpriced_lines'] ?? 0),
         'est_lines' => (int)($row['est_lines'] ?? 0),
         'dlv_lines' => (int)($row['dlv_lines'] ?? 0),
@@ -236,6 +237,7 @@ function bakery_planning_load_orders(PDO $db, string $from, string $to, int $cus
                    {$f['delivered_pieces']} AS delivered_pieces, {$f['credits']} AS credits_taken_back, {$f['amount_collected']} AS amount_collected,
                    a.id AS assignment_id, a.driver_id, a.delivery_status, a.route_order,
                    COALESCE(it.pcs, 0) AS pcs, COALESCE(it.ordv, 0) AS ordered_value, COALESCE(it.n_lines, 0) AS n_lines,
+                   COALESCE(it.credit_lines, 0) AS credit_lines,
                    COALESCE(it.unpriced, 0) AS unpriced_lines, COALESCE(it.est_lines, 0) AS est_lines, COALESCE(it.dlv_lines, 0) AS dlv_lines,
                    {$carrySelect},
                    {$removalSelect}
@@ -245,6 +247,7 @@ function bakery_planning_load_orders(PDO $db, string $from, string $to, int $cus
                               SUM(CASE WHEN {$f['not_credit']} THEN i.quantity ELSE 0 END) AS pcs,
                               SUM(CASE WHEN {$f['not_credit']} THEN i.quantity * COALESCE(i.unit_price, 0) ELSE 0 END) AS ordv,
                               SUM({$f['not_credit']}) AS n_lines,
+                              SUM(CASE WHEN {$f['not_credit']} THEN 0 ELSE 1 END) AS credit_lines,
                               SUM(({$f['not_credit']}) AND {$f['no_charge']} = 0 AND i.quantity > 0 AND COALESCE(i.unit_price, 0) <= 0) AS unpriced,
                               SUM(({$f['not_credit']}) AND {$f['est']} = 1) AS est_lines,
                               SUM(({$f['not_credit']}) AND {$f['delivered_quantity']} IS NOT NULL) AS dlv_lines

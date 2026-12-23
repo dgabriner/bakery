@@ -618,7 +618,8 @@ function bakery_planning_plan_upcoming(array $m, callable $demandOf, array $band
                     $state = 'missing';
                     $dated = null;
                 } elseif ((int)$order['pcs'] <= 0) {
-                    if ((int)($order['n_lines'] ?? 0) === 0 && (int)($order['standing_fill_blocked'] ?? 0) !== 1) {
+                    if ((int)($order['n_lines'] ?? 0) === 0 && (int)($order['credit_lines'] ?? 0) === 0
+                        && (int)($order['standing_fill_blocked'] ?? 0) !== 1) {
                         // An order with no lines yet: generation fills it with standing, and the
                         // demand rule already counts its standing (the day card shows it apart).
                         continue;
