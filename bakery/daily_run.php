@@ -396,7 +396,7 @@ require_once 'includes/nav.php';
 
                             <?php if (!empty($conf['confirmable']) && ($confRow === null || $confChanges > 0)): ?>
                                 <form method="post" action="<?php echo htmlspecialchars(BASE_URL); ?>daily_run_api.php" class="dr-demand-confirm-form"
-                                      onsubmit="return confirm(<?php echo json_encode(bakery_t('daily_run.confirm_demand_prompt')); ?>);">
+                                      onsubmit="return confirm(<?php echo bakery_json_for_attr(bakery_t('daily_run.confirm_demand_prompt')); ?>);">
                                     <?php echo bakery_csrf_field(); ?>
                                     <input type="hidden" name="action" value="confirm_demand">
                                     <input type="hidden" name="operating_date" value="<?php echo htmlspecialchars($selectedDate); ?>">
@@ -438,7 +438,7 @@ require_once 'includes/nav.php';
 
                             <?php if ($planRow === null || $planChanges > 0): ?>
                                 <form method="post" action="<?php echo htmlspecialchars(BASE_URL); ?>daily_run_api.php" class="dr-demand-confirm-form"
-                                      onsubmit="return confirm(<?php echo json_encode(bakery_t($planRow === null ? 'daily_run.commit_plan_prompt' : 'daily_run.commit_plan_again_prompt')); ?>);">
+                                      onsubmit="return confirm(<?php echo bakery_json_for_attr(bakery_t($planRow === null ? 'daily_run.commit_plan_prompt' : 'daily_run.commit_plan_again_prompt')); ?>);">
                                     <?php echo bakery_csrf_field(); ?>
                                     <input type="hidden" name="action" value="commit_production_plan">
                                     <input type="hidden" name="operating_date" value="<?php echo htmlspecialchars($selectedDate); ?>">

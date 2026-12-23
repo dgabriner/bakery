@@ -288,7 +288,7 @@ require_once 'includes/nav.php';
                 }
                 $trInline = static function (string $action, string $label, string $confirm) use ($tr): string {
                     return '<form class="ops-inline-action" method="post" action="' . htmlspecialchars(BASE_URL) . 'daily_run_api.php"'
-                        . ' onsubmit="return confirm(' . json_encode($confirm) . ');">'
+                        . ' onsubmit="return confirm(' . bakery_json_for_attr($confirm) . ');">'
                         . bakery_csrf_field()
                         . '<input type="hidden" name="action" value="' . htmlspecialchars($action) . '">'
                         . '<input type="hidden" name="operating_date" value="' . htmlspecialchars($tr['date']) . '">'

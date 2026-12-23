@@ -130,7 +130,9 @@ function bakery_client_error_record(PDO $db, array $row): int
         return 0;
     }
     $kind = preg_replace('/[^a-z_]/', '', strtolower((string)($row['kind'] ?? 'error'))) ?: 'error';
-    if (!in_array($kind, ['error', 'unhandledrejection'], true)) {
+    // resource: a script or stylesheet that failed to load (includes/shell.js).
+    // third_party: "Script error." from a cross-origin script, details hidden.
+    if (!in_array($kind, ['error', 'unhandledrejection', 'resource', 'third_party'], true)) {
         $kind = 'error';
     }
     $message = mb_substr((string)($row['message'] ?? ''), 0, 500);

@@ -121,6 +121,55 @@ $assert($otherDay === [], 'another date does not match this beacon');
 $assert(bakery_client_error_normalize_reference('no') === '', 'short references are dropped');
 $db->prepare('DELETE FROM client_errors WHERE id = ?')->execute([$refId]);
 
+// Failed script loads and cross-origin "Script error." keep their own kinds;
+// anything else still files as a plain error.
+$kindIds = [];
+foreach (['resource' => 'resource', 'third_party' => 'third_party', 'made_up' => 'error'] as $sent => $expected) {
+    $kindId = bakery_client_error_record($db, [
+        'user_id' => null,
+        'kind' => $sent,
+        'message' => 'kind check ' . $sent,
+        'page_path' => '/driver.php',
+        'build_id' => 'test',
+    ]);
+    $kindIds[] = $kindId;
+    $stored = $db->prepare('SELECT kind FROM client_errors WHERE id = ?');
+    $stored->execute([$kindId]);
+    $assert((string)$stored->fetchColumn() === $expected, "a beacon sent as '$sent' is stored as '$expected'");
+}
+if ($kindIds !== []) {
+    $db->exec('DELETE FROM client_errors WHERE id IN (' . implode(',', array_map('intval', $kindIds)) . ')');
+}
+
+// The browser half: errors before the deferred shell.js are queued, and a
+// report says where it happened when the stack cannot.
+$shell = (string)file_get_contents($root . '/includes/shell.js');
+$header = (string)file_get_contents($root . '/includes/header.php');
+$queuePos = strpos($header, 'window.__sfErrQ=[]');
+$shellPos = strpos($header, "bakery_asset_href('includes/shell.js')");
+$assert($queuePos !== false && $shellPos !== false && $queuePos < $shellPos, 'header queues errors before any script, ahead of shell.js');
+$assert(strpos($header, 'q.length<20') !== false, 'the early queue is capped');
+$assert(strpos($shell, 'var early = window.__sfErrQ;') !== false && strpos($shell, 'window.__sfErrQ = null;') !== false, 'shell.js reports the queued errors once and stops the queue');
+$assert(strpos($shell, "window.addEventListener('error', handleErrorEvent, true)") !== false, 'shell.js listens in the capture phase, so failed script loads are seen');
+$assert(strpos($shell, "'@ ' + urlWithoutQuery(event.filename)") !== false, 'a stackless error records file, line and column');
+$assert(strpos($shell, "split('?')[0]") !== false, 'logged URLs drop their query string (no keys or tokens)');
+$assert(strpos($shell, "sendClientErrorBeacon('third_party'") !== false, 'cross-origin "Script error." is filed as third_party, without a toast');
+$assert(strpos($shell, "name + ': ' + message") !== false, 'a rejection names its error type (Safari DOMExceptions have no stack)');
+
+// Markup that throws in the browser: JSON written straight into a double-quoted
+// on* attribute ends the attribute at its first quote, so confirm() never runs
+// and the form posts without asking. bakery_json_for_attr() escapes it.
+$attrOffenders = [];
+foreach (array_merge(glob($root . '/*.php') ?: [], glob($root . '/includes/*.php') ?: []) as $phpPath) {
+    $lines = preg_split("/\r\n|\n|\r/", (string)file_get_contents($phpPath)) ?: [];
+    foreach ($lines as $i => $line) {
+        if (preg_match('/\b[a-z][a-z0-9:_-]*="[^"]*(?:\'\s*\.\s*json_encode\(|<\?(?:=|php echo)\s*json_encode\()/i', $line)) {
+            $attrOffenders[] = basename($phpPath) . ':' . ($i + 1);
+        }
+    }
+}
+$assert($attrOffenders === [], 'no double-quoted attribute gets raw json_encode output (' . implode(', ', $attrOffenders) . ')');
+
 $manifest = (string)file_get_contents($root . '/scripts/deploy_manifest.ps1');
 $assert(strpos($manifest, 'client_error_api.php') !== false, 'client_error_api.php is in the deploy root whitelist');
 

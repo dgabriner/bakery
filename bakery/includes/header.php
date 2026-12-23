@@ -67,6 +67,7 @@ if ($authUser && in_array((string)$authRoleSlug, ['administrator', 'manager', 'd
 <html lang="<?php echo htmlspecialchars($currentLocale, ENT_QUOTES, 'UTF-8'); ?>">
 <head>
     <meta charset="UTF-8">
+    <script>/* Queue browser errors until the deferred shell.js reports them (at most 20). */window.__sfErrQ=[];window.addEventListener('error',function(e){var q=window.__sfErrQ;if(q&&q.length<20)q.push({t:'error',e:e});},true);window.addEventListener('unhandledrejection',function(e){var q=window.__sfErrQ;if(q&&q.length<20)q.push({t:'rejection',e:e});});</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="app-base-url" content="<?php echo htmlspecialchars(BASE_URL, ENT_QUOTES, 'UTF-8'); ?>">
     <?php if (!empty($pageColorScheme)): ?>

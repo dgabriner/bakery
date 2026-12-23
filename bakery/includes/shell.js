@@ -761,24 +761,83 @@
     sendClientErrorBeacon(kind, message, stack, reference);
   };
 
-  window.addEventListener('unhandledrejection', function (event) {
+  /** A URL without its query, so a third-party key or token never reaches the log. */
+  function urlWithoutQuery(url) {
+    return String(url || '').split('#')[0].split('?')[0].slice(0, 300);
+  }
+
+  /** True when the stack names at least one frame (Chrome "at ...", Safari/Firefox "fn@file"). */
+  function stackHasFrames(stack) {
+    return /\n\s*at |@\S+:\d+/.test(String(stack || ''));
+  }
+
+  function handleRejectionEvent(event) {
     var reason = event && event.reason;
     var message = 'unhandledrejection';
     var stack = '';
     if (reason && typeof reason === 'object') {
       message = String(reason.message || reason.error || message);
       stack = String(reason.stack || '');
+      // Safari's DOMExceptions (UnknownError, AbortError ...) carry no stack;
+      // their name is the only hint of what failed.
+      var name = reason.name ? String(reason.name) : '';
+      if (name && message.indexOf(name) !== 0) {
+        message = name + ': ' + message;
+      }
     } else if (reason != null) {
-      message = String(reason);
+      message = 'non-Error rejection (' + typeof reason + '): ' + String(reason);
     }
     sendClientErrorBeacon('unhandledrejection', message, stack);
     showShellToast(somethingFailedMessage());
-  });
+  }
 
-  window.addEventListener('error', function (event) {
+  function handleErrorEvent(event) {
+    var target = event && event.target;
+    // A <script> or stylesheet that failed to load. These reach window only in
+    // the capture phase, and they mean "did not load", not "did not parse".
+    if (target && target !== window && target.tagName) {
+      var tag = String(target.tagName).toLowerCase();
+      var isStylesheet = tag === 'link' && /stylesheet/i.test(String(target.rel || ''));
+      // Offline, every load fails and none of it is a bug worth a report.
+      if ((tag === 'script' || isStylesheet) && navigator.onLine !== false) {
+        sendClientErrorBeacon('resource', tag + ' failed to load: ' + urlWithoutQuery(target.src || target.href), '');
+      }
+      return;
+    }
     var message = (event && event.message) ? String(event.message) : 'error';
     var stack = (event && event.error && event.error.stack) ? String(event.error.stack) : '';
+    // "Script error." with no file is a cross-origin script (Google Maps); the
+    // browser hides its details, and the driver could do nothing about it.
+    if (/^script error\.?$/i.test(message) && !(event && event.filename)) {
+      sendClientErrorBeacon('third_party', message, stack);
+      return;
+    }
+    // A parse error has no stack frames; the file, line and column are the only
+    // place it can be found.
+    if (event && event.filename && !stackHasFrames(stack)) {
+      stack = (stack ? stack + '\n' : '') + '@ ' + urlWithoutQuery(event.filename)
+        + ':' + (event.lineno || 0) + ':' + (event.colno || 0);
+    }
     sendClientErrorBeacon('error', message, stack);
     showShellToast(somethingFailedMessage());
-  });
+  }
+
+  // Errors raised before this deferred script ran were queued by the inline
+  // listener at the top of <head> (includes/header.php). Report those, then
+  // stop that queue so nothing is reported twice.
+  var early = window.__sfErrQ;
+  window.__sfErrQ = null;
+  window.addEventListener('unhandledrejection', handleRejectionEvent);
+  window.addEventListener('error', handleErrorEvent, true);
+  if (Object.prototype.toString.call(early) === '[object Array]') {
+    for (var q = 0; q < early.length; q++) {
+      var item = early[q];
+      if (!item || !item.e) continue;
+      if (item.t === 'rejection') {
+        handleRejectionEvent(item.e);
+      } else {
+        handleErrorEvent(item.e);
+      }
+    }
+  }
 })();
