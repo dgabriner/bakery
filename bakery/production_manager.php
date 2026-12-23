@@ -7,6 +7,7 @@ define('ACCESS_ALLOWED', true);
 require_once 'includes/config.php';
 require_once 'includes/database.php';
 require_once 'includes/production_manager_dashboard.php';
+require_once 'includes/ui.php';
 require_once 'includes/production_day_crew.php';
 require_once 'includes/baker_mix.php';
 require_once 'includes/production_manager_print.php';
@@ -36,6 +37,7 @@ $week = null;
 $bakeWeek = null;
 $routes = null;
 $supply = null;
+$results = null;
 $crew = null;
 $leads = [];
 $staffOptions = [];
@@ -56,6 +58,9 @@ if ($view === 'week') {
 } elseif ($view === 'supply') {
     $supply = bakery_pmd_demand_vs_supply($db, $coverDate);
     $links = $supply['links'];
+} elseif ($view === 'results') {
+    $results = bakery_pmd_results($db, $selectedDate);
+    $links = $results['links'];
 } else {
     $board = bakery_pmd_bake_day($db, $selectedDate, [
         'source' => $sourceMode,
@@ -292,6 +297,9 @@ if (!$isPrint) {
         </a>
         <a class="pmd-tab<?php echo $view === 'supply' ? ' is-active' : ''; ?>" href="<?php echo htmlspecialchars($pmdHref($selectedDate, 'supply')); ?>">
             <?php bakery_te('production_manager.tab_supply'); ?>
+        </a>
+        <a class="pmd-tab<?php echo $view === 'results' ? ' is-active' : ''; ?>" href="<?php echo htmlspecialchars($pmdHref($selectedDate, 'results')); ?>">
+            <?php echo bakery_ui_h(bakery_pmd_t('production_manager.tab_results', [], 'Did the list fit?', '¿Alcanzó la lista?')); ?>
         </a>
     </nav>
 
@@ -673,6 +681,20 @@ if (!$isPrint) {
         <p class="pmd-note"><?php bakery_te('production_manager.rhythm_note'); ?></p>
     <?php elseif (($board['bake_source'] ?? '') === 'mixed'): ?>
         <p class="pmd-note"><?php bakery_te('production_manager.mixed_note'); ?></p>
+    <?php endif; ?>
+    <?php
+    $split = is_array($board['demand_split'] ?? null) ? $board['demand_split'] : null;
+    if (is_array($split)):
+    ?>
+        <p class="pmd-split" id="pmdDemandSplit">
+            <?php echo bakery_ui_h(bakery_pmd_t('production_manager.why_differ', [
+                'dated' => number_format((int)$split['dated']),
+                'standing' => number_format((int)$split['standing']),
+                'standard' => number_format((int)$split['standard']),
+                'carried' => number_format((int)$split['carried']),
+                'unrouted' => number_format((int)$split['unrouted']),
+            ], 'Why the numbers differ: :dated dated, :standing standing, :standard standard fill, :carried carried, :unrouted unrouted.', 'Por qué cambian los números: :dated fechados, :standing fijos, :standard relleno estándar, :carried pasados, :unrouted sin ruta.')); ?>
+        </p>
     <?php endif; ?>
 
     <section class="pmd-summary" aria-label="<?php bakery_te('production_manager.summary_aria'); ?>">
@@ -1263,6 +1285,143 @@ if (!$isPrint) {
             ·
             <a href="<?php echo htmlspecialchars($links['inventory']); ?>"><?php bakery_te('production_manager.link_inventory'); ?></a>
         </p>
+
+    <?php elseif ($view === 'results' && is_array($results)): ?>
+        <p class="pmd-view-lead"><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_lead', [], 'Last 8 same bake days: the list beside what was ordered, delivered, and returned. Made stays blank when nobody recorded it.', 'Últimos 8 mismos días de horneado: la lista junto a lo pedido, lo entregado y lo devuelto. Lo hecho queda en blanco si nadie lo anotó.')); ?></p>
+        <?php if (($results['headline'] ?? '') !== ''): ?>
+            <p class="pmd-note" id="pmdResultsHeadline"><?php echo bakery_ui_h((string)$results['headline']); ?></p>
+        <?php endif; ?>
+        <?php
+        $split = is_array($results['demand_split'] ?? null) ? $results['demand_split'] : null;
+        if (is_array($split)):
+        ?>
+            <p class="pmd-split" id="pmdDemandSplit">
+                <?php echo bakery_ui_h(bakery_pmd_t('production_manager.why_differ', [
+                    'dated' => number_format((int)$split['dated']),
+                    'standing' => number_format((int)$split['standing']),
+                    'standard' => number_format((int)$split['standard']),
+                    'carried' => number_format((int)$split['carried']),
+                    'unrouted' => number_format((int)$split['unrouted']),
+                ], 'Why the numbers differ: :dated dated, :standing standing, :standard standard fill, :carried carried, :unrouted unrouted.', 'Por qué cambian los números: :dated fechados, :standing fijos, :standard relleno estándar, :carried pasados, :unrouted sin ruta.')); ?>
+            </p>
+        <?php endif; ?>
+        <p class="pmd-muted"><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_readonly', [], 'This view is read-only. It does not change the list.', 'Esta vista es de solo lectura. No cambia la lista.')); ?></p>
+
+        <?php if (($results['rows'] ?? []) === []): ?>
+            <div class="pmd-empty"><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_empty', [], 'No past bake days to compare yet. Come back after a few same weekdays.', 'Aún no hay días de horneado anteriores para comparar. Vuelva después de varios mismos días de la semana.')); ?></div>
+        <?php else: ?>
+            <div class="pmd-table-wrap">
+                <table class="pmd-table pmd-results-table">
+                    <thead>
+                        <tr>
+                            <th><?php bakery_te('production_manager.col_product'); ?></th>
+                            <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_list', [], 'List', 'Lista')); ?></th>
+                            <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_orders', [], 'Orders', 'Pedidos')); ?></th>
+                            <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_carried', [], 'Carried', 'Pasados')); ?></th>
+                            <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_delivered', [], 'Delivered', 'Entregado')); ?></th>
+                            <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_returned', [], 'Returned', 'Devuelto')); ?></th>
+                            <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_made', [], 'Made', 'Hecho')); ?></th>
+                            <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_gap', [], 'List − orders', 'Lista − pedidos')); ?></th>
+                            <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_pct', [], '% over', '% de más')); ?></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    <?php foreach ($results['rows'] as $row): ?>
+                        <?php $latest = is_array($row['latest'] ?? null) ? $row['latest'] : []; ?>
+                        <tr>
+                            <td>
+                                <strong><?php echo bakery_ui_h((string)$row['name']); ?></strong>
+                                <div class="pmd-muted">
+                                    <?php
+                                    $gap = $row['median_gap'];
+                                    if ($gap !== null && (int)$gap > 0) {
+                                        echo bakery_ui_h(bakery_pmd_t('production_manager.results_over', [
+                                            'count' => (string)(int)$gap,
+                                            'days' => (string)$results['weekday_label'],
+                                            'product' => (string)$row['name'],
+                                        ], ':product: over by about :count on :days', ':product: unas :count de más los :days'));
+                                    } elseif ($gap !== null && (int)$gap < 0) {
+                                        echo bakery_ui_h(bakery_pmd_t('production_manager.results_under', [
+                                            'count' => (string)abs((int)$gap),
+                                            'days' => (string)$results['weekday_label'],
+                                            'product' => (string)$row['name'],
+                                        ], ':product: short by about :count on :days', ':product: unas :count de menos los :days'));
+                                    } elseif ($gap !== null) {
+                                        echo bakery_ui_h(bakery_pmd_t('production_manager.results_fit_product', [
+                                            'product' => (string)$row['name'],
+                                        ], ':product: the list matched orders', ':product: la lista coincidió con los pedidos'));
+                                    } else {
+                                        echo bakery_ui_h(bakery_pmd_t('production_manager.results_no_list', [], 'no list', 'sin lista'));
+                                    }
+                                    ?>
+                                </div>
+                            </td>
+                            <td data-label="<?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_list', [], 'List', 'Lista')); ?>"><?php echo empty($latest['list_recorded']) ? bakery_ui_h(bakery_pmd_t('production_manager.results_no_list', [], 'no list', 'sin lista')) : number_format((int)$latest['list']); ?></td>
+                            <td data-label="<?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_orders', [], 'Orders', 'Pedidos')); ?>"><?php echo number_format((int)($latest['orders'] ?? 0)); ?></td>
+                            <td data-label="<?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_carried', [], 'Carried', 'Pasados')); ?>"><?php echo number_format((int)($latest['carried'] ?? 0)); ?></td>
+                            <td data-label="<?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_delivered', [], 'Delivered', 'Entregado')); ?>"><?php echo number_format((int)($latest['delivered'] ?? 0)); ?></td>
+                            <td data-label="<?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_returned', [], 'Returned', 'Devuelto')); ?>"><?php echo number_format((int)($latest['returned'] ?? 0)); ?></td>
+                            <td data-label="<?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_made', [], 'Made', 'Hecho')); ?>">
+                                <?php
+                                if (!empty($latest['made_recorded'])) {
+                                    echo number_format((int)$latest['made']);
+                                } else {
+                                    echo bakery_ui_h(bakery_pmd_t('production_manager.results_made_missing', [], 'not recorded', 'no registrado'));
+                                }
+                                ?>
+                            </td>
+                            <td data-label="<?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_gap', [], 'List − orders', 'Lista − pedidos')); ?>"><?php echo $row['median_gap'] === null ? '—' : bakery_ui_h($fmtSigned((int)$row['median_gap'])); ?></td>
+                            <td data-label="<?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_pct', [], '% over', '% de más')); ?>">
+                                <?php echo $row['percent_over'] === null ? '—' : bakery_ui_h((string)(int)$row['percent_over'] . '%'); ?>
+                            </td>
+                        </tr>
+                        <tr class="pmd-results-samples">
+                            <td colspan="9">
+                                <details>
+                                    <summary><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_samples', [], 'The last bake days', 'Los últimos días de horneado')); ?></summary>
+                                    <table class="pmd-table">
+                                        <thead>
+                                            <tr>
+                                                <th><?php bakery_te('production_manager.bake_day'); ?></th>
+                                                <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_list', [], 'List', 'Lista')); ?></th>
+                                                <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_orders', [], 'Orders', 'Pedidos')); ?></th>
+                                                <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_carried', [], 'Carried', 'Pasados')); ?></th>
+                                                <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_delivered', [], 'Delivered', 'Entregado')); ?></th>
+                                                <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_returned', [], 'Returned', 'Devuelto')); ?></th>
+                                                <th><?php echo bakery_ui_h(bakery_pmd_t('production_manager.results_col_made', [], 'Made', 'Hecho')); ?></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                        <?php foreach ($row['samples'] as $sample): ?>
+                                            <tr>
+                                                <td><?php echo bakery_ui_h(bakery_localized_compact_date(new DateTimeImmutable((string)$sample['bake_date']))); ?></td>
+                                                <td><?php echo empty($sample['list_recorded']) ? bakery_ui_h(bakery_pmd_t('production_manager.results_no_list', [], 'no list', 'sin lista')) : number_format((int)$sample['list']); ?></td>
+                                                <td><?php echo number_format((int)$sample['orders']); ?></td>
+                                                <td><?php echo number_format((int)$sample['carried']); ?></td>
+                                                <td><?php echo number_format((int)$sample['delivered']); ?></td>
+                                                <td><?php echo number_format((int)$sample['returned']); ?></td>
+                                                <td>
+                                                    <?php
+                                                    if (!empty($sample['made_recorded'])) {
+                                                        echo number_format((int)$sample['made']);
+                                                    } else {
+                                                        echo bakery_ui_h(bakery_pmd_t('production_manager.results_made_missing', [], 'not recorded', 'no registrado'));
+                                                    }
+                                                    ?>
+                                                </td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                        </tbody>
+                                    </table>
+                                </details>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php endif; ?>
     <?php endif; ?>
 </main>
+<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <?php require_once 'includes/footer.php'; ?>
