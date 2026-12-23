@@ -120,6 +120,8 @@ function bakery_morning_brief_shell(string $date, string $yesterday): array
             'label' => 'recorded',
             'source' => 'stops',
             'href' => bakery_morning_brief_base() . 'route_manager.php?date=' . rawurlencode($yesterday),
+            'gaps' => [],
+            'gaps_href' => bakery_morning_brief_base() . 'manager.php?date=' . rawurlencode($yesterday) . '&view=routes',
         ],
         'clock' => [
             'available' => false,
@@ -377,7 +379,47 @@ function bakery_morning_brief_cash_from_money_day(PDO $db, string $yesterday): ?
     $cash['label'] = 'recorded';
     $cash['recorded'] = true;
     $cash['amount'] = round($amount, 2);
+    $cash['gaps'] = bakery_morning_brief_cash_gaps($money);
     return $cash;
+}
+
+/**
+ * Drivers whose recorded cash yesterday is not reconciled: cash recorded and
+ * nothing turned in, or a turn-in that differs by more than $1 (the money
+ * day's own rule). Short or over, both need a look.
+ *
+ * @param array<string,mixed> $money
+ * @return list<array{driver_name:string, recorded:float, turned_in:?float, gap:float}>
+ */
+function bakery_morning_brief_cash_gaps(array $money): array
+{
+    $gaps = [];
+    foreach ((array)($money['drivers'] ?? []) as $driver) {
+        if (!is_array($driver) || !isset($driver['collected_recorded']) || !is_numeric($driver['collected_recorded'])) {
+            continue;
+        }
+        $recorded = round((float)$driver['collected_recorded'], 2);
+        if ($recorded <= 0.0) {
+            continue;
+        }
+        $turnedIn = isset($driver['turnin']['amount']) && is_numeric($driver['turnin']['amount'])
+            ? round((float)$driver['turnin']['amount'], 2)
+            : null;
+        // The money day's rule: more than $1 apart is a real difference.
+        $differs = $turnedIn === null ? true : (function_exists('bakery_money_day_variance_is_real')
+            ? bakery_money_day_variance_is_real($recorded, $turnedIn)
+            : abs(round($recorded - $turnedIn, 2)) > 1.0);
+        if (!$differs) {
+            continue;
+        }
+        $gaps[] = [
+            'driver_name' => (string)($driver['driver_name'] ?? ''),
+            'recorded' => $recorded,
+            'turned_in' => $turnedIn,
+            'gap' => round($recorded - (float)($turnedIn ?? 0.0), 2),
+        ];
+    }
+    return $gaps;
 }
 
 /**
@@ -695,6 +737,25 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
             . '</strong>';
     }
     $html .= '</a>';
+    $gaps = is_array($cash['gaps'] ?? null) ? $cash['gaps'] : [];
+    if ($gaps !== []) {
+        $bits = [];
+        foreach ($gaps as $gap) {
+            $recorded = number_format((float)$gap['recorded'], 2, '.', '');
+            $bits[] = $gap['turned_in'] === null
+                ? bakery_morning_brief_t('morning_brief.cash_gap_missing', ['driver' => (string)$gap['driver_name'], 'recorded' => $recorded])
+                : bakery_morning_brief_t('morning_brief.cash_gap_differs', [
+                    'driver' => (string)$gap['driver_name'],
+                    'recorded' => $recorded,
+                    'turned_in' => number_format((float)$gap['turned_in'], 2, '.', ''),
+                ]);
+        }
+        $html .= '<a class="morning-brief__row morning-brief__row--warn" data-brief-cash-gaps href="'
+            . $h((string)($cash['gaps_href'] ?? '#')) . '">';
+        $html .= '<span>' . $h(bakery_morning_brief_t('morning_brief.cash_gaps')) . '</span>';
+        $html .= '<strong>' . $h(implode('; ', $bits)) . '</strong>';
+        $html .= '</a>';
+    }
 
     $clock = is_array($brief['clock'] ?? null) ? $brief['clock'] : [];
     $html .= '<a class="morning-brief__row" data-brief-clock href="' . $h((string)($clock['href'] ?? '#')) . '">';

@@ -20,6 +20,10 @@ require_once __DIR__ . '/production_cadence.php';
 require_once __DIR__ . '/operating_today.php';
 require_once __DIR__ . '/ui.php';
 require_once __DIR__ . '/morning_brief.php';
+// The brief reads yesterday's recorded and turned-in cash from the money day
+// when it is loaded; the manager pages load it so the brief can name who
+// still has cash to reconcile.
+require_once __DIR__ . '/money_day.php';
 
 function bakery_manager_is_phone_workspace(): bool
 {

@@ -126,7 +126,12 @@ require_once 'includes/nav.php';
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/dashboard.css'); ?>">
 
 <div class="ops-dashboard">
-    <?php bakery_morning_brief_print($db); ?>
+    <?php
+    if (in_array((string)(bakery_current_user()['role_slug'] ?? ''), ['administrator', 'manager'], true)) {
+        require_once __DIR__ . '/includes/money_day.php';
+    }
+    bakery_morning_brief_print($db);
+    ?>
     <header class="ops-header">
         <div class="ops-header-main">
             <p class="ops-eyebrow"><?php echo $isBaker ? bakery_t('dashboard.baker_eyebrow') : bakery_t('dashboard.ops_eyebrow'); ?></p>
