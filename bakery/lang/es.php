@@ -8714,6 +8714,7 @@ return [
     'driver_assignment.ui.split_no_demand' => 'Lo que hornea la panadería no cambia.',
     'driver_assignment.ui.split_kept' => 'Se quedan: :stores (entregadas o saltadas).',
     'driver_assignment.ui.split_estimate' => 'Las horas son estimados según visitas pasadas y distancia en línea recta.',
+    'driver_assignment.ui.split_how' => 'Cada parada va donde agrega menos manejo, con cargas parejas y menos de :limit paradas.',
     'driver_assignment.ui.split_apply' => 'Mover :count paradas',
     'driver_assignment.ui.split_done' => 'Se movieron :count paradas.',
     'driver_assignment.ui.split_one_driver' => 'Elige paradas de un solo repartidor para repartirlas.',

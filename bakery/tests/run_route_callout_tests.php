@@ -54,6 +54,7 @@ $throws = static function (callable $fn): string {
 if (!bakery_route_stop_changes_ready($db)) {
     // The disposable database was built before schema 138 existed.
     $db->exec((string)file_get_contents($root . '/database/schema/138_route_stop_changes.sql'));
+    bakery_forget_table_exists('route_stop_changes');
 }
 $assert(bakery_route_stop_changes_ready($db), 'route_stop_changes exists (schema 138)');
 
@@ -186,6 +187,8 @@ $assert(in_array('Callout Out 11', $eastAdded, true), 'the eastmost stop goes to
 $assert_eq(4 + count($westAdded), $byDriver[$west]['after']['stops'], 'West after = 4 + its new stops');
 $assert($byDriver[$west]['after']['pieces'] === 40 + 5 * count($westAdded), 'West pieces before → after add up');
 $assert_eq($outStops, $routeOf($out), 'a preview writes nothing');
+$assert(abs($byDriver[$west]['after']['stops'] - $byDriver[$east]['after']['stops']) <= 1, 'the split keeps loads even (West and East within one stop)');
+$assert($byDriver[$west]['after']['stops'] <= 15 && $byDriver[$east]['after']['stops'] <= 15, 'nobody is planned over the 15-stop limit');
 
 echo "\n=== Apply is exactly the preview, in one transaction ===\n";
 $changeSet = bakery_route_change_set_id(null);
@@ -225,8 +228,10 @@ $expectedOut = array_values(array_filter($outStops, static fn(int $id): bool => 
 $assert_eq($expectedOut, $routeOf($out), 'the out driver has his stops back in their old order');
 $assert($positionsOk($out) && $positionsOk($west) && $positionsOk($east), 'routes are numbered 1..n after undo');
 $assert_eq($demandBefore, $demand(), 'demand is unchanged after undo');
+$outAfterUndo = $routeOf($out);
 $second = bakery_route_change_set_undo($db, $changeSet);
-$assert_eq(true, $second['already_undone'], 'a second undo does nothing');
+$assert_eq(0, $second['restored'], 'a second undo moves nothing');
+$assert_eq($outAfterUndo, $routeOf($out), 'the routes are unchanged by the second undo');
 $history = $db->prepare('SELECT COUNT(*) FROM route_stop_changes WHERE change_set = ?');
 $history->execute([$changeSet]);
 $assert_eq(12, (int)$history->fetchColumn(), 'undo keeps the history rows');

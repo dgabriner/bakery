@@ -23,6 +23,8 @@ require_once __DIR__ . '/route_load.php';
 const BAKERY_ROUTE_LOCKED_STATUSES = ['delivered', 'in_transit', 'cancelled'];
 /** Minutes of penalty for each stop above the stop limit when choosing a driver. */
 const BAKERY_ROUTE_SPLIT_OVER_LIMIT_PENALTY = 60;
+/** Minutes of penalty for each stop above an even share of the moved work. */
+const BAKERY_ROUTE_SPLIT_BALANCE_PENALTY = 20;
 
 function bakery_route_stop_changes_ready(PDO $db): bool
 {
@@ -145,8 +147,9 @@ function bakery_route_split_minutes(array $model, array $stops): int
  *
  * Each stop to move goes, in its current route order, to the receiving
  * driver where it adds the fewest minutes, never in front of a stop that is
- * already delivered or skipped. Each stop above the stop limit costs a
- * 60-minute penalty, so a full van is chosen only when it is much closer.
+ * already delivered or skipped. Each stop above an even share of the day's
+ * open stops costs 20 minutes and each stop above the stop limit costs 60,
+ * so loads stay even and a full van is chosen only when it is much closer.
  * Ties go to the driver with fewer stops, then the lower id. An override
  * (daily_order_id => driver_id) pins a stop to a driver.
  *
@@ -168,6 +171,11 @@ function bakery_route_split_compute(
     $routes = $receiverStops;
     $placed = [];
     $moveLookup = array_fill_keys(array_map('intval', $moveOrderIds), true);
+    $openTotal = count($moveLookup);
+    foreach ($receiverStops as $route) {
+        $openTotal += count(array_filter($route, static fn(array $s): bool => (string)$s['delivery_status'] !== 'cancelled'));
+    }
+    $evenShare = $receiverStops === [] ? 0 : (int)ceil($openTotal / count($receiverStops));
     foreach ($fromStops as $stop) {
         $orderId = (int)$stop['daily_order_id'];
         if (!isset($moveLookup[$orderId])) {
@@ -198,7 +206,10 @@ function bakery_route_split_compute(
             }
             $openCount = count(array_filter($route, static fn(array $s): bool => (string)$s['delivery_status'] !== 'cancelled'));
             $over = $maxStops > 0 ? max(0, $openCount + 1 - $maxStops) : 0;
-            $score = (int)$bestAdded + $over * BAKERY_ROUTE_SPLIT_OVER_LIMIT_PENALTY;
+            $aboveShare = max(0, $openCount + 1 - $evenShare);
+            $score = (int)$bestAdded
+                + $aboveShare * BAKERY_ROUTE_SPLIT_BALANCE_PENALTY
+                + $over * BAKERY_ROUTE_SPLIT_OVER_LIMIT_PENALTY;
             $candidate = [$score, $openCount, (int)$driverId, $bestIndex];
             if ($best === null || $candidate < $best) {
                 $best = $candidate;

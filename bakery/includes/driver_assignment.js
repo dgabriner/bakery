@@ -536,7 +536,8 @@ function daSplitRender(data) {
     if (data.kept && data.kept.length) {
         html += '<li>' + escapeRouteHtml(daText('split_kept', { stores: data.kept.map(function (k) { return k.name; }).join(', ') })) + '</li>';
     }
-    html += '<li class="da-split-estimate">' + escapeRouteHtml(daText('split_estimate')) + '</li></ul>';
+    html += '<li class="da-split-estimate">' + escapeRouteHtml(daText('split_how', { limit: data.max_stops })) + ' '
+        + escapeRouteHtml(daText('split_estimate')) + '</li></ul>';
     document.getElementById('da-split-body').innerHTML = html;
     var apply = document.getElementById('da-split-apply');
     apply.textContent = daText('split_apply', { count: data.moved_stops });

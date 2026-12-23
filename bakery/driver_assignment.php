@@ -525,6 +525,7 @@ foreach ([
     'split_no_demand' => 'What the bakery makes does not change.',
     'split_kept' => 'Staying put: :stores (delivered or skipped).',
     'split_estimate' => 'Times are estimates from past visits and straight-line distance.',
+    'split_how' => 'Each stop goes where it adds the least driving, keeping loads even and under :limit stops.',
     'split_apply' => 'Move :count stops',
     'split_done' => ':count stops moved.',
     'split_one_driver' => 'Pick stops from one driver to spread them.',

@@ -8713,6 +8713,7 @@ return [
     'driver_assignment.ui.split_no_demand' => 'What the bakery makes does not change.',
     'driver_assignment.ui.split_kept' => 'Staying put: :stores (delivered or skipped).',
     'driver_assignment.ui.split_estimate' => 'Times are estimates from past visits and straight-line distance.',
+    'driver_assignment.ui.split_how' => 'Each stop goes where it adds the least driving, keeping loads even and under :limit stops.',
     'driver_assignment.ui.split_apply' => 'Move :count stops',
     'driver_assignment.ui.split_done' => ':count stops moved.',
     'driver_assignment.ui.split_one_driver' => 'Pick stops from one driver to spread them.',

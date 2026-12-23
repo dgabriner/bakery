@@ -2279,6 +2279,11 @@
 }
 
 /* Driver out: spread a route across other drivers (#289) */
+/* This page's dialogs sit above the sticky site nav (z-index 1100), which
+   used to cover their top rows. */
+.modal-overlay {
+    z-index: 1200;
+}
 .da-split-modal {
     width: min(760px, calc(100vw - 1.5rem));
     max-height: calc(100vh - 2rem);
