@@ -1243,7 +1243,8 @@ function bakery_driver_transfer_assignments(
     string $deliveryDate,
     ?int $fromDriverId = null,
     bool $allowDriverCaller = false,
-    array $expectedFromByOrder = []
+    array $expectedFromByOrder = [],
+    ?string $changeSet = null
 ): array {
     if (!$allowDriverCaller) {
         bakery_require_role(['administrator', 'manager']);
@@ -1272,9 +1273,26 @@ function bakery_driver_transfer_assignments(
     }
 
     bakery_dated_route_removal_log_ready($db);
+    require_once __DIR__ . '/route_stop_changes.php';
+    $logChanges = $changeSet !== null && bakery_route_stop_changes_ready($db);
+    if ($logChanges) {
+        $changeSet = bakery_route_change_set_id($changeSet);
+    }
     $placeholders = implode(',', array_fill(0, count($dailyOrderIds), '?'));
     $db->beginTransaction();
     try {
+        // The same click sent twice: the first one already moved these.
+        if ($logChanges && bakery_route_change_set_rows($db, (string)$changeSet) !== []) {
+            $db->rollBack();
+            return [
+                'transferred_count' => 0,
+                'to_driver_name' => (string)($toDriverRow['name'] ?? ''),
+                'skipped' => [],
+                'empty_order_ids' => [],
+                'already_applied' => true,
+                'change_set' => $changeSet,
+            ];
+        }
         // Lock the target route first, then the stops being moved, so the
         // next position cannot be taken by a parallel move. Read status
         // inside the transaction: a driver can mark a stop delivered, or
@@ -1286,7 +1304,7 @@ function bakery_driver_transfer_assignments(
         ')->execute([$toDriverId, $deliveryDate]);
 
         $fetchStmt = $db->prepare("
-            SELECT doa.id, doa.daily_order_id, doa.driver_id, doa.delivery_status, doa.scheduled_delivery_time
+            SELECT doa.id, doa.daily_order_id, doa.driver_id, doa.delivery_status, doa.scheduled_delivery_time, doa.route_order
             FROM daily_order_assignments doa
             WHERE doa.daily_order_id IN ($placeholders)
               AND doa.delivery_date = ?
@@ -1384,6 +1402,7 @@ function bakery_driver_transfer_assignments(
 
         $sourceDriverIds = [];
         $emptyOrderIds = [];
+        $changeRows = [];
         $transferCustomers = bakery_dated_route_customers_for_orders(
             $db,
             array_map(static fn(array $assignment): int => (int)$assignment['daily_order_id'], $toTransfer)
@@ -1404,6 +1423,15 @@ function bakery_driver_transfer_assignments(
 
             $moveStmt->execute([$toDriverId, $nextRouteOrder, (int)$assignment['id']]);
             $updateLegacyDriverStmt->execute([$toDriverId, $orderId]);
+            $changeRows[] = [
+                'assignment_id' => (int)$assignment['id'],
+                'daily_order_id' => $orderId,
+                'customer_id' => (int)($transferCustomers[$orderId] ?? 0),
+                'from_driver_id' => (int)$assignment['driver_id'],
+                'to_driver_id' => $toDriverId,
+                'from_route_order' => (int)$assignment['route_order'],
+                'to_route_order' => $nextRouteOrder,
+            ];
             // A move never changes quantities. Report a stop with nothing
             // on it so the manager sees it instead of a silent refill.
             if (bakery_dated_order_has_no_positive_quantity($db, $orderId)) {
@@ -1413,6 +1441,9 @@ function bakery_driver_transfer_assignments(
         }
 
         bakery_driver_renumber_route_orders($db, array_keys($sourceDriverIds), $deliveryDate);
+        if ($logChanges) {
+            bakery_route_change_set_log($db, (string)$changeSet, $deliveryDate, $changeRows, 'move');
+        }
 
         $db->commit();
     } catch (Throwable $e) {
@@ -1453,6 +1484,7 @@ function bakery_driver_transfer_assignments(
         'to_driver_name' => $toDriverName,
         'skipped' => $skipped,
         'empty_order_ids' => $emptyOrderIds,
+        'change_set' => $logChanges ? $changeSet : null,
     ];
 }
 

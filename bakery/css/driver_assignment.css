@@ -2277,3 +2277,99 @@
         grid-template-columns: 1fr;
     }
 }
+
+/* Driver out: spread a route across other drivers (#289) */
+.da-split-modal {
+    width: min(760px, calc(100vw - 1.5rem));
+    max-height: calc(100vh - 2rem);
+    display: flex;
+    flex-direction: column;
+}
+.da-split-modal .modal-body {
+    overflow-y: auto;
+}
+.da-split-receivers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 0 0 0.75rem;
+    padding: 0;
+    border: 0;
+}
+.da-split-receivers legend {
+    width: 100%;
+    margin-bottom: 0.35rem;
+    font-weight: 700;
+    color: var(--sf-text-secondary);
+}
+.da-split-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 44px;
+    padding: 0.3rem 0.7rem;
+    border: 1px solid var(--sf-border-strong);
+    border-left: 5px solid var(--da-driver, var(--sf-border-strong));
+    border-radius: var(--sf-radius-md);
+    background: var(--sf-surface);
+    cursor: pointer;
+}
+.da-split-chip-meta {
+    color: var(--sf-text-muted);
+    font-size: 0.85rem;
+}
+.da-split-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+.da-split-table th,
+.da-split-table td {
+    padding: 0.4rem 0.5rem;
+    border-bottom: 1px solid var(--sf-border);
+    text-align: left;
+    vertical-align: top;
+}
+.da-split-table thead th {
+    font-size: 0.85rem;
+    color: var(--sf-text-secondary);
+}
+.da-split-row-from th {
+    color: var(--sf-text-muted);
+}
+.da-split-added td {
+    padding-top: 0;
+    font-size: 0.88rem;
+    color: var(--sf-text-secondary);
+}
+.da-split-warn td,
+.da-split-num.is-over,
+.da-split-error {
+    color: var(--sf-danger);
+    font-weight: 700;
+}
+.da-split-facts {
+    margin: 0.75rem 0 0;
+    padding-left: 1.1rem;
+}
+.da-split-facts li {
+    margin: 0.15rem 0;
+}
+.da-split-estimate {
+    color: var(--sf-text-muted);
+    font-size: 0.85rem;
+}
+@media (max-width: 640px) {
+    .da-split.modal-overlay {
+        align-items: flex-end;
+    }
+    .da-split-modal {
+        width: 100vw;
+        max-height: 92vh;
+        border-radius: var(--sf-radius-lg) var(--sf-radius-lg) 0 0;
+    }
+    .da-split-modal .modal-footer .btn {
+        flex: 1;
+        min-height: 48px;
+    }
+}

@@ -414,6 +414,202 @@ document.addEventListener('click', function (event) {
 window.addEventListener('resize', function () { if (daPickerState) { daClosePicker(); } });
 
 /* ------------------------------------------------------------------ */
+/* Driver out: spread a route across other drivers                     */
+/* ------------------------------------------------------------------ */
+
+function daNewChangeSet() {
+    var bytes = new Uint8Array(8);
+    (window.crypto || window.msCrypto).getRandomValues(bytes);
+    return Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+}
+
+var daSplit = null;
+
+/** Open the spread panel for a driver's open stops (or only the given ones). */
+function daSplitOpen(fromId, onlyIds) {
+    daSplit = {
+        from: Number(fromId),
+        only: onlyIds && onlyIds.length ? onlyIds.map(Number) : null,
+        receivers: [],
+        signature: '',
+        changeSet: daNewChangeSet(),
+        busy: false
+    };
+    var panel = document.getElementById('da-split');
+    if (!panel) {
+        return;
+    }
+    document.getElementById('da-split-title').textContent = daSplit.only
+        ? daText('split_title_some', { count: daSplit.only.length, driver: daDriverName(fromId) })
+        : daText('split_title', { driver: daDriverName(fromId) });
+    document.getElementById('da-split-body').innerHTML = '<p class="da-split-loading">' + escapeRouteHtml(daText('split_loading')) + '</p>';
+    document.getElementById('da-split-apply').disabled = true;
+    panel.style.display = 'flex';
+    daSplitLoad();
+}
+
+function daSplitClose() {
+    var panel = document.getElementById('da-split');
+    if (panel) {
+        panel.style.display = 'none';
+    }
+    daSplit = null;
+}
+
+function daSplitOptions() {
+    return {
+        from_driver_id: daSplit.from,
+        delivery_date: CFG.selectedDate,
+        receivers: daSplit.receivers,
+        only: daSplit.only
+    };
+}
+
+function daSplitLoad() {
+    var state = daSplit;
+    var params = daSplitOptions();
+    params.action = 'split_plan';
+    return daPost(params).then(function (data) {
+        if (daSplit !== state) {
+            return;
+        }
+        if (!data.success) {
+            throw new Error(data.error || 'Could not plan the move');
+        }
+        state.signature = data.signature;
+        state.receivers = (data.receivers || []).map(Number);
+        daSplitRender(data);
+    }).catch(function (error) {
+        if (daSplit !== state) {
+            return;
+        }
+        document.getElementById('da-split-body').innerHTML = '<p class="da-split-error" role="alert">' + escapeRouteHtml(error.message || String(error)) + '</p>'
+            + daSplitReceiverPicker(state.receivers);
+        document.getElementById('da-split-apply').disabled = true;
+    });
+}
+
+function daSplitReceiverPicker(selected) {
+    var html = '<fieldset class="da-split-receivers"><legend>' + escapeRouteHtml(daText('split_who')) + '</legend>';
+    (CFG.drivers || []).forEach(function (driver) {
+        var id = Number(driver.id);
+        if (!daSplit || id === daSplit.from) {
+            return;
+        }
+        var on = selected.indexOf(id) !== -1;
+        html += '<label class="da-split-chip" style="--da-driver:' + escapeRouteHtml(driver.color || '#55606b') + '">'
+            + '<input type="checkbox" data-da-split-receiver="' + id + '"' + (on ? ' checked' : '') + '> '
+            + escapeRouteHtml(driver.name) + ' <span class="da-split-chip-meta">' + escapeRouteHtml(daStopsLabel(daStopCount(id))) + '</span></label>';
+    });
+    return html + '</fieldset>';
+}
+
+function daSplitArrow(before, after, warn) {
+    var changed = String(before) !== String(after);
+    return '<span class="da-split-num' + (warn ? ' is-over' : '') + '">' + escapeRouteHtml(String(before === '' ? '–' : before))
+        + (changed ? ' → <strong>' + escapeRouteHtml(String(after === '' ? '–' : after)) + '</strong>' : '') + '</span>';
+}
+
+function daSplitRender(data) {
+    var html = daSplitReceiverPicker(daSplit.receivers);
+    html += '<table class="da-split-table"><thead><tr><th>' + escapeRouteHtml(daText('split_col_driver')) + '</th><th>'
+        + escapeRouteHtml(daText('split_col_stops')) + '</th><th>' + escapeRouteHtml(daText('split_col_pieces')) + '</th><th>'
+        + escapeRouteHtml(daText('split_col_done')) + '</th></tr></thead><tbody>';
+    (data.drivers || []).forEach(function (row) {
+        html += '<tr class="da-split-row-' + escapeRouteHtml(row.role) + '"><th scope="row">' + escapeRouteHtml(row.name) + '</th>'
+            + '<td>' + daSplitArrow(row.before.stops, row.after.stops, row.over_limit) + '</td>'
+            + '<td>' + daSplitArrow(row.before.pieces, row.after.pieces, false) + '</td>'
+            + '<td>' + daSplitArrow(row.before.finish, row.after.finish, false) + '</td></tr>';
+        if (row.added && row.added.length) {
+            html += '<tr class="da-split-added"><td colspan="4">+ ' + row.added.map(function (stop) {
+                return escapeRouteHtml(daText('split_added_stop', { store: stop.name, pieces: stop.pieces, position: stop.position }));
+            }).join(', ') + '</td></tr>';
+        }
+        if (row.over_limit) {
+            html += '<tr class="da-split-warn"><td colspan="4">' + escapeRouteHtml(daText('split_over', { driver: row.name, limit: data.max_stops })) + '</td></tr>';
+        }
+    });
+    html += '</tbody></table><ul class="da-split-facts">'
+        + '<li>' + escapeRouteHtml(daText('split_summary', { count: data.moved_stops, pieces: data.moved_pieces })) + '</li>'
+        + '<li>' + escapeRouteHtml(daText('split_no_standing')) + '</li>'
+        + '<li>' + escapeRouteHtml(daText('split_no_demand')) + '</li>';
+    if (data.kept && data.kept.length) {
+        html += '<li>' + escapeRouteHtml(daText('split_kept', { stores: data.kept.map(function (k) { return k.name; }).join(', ') })) + '</li>';
+    }
+    html += '<li class="da-split-estimate">' + escapeRouteHtml(daText('split_estimate')) + '</li></ul>';
+    document.getElementById('da-split-body').innerHTML = html;
+    var apply = document.getElementById('da-split-apply');
+    apply.textContent = daText('split_apply', { count: data.moved_stops });
+    apply.disabled = !(data.moved_stops > 0);
+}
+
+function daSplitApply() {
+    if (!daSplit || daSplit.busy) {
+        return;
+    }
+    var state = daSplit;
+    state.busy = true;
+    var apply = document.getElementById('da-split-apply');
+    apply.disabled = true;
+    var params = daSplitOptions();
+    params.action = 'split_apply';
+    params.signature = state.signature;
+    params.change_set = state.changeSet;
+    daBusy(true);
+    daPost(params).then(function (data) {
+        if (!data.success) {
+            throw new Error(data.error || 'Could not move the stops');
+        }
+        daSplitClose();
+        daToast(data.message || daText('split_done', { count: data.moved_stops }), {
+            undo: data.change_set ? function () { daUndoChangeSet(data.change_set); } : null
+        });
+        return daRefresh();
+    }).catch(function (error) {
+        // The routes changed since the preview: show the new plan.
+        state.busy = false;
+        daFail(error);
+        if (daSplit === state) {
+            state.changeSet = daNewChangeSet();
+            daSplitLoad();
+        }
+    }).finally(function () { daBusy(false); });
+}
+
+/** Undo one saved route change on the server. */
+function daUndoChangeSet(changeSet) {
+    daBusy(true);
+    return daPost({ action: 'undo_change_set', change_set: changeSet }).then(function (data) {
+        if (!data.success) {
+            throw new Error(data.error || 'Could not undo');
+        }
+        daToast(data.message || daText('undone'));
+        if (data.kept_text) {
+            daToast(data.kept_text, { type: 'warn' });
+        }
+        return daRefresh();
+    }).catch(daFail).finally(function () { daBusy(false); });
+}
+
+document.addEventListener('change', function (event) {
+    var box = event.target.closest('[data-da-split-receiver]');
+    if (!box || !daSplit) {
+        return;
+    }
+    var ids = Array.from(document.querySelectorAll('[data-da-split-receiver]:checked')).map(function (cb) {
+        return Number(cb.getAttribute('data-da-split-receiver'));
+    });
+    daSplit.receivers = ids;
+    daSplit.changeSet = daNewChangeSet();
+    document.getElementById('da-split-apply').disabled = true;
+    if (!ids.length) {
+        document.getElementById('da-split-body').querySelectorAll('.da-split-table, .da-split-facts').forEach(function (n) { n.remove(); });
+        return;
+    }
+    daSplitLoad();
+});
+
+/* ------------------------------------------------------------------ */
 /* Moving stops between drivers                                        */
 /* ------------------------------------------------------------------ */
 
@@ -577,7 +773,8 @@ function daMoveStops(orderIds, toDriverId, options) {
         to_driver_id: toDriverId,
         delivery_date: CFG.selectedDate,
         daily_order_ids: orderIds,
-        expected_from: snapshot.from
+        expected_from: snapshot.from,
+        change_set: daNewChangeSet()
     }).then(function (data) {
         daMoveNotes(data);
         if (options.beforeStop && target) {
@@ -591,6 +788,10 @@ function daMoveStops(orderIds, toDriverId, options) {
             : daText('moved_many', { count: moved, driver: name });
         daToast(message, {
             undo: function () {
+                if (data && data.change_set) {
+                    daUndoChangeSet(data.change_set);
+                    return;
+                }
                 daBusy(true);
                 daRestoreSnapshot(snapshot, toDriverId)
                     .then(function () { daToast(daText('undone')); return daRefresh(); })
@@ -1085,6 +1286,40 @@ document.addEventListener('click', function (event) {
     }
     if ((el = event.target.closest('[data-da-assign-to]'))) {
         daAssignUnrouted([Number(el.getAttribute('data-order'))], Number(el.getAttribute('data-da-assign-to')));
+        return;
+    }
+    if ((el = event.target.closest('[data-da-split]'))) {
+        var openMenu = el.closest('details');
+        if (openMenu) {
+            openMenu.open = false;
+        }
+        daSplitOpen(Number(el.getAttribute('data-da-split')), null);
+        return;
+    }
+    if ((el = event.target.closest('[data-da-split-selected]'))) {
+        var picked = daSelectedRouted();
+        var owners = {};
+        picked.forEach(function (id) {
+            var stop = document.querySelector('.da-stop[data-order-id="' + id + '"]');
+            var list = stop ? stop.closest('.da-stops') : null;
+            if (list) {
+                owners[list.getAttribute('data-driver-id')] = true;
+            }
+        });
+        var ownerIds = Object.keys(owners);
+        if (ownerIds.length !== 1) {
+            daToast(daText('split_one_driver'), { type: 'warn' });
+            return;
+        }
+        daSplitOpen(Number(ownerIds[0]), picked);
+        return;
+    }
+    if ((el = event.target.closest('[data-da-split-apply]'))) {
+        daSplitApply();
+        return;
+    }
+    if ((el = event.target.closest('[data-da-split-close]'))) {
+        daSplitClose();
         return;
     }
     if ((el = event.target.closest('[data-da-move-all]'))) {
