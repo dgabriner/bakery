@@ -196,10 +196,30 @@ control_throws(
     'delivered',
     'quantity edit rejects a delivered stop'
 );
+// Emptying the stop is the dated decision for the day: it is marked so
+// standing never refills it, and a later positive edit clears the mark.
+$fillColumn = function_exists('bakery_daily_order_standing_fill_column_ready') && bakery_daily_order_standing_fill_column_ready($db);
+$goodsLines = $db->prepare('SELECT product_id FROM daily_order_items WHERE daily_order_id = ? AND quantity > 0');
+$goodsLines->execute([$pendingA]);
+$emptyAll = [];
+foreach ($goodsLines->fetchAll(PDO::FETCH_COLUMN) as $lineProduct) {
+    $emptyAll[(int)$lineProduct] = '0';
+}
+$emptyAll[$productId] = '0';
+bakery_driver_route_control_save_quantities($db, $pendingA, $emptyAll);
+if ($fillColumn) {
+    $blocked = $db->prepare('SELECT standing_fill_blocked FROM daily_orders WHERE id = ?');
+    $blocked->execute([$pendingA]);
+    control_assert(1, (int)$blocked->fetchColumn(), 'a stop emptied in driver mode is marked so standing does not refill it');
+}
 bakery_driver_route_control_save_quantities($db, $pendingA, [$productId => '4']);
 $qtyStmt = $db->prepare('SELECT quantity FROM daily_order_items WHERE daily_order_id = ? AND product_id = ?');
 $qtyStmt->execute([$pendingA, $productId]);
 control_assert(4, (int)$qtyStmt->fetchColumn(), 'quantity edit saves a whole number on today\'s stop');
+if ($fillColumn) {
+    $blocked->execute([$pendingA]);
+    control_assert(0, (int)$blocked->fetchColumn(), 'putting pieces back on the stop clears the mark');
+}
 
 // The owner's "Drive as" phone shows these controls so the screen matches the
 // driver's. A save still belongs to the driver on the route.
