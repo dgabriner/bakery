@@ -503,6 +503,25 @@
     opacity: 1;
 }
 
+.sr-last, .srb-last {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-top: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--sf-text-secondary, #5f4a3c);
+    font: inherit;
+    font-size: 0.8rem;
+    text-decoration: underline;
+    cursor: pointer;
+}
+.sr-last-text {
+    margin-top: 4px;
+    font-size: 0.8rem;
+    color: var(--sf-text, #3b2a20);
+}
 .sr-ev {
     margin-top: 6px;
     color: var(--sf-text-secondary);

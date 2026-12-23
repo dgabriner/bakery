@@ -169,8 +169,8 @@ function bakery_production_crew_for_day(PDO $db, string $bakeDate): array
     }
 
     $punches = [];
-    foreach (bakery_time_clock_punches_for_day($db, $bakeDate) as $punch) {
-        $punches[(int)$punch['user_id']] = $punch;
+    foreach (bakery_time_clock_punches_for_operating_day($db, $bakeDate) as $punch) {
+        $punches[(int)$punch['user_id']][] = $punch;
     }
 
     $people = [];
@@ -181,18 +181,45 @@ function bakery_production_crew_for_day(PDO $db, string $bakeDate): array
             return;
         }
         $seen[$userId] = true;
-        $punch = $punches[$userId] ?? null;
+        $personPunches = $punches[$userId] ?? [];
         $minutes = 0;
         $in = null;
         $out = null;
         $flags = [];
-        if (is_array($punch)) {
-            $in = (string)$punch['clock_in_at'];
-            $out = isset($punch['clock_out_at']) && $punch['clock_out_at'] !== ''
+        $needsReview = false;
+        $open = false;
+        foreach ($personPunches as $punch) {
+            if (!is_array($punch)) {
+                continue;
+            }
+            if ($in === null) {
+                $in = (string)$punch['clock_in_at'];
+            }
+            $punchOut = isset($punch['clock_out_at']) && $punch['clock_out_at'] !== ''
                 ? (string)$punch['clock_out_at']
                 : null;
-            $minutes = bakery_time_clock_minutes($in, $out);
-            $flags = bakery_time_clock_flags($punch);
+            if ($punchOut === null) {
+                $open = true;
+                $out = null;
+            } elseif (!$open) {
+                $out = $punchOut;
+            }
+            $punchFlags = bakery_time_clock_flags($punch);
+            foreach ($punchFlags as $flag) {
+                $flags[] = $flag;
+            }
+            if (!bakery_time_clock_counts_for_payroll($punch)) {
+                $needsReview = true;
+            }
+            $minutes += bakery_time_clock_minutes((string)$punch['clock_in_at'], $punchOut);
+        }
+        $flags = array_values(array_unique($flags));
+        $punched = $personPunches !== [];
+        $hoursLabel = '';
+        if ($punched) {
+            $hoursLabel = $needsReview
+                ? bakery_t('time_clock.needs_review')
+                : bakery_time_clock_format_duration($minutes);
         }
         $people[] = [
             'user_id' => $userId,
@@ -200,12 +227,13 @@ function bakery_production_crew_for_day(PDO $db, string $bakeDate): array
             'role_slug' => (string)($meta['role_slug'] ?? ''),
             'expected' => $expectedRow,
             'extra' => !$expectedRow,
-            'punched' => $punch !== null,
+            'punched' => $punched,
             'clock_in_at' => $in,
-            'clock_out_at' => $out,
-            'minutes' => $minutes,
-            'hours_label' => $punch !== null ? bakery_time_clock_format_duration($minutes) : '',
+            'clock_out_at' => $open ? null : $out,
+            'minutes' => $needsReview ? 0 : $minutes,
+            'hours_label' => $hoursLabel,
             'flags' => $flags,
+            'needs_review' => $needsReview,
             'pin' => isset($pins[$userId]) ? (string)$pins[$userId]['pin'] : null,
         ];
     };
@@ -213,10 +241,11 @@ function bakery_production_crew_for_day(PDO $db, string $bakeDate): array
     foreach ($expected as $meta) {
         $addPerson($meta, true);
     }
-    foreach ($punches as $userId => $punch) {
+    foreach ($punches as $userId => $personPunches) {
         if (isset($expected[$userId])) {
             continue;
         }
+        $punch = is_array($personPunches[0] ?? null) ? $personPunches[0] : [];
         $role = (string)($punch['role_slug'] ?? '');
         if (!bakery_production_crew_is_kitchen_role($role) && !isset($pinnedEver[$userId])) {
             continue;
@@ -553,7 +582,9 @@ function bakery_production_day_handle_post(PDO $db): void
             $pmdSaved = 'committed';
         } elseif ($action === 'sync_cover_to_demand') {
             $targetDate = bakery_pmd_resolve_date((string)($_POST['delivery_date'] ?? ''));
-            bakery_production_plan_sync_to_demand($db, $targetDate, $by > 0 ? $by : null, true);
+            // Same as Production Center's Match orders: refresh order-filled rows,
+            // keep Laura's saved numbers, and don't send anything to bakers.
+            bakery_production_plan_sync_to_demand($db, $targetDate, $by > 0 ? $by : null, false, true);
             $pmdSaved = 'synced';
         } elseif ($action === 'commit_all_covers') {
             $covers = bakery_pmd_bake_cover_dates($date);

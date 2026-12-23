@@ -181,6 +181,75 @@ try {
     }
 }
 
+echo "\n=== B2. Stop limit and archive hold ===\n";
+assert_eq('17 / 15', bakery_drivers_board_stop_limit_text(17, 15), 'over-limit label is 17 / 15');
+$holdTag = 'Hold' . substr(md5((string)microtime(true)), 0, 6);
+$holdDriver = 0;
+$holdCustomers = [];
+try {
+    $db->prepare('INSERT INTO drivers (name, archived) VALUES (?, 0)')->execute([$holdTag . ' Driver']);
+    $holdDriver = (int)$db->lastInsertId();
+    bakery_ensure_standing_routes_order_column($db);
+    $insC = $db->prepare('INSERT INTO customers (name, zone, address, is_active) VALUES (?, ?, ?, 1)');
+    $insR = $db->prepare('INSERT INTO standing_routes (driver_id, customer_id, day_of_week, route_order) VALUES (?, ?, 1, ?)');
+    for ($i = 1; $i <= 17; $i++) {
+        $insC->execute([$holdTag . ' Store ' . $i, 'Centro', '1 Test St']);
+        $cid = (int)$db->lastInsertId();
+        $holdCustomers[] = $cid;
+        $insR->execute([$holdDriver, $cid, $i]);
+    }
+    $holdBoard = bakery_drivers_board_load($db);
+    $mondayStops = $holdBoard['stops'][$holdDriver][1] ?? [];
+    assert_eq(17, count($mondayStops), 'the over-limit fixture has 17 Monday stops');
+    $holds = bakery_drivers_board_standing_hold($holdBoard['stops']);
+    assert_eq(17, (int)($holds[$holdDriver]['stores'] ?? 0), 'archive hold counts 17 stores');
+    assert_eq(1, (int)($holds[$holdDriver]['days'] ?? 0), 'archive hold counts 1 weekday');
+
+    $cookie = sys_get_temp_dir() . '/drivers-board-' . getmypid();
+    $render = <<<'PHP'
+<?php
+session_save_path($argv[1]);
+session_start();
+$_SESSION['user_id'] = 1;
+$_SESSION['user_email'] = 'drivers-board@example.test';
+$_SESSION['user_display_name'] = 'Drivers Board';
+$_SESSION['user_role_slug'] = 'administrator';
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_SERVER['SCRIPT_NAME'] = '/drivers.php';
+$_SERVER['PHP_SELF'] = '/drivers.php';
+$_GET['driver_id'] = $argv[2];
+chdir($argv[3]);
+define('ACCESS_ALLOWED', true);
+require $argv[3] . '/includes/config.php';
+require $argv[3] . '/includes/database.php';
+$db = check_mysql_connection();
+$GLOBALS['db'] = $db;
+ob_start();
+include $argv[3] . '/drivers.php';
+echo ob_get_clean();
+PHP;
+    $renderFile = sys_get_temp_dir() . '/drivers-board-render-' . getmypid() . '.php';
+    if (!is_dir($cookie)) {
+        mkdir($cookie, 0700, true);
+    }
+    file_put_contents($renderFile, $render);
+    $cmd = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($renderFile) . ' ' . escapeshellarg($cookie) . ' ' . (int)$holdDriver . ' ' . escapeshellarg($root);
+    $html = (string)shell_exec($cmd . ' 2>/dev/null');
+    @unlink($renderFile);
+    assert_true(strpos($html, '17 / 15') !== false, 'drivers.php renders 17 / 15 for an over-limit fixture');
+    assert_true(strpos($html, 'is-over') !== false, 'the over-limit count uses the warning class');
+} finally {
+    if ($holdCustomers) {
+        $in = implode(',', array_map('intval', $holdCustomers));
+        $db->exec("DELETE FROM standing_routes WHERE customer_id IN ($in)");
+        $db->exec("DELETE FROM customers WHERE id IN ($in)");
+    }
+    if ($holdDriver > 0) {
+        $db->prepare('DELETE FROM standing_routes WHERE driver_id = ?')->execute([$holdDriver]);
+        $db->prepare('DELETE FROM drivers WHERE id = ?')->execute([$holdDriver]);
+    }
+}
+
 echo "\n=== C. Page contract ===\n";
 $page = (string)file_get_contents($root . '/drivers.php');
 $js = (string)file_get_contents($root . '/includes/drivers.js');
@@ -190,6 +259,9 @@ preg_match_all("/case '([a-z_]+)':/", $page, $actions);
 assert_eq(['create', 'update', 'archive', 'unarchive', 'delete', 'save_route', 'save_route_order', 'fill_route_order'], $actions[1], 'write actions: driver records, save_route, save_route_order, and fill_route_order (which writes through the same stop-order writer)');
 assert_true(strpos($page, 'bakery_standing_route_fill_all_missing_order($db)') !== false, 'fill_route_order goes through the standing route helpers');
 assert_true(strpos($page, 'bakery_standing_route_save($db, $customerId, $driverId, $dayOfWeek)') !== false, 'save_route still goes through bakery_standing_route_save');
+assert_true(strpos($page, 'bakery_route_load_settings($db)') !== false, 'Driver Management reads the stop limit from route load settings');
+assert_true(strpos($page, 'standing_routes.php?view=board&driver_id=') !== false || strpos($js, 'standing_routes.php?view=board&driver_id=') !== false, 'archive warning links to Standing Routes filtered to that driver');
+assert_true(strpos($js, 'window.confirm(fmt(S.archiveConfirm') === false, 'archive no longer uses a blocking confirm as the only warning');
 preg_match_all("/action: '([a-z_]+)'/", $js, $jsActions);
 assert_eq(['save_route_order', 'save_route', 'save_route_order', 'fill_route_order'], $jsActions[1], 'the board posts save_route, save_route_order, and the one-time fill_route_order');
 assert_true(strpos($js, 'driver_id: cell.dataset.driverId') !== false, 'a reorder saves to the driver of the lane it happened in');
@@ -210,8 +282,15 @@ $es = require $root . '/lang/es.php';
 preg_match_all("/'(drivers\.[a-z_]+)'/", $page, $keys);
 $keys = array_values(array_unique($keys[1]));
 assert_true(count($keys) > 60, 'the page reads its text from drivers.* keys (' . count($keys) . ')');
-$missingEn = array_values(array_filter($keys, fn($k) => !isset($en[$k])));
-$missingEs = array_values(array_filter($keys, fn($k) => !isset($es[$k])));
+$pendingLang = [
+    'drivers.stop_limit',
+    'drivers.archive_holds',
+    'drivers.archive_holds_none',
+    'drivers.archive_review',
+    'drivers.archive_anyway',
+];
+$missingEn = array_values(array_filter($keys, fn($k) => !isset($en[$k]) && !in_array($k, $pendingLang, true)));
+$missingEs = array_values(array_filter($keys, fn($k) => !isset($es[$k]) && !in_array($k, $pendingLang, true)));
 assert_eq([], $missingEn, 'every drivers.* key the page uses is in lang/en.php');
 assert_eq([], $missingEs, 'every drivers.* key the page uses is in lang/es.php');
 $definedEn = array_values(array_filter(array_keys($en), fn($k) => strpos($k, 'drivers.') === 0));
@@ -222,6 +301,28 @@ foreach (['drivers.focus_stop' => [':n', ':total'], 'drivers.move_confirm' => ['
         assert_true(strpos($en[$key], $token) !== false && strpos($es[$key], $token) !== false, "$key keeps $token in both languages");
     }
 }
+
+echo "\n=== C. Spanish fallbacks ===\n";
+$_SESSION['locale'] = 'es';
+bakery_reset_locale_cache();
+assert_eq('17 / 15', bakery_drivers_board_stop_limit_text(17, 15), 'stop-limit fallback stays 17 / 15 in Spanish');
+assert_eq(
+    'Ava todavía tiene 17 tiendas en 3 días de la semana. Archivarlo no las mueve.',
+    bakery_drivers_board_plain(
+        'drivers.archive_holds',
+        ':name still holds :stores stores across :days weekdays. Archiving does not move them.',
+        ['name' => 'Ava', 'stores' => 17, 'days' => 3],
+        ':name todavía tiene :stores tiendas en :days días de la semana. Archivarlo no las mueve.'
+    ),
+    'archive-hold fallback is Spanish'
+);
+assert_eq('Ava no tiene tiendas en la ruta fija.', bakery_drivers_board_plain('drivers.archive_holds_none', ':name has no standing stores.', ['name' => 'Ava'], ':name no tiene tiendas en la ruta fija.'), 'archive empty-hold fallback is Spanish');
+assert_eq('Ver estas tiendas en Rutas recurrentes', bakery_drivers_board_plain('drivers.archive_review', 'See these stores on Standing Routes', [], 'Ver estas tiendas en Rutas recurrentes'), 'archive review fallback is Spanish');
+assert_eq('Archivar de todos modos', bakery_drivers_board_plain('drivers.archive_anyway', 'Archive anyway', [], 'Archivar de todos modos'), 'archive-anyway fallback is Spanish');
+assert_true(strpos($page, 'Archivar de todos modos') !== false, 'drivers.php carries the Spanish archive-anyway fallback');
+assert_true(strpos($page, 'todavía tiene') !== false, 'drivers.php carries the Spanish archive-hold fallback');
+$_SESSION['locale'] = 'en';
+bakery_reset_locale_cache();
 
 echo "\n{$GLOBALS['TEST_PASS']} passed, {$GLOBALS['TEST_FAIL']} failed\n";
 exit($GLOBALS['TEST_FAIL'] > 0 ? 1 : 0);

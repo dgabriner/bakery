@@ -58,6 +58,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $payParams[] = $pay['payment_terms'];
                     }
                     $payParams[] = $customerId;
+                    $oldPortalStmt = $db->prepare('SELECT portal_code, portal_enabled FROM customers WHERE id = ?');
+                    $oldPortalStmt->execute([$customerId]);
+                    $oldPortal = $oldPortalStmt->fetch(PDO::FETCH_ASSOC) ?: [];
                     $stmt = $db->prepare("UPDATE customers SET name = ?, email = ?, phone = ?, address = ?, zone = ?, zone_id = ?, deliver_by = ?, deliver_after = ?, default_pan_dulce_price = ?, portal_phone = ?, portal_code = ?, portal_enabled = ?, sf_baker_enabled = ?, pricing_tier = ?, {$paySet} WHERE id = ?");
                     $portalCode = bakery_normalize_login_code($_POST['portal_code'] ?? '');
                     $stmt->execute(array_merge([
@@ -77,6 +80,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $newTier,
                     ], $payParams));
                     bakery_audit_pricing_tier($db, $customerId, $oldTier === false ? null : $oldTier, $newTier);
+                    // A new code or turned-off access ends remembered store phones.
+                    $codeChanged = (string)($oldPortal['portal_code'] ?? '') !== ($portalCode !== '' ? $portalCode : '');
+                    if ($codeChanged || empty($_POST['portal_enabled'])) {
+                        require_once __DIR__ . '/includes/customer_portal_trust.php';
+                        bakery_portal_revoke_customer_trusted_devices($db, (int)$customerId);
+                    }
                     header("Location: customers.php?success=updated");
                     exit;
                 } catch (Exception $e) {
@@ -144,6 +153,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     if ($field === 'pricing_tier') {
                         bakery_audit_pricing_tier($db, (int)$id, $oldTier === false ? null : $oldTier, empty($value) ? null : $value);
+                    }
+                    if ($field === 'portal_code' || ($field === 'portal_enabled' && empty($value))) {
+                        require_once __DIR__ . '/includes/customer_portal_trust.php';
+                        bakery_portal_revoke_customer_trusted_devices($db, (int)$id);
                     }
                     
                     echo json_encode(['success' => true]);

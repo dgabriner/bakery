@@ -565,5 +565,186 @@ try {
     $cleanup();
 }
 
+echo "\n=== Restore tells the truth about skips, archives, and prep removals ===\n";
+$_SESSION['user_id'] = $userId > 0 ? $userId : 1;
+$_SESSION['user_role_slug'] = 'administrator';
+$_SESSION['user_display_name'] = 'Restore Truth';
+$restoreDate = '2099-12-18'; // Friday
+$restoreWeekday = bakery_standing_day_from_date($restoreDate);
+$restoreDriver = $db->prepare('INSERT INTO drivers (name) VALUES (?)');
+$restoreDriver->execute(['Restore Marcos']);
+$restoreDriverId = (int)$db->lastInsertId();
+$restoreArchivedDriver = $db->prepare('INSERT INTO drivers (name, archived) VALUES (?, 1)');
+$restoreArchivedDriver->execute(['Restore Archived']);
+$restoreArchivedDriverId = (int)$db->lastInsertId();
+$restoreInsertCustomer = $db->prepare(
+    'INSERT INTO customers (name, address, is_active' . $originSql . ') VALUES (?, ?, ?' . $originVal . ')'
+);
+$restoreInsertCustomer->execute(['Restore Skip Store', '10 Restore Way', 1]);
+$restoreSkipId = (int)$db->lastInsertId();
+$restoreInsertCustomer->execute(['Restore Archived Store', '11 Restore Way', 0]);
+$restoreArchivedStoreId = (int)$db->lastInsertId();
+if (function_exists('column_exists') && column_exists($db, 'customers', 'archived_at')) {
+    $db->prepare('UPDATE customers SET archived_at = NOW(), is_active = 0 WHERE id = ?')
+        ->execute([$restoreArchivedStoreId]);
+}
+$restoreInsertCustomer->execute(['Restore Prep Store', '12 Restore Way', 1]);
+$restorePrepId = (int)$db->lastInsertId();
+$restoreInsertCustomer->execute(['Restore Hidden Driver Store', '13 Restore Way', 1]);
+$restoreHiddenId = (int)$db->lastInsertId();
+$restoreCustomerIds = [$restoreSkipId, $restoreArchivedStoreId, $restorePrepId, $restoreHiddenId];
+$restoreStanding = $db->prepare(
+    'INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, ?)'
+);
+$restoreStanding->execute([$restoreWeekday, $restoreDriverId, $restoreSkipId, 1]);
+$restoreStanding->execute([$restoreWeekday, $restoreDriverId, $restoreArchivedStoreId, 2]);
+$restoreStanding->execute([$restoreWeekday, $restoreDriverId, $restorePrepId, 3]);
+$restoreStanding->execute([$restoreWeekday, $restoreArchivedDriverId, $restoreHiddenId, 1]);
+$db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, 2)')
+    ->execute([$restoreSkipId, $productId, $restoreWeekday]);
+$db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, 2)')
+    ->execute([$restorePrepId, $productId, $restoreWeekday]);
+if (table_exists($db, 'customer_delivery_skips')) {
+    $db->prepare('INSERT INTO customer_delivery_skips (customer_id, skip_date, note) VALUES (?, ?, ?)')
+        ->execute([$restoreSkipId, $restoreDate, 'restore skip']);
+}
+bakery_dated_route_removal_log_ready($db);
+$db->prepare(
+    'INSERT INTO dated_route_removal_log (
+        delivery_date, customer_id, driver_id, removed_at, reason, code_path
+     ) VALUES (?, ?, ?, ?, ?, ?)'
+)->execute([$restoreDate, $restorePrepId, $restoreDriverId, '2037-12-18 05:42:00', 'driver_removed', 'driver_remove_assignment']);
+try {
+    $groups = bakery_route_missing_standing_by_driver($db, $restoreDate);
+    $labelText = '';
+    $listedIds = [];
+    foreach ($groups as $group) {
+        $labelText .= ' ' . implode(' | ', $group['labels'] ?? []);
+        foreach ($group['stops'] ?? [] as $stop) {
+            $listedIds[] = (int)($stop['customer_id'] ?? 0);
+        }
+        if ((int)($group['driver_id'] ?? 0) === $restoreArchivedDriverId) {
+            $assert(false, 'Restore does not list an archived driver group');
+        }
+    }
+    $assert(!in_array($restoreSkipId, $listedIds, true), 'Restore lists neither a skipped store');
+    $assert(!in_array($restoreArchivedStoreId, $listedIds, true), 'Restore lists neither an archived store');
+    $assert(!in_array($restoreHiddenId, $listedIds, true), 'Restore does not list a store whose standing driver is archived');
+    $assert(in_array($restorePrepId, $listedIds, true), 'Restore still lists a driver prep removal');
+    $assert(strpos($labelText, 'Restore Prep Store') !== false, 'Restore label names the prep-removed store');
+    $assert(strpos($labelText, 'Restore Marcos') !== false, 'prep removal shows the driver');
+    $assert(strpos($labelText, '5:42') !== false, 'prep removal shows the time');
+    $assert(substr_count($labelText, 'Restore Skip Store') === 0, 'skipped store name is absent from Restore');
+    $assert(substr_count($labelText, 'Restore Archived Store') === 0, 'archived store name is absent from Restore');
+} catch (Throwable $e) {
+    $assert(false, 'Restore truth scenario threw: ' . $e->getMessage());
+} finally {
+    $ph = implode(',', array_fill(0, count($restoreCustomerIds), '?'));
+    if (table_exists($db, 'dated_route_removal_log')) {
+        $db->prepare("DELETE FROM dated_route_removal_log WHERE customer_id IN ($ph)")->execute($restoreCustomerIds);
+    }
+    if (table_exists($db, 'customer_delivery_skips')) {
+        $db->prepare("DELETE FROM customer_delivery_skips WHERE customer_id IN ($ph)")->execute($restoreCustomerIds);
+    }
+    $db->prepare("DELETE FROM standing_orders WHERE customer_id IN ($ph)")->execute($restoreCustomerIds);
+    $db->prepare("DELETE FROM standing_routes WHERE customer_id IN ($ph)")->execute($restoreCustomerIds);
+    $db->prepare("DELETE FROM customers WHERE id IN ($ph)")->execute($restoreCustomerIds);
+    $db->prepare('DELETE FROM drivers WHERE id IN (?, ?)')->execute([$restoreDriverId, $restoreArchivedDriverId]);
+}
+
+echo "\n=== Existing archived-driver stop still needs a real driver ===\n";
+$archivedStopDate = '2099-12-19'; // Saturday
+$archivedStopWeekday = bakery_standing_day_from_date($archivedStopDate);
+$archivedStopDriver = $db->prepare('INSERT INTO drivers (name, archived) VALUES (?, 1)');
+$archivedStopDriver->execute(['Self Heal Archived Driver']);
+$archivedStopDriverId = (int)$db->lastInsertId();
+$activeStopDriver = $db->prepare('INSERT INTO drivers (name) VALUES (?)');
+$activeStopDriver->execute(['Self Heal Active Driver']);
+$activeStopDriverId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO customers (name, address, is_active' . $originSql . ') VALUES (?, ?, 1' . $originVal . ')'
+)->execute(['Self Heal Archived Stop Store', '14 Restore Way']);
+$archivedStopCustomerId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO customers (name, address, is_active' . $originSql . ') VALUES (?, ?, 1' . $originVal . ')'
+)->execute(['Self Heal Active Stop Store', '15 Restore Way']);
+$activeStopCustomerId = (int)$db->lastInsertId();
+$db->prepare(
+    'INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, 3)'
+)->execute([$archivedStopCustomerId, $productId, $archivedStopWeekday]);
+$db->prepare(
+    'INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, 3)'
+)->execute([$activeStopCustomerId, $productId, $archivedStopWeekday]);
+$db->prepare(
+    'INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, 1)'
+)->execute([$archivedStopWeekday, $archivedStopDriverId, $archivedStopCustomerId]);
+$db->prepare(
+    'INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (?, ?, ?, 1)'
+)->execute([$archivedStopWeekday, $activeStopDriverId, $activeStopCustomerId]);
+$archivedStopCleanup = static function () use (
+    $db,
+    $archivedStopCustomerId,
+    $activeStopCustomerId,
+    $archivedStopDriverId,
+    $activeStopDriverId,
+    $archivedStopDate
+): void {
+    $ids = [$archivedStopCustomerId, $activeStopCustomerId];
+    $ph = implode(',', array_fill(0, count($ids), '?'));
+    $orderIds = $db->prepare("SELECT id FROM daily_orders WHERE customer_id IN ($ph) AND order_date = ?");
+    $orderIds->execute([...$ids, $archivedStopDate]);
+    $found = array_map('intval', $orderIds->fetchAll(PDO::FETCH_COLUMN));
+    if ($found !== []) {
+        $orderPh = implode(',', array_fill(0, count($found), '?'));
+        $db->prepare("DELETE FROM daily_order_items WHERE daily_order_id IN ($orderPh)")->execute($found);
+        $db->prepare("DELETE FROM daily_order_assignments WHERE daily_order_id IN ($orderPh)")->execute($found);
+        $db->prepare("DELETE FROM daily_orders WHERE id IN ($orderPh)")->execute($found);
+    }
+    $db->prepare("DELETE FROM standing_orders WHERE customer_id IN ($ph)")->execute($ids);
+    $db->prepare("DELETE FROM standing_routes WHERE customer_id IN ($ph)")->execute($ids);
+    $db->prepare("DELETE FROM customers WHERE id IN ($ph)")->execute($ids);
+    $db->prepare('DELETE FROM drivers WHERE id IN (?, ?)')->execute([$archivedStopDriverId, $activeStopDriverId]);
+};
+try {
+    $archivedOrderId = bakery_daily_order_find_or_create($db, $archivedStopCustomerId, $archivedStopDate);
+    $activeOrderId = bakery_daily_order_find_or_create($db, $activeStopCustomerId, $archivedStopDate);
+    $db->prepare(
+        'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, 1, \'pending\')'
+    )->execute([$archivedOrderId, $archivedStopDriverId, $archivedStopDate]);
+    $db->prepare(
+        'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, 1, \'pending\')'
+    )->execute([$activeOrderId, $activeStopDriverId, $archivedStopDate]);
+    $gapIds = array_map(
+        static fn(array $row): int => (int)($row['id'] ?? 0),
+        bakery_unassigned_for_date($db, $archivedStopDate)
+    );
+    $assert(in_array($archivedStopCustomerId, $gapIds, true), 'self-heal unassigned list treats an archived-driver stop as needing a driver');
+    $assert(!in_array($activeStopCustomerId, $gapIds, true), 'a stop on an active driver stays assigned');
+    bakery_ensure_daily_orders_for_date($db, $archivedStopDate, [
+        'record_event' => false,
+        'assign_routes' => true,
+        'skip_if_closed' => false,
+    ]);
+    $keptStmt = $db->prepare(
+        'SELECT driver_id FROM daily_order_assignments WHERE daily_order_id = ? AND delivery_date = ?'
+    );
+    $keptStmt->execute([$archivedOrderId, $archivedStopDate]);
+    $assert((int)$keptStmt->fetchColumn() === $archivedStopDriverId, 'self-heal leaves the archived-driver stop in place');
+    $keptStmt->execute([$activeOrderId, $archivedStopDate]);
+    $assert((int)$keptStmt->fetchColumn() === $activeStopDriverId, 'self-heal leaves the active-driver stop in place');
+    $gapIdsAfter = array_map(
+        static fn(array $row): int => (int)($row['id'] ?? 0),
+        bakery_unassigned_for_date($db, $archivedStopDate)
+    );
+    $assert(in_array($archivedStopCustomerId, $gapIdsAfter, true), 'after self-heal the archived-driver store still needs a real driver');
+    $assert(!in_array($activeStopCustomerId, $gapIdsAfter, true), 'after self-heal the active-driver store stays assigned');
+} catch (Throwable $e) {
+    $assert(false, 'archived-driver self-heal scenario threw: ' . $e->getMessage());
+} finally {
+    $archivedStopCleanup();
+}
+
 echo "\nPassed: $pass\nFailed: $fail\n";
 exit($fail > 0 ? 1 : 0);

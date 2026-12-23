@@ -347,7 +347,7 @@ function bakery_production_make_ahead_window(int $days, string $deliveryDate): ?
  */
 function &bakery_production_make_ahead_cache(): array
 {
-    static $cache = ['days' => null, 'ahead' => []];
+    static $cache = ['days' => null, 'ahead' => [], 'demand' => []];
     return $cache;
 }
 
@@ -356,6 +356,10 @@ function bakery_production_make_ahead_forget(): void
     $cache = &bakery_production_make_ahead_cache();
     $cache['days'] = null;
     $cache['ahead'] = [];
+    $cache['demand'] = [];
+    if (function_exists('bakery_production_plan_read_forget')) {
+        bakery_production_plan_read_forget();
+    }
 }
 
 /**
@@ -401,11 +405,18 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
         return [];
     }
     $cache = &bakery_production_make_ahead_cache();
-    if (isset($cache['ahead'][$bakeDate])) {
+    if (!function_exists('bakery_demand_review_memo_enabled')) {
+        require_once __DIR__ . '/demand_review.php';
+    }
+    $aheadMemo = bakery_demand_review_memo_enabled();
+    if ($aheadMemo && isset($cache['ahead'][$bakeDate])) {
         return $cache['ahead'][$bakeDate];
     }
     $daysMap = bakery_production_make_ahead_days_map($db);
     if ($daysMap === []) {
+        if ($aheadMemo) {
+            $cache['ahead'][$bakeDate] = [];
+        }
         return [];
     }
     if (!function_exists('bakery_operating_demand_by_product')) {
@@ -429,12 +440,23 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
         }
     }
     if ($windows === []) {
+        if ($aheadMemo) {
+            $cache['ahead'][$bakeDate] = [];
+        }
         return [];
     }
 
     $demandByDate = [];
+    $demandMemo = $aheadMemo;
     foreach (array_keys($neededDates) as $coverDate) {
+        if ($demandMemo && isset($cache['demand'][$coverDate])) {
+            $demandByDate[$coverDate] = $cache['demand'][$coverDate];
+            continue;
+        }
         $demandByDate[$coverDate] = bakery_operating_demand_by_product($db, $coverDate);
+        if ($demandMemo) {
+            $cache['demand'][$coverDate] = $demandByDate[$coverDate];
+        }
     }
 
     $out = [];
@@ -455,7 +477,9 @@ function bakery_production_make_ahead(PDO $db, string $bakeDate): array
             'by_date' => $byDate,
         ];
     }
-    $cache['ahead'][$bakeDate] = $out;
+    if ($aheadMemo) {
+        $cache['ahead'][$bakeDate] = $out;
+    }
     return $out;
 }
 
@@ -492,4 +516,38 @@ function bakery_production_make_ahead_bake_map(PDO $db, string $date, array $byP
         $out[$productId] = !empty($window['later_covered']) ? 0 : $pooled;
     }
     return $out;
+}
+
+/**
+ * Named holiday on this calendar date, or null on an ordinary day.
+ * Information only: the bakery stays open.
+ *
+ * @return array{date:string,id:string,name_en:string,name_es:string}|null
+ */
+function bakery_production_holiday_for_date(string $date): ?array
+{
+    $parsed = bakery_production_cadence_parse_date($date);
+    if (!$parsed instanceof DateTime) {
+        return null;
+    }
+    $year = (int)$parsed->format('Y');
+    $thanks = date('Y-m-d', strtotime('fourth thursday of november ' . $year));
+    $holidays = [
+        sprintf('%04d-01-01', $year) => ['new_year', "New Year's Day", 'Año Nuevo'],
+        sprintf('%04d-07-04', $year) => ['independence_day', 'Independence Day', 'Día de la Independencia'],
+        $thanks => ['thanksgiving', 'Thanksgiving', 'Día de Acción de Gracias'],
+        sprintf('%04d-12-24', $year) => ['christmas_eve', 'Christmas Eve', 'Nochebuena'],
+        sprintf('%04d-12-25', $year) => ['christmas', 'Christmas', 'Navidad'],
+        sprintf('%04d-12-31', $year) => ['new_years_eve', "New Year's Eve", 'Fin de Año'],
+    ];
+    if (!isset($holidays[$date])) {
+        return null;
+    }
+
+    return [
+        'date' => $date,
+        'id' => $holidays[$date][0],
+        'name_en' => $holidays[$date][1],
+        'name_es' => $holidays[$date][2],
+    ];
 }

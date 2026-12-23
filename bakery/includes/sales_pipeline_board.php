@@ -7,6 +7,8 @@ if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . '/sales_queue.php';
+
 $activeStage = (string)($activeStage ?? '');
 $activeDue = !empty($activeDue);
 $activeFocus = (string)($activeFocus ?? '');
@@ -18,45 +20,15 @@ $boardAction = BASE_URL . 'leads.php';
 ?>
 <div data-sales-pipeline="1">
     <a class="sales-home__add" data-sales-add="1" href="<?php echo $salesText(BASE_URL . 'leads.php?lead=new'); ?>"><?php echo $salesText(bakery_t('sales_home.add')); ?></a>
-    <form class="sales-home__search" method="get" action="<?php echo $salesText($boardAction); ?>">
-        <input type="hidden" name="view" value="pipeline">
-        <label for="sales-pipeline-q"><?php echo $salesText(bakery_t('sales_home.search')); ?></label>
-        <input id="sales-pipeline-q" type="search" name="q" value="<?php echo $salesText($queryText); ?>" autocomplete="off" enterkeyhint="search">
-        <button type="submit"><?php echo $salesText(bakery_t('sales_home.search_button')); ?></button>
-    </form>
-    <?php if ($queryText !== ''): ?>
-        <section class="sales-home__results">
-            <h2><?php echo $salesText(bakery_t('sales_home.lead_results')); ?></h2>
-            <?php if ($searchHits['leads'] === []): ?>
-                <p class="sales-home__empty"><?php echo $salesText(bakery_t('sales_home.empty')); ?></p>
-            <?php else: ?>
-                <ul class="sales-home__hits">
-                    <?php foreach ($searchHits['leads'] as $hit): ?>
-                        <li>
-                            <a href="<?php echo $salesText(BASE_URL . 'leads.php?lead=' . rawurlencode($salesPublicId($hit))); ?>">
-                                <?php echo $salesText((string)$hit['customer_name']); ?>
-                                <span><?php echo $salesText(bakery_t('leads.stage.' . (string)($hit['stage'] ?? ''))); ?></span>
-                            </a>
-                        </li>
-                    <?php endforeach; ?>
-                </ul>
-            <?php endif; ?>
-            <h2><?php echo $salesText(bakery_t('sales_home.customer_results')); ?></h2>
-            <?php if ($searchHits['customers'] === []): ?>
-                <p class="sales-home__empty"><?php echo $salesText(bakery_t('sales_home.empty')); ?></p>
-            <?php else: ?>
-                <ul class="sales-home__hits">
-                    <?php foreach ($searchHits['customers'] as $hit): ?>
-                        <li>
-                            <a href="<?php echo $salesText(BASE_URL . 'customer_record.php?customer_id=' . (int)$hit['id']); ?>">
-                                <?php echo $salesText((string)$hit['name']); ?>
-                            </a>
-                        </li>
-                    <?php endforeach; ?>
-                </ul>
-            <?php endif; ?>
-        </section>
-    <?php endif; ?>
+    <?php
+    bakery_sales_search_render(
+        $boardAction,
+        $queryText,
+        $searchHits,
+        'sales-pipeline-q',
+        ['view' => 'pipeline']
+    );
+    ?>
 
     <h2><?php echo $salesText(bakery_t('sales_home.pipeline')); ?></h2>
     <div class="sales-pipe__tabs" role="tablist">

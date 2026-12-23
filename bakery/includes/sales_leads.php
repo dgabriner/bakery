@@ -141,12 +141,10 @@ function bakery_sales_leads_presented_token(array $server): string
  */
 function bakery_sales_leads_api_auth_status(array $server): int
 {
-    $user = bakery_current_user();
-    if (is_array($user) && (int)($user['id'] ?? 0) > 0) {
-        if (bakery_user_has_role(['administrator', 'manager'])) {
-            return 200;
-        }
-        return 403;
+    $gateDb = (isset($GLOBALS['db']) && $GLOBALS['db'] instanceof PDO) ? $GLOBALS['db'] : null;
+    $sessionStatus = bakery_staff_json_session_role_status($gateDb, ['administrator', 'manager']);
+    if ($sessionStatus !== null) {
+        return $sessionStatus;
     }
 
     $expected = bakery_sales_leads_configured_token();
@@ -529,6 +527,7 @@ function bakery_sales_leads_record_from_row(array $row): array
     return [
         'external_id' => bakery_sales_leads_text($row['external_id'] ?? null),
         'customer_name' => trim((string)($row['customer_name'] ?? '')),
+        'contact_name' => trim((string)($row['contact_name'] ?? '')),
         'phone' => bakery_sales_leads_text($row['phone'] ?? null),
         'email' => bakery_sales_leads_text($row['email'] ?? null),
         'address' => bakery_sales_leads_text($row['address'] ?? null),
@@ -573,6 +572,11 @@ function bakery_sales_leads_same_record(array $left, array $right): bool
             return false;
         }
     }
+    if (array_key_exists('contact_name', $right)
+        && (string)($left['contact_name'] ?? '') !== (string)$right['contact_name']
+    ) {
+        return false;
+    }
     return true;
 }
 
@@ -615,10 +619,13 @@ function bakery_sales_leads_insert(PDO $db, array $record): int
             ?, ?, ?, ?, ?
         )'
     );
+    $contactName = array_key_exists('contact_name', $record)
+        ? trim((string)$record['contact_name'])
+        : (string)$record['customer_name'];
     $stmt->execute([
         $record['external_id'],
         $record['customer_name'],
-        $record['customer_name'],
+        $contactName,
         $record['phone'],
         $record['email'],
         $record['address'],
@@ -855,7 +862,9 @@ function bakery_sales_leads_import(PDO $db, string $csv, array $options = []): a
                 continue;
             }
             $record = $normalized['record'];
-            $record['zone_id'] = bakery_sales_leads_match_zone_id($zones, (string)($record['route_fit'] ?? ''));
+            // Zone stays empty on import. The manager clean-up view suggests a
+            // zone from the free text and writes it only when Apply is tapped.
+            $record['zone_id'] = null;
             $externalKey = strtolower((string)($record['external_id'] ?? ''));
             $nameKey = strtolower((string)$record['customer_name']);
 
@@ -929,6 +938,10 @@ function bakery_sales_leads_import(PDO $db, string $csv, array $options = []): a
                 }
                 if ($record['external_id'] === null) {
                     $record['external_id'] = $current['external_id'];
+                }
+                // A later import must not wipe a zone the manager already applied.
+                if (!empty($current['zone_id'])) {
+                    $record['zone_id'] = (int)$current['zone_id'];
                 }
             }
 
@@ -1046,6 +1059,9 @@ function bakery_sales_leads_save(PDO $db, array $input, int $userId): array
         return ['ok' => false, 'error' => (string)$normalized['error']];
     }
     $record = $normalized['record'];
+    if (array_key_exists('contact_name', $input)) {
+        $record['contact_name'] = trim((string)$input['contact_name']);
+    }
     $zoneRaw = trim((string)($input['zone_id'] ?? ''));
     $record['zone_id'] = ($zoneRaw !== '' && ctype_digit($zoneRaw)) ? (int)$zoneRaw : null;
     if ($record['last_updated'] === null) {
@@ -1076,18 +1092,38 @@ function bakery_sales_leads_save(PDO $db, array $input, int $userId): array
                 }
             }
             $current = bakery_sales_leads_record_from_row($existing);
-            // Legacy phone and email live on the lead even when contact_channel
-            // is still blank. A manual save keeps them until the channel itself
-            // contains a replacement number or address.
-            if ($record['phone'] === null) {
+            $linkedCustomer = !empty($existing['customer_id']);
+            if (bakery_user_is_sales() && $linkedCustomer && (string)$current['stage'] === 'Won' && (string)$record['stage'] !== 'Won') {
+                $db->rollBack();
+                return ['ok' => false, 'error' => 'linked_won'];
+            }
+            if (!array_key_exists('contact_name', $input)) {
+                $record['contact_name'] = (string)($current['contact_name'] ?? '');
+            }
+            // Sales posts phone and email on their own. An empty value clears
+            // the column. Other saves still keep a stored phone or email until
+            // the contact channel itself contains a replacement.
+            if (array_key_exists('phone', $input)) {
+                $postedPhone = bakery_sales_leads_text($input['phone']);
+                $record['phone'] = $postedPhone !== null ? bakery_sales_leads_clip($postedPhone, 20) : null;
+            } elseif ($record['phone'] === null) {
                 $record['phone'] = $current['phone'];
             }
-            if ($record['email'] === null) {
+            if (array_key_exists('email', $input)) {
+                $postedEmail = bakery_sales_leads_text($input['email']);
+                $record['email'] = $postedEmail;
+            } elseif ($record['email'] === null) {
                 $record['email'] = $current['email'];
             }
             $changed = !bakery_sales_leads_same_record($current, $record);
             if ($changed) {
                 bakery_sales_leads_update($db, $internalId, $record);
+            }
+            if (array_key_exists('contact_name', $record)
+                && (string)($current['contact_name'] ?? '') !== (string)$record['contact_name']
+            ) {
+                $db->prepare('UPDATE leads SET contact_name = ? WHERE id = ?')
+                    ->execute([(string)$record['contact_name'], $internalId]);
             }
             $stageChanged = (string)$current['stage'] !== (string)$record['stage'];
             if ($stageChanged) {
@@ -1112,6 +1148,13 @@ function bakery_sales_leads_save(PDO $db, array $input, int $userId): array
             if ($clash->fetchColumn()) {
                 $db->rollBack();
                 return ['ok' => false, 'error' => 'id_taken'];
+            }
+            if (array_key_exists('phone', $input)) {
+                $postedPhone = bakery_sales_leads_text($input['phone']);
+                $record['phone'] = $postedPhone !== null ? bakery_sales_leads_clip($postedPhone, 20) : null;
+            }
+            if (array_key_exists('email', $input)) {
+                $record['email'] = bakery_sales_leads_text($input['email']);
             }
             $savedId = bakery_sales_leads_insert($db, $record);
             bakery_sales_leads_log($db, $savedId, $userId, $note, null, (string)$record['stage']);
@@ -1694,9 +1737,24 @@ function bakery_sales_leads_sales_write_blocked(PDO $db, array $post, string $vi
     if (!bakery_user_is_sales()) {
         return false;
     }
-    unset($db, $view);
+    unset($view);
     $action = (string)($post['action'] ?? '');
-    return !in_array($action, ['save', 'add_note', 'signup_link'], true);
+    if (!in_array($action, ['save', 'add_note', 'signup_link', 'log_touch'], true)) {
+        return true;
+    }
+    $leadId = (int)($post['internal_id'] ?? 0);
+    if ($leadId <= 0 || !in_array($action, ['save', 'log_touch'], true)) {
+        return false;
+    }
+    $lead = bakery_sales_leads_find($db, (string)$leadId);
+    if (!is_array($lead) || empty($lead['customer_id']) || (string)($lead['stage'] ?? '') !== 'Won') {
+        return false;
+    }
+    if ($action === 'log_touch') {
+        return false;
+    }
+    $postedStage = trim((string)($post['stage'] ?? ''));
+    return $postedStage !== '' && strcasecmp($postedStage, 'Won') !== 0;
 }
 
 /**
@@ -1711,11 +1769,27 @@ function bakery_sales_leads_workspace_input(PDO $db, array $input): array
     $existing = $id > 0 ? bakery_sales_leads_find($db, (string)$id) : null;
     $phone = trim((string)($input['phone'] ?? ''));
     $email = trim((string)($input['email'] ?? ''));
-    $channel = trim($phone . ' ' . $email);
-    if ($channel !== '') {
-        $input['contact_channel'] = $channel;
+    $input['phone'] = $phone;
+    $input['email'] = $email;
+    if (array_key_exists('contact_name', $input)) {
+        $input['contact_name'] = trim((string)$input['contact_name']);
+    } elseif (is_array($existing)) {
+        $input['contact_name'] = trim((string)($existing['contact_name'] ?? ''));
+        $business = trim((string)($existing['customer_name'] ?? ''));
+        if ($input['contact_name'] !== '' && strcasecmp($input['contact_name'], $business) === 0) {
+            $input['contact_name'] = '';
+        }
+    } else {
+        $input['contact_name'] = '';
+    }
+    // Keep imported free text (an Instagram handle, "ask for Rosa") unless
+    // the sales form posted the contact-channel field itself.
+    if (array_key_exists('contact_channel', $input)) {
+        $input['contact_channel'] = trim((string)$input['contact_channel']);
     } elseif (is_array($existing)) {
         $input['contact_channel'] = (string)($existing['contact_channel'] ?? '');
+    } else {
+        $input['contact_channel'] = trim($phone . ' ' . $email);
     }
     if (!is_array($existing)) {
         return $input;
@@ -1752,10 +1826,74 @@ function bakery_sales_leads_workspace_input(PDO $db, array $input): array
 
 function bakery_sales_leads_normalize_match_text(?string $value): string
 {
-    $value = strtolower(trim((string)$value));
+    $value = mb_strtolower(trim((string)$value), 'UTF-8');
+    // Fold Spanish accents before punctuation is stripped, so Panadería and
+    // Panaderia become the same key. Without this, í is dropped and the names
+    // no longer match.
+    $value = strtr($value, [
+        'á' => 'a', 'à' => 'a', 'ä' => 'a', 'â' => 'a', 'ã' => 'a',
+        'é' => 'e', 'è' => 'e', 'ë' => 'e', 'ê' => 'e',
+        'í' => 'i', 'ì' => 'i', 'ï' => 'i', 'î' => 'i',
+        'ó' => 'o', 'ò' => 'o', 'ö' => 'o', 'ô' => 'o', 'õ' => 'o',
+        'ú' => 'u', 'ù' => 'u', 'ü' => 'u', 'û' => 'u',
+        'ñ' => 'n', 'ç' => 'c',
+    ]);
     $value = preg_replace('/[^a-z0-9]+/', ' ', $value) ?? '';
     $value = preg_replace('/\s+/', ' ', $value) ?? '';
     return trim($value);
+}
+
+/**
+ * SQL condition for a human sales touch: the one rule Sales Home, the sales
+ * board and the lead list share. A touch is a call, visit, text, email or a
+ * one-tap kind, logged by any signed-in person (the owner and managers call
+ * leads too). Creation, import, snooze, sign-up and clean-up rows do not count;
+ * they are recognised by their English and Spanish note text, so keep these
+ * patterns in step with those strings.
+ */
+function bakery_sales_touch_where_sql(string $alias = 'a', ?PDO $db = null): string
+{
+    if ($alias !== '' && preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $alias) !== 1) {
+        throw new InvalidArgumentException('Invalid activity alias');
+    }
+    $col = static function (string $name) use ($alias): string {
+        return ($alias !== '' ? $alias . '.' : '') . $name;
+    };
+    $system = [
+        $col('note') . " LIKE 'Merged lead %'",
+        $col('note') . " LIKE 'Se unió el lead %'",
+        $col('note') . " LIKE 'Converted to customer %'",
+        $col('note') . " LIKE 'Convertido al cliente %'",
+        $col('note') . " LIKE 'Sample drop order %'",
+        $col('note') . " LIKE 'Pedido de muestra %'",
+        $col('note') . " LIKE 'Sign-up link made%'",
+        $col('note') . " LIKE 'Enlace de registro creado%'",
+        $col('note') . " LIKE 'Signed up through %'",
+        $col('note') . " LIKE 'Se registró con el enlace %'",
+        $col('note') . " LIKE 'Deliveries confirmed:%'",
+        $col('note') . " LIKE 'Entregas confirmadas:%'",
+        $col('note') . " LIKE 'Snoozed %'",
+        $col('note') . " LIKE 'Pospuesto %'",
+        $col('note') . " LIKE 'sales_home.snooze_note%'",
+        $col('note') . " LIKE 'Zone set to %'",
+        $col('note') . " LIKE 'Zona puesta %'",
+        $col('note') . " LIKE 'Linked to customer %'",
+        $col('note') . " LIKE 'Ligado al cliente %'",
+        $col('note') . " LIKE 'Marked lost:%'",
+        $col('note') . " LIKE 'Marcado perdido:%'",
+        $col('note') . " LIKE 'Archived%'",
+    ];
+    $notSystem = 'NOT (' . implode(' OR ', $system) . ')';
+    $signedIn = $col('user_id') . ' IS NOT NULL';
+    $humanNote = $col('note') . " IS NOT NULL AND " . $col('note') . " <> '' AND " . $notSystem;
+    if ($db !== null && function_exists('column_exists') && column_exists($db, 'lead_activity', 'kind')) {
+        $kinds = "'visit','call','text','email','sample','no_answer','not_interested'";
+        return '(' . $signedIn . ' AND ('
+            . $col('kind') . ' IN (' . $kinds . ')'
+            . ' OR ((' . $col('kind') . " IS NULL OR " . $col('kind') . " = '') AND " . $humanNote . ')'
+            . '))';
+    }
+    return '(' . $signedIn . ' AND ' . $humanNote . ')';
 }
 
 /**

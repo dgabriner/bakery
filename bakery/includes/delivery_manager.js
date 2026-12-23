@@ -227,6 +227,165 @@
         event.returnValue = '';
       }
     });
+
+    setupTodayLive(page);
+  }
+
+  function setupTodayLive(page) {
+    var board = page.querySelector('[data-dm-dispatch]');
+    if (!board) {
+      return;
+    }
+    var jsonUrl = board.getAttribute('data-dm-json') || '';
+    var csrf = board.getAttribute('data-dm-csrf') || '';
+    var stamp = page.querySelector('[data-dm-updated]');
+    var refreshing = page.querySelector('[data-dm-refreshing]');
+    var fetchedAt = Date.now();
+    var pollTimer = null;
+    var ageTimer = null;
+
+    function copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text);
+      }
+      return Promise.reject();
+    }
+
+    page.addEventListener('click', function (event) {
+      var update = closest(event.target, '[data-dm-apply-update]');
+      if (update) {
+        window.location.reload();
+        return;
+      }
+      var button = closest(event.target, '[data-dm-copy]');
+      if (!button) {
+        return;
+      }
+      var text = button.getAttribute('data-dm-copy') || '';
+      copyText(text).then(function () {
+        if (window.BakeryUI && typeof window.BakeryUI.toast === 'function') {
+          window.BakeryUI.toast(button.getAttribute('data-dm-copied') || button.textContent);
+        }
+      }).catch(function () {
+        window.prompt('', text);
+      });
+    });
+
+    function showAge() {
+      if (!stamp) {
+        return;
+      }
+      var seconds = Math.max(0, Math.round((Date.now() - fetchedAt) / 1000));
+      var template = stamp.getAttribute('data-dm-age') || stamp.textContent || '';
+      if (template.indexOf(':sec') !== -1) {
+        stamp.textContent = template.replace(':sec', String(seconds));
+      }
+    }
+
+    function applyCounts(payload) {
+      if (!payload || !payload.counts) {
+        return;
+      }
+      var keys = ['unassigned', 'over_limit', 'archived', 'not_started', 'silent', 'late_risk'];
+      var changed = false;
+      keys.forEach(function (key) {
+        var next = String(payload.counts[key] == null ? '' : payload.counts[key]);
+        var prev = board.getAttribute('data-count-' + key.replace('_', '-')) || board.getAttribute('data-count-' + key);
+        if (key === 'over_limit') {
+          prev = board.getAttribute('data-count-over-limit');
+        } else if (key === 'not_started') {
+          prev = board.getAttribute('data-count-not-started');
+        } else if (key === 'late_risk') {
+          prev = board.getAttribute('data-count-late-risk');
+        } else {
+          prev = board.getAttribute('data-count-' + key);
+        }
+        if (prev !== null && next !== '' && prev !== next) {
+          changed = true;
+        }
+      });
+      fetchedAt = Date.now();
+      if (stamp && payload.updated_at) {
+        stamp.setAttribute('data-dm-updated-at', payload.updated_at);
+      }
+      showAge();
+      var keysNow = keys.map(function (key) {
+        return String(payload.counts[key] == null ? '' : payload.counts[key]);
+      }).join('|');
+      board.setAttribute('data-dm-live-counts', keysNow);
+      if (changed) {
+        var notice = page.querySelector('[data-dm-changed]');
+        if (notice) {
+          notice.hidden = false;
+        }
+      }
+    }
+
+    function poll() {
+      if (document.hidden || jsonUrl === '') {
+        return;
+      }
+      fetch(jsonUrl, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        .then(function (response) { return response.json(); })
+        .then(applyCounts)
+        .catch(function () { /* Keep the last good board if a poll fails. */ });
+    }
+
+    function startPoll() {
+      if (pollTimer) {
+        return;
+      }
+      pollTimer = window.setInterval(poll, 60000);
+      if (!ageTimer) {
+        ageTimer = window.setInterval(showAge, 1000);
+      }
+    }
+
+    function stopPoll() {
+      if (pollTimer) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) {
+        stopPoll();
+      } else {
+        poll();
+        startPoll();
+      }
+    });
+
+    if (board.getAttribute('data-dm-needs-refresh') === '1') {
+      var body = new FormData();
+      body.append('csrf_token', csrf);
+      body.append('action', 'refresh_background');
+      body.append('view', 'today');
+      fetch(window.location.pathname, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json', 'X-CSRF-Token': csrf },
+        body: body
+      }).then(function (response) { return response.json(); })
+        .then(function (payload) {
+          if (refreshing && payload && payload.ok) {
+            refreshing.hidden = true;
+          }
+          if (payload && payload.ok && typeof payload.open === 'number') {
+            var badge = page.querySelector('.dm-tab__count');
+            if (badge) {
+              badge.textContent = String(payload.open);
+              badge.hidden = payload.open <= 0;
+            }
+          }
+        })
+        .catch(function () { /* The Refresh button still works. */ });
+    }
+
+    if (!document.hidden) {
+      startPoll();
+    }
   }
 
   if (document.readyState === 'loading') {

@@ -274,7 +274,8 @@ try {
     $ensure($db, $sdId, $date, $productId, 18);
     $db->prepare("UPDATE daily_orders SET status = 'in_production' WHERE customer_id = ? AND order_date = ?")
         ->execute([$sdId, $date]);
-    $kitchenLocked = false;
+    $kitchenRefused = false;
+    $kitchenMessage = '';
     try {
         bakery_customer_save_daily_line(
             $db,
@@ -284,9 +285,22 @@ try {
             9
         );
     } catch (Throwable $portalLock) {
-        $kitchenLocked = strpos($portalLock->getMessage(), 'locked') !== false;
+        $kitchenRefused = true;
+        $kitchenMessage = $portalLock->getMessage();
     }
-    $assert($kitchenLocked, 'portal daily save locks in-production kitchen orders');
+    $kitchenQtyStmt = $db->prepare(
+        'SELECT doi.quantity
+         FROM daily_order_items doi
+         JOIN daily_orders do ON do.id = doi.daily_order_id
+         WHERE do.customer_id = ? AND do.order_date = ? AND doi.product_id = ?
+         LIMIT 1'
+    );
+    $kitchenQtyStmt->execute([$sdId, $date, $productId]);
+    $kitchenQty = (int)$kitchenQtyStmt->fetchColumn();
+    $kitchenRefusal = bakery_t('portal.delivery_locked_notice');
+    $assert($kitchenRefused, 'portal daily save refuses in-production kitchen orders');
+    $assert($kitchenMessage === $kitchenRefusal, 'portal refusal is the in-production change notice');
+    $assert($kitchenQty === 18, 'in-production quantity stays 18 after refused portal save');
     $savedDemand = bakery_production_store_demand_save($db, $date, $productId, $sdId, 9, null, 0);
     $assert((int)$savedDemand['quantity'] === 9, 'store demand save writes 9 on in-production order');
     $sdQty = 0;

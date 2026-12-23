@@ -314,6 +314,7 @@ function bakery_audit_product_fields(PDO $db, int $productId, array $before, arr
         'wholesale_price' => 'money',
         'weight_grams' => 'int',
         'dough_type_id' => 'int',
+        'make_ahead_days' => 'int',
     ];
     $used = [];
     foreach ($formats as $field => $format) {

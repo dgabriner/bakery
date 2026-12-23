@@ -120,6 +120,14 @@ try {
     $before = staff_role_row($db, $userId);
     assert_true((int)$before['role_id'] === (int)$driverRole['id'], 'new staff user starts as driver');
     assert_true((int)$before['driver_id'] === $driverId, 'driver link is stored');
+    $versionReady = function_exists('column_exists') && column_exists($db, 'users', 'session_version');
+    $versionBeforeRole = $versionReady
+        ? (int)$db->query('SELECT session_version FROM users WHERE id = ' . (int)$userId)->fetchColumn()
+        : 0;
+    $otherId = (int)$db->query('SELECT id FROM users WHERE id <> ' . (int)$userId . ' AND is_active = 1 ORDER BY id LIMIT 1')->fetchColumn();
+    $otherVersionBefore = $versionReady && $otherId > 0
+        ? (int)$db->query('SELECT session_version FROM users WHERE id = ' . $otherId)->fetchColumn()
+        : 0;
 
     $kept = bakery_users_change_role($db, $userId, 'driver_assistant');
     $afterAssistant = staff_role_row($db, $userId);
@@ -133,6 +141,30 @@ try {
     assert_true($afterAssistant['email'] === $before['email'], 'email is unchanged');
     assert_true($afterAssistant['display_name'] === $before['display_name'], 'name is unchanged');
     assert_true((int)$afterAssistant['is_active'] === (int)$before['is_active'], 'active flag is unchanged');
+    if ($versionReady) {
+        $versionAfterRole = (int)$db->query('SELECT session_version FROM users WHERE id = ' . (int)$userId)->fetchColumn();
+        assert_true($versionAfterRole === $versionBeforeRole + 1, 'role change raises the session version by 1');
+        $_SESSION = [
+            'user_id' => $userId,
+            'user_email' => (string)$afterAssistant['email'],
+            'user_display_name' => (string)$afterAssistant['display_name'],
+            'user_role_slug' => 'driver',
+            'auth_access_stamp' => bakery_session_access_stamp(1, (int)$before['role_id']),
+            'auth_session_version' => $versionBeforeRole,
+        ];
+        assert_true(bakery_session_access_still_valid($db) === false, 'the old session ends after a role change');
+        $_SESSION = [
+            'user_id' => $userId,
+            'user_email' => (string)$afterAssistant['email'],
+            'user_display_name' => (string)$afterAssistant['display_name'],
+            'user_role_slug' => 'driver_assistant',
+            'auth_access_stamp' => bakery_session_access_stamp(1, (int)$afterAssistant['role_id']),
+            'auth_session_version' => $versionBeforeRole,
+        ];
+        assert_true(bakery_session_access_still_valid($db) === false, 'a session with the new role and stamp is still refused when the version is old');
+        $otherVersionAfter = (int)$db->query('SELECT session_version FROM users WHERE id = ' . $otherId)->fetchColumn();
+        assert_true($otherId > 0 && $otherVersionAfter === $otherVersionBefore, 'changing one user role does not change another user session version');
+    }
 
     $db->prepare('UPDATE users SET is_active = 0, email = ? WHERE id = ?')->execute([$stamp . '-kept@example.test', $userId]);
     $beforeSales = staff_role_row($db, $userId);

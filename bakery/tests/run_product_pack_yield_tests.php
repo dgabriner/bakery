@@ -18,6 +18,7 @@ require_once $root . '/includes/database.php';
 require_once $root . '/includes/test_target_guard.php';
 require_once $root . '/includes/schema_sql.php';
 require_once $root . '/includes/product_pack_yields.php';
+require_once $root . '/includes/i18n.php';
 
 if (!IS_LOCAL) {
     fwrite(STDERR, "Refusing: tests must run with APP_ENV=local\n");
@@ -152,7 +153,8 @@ $assert(($parsed['by_product'][$rebanada] ?? 0) === 576, 'kitchen note: 96 barra
 $assert($parsed['by_product'][$cortadillos] === 825, 'kitchen note: 25 trays cortadillos');
 $assert($parsed['by_product'][$colchon] === 480, 'kitchen note: 15 trays colchón');
 $assert($parsed['by_product'][$budin] === 400, 'kitchen note: 10 trays pudin');
-$assert(bakery_pack_batch_label($db, $budin, 400) === '10 trays · 400 pcs', '400 Budín reverses to 10 trays');
+$budinLabel = bakery_t('pack_yield.tray_many', ['count' => '10']) . bakery_t('pack_yield.pcs_suffix', ['pcs' => number_format(400)]);
+$assert(bakery_pack_batch_label($db, $budin, 400) === $budinLabel, '400 Budín reverses to 10 trays');
 $assert(!in_array('1 bolillo', $parsed['unknown'], true), 'kitchen note: bolillo is in catalog');
 $bolillo = $productId($db, 'Bolillo');
 $assert(($parsed['by_product'][$bolillo] ?? 0) === 80, 'kitchen note: 1 bolillo batch → 80');
@@ -232,7 +234,7 @@ $conchaBreak = bakery_pack_count_breakdown($db, $conchas, 440);
 $assert($conchaBreak['pieces'] === 440, 'concha breakdown keeps piece count');
 $assert(($conchaBreak['pieces_per_tray'] ?? 0) === 20, 'conchas convert at 20 pcs/tray');
 $assert($conchaBreak['trays'] === 22 && $conchaBreak['tray_remainder'] === 0, '440 conchas → 22 trays');
-$assert(strpos($conchaBreak['label'], '22 tray') !== false, 'concha label names trays');
+$assert(strpos($conchaBreak['label'], bakery_t('pack_yield.tray_many', ['count' => '22'])) !== false, 'concha label names trays');
 
 $colHasBox = (bool)$db->query(
     "SELECT COUNT(*) FROM information_schema.COLUMNS
@@ -248,6 +250,17 @@ if ($colHasBox) {
     $db->prepare('UPDATE product_pack_yields SET pieces_per_box = NULL WHERE product_id = ?')->execute([$conchas]);
     bakery_pack_yields_forget();
 }
+
+echo "\n=== Pack-yield labels in Spanish ===\n";
+bakery_set_locale('en', false);
+$assert(bakery_pack_batch_label($db, $budin, 400) === $budinLabel, 'English Budín label stays the catalog tray label');
+bakery_set_locale('es', false);
+$esBudin = bakery_pack_batch_label($db, $budin, 400);
+$esExpected = bakery_t('pack_yield.tray_many', ['count' => '10']) . bakery_t('pack_yield.pcs_suffix', ['pcs' => number_format(400)]);
+$assert($esBudin === $esExpected, 'Spanish Budín label uses the catalog');
+$assert(strpos($esBudin, '400') !== false, 'Spanish Budín label keeps 400 pieces');
+$assert(bakery_t('pack_yield.gal_pcs', ['gal' => '3', 'pcs' => '880']) === bakery_t('pack_yield.gal_pcs', ['gal' => '3', 'pcs' => '880']), 'Spanish gallon label reads the catalog');
+bakery_set_locale('en', false);
 
 echo "\n$pass passed, $fail failed\n";
 exit($fail > 0 ? 1 : 0);

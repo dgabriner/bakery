@@ -132,4 +132,9 @@ return [
     '130_delivery_manager_routes',
     '131_product_make_ahead',
     '132_driver_photo_date_index',
+    '133_customer_trusted_devices',
+    '134_customer_notice_delivery',
+    '135_lead_activity_kind',
+    '136_ingredient_stock_fields',
+    '137_user_session_version',
 ];

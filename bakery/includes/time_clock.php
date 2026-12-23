@@ -1,7 +1,7 @@
 <?php
 /**
  * Staff time clock. Cashiers and drivers punch themselves. Managers read
- * who is in and the punches that started today. One open punch per person.
+ * who is in and the punches for this operating day. One open punch per person.
  */
 if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
@@ -18,6 +18,20 @@ function bakery_time_clock_ready(PDO $db): bool
 function bakery_time_clock_stamp(): string
 {
     return date('Y-m-d H:i:s');
+}
+
+/** Owner decision: a shift this long is long, and an open punch this old is stale. */
+const BAKERY_TIME_CLOCK_LONG_SHIFT_HOURS = 12;
+
+function bakery_time_clock_long_shift_seconds(): int
+{
+    return BAKERY_TIME_CLOCK_LONG_SHIFT_HOURS * 3600;
+}
+
+/** A closed shift is long only when it runs past 12 hours. Exactly 12 hours is not long. */
+function bakery_time_clock_shift_is_long(int $seconds): bool
+{
+    return $seconds > bakery_time_clock_long_shift_seconds();
 }
 
 /**
@@ -81,13 +95,39 @@ function bakery_time_clock_format_time(string $stamp): string
     return $day . ' ' . $clock;
 }
 
-/** An open punch that started before today's local date. */
+/**
+ * An open punch from an earlier operating day. A clock-in at 6 PM or later
+ * belongs to the next morning, so a 10 PM punch is still this shift at 2 AM.
+ */
 function bakery_time_clock_is_earlier_open(array $punch, ?int $now = null): bool
 {
     $now = $now ?? time();
     $inTs = strtotime((string)($punch['clock_in_at'] ?? ''));
-    $todayStart = strtotime(date('Y-m-d', $now) . ' 00:00:00');
-    return $inTs !== false && $todayStart !== false && $inTs < $todayStart;
+    if ($inTs === false) {
+        return false;
+    }
+    return bakery_time_clock_operating_day($inTs) < date('Y-m-d', $now);
+}
+
+/**
+ * Clocking out must ask when they left: the punch is from an earlier
+ * operating day, or it has been open more than 12 hours.
+ */
+function bakery_time_clock_needs_leave_time(array $punch, ?int $now = null): bool
+{
+    $now = $now ?? time();
+    $outRaw = $punch['clock_out_at'] ?? null;
+    if ($outRaw !== null && $outRaw !== '') {
+        return false;
+    }
+    $inTs = strtotime((string)($punch['clock_in_at'] ?? ''));
+    if ($inTs === false) {
+        return false;
+    }
+    if (bakery_time_clock_is_earlier_open($punch, $now)) {
+        return true;
+    }
+    return ($now - $inTs) > bakery_time_clock_long_shift_seconds();
 }
 
 /**
@@ -95,7 +135,7 @@ function bakery_time_clock_is_earlier_open(array $punch, ?int $now = null): bool
  */
 function bakery_time_clock_open_label(array $punch, ?int $now = null): string
 {
-    if (bakery_time_clock_is_earlier_open($punch, $now)) {
+    if (bakery_time_clock_is_earlier_open($punch, $now) || bakery_time_clock_needs_leave_time($punch, $now)) {
         $inTs = strtotime((string)($punch['clock_in_at'] ?? ''));
         $date = ($inTs !== false && function_exists('bakery_locale') && bakery_locale() === 'es')
             ? date('j/n', $inTs)
@@ -113,7 +153,7 @@ function bakery_time_clock_nav_label(?array $punch, ?int $now = null): string
     if (!is_array($punch) || trim((string)($punch['clock_in_at'] ?? '')) === '') {
         return bakery_t('time_clock.clock_in');
     }
-    if (bakery_time_clock_is_earlier_open($punch, $now)) {
+    if (bakery_time_clock_needs_leave_time($punch, $now)) {
         return bakery_time_clock_open_label($punch, $now);
     }
     return bakery_t('time_clock.nav_out', [
@@ -144,6 +184,11 @@ function bakery_time_clock_system_note(): string
     return 'system: Auto-closed: no clock out';
 }
 
+function bakery_time_clock_staff_leave_note(): string
+{
+    return 'staff: Leave time, needs review';
+}
+
 function bakery_time_clock_zone(): DateTimeZone
 {
     static $zone = null;
@@ -164,8 +209,9 @@ function bakery_time_clock_stamp_from(int $ts): string
 }
 
 /**
- * A punch is stale when it has been open for more than 14 hours. Midnight is
- * not a rule: a baker who clocks in at 10 PM is still on shift at 2 AM.
+ * Auto-close still waits until 14 hours so a night baker who is a little
+ * late is not closed while they are still on shift. Clock-out of a punch
+ * open more than 12 hours asks when they left.
  */
 function bakery_time_clock_punch_is_stale(int $inTs, int $now): bool
 {
@@ -368,8 +414,29 @@ function bakery_time_clock_in(PDO $db, int $userId): array
     return $punch ? ['ok' => true, 'punch' => $punch] : ['ok' => false, 'error' => 'save_failed'];
 }
 
-/** @return array{ok: bool, error?: string, punch?: array<string, mixed>} */
-function bakery_time_clock_out(PDO $db, int $userId): array
+/**
+ * Suggested clock-out for a stale punch: last activity plus 15 minutes,
+ * otherwise 8 hours after clock in, never past 12 hours or now.
+ */
+function bakery_time_clock_leave_estimate(PDO $db, array $punch, ?int $now = null): string
+{
+    $now = $now ?? time();
+    $inTs = strtotime((string)($punch['clock_in_at'] ?? ''));
+    if ($inTs === false) {
+        return bakery_time_clock_stamp_from($now);
+    }
+    $activity = bakery_time_clock_last_activity_ts($db, (int)($punch['user_id'] ?? 0), $inTs);
+    return bakery_time_clock_stamp_from(bakery_time_clock_autoclose_out_ts($inTs, $activity, $now));
+}
+
+/**
+ * Clock out. A normal shift records now. A stale punch (earlier operating
+ * day, or open more than 12 hours) never records now: it needs the leave
+ * time the person typed, and that time is marked needs review.
+ *
+ * @return array{ok: bool, error?: string, punch?: array<string, mixed>}
+ */
+function bakery_time_clock_out(PDO $db, int $userId, ?string $leaveAt = null, ?int $now = null): array
 {
     if ($userId <= 0) {
         return ['ok' => false, 'error' => 'invalid_user'];
@@ -377,17 +444,65 @@ function bakery_time_clock_out(PDO $db, int $userId): array
     if (!bakery_time_clock_ready($db)) {
         return ['ok' => false, 'error' => 'not_ready'];
     }
+    $now = $now ?? time();
     $open = bakery_time_clock_open_punch($db, $userId);
     if ($open === null) {
         return ['ok' => false, 'error' => 'not_in'];
     }
-    $outAt = bakery_time_clock_stamp();
-    $stmt = $db->prepare(
-        'UPDATE time_clock_punches
-         SET clock_out_at = ?
-         WHERE id = ? AND user_id = ? AND clock_out_at IS NULL'
-    );
-    $stmt->execute([$outAt, (int)$open['id'], $userId]);
+    $needsLeave = bakery_time_clock_needs_leave_time($open, $now);
+    $leaveAt = $leaveAt !== null ? trim($leaveAt) : '';
+    if ($needsLeave && $leaveAt === '') {
+        return ['ok' => false, 'error' => 'leave_time_required'];
+    }
+    $outAt = bakery_time_clock_stamp_from($now);
+    $markReview = false;
+    if ($needsLeave) {
+        $parsed = bakery_time_clock_parse_leave_time($leaveAt);
+        if ($parsed === null) {
+            return ['ok' => false, 'error' => 'bad_time'];
+        }
+        $inTs = strtotime((string)$open['clock_in_at']);
+        $outTs = strtotime($parsed);
+        if ($inTs === false || $outTs === false) {
+            return ['ok' => false, 'error' => 'bad_time'];
+        }
+        if ($outTs > $now + 60) {
+            return ['ok' => false, 'error' => 'future'];
+        }
+        if ($outTs <= $inTs) {
+            return ['ok' => false, 'error' => 'out_before_in'];
+        }
+        $outAt = $parsed;
+        $markReview = true;
+    }
+    if ($markReview && !bakery_time_clock_overrides_ready($db)) {
+        return ['ok' => false, 'error' => 'not_ready'];
+    }
+    if ($markReview) {
+        $stmt = $db->prepare(
+            'UPDATE time_clock_punches
+             SET clock_out_at = ?,
+                 original_clock_in_at = COALESCE(original_clock_in_at, clock_in_at),
+                 override_note = ?,
+                 overridden_by_user_id = NULL,
+                 overridden_at = ?
+             WHERE id = ? AND user_id = ? AND clock_out_at IS NULL'
+        );
+        $stmt->execute([
+            $outAt,
+            bakery_time_clock_staff_leave_note(),
+            bakery_time_clock_stamp_from($now),
+            (int)$open['id'],
+            $userId,
+        ]);
+    } else {
+        $stmt = $db->prepare(
+            'UPDATE time_clock_punches
+             SET clock_out_at = ?
+             WHERE id = ? AND user_id = ? AND clock_out_at IS NULL'
+        );
+        $stmt->execute([$outAt, (int)$open['id'], $userId]);
+    }
     if ($stmt->rowCount() !== 1) {
         return ['ok' => false, 'error' => 'not_in'];
     }
@@ -400,6 +515,27 @@ function bakery_time_clock_out(PDO $db, int $userId): array
             'clock_out_at' => $outAt,
         ],
     ];
+}
+
+function bakery_time_clock_parse_leave_time(string $value): ?string
+{
+    $value = trim($value);
+    if ($value === '') {
+        return null;
+    }
+    $local = bakery_time_clock_parse_local($value);
+    if ($local !== null) {
+        return $local;
+    }
+    $dt = DateTimeImmutable::createFromFormat('Y-m-d H:i:s', $value);
+    if ($dt && $dt->format('Y-m-d H:i:s') === $value) {
+        return $value;
+    }
+    $dt = DateTimeImmutable::createFromFormat('Y-m-d H:i', $value);
+    if ($dt && $dt->format('Y-m-d H:i') === $value) {
+        return $dt->format('Y-m-d H:i:s');
+    }
+    return null;
 }
 
 /** @return list<array<string, mixed>> */
@@ -431,12 +567,11 @@ function bakery_time_clock_who_is_in(PDO $db): array
 function bakery_time_clock_split_open(array $openRows, ?int $now = null): array
 {
     $now = $now ?? time();
-    $todayStart = strtotime(date('Y-m-d', $now) . ' 00:00:00');
     $split = ['now' => [], 'earlier' => []];
     foreach ($openRows as $row) {
         $inTs = strtotime((string)($row['clock_in_at'] ?? ''));
-        if ($inTs !== false && $todayStart !== false && $inTs < $todayStart) {
-            $row['week_monday'] = bakery_time_clock_week_monday(date('Y-m-d', $inTs));
+        if ($inTs !== false && bakery_time_clock_is_earlier_open($row, $now)) {
+            $row['week_monday'] = bakery_time_clock_week_monday(bakery_time_clock_operating_day($inTs));
             $split['earlier'][] = $row;
         } else {
             $split['now'][] = $row;
@@ -610,6 +745,15 @@ function bakery_time_clock_operating_day(int $inTs): string
 }
 
 /**
+ * The operating day the manager board is on. After 6 PM that is tomorrow
+ * morning, so tonight's night bakers stay on today's punches.
+ */
+function bakery_time_clock_board_day(?int $now = null): string
+{
+    return bakery_time_clock_operating_day($now ?? time());
+}
+
+/**
  * @param array<string, mixed> $punch
  * @return list<string>
  */
@@ -624,11 +768,11 @@ function bakery_time_clock_flags(array $punch, ?int $now = null): array
     $outTs = ($outRaw !== null && $outRaw !== '') ? strtotime((string)$outRaw) : null;
     $flags = [];
     if ($outTs === null || $outTs === false) {
-        if (bakery_time_clock_operating_day($inTs) < date('Y-m-d', $now) || ($now - $inTs) > 12 * 3600) {
+        if (bakery_time_clock_operating_day($inTs) < date('Y-m-d', $now) || ($now - $inTs) > bakery_time_clock_long_shift_seconds()) {
             $flags[] = 'no_out';
         }
     } else {
-        if (($outTs - $inTs) > 12 * 3600) {
+        if (bakery_time_clock_shift_is_long($outTs - $inTs)) {
             $flags[] = 'long';
         }
         if (date('Y-m-d', $inTs) !== date('Y-m-d', $outTs)) {
@@ -639,7 +783,18 @@ function bakery_time_clock_flags(array $punch, ?int $now = null): array
     if ($note !== '' && strpos($note, 'Auto-closed: no clock out') !== false) {
         $flags[] = 'auto_closed';
     }
+    if ($note !== '' && strpos($note, 'Leave time, needs review') !== false && !bakery_time_clock_manager_decided($punch)) {
+        $flags[] = 'estimated';
+    }
     return $flags;
+}
+
+function bakery_time_clock_is_estimated(array $punch): bool
+{
+    $flags = isset($punch['flags']) && is_array($punch['flags'])
+        ? $punch['flags']
+        : bakery_time_clock_flags($punch);
+    return in_array('auto_closed', $flags, true) || in_array('estimated', $flags, true);
 }
 
 /**
@@ -668,11 +823,10 @@ function bakery_time_clock_manager_decided(array $punch): bool
 }
 
 /**
- * Payroll may add these minutes. A manager save counts, and so does the
- * capped auto-close estimate. A long punch, a stale open punch, or a
- * next-morning clock-out that a person made themselves does not: the week
- * says needs review until a manager saves that row. Next-morning punches
- * are not sorted into real night shifts and mistakes here.
+ * Payroll may add these minutes only after a normal clock-out, or after a
+ * manager taps Keep or edits. Auto-closed estimates and staff leave times
+ * wait for that decision. A long punch, a stale open punch, or a
+ * next-morning clock-out does not count until a manager saves that row.
  */
 function bakery_time_clock_counts_for_payroll(array $punch, ?int $now = null): bool
 {
@@ -685,15 +839,19 @@ function bakery_time_clock_counts_for_payroll(array $punch, ?int $now = null): b
     if (in_array('long', $flags, true) || in_array('no_out', $flags, true)) {
         return false;
     }
-    if (in_array('next_day', $flags, true) && !in_array('auto_closed', $flags, true)) {
+    if (in_array('next_day', $flags, true)) {
+        return false;
+    }
+    if (in_array('auto_closed', $flags, true) || in_array('estimated', $flags, true)) {
         return false;
     }
     return true;
 }
 
 /**
- * Daily review rows: stale open punches, shifts over 12 hours, and shifts
- * that end the next morning. A manager save takes a closed row off the list.
+ * Daily review rows: stale open punches, shifts over 12 hours, shifts
+ * that end the next morning, and estimates that still need a manager.
+ * A manager save takes a closed row off the list.
  */
 function bakery_time_clock_review_includes(array $punch, ?int $now = null): bool
 {
@@ -708,7 +866,10 @@ function bakery_time_clock_review_includes(array $punch, ?int $now = null): bool
     if (bakery_time_clock_manager_decided($punch)) {
         return false;
     }
-    return in_array('long', $flags, true) || in_array('next_day', $flags, true);
+    return in_array('long', $flags, true)
+        || in_array('next_day', $flags, true)
+        || in_array('auto_closed', $flags, true)
+        || in_array('estimated', $flags, true);
 }
 
 /**
@@ -833,8 +994,9 @@ function bakery_time_clock_week(PDO $db, string $monday, ?int $now = null): arra
     if (!bakery_time_clock_ready($db)) {
         return $empty;
     }
-    $start = $monday . ' 00:00:00';
-    $end = date('Y-m-d', strtotime($monday . ' +7 days')) . ' 00:00:00';
+    $sunday = $days[6];
+    $start = date('Y-m-d', strtotime($monday . ' -1 day')) . ' 18:00:00';
+    $end = date('Y-m-d', strtotime($sunday . ' +1 day')) . ' 18:00:00';
     $extra = '';
     $editorJoin = '';
     if (bakery_time_clock_overrides_ready($db)) {
@@ -863,6 +1025,12 @@ function bakery_time_clock_week(PDO $db, string $monday, ?int $now = null): arra
             continue;
         }
         $userId = (int)$row['user_id'];
+        $inTs = strtotime((string)$row['clock_in_at']);
+        $inDay = $inTs !== false ? bakery_time_clock_operating_day($inTs) : date('Y-m-d', strtotime((string)$row['clock_in_at']));
+        $inThisWeek = $inDay >= $days[0] && $inDay <= $days[6];
+        if ($inDay > $days[6]) {
+            continue;
+        }
         if (!isset($people[$userId])) {
             $people[$userId] = [
                 'user_id' => $userId,
@@ -877,8 +1045,6 @@ function bakery_time_clock_week(PDO $db, string $monday, ?int $now = null): arra
                 'other' => [],
             ];
         }
-        $inDay = date('Y-m-d', strtotime((string)$row['clock_in_at']));
-        $inThisWeek = $inDay >= $days[0] && $inDay <= $days[6];
         $row['flags'] = bakery_time_clock_flags($row, $now);
         $counted = bakery_time_clock_counts_for_payroll($row, $now);
         $row['minutes'] = ($inThisWeek && $counted)
@@ -1125,4 +1291,201 @@ function bakery_time_clock_review_close(PDO $db, int $editorId, string $editorRo
 function bakery_time_clock_review_keep(PDO $db, int $editorId, string $editorRole, int $punchId): array
 {
     return bakery_time_clock_save_punch($db, $editorId, $editorRole, $punchId, null, null, bakery_time_clock_keep_note(), 'keep');
+}
+
+/**
+ * Punches whose operating day is $date. A 10 PM clock-in belongs to the
+ * next morning. One query, with a window that covers the evening before.
+ *
+ * @return list<array<string, mixed>>
+ */
+function bakery_time_clock_punches_for_operating_day(PDO $db, string $date): array
+{
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || strtotime($date . ' 00:00:00') === false) {
+        return [];
+    }
+    if (!bakery_time_clock_ready($db)) {
+        return [];
+    }
+    $start = date('Y-m-d', strtotime($date . ' -1 day')) . ' 18:00:00';
+    $end = $date . ' 18:00:00';
+    $extra = '';
+    $editorJoin = '';
+    if (bakery_time_clock_overrides_ready($db)) {
+        $extra = ', p.original_clock_in_at, p.original_clock_out_at, p.override_note, p.overridden_by_user_id, p.overridden_at, editor.display_name AS editor_name';
+        $editorJoin = ' LEFT JOIN users editor ON editor.id = p.overridden_by_user_id';
+    }
+    $stmt = $db->prepare(
+        'SELECT p.id, p.user_id, p.clock_in_at, p.clock_out_at, u.display_name, r.slug AS role_slug'
+        . $extra . '
+         FROM time_clock_punches p
+         JOIN users u ON u.id = p.user_id
+         LEFT JOIN roles r ON r.id = u.role_id'
+        . $editorJoin . '
+         WHERE p.clock_in_at >= ? AND p.clock_in_at < ?
+         ORDER BY p.clock_in_at ASC, u.display_name ASC'
+    );
+    $stmt->execute([$start, $end]);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    if (!is_array($rows)) {
+        return [];
+    }
+    $kept = [];
+    foreach ($rows as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $inTs = strtotime((string)($row['clock_in_at'] ?? ''));
+        if ($inTs === false || bakery_time_clock_operating_day($inTs) !== $date) {
+            continue;
+        }
+        $kept[] = $row;
+    }
+    return $kept;
+}
+
+function bakery_time_clock_csv_cell(string $value): string
+{
+    if ($value !== '' && preg_match('/^[=+\-@]/', $value) === 1) {
+        $value = "'" . $value;
+    }
+    if (str_contains($value, '"') || str_contains($value, ',') || str_contains($value, "\n") || str_contains($value, "\r")) {
+        return '"' . str_replace('"', '""', $value) . '"';
+    }
+    return $value;
+}
+
+/**
+ * Weekly payroll CSV. Managers and administrators only.
+ * Unreviewed estimates are listed and left out of the hours total.
+ *
+ * @return array{status: int, body: string, filename: string}
+ */
+function bakery_time_clock_payroll_csv(PDO $db, string $role, string $week, ?int $now = null): array
+{
+    if (!in_array($role, ['administrator', 'manager'], true)) {
+        return ['status' => 403, 'body' => '', 'filename' => ''];
+    }
+    $monday = bakery_time_clock_week_monday($week, $now);
+    $sunday = date('Y-m-d', strtotime($monday . ' +6 days'));
+    $filename = 'payroll-' . $monday . '.csv';
+    $header = [
+        bakery_t('time_clock.csv_person'),
+        bakery_t('time_clock.csv_role'),
+        bakery_t('time_clock.csv_day'),
+        bakery_t('time_clock.csv_in'),
+        bakery_t('time_clock.csv_out'),
+        bakery_t('time_clock.csv_hours'),
+        bakery_t('time_clock.csv_flags'),
+    ];
+    $lines = [implode(',', array_map('bakery_time_clock_csv_cell', $header))];
+    if (!bakery_time_clock_ready($db)) {
+        $lines[] = implode(',', array_map('bakery_time_clock_csv_cell', [
+            bakery_t('time_clock.csv_total'),
+            '',
+            '',
+            '',
+            '',
+            '0.00',
+            '',
+        ]));
+        return ['status' => 200, 'body' => implode("\n", $lines) . "\n", 'filename' => $filename];
+    }
+    $now = $now ?? time();
+    $start = date('Y-m-d', strtotime($monday . ' -1 day')) . ' 18:00:00';
+    $end = date('Y-m-d', strtotime($sunday . ' +1 day')) . ' 18:00:00';
+    $extra = '';
+    $editorJoin = '';
+    if (bakery_time_clock_overrides_ready($db)) {
+        $extra = ', p.override_note, p.overridden_by_user_id, p.overridden_at, editor.display_name AS editor_name';
+        $editorJoin = ' LEFT JOIN users editor ON editor.id = p.overridden_by_user_id';
+    }
+    $stmt = $db->prepare(
+        'SELECT p.id, p.user_id, p.clock_in_at, p.clock_out_at, u.display_name, r.slug AS role_slug'
+        . $extra . '
+         FROM time_clock_punches p
+         JOIN users u ON u.id = p.user_id
+         LEFT JOIN roles r ON r.id = u.role_id'
+        . $editorJoin . '
+         WHERE p.clock_in_at >= ? AND p.clock_in_at < ?
+         ORDER BY u.display_name ASC, p.clock_in_at ASC'
+    );
+    $stmt->execute([$start, $end]);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $totalMinutes = 0;
+    $unreviewed = 0;
+    foreach (is_array($rows) ? $rows : [] as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $inTs = strtotime((string)($row['clock_in_at'] ?? ''));
+        if ($inTs === false) {
+            continue;
+        }
+        $day = bakery_time_clock_operating_day($inTs);
+        if ($day < $monday || $day > $sunday) {
+            continue;
+        }
+        $row['flags'] = bakery_time_clock_flags($row, $now);
+        $outRaw = $row['clock_out_at'] ?? null;
+        $open = $outRaw === null || $outRaw === '';
+        $counted = !$open && bakery_time_clock_counts_for_payroll($row, $now);
+        $minutes = bakery_time_clock_minutes(
+            (string)$row['clock_in_at'],
+            $open ? null : (string)$outRaw,
+            $now
+        );
+        $hours = $counted ? number_format($minutes / 60, 2, '.', '') : '';
+        if ($counted) {
+            $totalMinutes += $minutes;
+        } else {
+            $unreviewed++;
+        }
+        $flagBits = [];
+        if ($open) {
+            $flagBits[] = bakery_t('time_clock.still_in');
+        }
+        if (!$counted) {
+            $flagBits[] = bakery_t('time_clock.needs_review');
+        }
+        if (bakery_time_clock_is_estimated($row) && !bakery_time_clock_manager_decided($row)) {
+            $flagBits[] = bakery_t('time_clock.flag_estimated');
+        }
+        $editor = trim((string)($row['editor_name'] ?? ''));
+        if ($editor !== '') {
+            $flagBits[] = bakery_time_clock_changed_by_label($editor);
+        }
+        $roleSlug = (string)($row['role_slug'] ?? '');
+        $roleLabel = function_exists('bakery_navigation_role_label')
+            ? bakery_navigation_role_label($roleSlug)
+            : $roleSlug;
+        $lines[] = implode(',', array_map('bakery_time_clock_csv_cell', [
+            (string)($row['display_name'] ?? ''),
+            $roleLabel,
+            $day,
+            (string)$row['clock_in_at'],
+            $outRaw !== null && $outRaw !== '' ? (string)$outRaw : '',
+            $hours,
+            implode('; ', $flagBits),
+        ]));
+    }
+    $lines[] = implode(',', array_map('bakery_time_clock_csv_cell', [
+        bakery_t('time_clock.csv_total'),
+        '',
+        '',
+        '',
+        '',
+        number_format($totalMinutes / 60, 2, '.', ''),
+        '',
+    ]));
+    $lines[] = implode(',', array_map('bakery_time_clock_csv_cell', [
+        bakery_t('time_clock.csv_unreviewed'),
+        '',
+        '',
+        '',
+        '',
+        (string)$unreviewed,
+        '',
+    ]));
+    return ['status' => 200, 'body' => implode("\n", $lines) . "\n", 'filename' => $filename];
 }

@@ -191,6 +191,12 @@ try {
             $orderItems[$item['daily_order_id']][] = $item;
         }
     }
+    $orderLocks = [];
+    if (!empty($dailyOrders) && function_exists('bakery_order_lock_states')) {
+        $orderLocks = bakery_order_lock_states($db, array_map('intval', array_column($dailyOrders, 'id')));
+    }
+    $dailyOrdersUser = function_exists('bakery_current_user') ? bakery_current_user() : null;
+    $dailyOrdersIsAdmin = (($dailyOrdersUser['role_slug'] ?? '') === 'administrator');
     
     // Product-level Pan Dulce standards are introduced by migration 012.
     // Fall back to the older dough-type table (or 12) during an upgrade.
@@ -274,6 +280,19 @@ try {
         }
         $skipUndoIds = bakery_daily_order_skip_undo_ids($db, $skipIds);
         $unassignedStops = bakery_daily_order_unassigned_stops($db, $selectedDate);
+        $unassignedIds = array_map(static function (array $stop): int {
+            return (int)$stop['daily_order_id'];
+        }, $unassignedStops);
+        if ($unassignedIds !== [] && function_exists('bakery_order_lock_states')) {
+            $orderLocks += bakery_order_lock_states($db, $unassignedIds);
+        }
+        $unassignedStops = array_values(array_filter(
+            $unassignedStops,
+            static function (array $stop) use ($orderLocks): bool {
+                $level = (string)($orderLocks[(int)$stop['daily_order_id']]['level'] ?? 'open');
+                return $level !== 'invoiced' && $level !== 'delivered';
+            }
+        ));
     } catch (Throwable $skipListError) {
         error_log('daily order skip list: ' . $skipListError->getMessage());
     }
@@ -912,7 +931,11 @@ $summary = $demandSummaryAll['summary'];
                                     }
                                     $reviewUndo = $reviewPositive === 0 && !empty($skipUndoIds[(int)$rc['daily_order_id']]);
                                 ?>
-                                <?php if ($reviewPositive > 0 || $reviewUndo): ?>
+                                <?php
+                                    $reviewLock = $orderLocks[(int)$rc['daily_order_id']] ?? ['level' => 'open'];
+                                    $reviewLockLevel = (string)($reviewLock['level'] ?? 'open');
+                                ?>
+                                <?php if ($reviewLockLevel === 'open' && ($reviewPositive > 0 || $reviewUndo)): ?>
                                     <?php daily_orders_render_skip_button(
                                         (int)$rc['daily_order_id'],
                                         (string)$rc['customer_name'],
@@ -924,10 +947,10 @@ $summary = $demandSummaryAll['summary'];
                                    href="<?= htmlspecialchars(daily_orders_filter_url($selectedDate, $selectedDriverId, $selectedZone, $groupBy, array_merge($filterExtra, ['view' => 'edit', 'review' => 'all']))) ?>#order-<?= (int)$rc['daily_order_id'] ?>">
                                     Edit dated order
                                 </a>
-                                <?php if ($rc['state'] === 'empty_daily'): ?>
+                                <?php if ($rc['state'] === 'empty_daily' && $reviewLockLevel !== 'invoiced'): ?>
                                     <button type="button"
                                             class="btn btn-small btn-outline-danger"
-                                            onclick="removeDatedOrder(<?= (int)$rc['daily_order_id'] ?>, <?= bakery_json_for_attr($rc['customer_name']) ?>)">
+                                            onclick="removeDatedOrder(<?= (int)$rc['daily_order_id'] ?>, <?= bakery_json_for_attr($rc['customer_name']) ?>, false, <?= $reviewLockLevel === 'delivered' ? 'true' : 'false' ?>)">
                                         Remove dated order
                                     </button>
                                 <?php endif; ?>
@@ -986,6 +1009,10 @@ $summary = $demandSummaryAll['summary'];
                     $orderReview = $reviewByOrderId[(int)$order['id']] ?? null;
                     $orderState = $orderReview['state'] ?? 'one_off';
                     $isAdvanced = !empty($orderReview['is_advanced']) || bakery_demand_review_is_advanced_status($order['status'], null);
+                    $orderLock = $orderLocks[(int)$order['id']] ?? ['locked' => false, 'level' => 'open', 'reason' => ''];
+                    $orderLockLevel = (string)($orderLock['level'] ?? 'open');
+                    $orderInvoiced = $orderLockLevel === 'invoiced';
+                    $orderDelivered = $orderLockLevel === 'delivered';
                     $standingByProduct = [];
                     if ($orderReview) {
                         foreach ($orderReview['line_map'] as $line) {
@@ -1023,7 +1050,7 @@ $summary = $demandSummaryAll['summary'];
                                 }
                                 $skipUndo = $skipPositive === 0 && !empty($skipUndoIds[(int)$order['id']]);
                             ?>
-                            <?php if (($orderItems[$order['id']] ?? []) !== [] && ($skipPositive > 0 || $skipUndo)): ?>
+                            <?php if (!$orderInvoiced && !$orderDelivered && ($orderItems[$order['id']] ?? []) !== [] && ($skipPositive > 0 || $skipUndo)): ?>
                                 <?php daily_orders_render_skip_button(
                                     (int)$order['id'],
                                     (string)$order['customer_name'],
@@ -1041,7 +1068,15 @@ $summary = $demandSummaryAll['summary'];
                     </div>
                     
                     <div class="order-body">
-                        <?php if ($isAdvanced): ?>
+                        <?php if ($orderDelivered): ?>
+                            <div class="demand-ops-warning compact-warning order-lock-warn">
+                                <?= htmlspecialchars(bakery_order_lock_text('order_lock.delivered_warn', 'Delivered: the price stays as delivered.')) ?>
+                            </div>
+                        <?php elseif ($orderInvoiced): ?>
+                            <div class="demand-ops-warning compact-warning order-lock-warn">
+                                <?= htmlspecialchars(bakery_order_lock_text('order_lock.invoiced_readonly', 'This order is invoiced. Lines stay as billed. Request a credit to change the amount.')) ?>
+                            </div>
+                        <?php elseif ($isAdvanced): ?>
                             <div class="demand-ops-warning compact-warning">
                                 This dated order appears progressed in production/delivery
                                 (<?= htmlspecialchars(str_replace('_', ' ', $order['status'])) ?>).
@@ -1093,6 +1128,9 @@ $summary = $demandSummaryAll['summary'];
                                                     <?php endif; ?>
                                                 </td>
                                                 <td>
+                                                    <?php if ($orderInvoiced): ?>
+                                                        <strong><?= (int)$item['quantity'] ?></strong>
+                                                    <?php else: ?>
                                                     <input type="number" 
                                                            value="<?= $item['quantity'] ?>" 
                                                            min="0" 
@@ -1100,6 +1138,7 @@ $summary = $demandSummaryAll['summary'];
                                                            data-line-id="<?= (int)$item['id'] ?>"
                                                            title="Edits the dated daily order for <?= htmlspecialchars($selectedDate) ?> only"
                                                            onchange="updateQuantity(<?= $item['id'] ?>, this.value, <?= $isAdvanced ? 'true' : 'false' ?>)">
+                                                    <?php endif; ?>
                                                 </td>
                                                 <td>
                                                     <?php if ($item['delivered_quantity'] === null): ?>
@@ -1114,7 +1153,9 @@ $summary = $demandSummaryAll['summary'];
                                                         $lineReason = (string)($item['no_charge_reason'] ?? '');
                                                         $canMarkNoCharge = function_exists('bakery_order_line_no_charge_ready')
                                                             && bakery_order_line_no_charge_ready($db)
-                                                            && empty($order['delivery_confirmed_at']);
+                                                            && empty($order['delivery_confirmed_at'])
+                                                            && !$orderInvoiced
+                                                            && !$orderDelivered;
                                                     ?>
                                                     <?php if ($lineNoCharge): ?>
                                                         <span class="source-tag"><?= htmlspecialchars(bakery_t('no_charge.label')) ?></span>
@@ -1148,7 +1189,12 @@ $summary = $demandSummaryAll['summary'];
                                                 </td>
                                                 <td data-line-total="<?= (int)$item['id'] ?>">$<?= number_format((float)$item['line_total'], 2) ?></td>
                                                 <td>
-                                                    <?php if ($removedForDay): ?>
+                                                    <?php if ($orderInvoiced && (int)($item['is_store_credit'] ?? 0) !== 1): ?>
+                                                        <button type="button" class="btn btn-small btn-outline order-lock-credit"
+                                                                onclick="requestOrderCredit(<?= (int)$order['id'] ?>, <?= (int)$item['product_id'] ?>, <?= (int)($item['delivered_quantity'] ?? $item['quantity']) ?>)">
+                                                            <?= htmlspecialchars(bakery_order_lock_text('order_lock.request_credit', 'Request credit')) ?>
+                                                        </button>
+                                                    <?php elseif ($removedForDay): ?>
                                                         <button type="button" class="btn btn-small btn-outline"
                                                                 onclick="updateQuantity(<?= (int)$item['id'] ?>, <?= (int)$standingQty ?>, <?= $isAdvanced ? 'true' : 'false' ?>)">
                                                             <?= htmlspecialchars(bakery_t('ux.daily_orders.undo_removal')) ?>
@@ -1197,11 +1243,15 @@ $summary = $demandSummaryAll['summary'];
                         <?php else: ?>
                             <div class="empty-order-shell">
                                 <p class="muted">This dated order has no line items yet.</p>
+                                <?php if ($orderInvoiced): ?>
+                                    <p class="muted"><?= htmlspecialchars(bakery_order_lock_text('order_lock.invoiced_kept', 'This invoiced order was kept. Request a credit to change it.')) ?></p>
+                                <?php else: ?>
                                 <button type="button"
                                         class="btn btn-small btn-outline-danger"
-                                        onclick="removeDatedOrder(<?= (int)$order['id'] ?>, <?= bakery_json_for_attr($order['customer_name']) ?>)">
+                                        onclick="removeDatedOrder(<?= (int)$order['id'] ?>, <?= bakery_json_for_attr($order['customer_name']) ?>, false, <?= $orderDelivered ? 'true' : 'false' ?>)">
                                     Remove dated order
                                 </button>
+                                <?php endif; ?>
                             </div>
                         <?php endif; ?>
                         
@@ -1222,6 +1272,7 @@ $summary = $demandSummaryAll['summary'];
                                 </span>
                                 <?php endif; ?>
                             </div>
+                            <?php if (!$orderInvoiced): ?>
                             <div class="control-group">
                                 <label>Add product to this date only:</label>
                                 <div class="add-product-controls">
@@ -1236,20 +1287,25 @@ $summary = $demandSummaryAll['summary'];
                                                 <?= htmlspecialchars($product['name']) ?> ($<?= $product['price'] ?>)</option>
                                         <?php endforeach; ?>
                                     </select>
+                                    <?php if (!$orderDelivered): ?>
                                     <select class="pan-dulce-multiplier" id="panMultiplier_<?= $order['id'] ?>" onchange="setPanDulceQuantity(<?= $order['id'] ?>)" title="Pan Dulce amount">
                                         <option value="1">1×</option>
                                         <option value="1.5">1.5×</option>
                                         <option value="2">2×</option>
                                     </select>
+                                    <?php endif; ?>
                                     <input type="number" class="quantity-input" placeholder="Qty" id="newQty_<?= $order['id'] ?>">
+                                    <?php if (!$orderDelivered): ?>
                                     <label class="source-tag">
                                         <input type="checkbox" id="newNoCharge_<?= (int)$order['id'] ?>">
                                         <?= htmlspecialchars(bakery_t('no_charge.mark')) ?>
                                     </label>
+                                    <?php endif; ?>
                                     <button class="btn btn-primary" onclick="addItem(<?= $order['id'] ?>, <?= $isAdvanced ? 'true' : 'false' ?>)">Add</button>
                                 </div>
                                 <small class="pan-dulce-note">Adds to the dated order for <?= htmlspecialchars($selectedDate) ?> only. Leave product blank and choose 1× / 1.5× / 2× to add the full Pan Dulce suite, or pick one product to add a single line.</small>
                             </div>
+                            <?php endif; ?>
                         </div>
                     </div>
                 </div>
@@ -1520,9 +1576,21 @@ $summary = $demandSummaryAll['summary'];
 
 .quantity-input {
     width: 80px;
-    padding: 5px;
+    min-height: 44px;
+    padding: 8px;
+    font-size: 16px;
     border: 1px solid #e8dcc5;
     border-radius: 3px;
+}
+
+.order-lock-warn {
+    font-size: 16px;
+}
+
+.order-lock-credit {
+    min-height: 44px;
+    min-width: 44px;
+    font-size: 16px;
 }
 
 .order-controls {
@@ -2154,6 +2222,10 @@ const skipDayAdvanced = <?= json_encode(bakery_t('daily_orders.skip_advanced_con
 const skipDayError = <?= json_encode(bakery_t('daily_orders.skip_day_error'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
 const skipUnassignedDone = <?= json_encode(bakery_t('daily_orders.skip_unassigned_done'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
 const skipUnassignedLeft = <?= json_encode(bakery_t('daily_orders.skip_unassigned_left'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+const orderLockAdminReason = <?= json_encode(bakery_order_lock_text('order_lock.delete_reason_prompt', 'Type a reason to remove this delivered order.'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+const orderLockCreditPieces = <?= json_encode(bakery_order_lock_text('order_lock.credit_pieces', 'How many pieces should be credited?'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+const orderLockCreditReason = <?= json_encode(bakery_order_lock_text('order_lock.credit_reason', 'Why is this credit needed?'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+const dailyOrdersIsAdmin = <?= $dailyOrdersIsAdmin ? 'true' : 'false' ?>;
 
 function skipDatedDay(button) {
     if (!button || button.disabled) {
@@ -2507,17 +2579,29 @@ function generateWeekFromStanding() {
     });
 }
 
-function removeDatedOrder(orderId, customerName, confirmDelivered) {
+function removeDatedOrder(orderId, customerName, confirmDelivered, isDelivered) {
     const label = customerName ? (' for ' + customerName) : '';
     if (confirmDelivered !== true && !confirm('Remove the empty dated order' + label + ' on ' + selectedOrderDate + '? Standing forecast is not affected. This cannot be undone.')) {
         return;
     }
 
+    let reason = '';
+    if (isDelivered === true || confirmDelivered === true) {
+        if (!dailyOrdersIsAdmin) {
+            alert(<?= json_encode(bakery_order_lock_text('order_lock.admin_only_delete', 'Only an administrator can remove a delivered order.'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>);
+            return;
+        }
+        reason = prompt(orderLockAdminReason) || '';
+        if (!reason.trim()) {
+            return;
+        }
+    }
+
     let body = 'action=remove_order'
         + '&order_id=' + orderId
         + '&date=' + encodeURIComponent(selectedOrderDate);
-    if (confirmDelivered === true) {
-        body += '&confirm_delivered=1';
+    if (confirmDelivered === true || isDelivered === true) {
+        body += '&confirm_delivered=1&reason=' + encodeURIComponent(reason.trim());
     }
 
     fetch('daily_orders.php', {
@@ -2530,10 +2614,7 @@ function removeDatedOrder(orderId, customerName, confirmDelivered) {
         if (data.success) {
             location.reload();
         } else if (data.requires_delivered_confirmation) {
-            const statusLabel = data.status === 'invoiced' ? 'invoiced' : 'delivered';
-            if (confirm('This order is marked ' + statusLabel + '. Remove it anyway?')) {
-                removeDatedOrder(orderId, customerName, true);
-            }
+            removeDatedOrder(orderId, customerName, true, true);
         } else {
             alert('Error: ' + (data.error || 'Unable to remove dated order'));
         }
@@ -2543,30 +2624,77 @@ function removeDatedOrder(orderId, customerName, confirmDelivered) {
 
 function clearSelectedDay() {
     const date = selectedOrderDate;
-    if (!confirm('Clear all dated daily orders for ' + date + '? Standing forecast is not affected. This cannot be undone.')) return;
+    if (!confirm('Clear all dated daily orders for ' + date + '? Standing forecast is not affected. Invoiced orders stay. This cannot be undone.')) return;
 
-    clearSelectedDayRequest(date, false);
+    clearSelectedDayRequest(date, false, '');
 }
 
-function clearSelectedDayRequest(date, confirmDelivered) {
+function clearSelectedDayRequest(date, confirmDelivered, reason) {
     fetch('daily_orders.php', {
         method: 'POST',
         headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: 'action=clear_day&date=' + encodeURIComponent(date) + '&confirm_delivered=' + (confirmDelivered ? '1' : '0')
+        body: 'action=clear_day&date=' + encodeURIComponent(date)
+            + '&confirm_delivered=' + (confirmDelivered ? '1' : '0')
+            + '&reason=' + encodeURIComponent(reason || '')
     })
     .then(response => response.json())
     .then(data => {
         if (data.requires_delivered_confirmation) {
-            const message = 'This day includes ' + data.delivered_count + ' delivered/invoiced order(s).\n\n' +
-                'Confirm again to permanently delete those orders and all associated delivery history and photos.';
-            if (confirm(message)) clearSelectedDayRequest(date, true);
+            if (!dailyOrdersIsAdmin) {
+                alert(<?= json_encode(bakery_order_lock_text('order_lock.admin_only_delete', 'Only an administrator can remove a delivered order.'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>);
+                return;
+            }
+            const typed = prompt(orderLockAdminReason) || '';
+            if (!typed.trim()) {
+                return;
+            }
+            clearSelectedDayRequest(date, true, typed.trim());
             return;
         }
         if (data.success) {
-            alert('Cleared ' + data.deleted_count + ' daily order(s).');
+            let message = data.message || ('Cleared ' + data.deleted_count + ' daily order(s).');
+            if (window.BakeryUI && typeof BakeryUI.toast === 'function') {
+                BakeryUI.toast(message);
+            } else {
+                alert(message);
+            }
             location.reload();
         } else {
             alert('Error: ' + (data.error || 'Unable to clear orders'));
+        }
+    })
+    .catch(error => alert('Error: ' + error.message));
+}
+
+function requestOrderCredit(orderId, productId, deliveredQty) {
+    const raw = prompt(orderLockCreditPieces, '1');
+    if (raw === null) {
+        return;
+    }
+    const pieces = parseInt(raw, 10);
+    if (!pieces || pieces <= 0) {
+        return;
+    }
+    const description = prompt(orderLockCreditReason) || '';
+    fetch('daily_orders.php', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: 'action=request_credit&order_id=' + encodeURIComponent(orderId)
+            + '&product_id=' + encodeURIComponent(productId)
+            + '&credit_pieces=' + encodeURIComponent(pieces)
+            + '&description=' + encodeURIComponent(description)
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            const message = data.message || '';
+            if (window.BakeryUI && typeof BakeryUI.toast === 'function') {
+                BakeryUI.toast(message);
+            } else {
+                alert(message);
+            }
+        } else {
+            alert('Error: ' + (data.error || 'Unable to request credit'));
         }
     })
     .catch(error => alert('Error: ' + error.message));
@@ -2750,6 +2878,10 @@ function addItem(orderId, isAdvanced) {
     const multiplier = multiplierSelect ? multiplierSelect.value : '1';
 
     if (!productId) {
+        if (!multiplierSelect) {
+            alert('Please enter a quantity');
+            return;
+        }
         applyPanDulceStandardToOrder(orderId, multiplier, isAdvanced);
         return;
     }

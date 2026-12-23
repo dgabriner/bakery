@@ -419,6 +419,23 @@ foreach ($priceKeys as $key) {
 }
 $assert($missingEs === [], 'Spanish has every ingredient_prices key (' . implode(', ', $missingEs) . ')');
 
+echo "\n=== Receive can write a price-history row ===\n";
+require_once $root . '/includes/ingredient_stock.php';
+$stockMigration = $root . '/database/schema/136_ingredient_stock_fields.sql';
+if (!column_exists($db, 'ingredients', 'counted_at') && is_readable($stockMigration)) {
+    bakery_run_sql_file($db, $stockMigration);
+    bakery_forget_column_exists('ingredients', 'counted_at');
+}
+$recvFlour = $prefix . 'recv-flour';
+$insert->execute([$recvFlour, 'kg', 0, 10, 4, 'Molino']);
+$recvFlourId = (int)$db->lastInsertId();
+$db->prepare('UPDATE ingredients SET package_size = 25 WHERE id = ?')->execute([$recvFlourId]);
+$priceCountBefore = (int)$db->query('SELECT COUNT(*) FROM ingredient_price_history WHERE ingredient_id = ' . $recvFlourId)->fetchColumn();
+$recvResult = bakery_ingredient_stock_receive($db, $recvFlourId, 3.0, (int)$enteredBy, 40.0);
+$near(75, $recvResult['quantity_on_hand'] ?? -1, 'receive 3 bags of 25 kg flour stores 75 kg');
+$priceCountAfter = (int)$db->query('SELECT COUNT(*) FROM ingredient_price_history WHERE ingredient_id = ' . $recvFlourId)->fetchColumn();
+$assert($priceCountAfter === $priceCountBefore + 1, 'receive with a price writes one price-history row');
+
 $cleanup->execute([$prefix . '%']);
 
 echo $fail . " failed\n";

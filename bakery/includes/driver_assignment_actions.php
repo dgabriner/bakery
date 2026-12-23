@@ -8,6 +8,8 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/route_load.php';
+require_once __DIR__ . '/driver_assignments.php';
+require_once __DIR__ . '/common_functions.php';
 
 function bakery_driver_assignment_action_assign_orders(PDO $db, array $input, ?array $user = null): array
 {
@@ -140,55 +142,160 @@ function bakery_driver_assignment_action_transfer_assignments(PDO $db, array $in
 
 function bakery_driver_assignment_action_save_as_standing_route(PDO $db, array $input, ?array $user = null): array
 {
-    $deliveryDate = $input['delivery_date'];
-    $dayOfWeek = (int) date('N', strtotime((string)$deliveryDate));
-    $stmt = $db->prepare(" 
+    $deliveryDate = bakery_driver_validate_delivery_date((string)($input['delivery_date'] ?? ''));
+    $dayOfWeek = bakery_standing_day_from_date($deliveryDate);
+    $stmt = $db->prepare("
         SELECT doa.driver_id, do.customer_id, doa.route_order
         FROM daily_order_assignments doa
         JOIN daily_orders do ON do.id = doa.daily_order_id
         WHERE doa.delivery_date = ? AND do.order_date = ?
+          AND COALESCE(doa.delivery_status, 'pending') <> 'cancelled'
         ORDER BY doa.driver_id, doa.route_order, do.customer_id
     ");
     $stmt->execute([$deliveryDate, $deliveryDate]);
-    $currentRoute = $stmt->fetchAll();
-    if (empty($currentRoute)) {
-        throw new Exception('There are no dated route assignments to save for this day.');
+    $currentRoute = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    if ($currentRoute === []) {
+        throw new RuntimeException('There are no dated route assignments to save for this day.');
     }
 
+    require_once __DIR__ . '/standing_route_analysis.php';
+
+    $daySql = $dayOfWeek === 7 ? 'day_of_week IN (0, 7)' : 'day_of_week = ?';
+    $dayParams = $dayOfWeek === 7 ? [] : [$dayOfWeek];
+    $keptStmt = $db->prepare(
+        "SELECT driver_id, customer_id, route_order
+         FROM standing_routes
+         WHERE $daySql
+         ORDER BY driver_id, COALESCE(route_order, 2147483647), customer_id"
+    );
+    $keptStmt->execute($dayParams);
+    $standingBefore = $keptStmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $todayCustomers = [];
+    $todayByDriver = [];
+    foreach ($currentRoute as $stop) {
+        $customerId = (int)$stop['customer_id'];
+        $driverId = (int)$stop['driver_id'];
+        $todayCustomers[$customerId] = true;
+        $todayByDriver[$driverId][] = $customerId;
+    }
+
+    $keptByDriver = [];
+    foreach ($standingBefore as $row) {
+        $customerId = (int)$row['customer_id'];
+        if (isset($todayCustomers[$customerId])) {
+            continue;
+        }
+        $keptByDriver[(int)$row['driver_id']][] = $customerId;
+    }
+
+    $savedCount = 0;
+    $skippedCount = 0;
     $db->beginTransaction();
     try {
-        if ($dayOfWeek === 7) {
-            $db->prepare('DELETE FROM standing_routes WHERE day_of_week IN (0, 7)')->execute();
-        } else {
-            $db->prepare('DELETE FROM standing_routes WHERE day_of_week = ?')->execute([$dayOfWeek]);
+        foreach ($currentRoute as $stop) {
+            $customerId = (int)$stop['customer_id'];
+            $driverId = (int)$stop['driver_id'];
+            $driverRow = bakery_get_driver_by_id($db, $driverId);
+            $archived = is_array($driverRow) && (int)($driverRow['archived'] ?? 0) === 1;
+            $allowed = !function_exists('bakery_sfb_ops_customer_allowed')
+                || bakery_sfb_ops_customer_allowed($db, $customerId);
+            if ($archived || !$allowed) {
+                $skippedCount++;
+                if (isset($todayByDriver[$driverId])) {
+                    $todayByDriver[$driverId] = array_values(array_filter(
+                        $todayByDriver[$driverId],
+                        static fn(int $id): bool => $id !== $customerId
+                    ));
+                }
+                continue;
+            }
+            bakery_standing_route_save($db, $customerId, $driverId, $dayOfWeek);
+            $savedCount++;
         }
 
-        $insertRoute = $db->prepare(" 
-            INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order)
-            VALUES (?, ?, ?, ?)
-        ");
-        $nextOrderByDriver = [];
-        foreach ($currentRoute as $stop) {
-            $driverId = (int)$stop['driver_id'];
-            $nextOrderByDriver[$driverId] = ($nextOrderByDriver[$driverId] ?? 0) + 1;
-            $insertRoute->execute([
-                $dayOfWeek,
-                $driverId,
-                (int)$stop['customer_id'],
-                $nextOrderByDriver[$driverId],
-            ]);
+        $afterStmt = $db->prepare(
+            "SELECT driver_id, customer_id
+             FROM standing_routes
+             WHERE $daySql"
+        );
+        $afterStmt->execute($dayParams);
+        $standingAfter = [];
+        foreach ($afterStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $standingAfter[(int)$row['driver_id']][] = (int)$row['customer_id'];
+        }
+
+        $orderDrivers = array_unique(array_merge(array_keys($todayByDriver), array_keys($keptByDriver), array_keys($standingAfter)));
+        foreach ($orderDrivers as $driverId) {
+            $driverId = (int)$driverId;
+            if ($driverId <= 0) {
+                continue;
+            }
+            $currentIds = $standingAfter[$driverId] ?? [];
+            if ($currentIds === []) {
+                continue;
+            }
+            $saveIds = [];
+            foreach ($todayByDriver[$driverId] ?? [] as $customerId) {
+                if (in_array((int)$customerId, $currentIds, true) && !in_array((int)$customerId, $saveIds, true)) {
+                    $saveIds[] = (int)$customerId;
+                }
+            }
+            foreach ($keptByDriver[$driverId] ?? [] as $customerId) {
+                if (in_array((int)$customerId, $currentIds, true) && !in_array((int)$customerId, $saveIds, true)) {
+                    $saveIds[] = (int)$customerId;
+                }
+            }
+            foreach ($currentIds as $customerId) {
+                if (!in_array($customerId, $saveIds, true)) {
+                    $saveIds[] = $customerId;
+                }
+            }
+            bakery_standing_route_save_order($db, $driverId, $dayOfWeek, $saveIds);
         }
 
         $db->commit();
-
-        return [
-            'success' => true,
-            'message' => 'Saved ' . count($currentRoute) . ' stops as the recurring ' . date('l', strtotime($deliveryDate)) . ' route.',
-        ];
-    } catch (Exception $e) {
-        $db->rollBack();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
         throw $e;
     }
+
+    $keptCount = $skippedCount;
+    foreach ($keptByDriver as $ids) {
+        $keptCount += count($ids);
+    }
+    $dayName = bakery_driver_assignment_day_name($deliveryDate);
+    $doneFallback = (function_exists('bakery_locale') && bakery_locale() === 'es')
+        ? 'Se guardaron ' . $savedCount . ' paradas como la ruta habitual del ' . $dayName . '. Se conservaron ' . $keptCount . ' tiendas.'
+        : 'Saved ' . $savedCount . ' stops as the usual ' . $dayName . ' route. Kept ' . $keptCount . ' stores.';
+
+    return [
+        'success' => true,
+        'message' => bakery_route_load_text(
+            'driver_assignment.ui.save_weekday_done',
+            [
+                'count' => (string)$savedCount,
+                'day' => $dayName,
+                'kept' => (string)$keptCount,
+            ],
+            $doneFallback
+        ),
+        'saved_count' => $savedCount,
+        'kept_count' => $keptCount,
+    ];
+}
+
+function bakery_driver_assignment_day_name(string $deliveryDate): string
+{
+    $dayOfWeek = bakery_standing_day_from_date($deliveryDate);
+    $names = function_exists('bakery_day_names') ? bakery_day_names(false) : [];
+    $dayName = (string)($names[$dayOfWeek] ?? date('l', strtotime($deliveryDate)));
+    if (function_exists('bakery_locale') && bakery_locale() === 'es') {
+        $dayName = function_exists('mb_strtolower') ? mb_strtolower($dayName, 'UTF-8') : strtolower($dayName);
+    }
+    return $dayName;
 }
 
 function bakery_driver_assignment_action_sync_driver_route(PDO $db, array $input, ?array $user = null): array
@@ -385,12 +492,452 @@ function bakery_driver_assignment_action_remove_daily_order(PDO $db, array $inpu
     return ['success' => true, 'message' => $result['message']];
 }
 
+/**
+ * Goods pieces for dated orders, plus open special-order units. Credit lines do not count.
+ *
+ * @param list<int> $orderIds
+ * @return array<int,int> daily_order_id => pieces
+ */
+function bakery_driver_assignment_goods_pieces(PDO $db, array $orderIds): array
+{
+    $orderIds = array_values(array_unique(array_filter(array_map('intval', $orderIds), static fn(int $id): bool => $id > 0)));
+    $pieces = [];
+    foreach ($orderIds as $orderId) {
+        $pieces[$orderId] = 0;
+    }
+    if ($orderIds === [] || !table_exists($db, 'daily_order_items')) {
+        return $pieces;
+    }
+    require_once __DIR__ . '/order_goods.php';
+    $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
+    $stmt = $db->prepare(
+        "SELECT daily_order_id, COALESCE(SUM(CASE WHEN quantity > 0 THEN quantity ELSE 0 END), 0) AS pieces
+         FROM daily_order_items
+         WHERE daily_order_id IN ($placeholders)" . bakery_order_goods_only_sql($db) . '
+         GROUP BY daily_order_id'
+    );
+    $stmt->execute($orderIds);
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $pieces[(int)$row['daily_order_id']] = (int)$row['pieces'];
+    }
+    $specialPath = __DIR__ . '/special_orders.php';
+    if (is_file($specialPath)) {
+        require_once $specialPath;
+    }
+    if (function_exists('bakery_special_orders_ready') && bakery_special_orders_ready($db)) {
+        $special = $db->prepare(
+            "SELECT so.daily_order_id, COALESCE(SUM(sol.quantity), 0) AS units
+             FROM special_orders so
+             JOIN special_order_lines sol ON sol.special_order_id = so.id
+             WHERE so.daily_order_id IN ($placeholders) AND so.status = 'open' AND sol.quantity > 0
+             GROUP BY so.daily_order_id"
+        );
+        $special->execute($orderIds);
+        foreach ($special->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $orderId = (int)$row['daily_order_id'];
+            $pieces[$orderId] = ($pieces[$orderId] ?? 0) + (int)$row['units'];
+        }
+    }
+    return $pieces;
+}
+
+/**
+ * Why a dated order is not on a route, and which active driver to offer.
+ *
+ * @param list<array<string,mixed>> $unassignedOrders
+ * @param array<int, list<array<string,mixed>>> $stopsByDriver
+ * @return array{rows:list<array<string,mixed>>,hidden_zero:int}
+ */
+function bakery_driver_assignment_unrouted_board(
+    PDO $db,
+    string $deliveryDate,
+    array $unassignedOrders,
+    array $stopsByDriver
+): array {
+    $deliveryDate = bakery_driver_validate_delivery_date($deliveryDate);
+    $dayOfWeek = bakery_standing_day_from_date($deliveryDate);
+    $orderIds = [];
+    foreach ($unassignedOrders as $order) {
+        $orderIds[] = (int)($order['id'] ?? 0);
+    }
+    $piecesByOrder = bakery_driver_assignment_goods_pieces($db, $orderIds);
+
+    $visible = [];
+    $hiddenZero = 0;
+    foreach ($unassignedOrders as $order) {
+        $orderId = (int)($order['id'] ?? 0);
+        $pieces = (int)($piecesByOrder[$orderId] ?? 0);
+        if ($pieces <= 0) {
+            $hiddenZero++;
+            continue;
+        }
+        $order['pieces'] = $pieces;
+        $visible[] = $order;
+    }
+
+    $activeDrivers = bakery_get_drivers($db);
+    $activeById = [];
+    foreach ($activeDrivers as $driver) {
+        $activeById[(int)$driver['id']] = $driver;
+    }
+
+    $customerIds = [];
+    foreach ($visible as $order) {
+        $customerIds[] = (int)$order['customer_id'];
+    }
+    $customerIds = array_values(array_unique($customerIds));
+
+    $standingToday = [];
+    $standingAny = [];
+    $archivedName = [];
+    if ($customerIds !== []) {
+        $placeholders = implode(',', array_fill(0, count($customerIds), '?'));
+        $stand = $db->prepare(
+            "SELECT sr.customer_id, sr.day_of_week, sr.driver_id, d.name AS driver_name, COALESCE(d.archived, 0) AS archived
+             FROM standing_routes sr
+             LEFT JOIN drivers d ON d.id = sr.driver_id
+             WHERE sr.customer_id IN ($placeholders)"
+        );
+        $stand->execute($customerIds);
+        foreach ($stand->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $customerId = (int)$row['customer_id'];
+            $standingAny[$customerId] = true;
+            $routeDay = bakery_normalize_standing_day((int)$row['day_of_week']);
+            if ($routeDay !== $dayOfWeek) {
+                continue;
+            }
+            $standingToday[$customerId] = [
+                'driver_id' => (int)$row['driver_id'],
+                'driver_name' => (string)($row['driver_name'] ?? ''),
+                'archived' => (int)$row['archived'] === 1,
+            ];
+            if ((int)$row['archived'] === 1) {
+                $archivedName[(int)$row['driver_id']] = (string)($row['driver_name'] ?? '');
+            }
+        }
+    }
+
+    $removedBy = [];
+    if ($customerIds !== [] && table_exists($db, 'dated_route_removals')) {
+        $placeholders = implode(',', array_fill(0, count($customerIds), '?'));
+        $removed = $db->prepare(
+            "SELECT r.customer_id, r.removed_by_user_id, u.display_name
+             FROM dated_route_removals r
+             LEFT JOIN users u ON u.id = r.removed_by_user_id
+             WHERE r.delivery_date = ? AND r.customer_id IN ($placeholders)"
+        );
+        $removed->execute(array_merge([$deliveryDate], $customerIds));
+        foreach ($removed->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $removedBy[(int)$row['customer_id']] = trim((string)($row['display_name'] ?? ''));
+        }
+    }
+
+    $restored = [];
+    if ($customerIds !== [] && table_exists($db, 'operational_events')) {
+        $placeholders = implode(',', array_fill(0, count($customerIds), '?'));
+        $events = $db->prepare(
+            "SELECT DISTINCT customer_id
+             FROM operational_events
+             WHERE operational_date = ? AND event_type = 'standing_order_restored'
+               AND customer_id IN ($placeholders)"
+        );
+        $events->execute(array_merge([$deliveryDate], $customerIds));
+        foreach ($events->fetchAll(PDO::FETCH_COLUMN) as $customerId) {
+            $restored[(int)$customerId] = true;
+        }
+    }
+
+    $coords = [];
+    if ($customerIds !== []) {
+        $placeholders = implode(',', array_fill(0, count($customerIds), '?'));
+        $coordStmt = $db->prepare("SELECT id, latitude, longitude FROM customers WHERE id IN ($placeholders)");
+        $coordStmt->execute($customerIds);
+        foreach ($coordStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $coords[(int)$row['id']] = $row;
+        }
+    }
+
+    $model = bakery_route_load_model_maps($db);
+    $limit = (int)($model['settings']['max_stops'] ?? 15);
+    $GLOBALS['bakery_driver_assignment_route_model'] = $model;
+    $routeStops = [];
+    foreach ($stopsByDriver as $driverId => $stops) {
+        $routeStops[(int)$driverId] = [];
+        foreach ($stops as $stop) {
+            $routeStops[(int)$driverId][] = [
+                'customer_id' => (int)($stop['customer_id'] ?? 0),
+                'latitude' => $stop['latitude'] ?? null,
+                'longitude' => $stop['longitude'] ?? null,
+                'daily_order_id' => (int)($stop['id'] ?? $stop['daily_order_id'] ?? 0),
+            ];
+        }
+    }
+
+    $rows = [];
+    foreach ($visible as $order) {
+        $customerId = (int)$order['customer_id'];
+        $standing = $standingToday[$customerId] ?? null;
+        $reasonKey = 'no_standing';
+        $reasonParams = [];
+        $datedArchived = !empty($order['dated_driver_archived']);
+        if (array_key_exists($customerId, $removedBy)) {
+            $reasonKey = 'removed_prep';
+            $who = $removedBy[$customerId];
+            $reasonParams = ['name' => $who !== '' ? $who : bakery_route_load_text('driver_assignment.ui.someone', [], 'someone')];
+        } elseif ($datedArchived || (is_array($standing) && !empty($standing['archived']))) {
+            $reasonKey = 'driver_archived';
+            $reasonParams = ['name' => $datedArchived
+                ? (string)($order['dated_driver_name'] ?? '')
+                : (string)$standing['driver_name']];
+        } elseif (isset($restored[$customerId])) {
+            $reasonKey = 'skip_restored';
+        } elseif (!is_array($standing) && empty($standingAny[$customerId])) {
+            $reasonKey = 'new_store';
+        } elseif (!is_array($standing)) {
+            $reasonKey = 'no_standing';
+        } else {
+            $reasonKey = 'not_on_route';
+        }
+
+        $suggestId = 0;
+        $suggestName = '';
+        if (is_array($standing) && empty($standing['archived']) && isset($activeById[(int)$standing['driver_id']])) {
+            $suggestId = (int)$standing['driver_id'];
+            $suggestName = (string)$activeById[$suggestId]['name'];
+        } else {
+            $newStop = [
+                'customer_id' => $customerId,
+                'latitude' => $coords[$customerId]['latitude'] ?? ($order['latitude'] ?? null),
+                'longitude' => $coords[$customerId]['longitude'] ?? ($order['longitude'] ?? null),
+            ];
+            $bestAdded = null;
+            // Prefer drivers already working today (Delivery Manager's rule). Only
+            // when no route exists yet for the day does every active driver count.
+            $anyRouteToday = false;
+            foreach ($activeById as $activeDriverId => $unused) {
+                if (($routeStops[$activeDriverId] ?? []) !== []) {
+                    $anyRouteToday = true;
+                    break;
+                }
+            }
+            foreach ($activeById as $driverId => $driver) {
+                if ($anyRouteToday && ($routeStops[$driverId] ?? []) === []) {
+                    continue;
+                }
+                $insert = bakery_route_load_cheapest_insert($model, $routeStops[$driverId] ?? [], $newStop);
+                if ($bestAdded === null || $insert['added'] < $bestAdded || ($insert['added'] === $bestAdded && $driverId < $suggestId)) {
+                    $bestAdded = $insert['added'];
+                    $suggestId = (int)$driverId;
+                    $suggestName = (string)$driver['name'];
+                }
+            }
+        }
+
+        $currentStops = $suggestId > 0 ? count($routeStops[$suggestId] ?? []) : 0;
+        $nextStops = $currentStops + 1;
+        $rows[] = [
+            'order' => $order,
+            'reason_key' => $reasonKey,
+            'reason_params' => $reasonParams,
+            'suggest_driver_id' => $suggestId,
+            'suggest_driver_name' => $suggestName,
+            'next_stops' => $nextStops,
+            'limit' => $limit,
+            'limit_label' => $limit > 0 ? ($nextStops . '/' . $limit) : (string)$nextStops,
+        ];
+    }
+
+    return [
+        'rows' => $rows,
+        'hidden_zero' => $hiddenZero,
+    ];
+}
+
+/**
+ * Two cheapest stops to give away from each route over the stop limit.
+ *
+ * @param array<int, list<array<string,mixed>>> $stopsByDriver
+ * @return array<int, list<array{customer_id:int,customer_name:string,daily_order_id:int,added:int,to_driver_id:int,to_driver_name:string}>>
+ */
+function bakery_driver_assignment_giveaway_advice(PDO $db, string $deliveryDate, array $stopsByDriver): array
+{
+    $deliveryDate = bakery_driver_validate_delivery_date($deliveryDate);
+    $warnings = bakery_route_date_stop_limit_warnings($db, $deliveryDate);
+    if ($warnings === []) {
+        return [];
+    }
+    $limit = (int)(bakery_route_load_settings($db)['max_stops'] ?? 15);
+    $activeDrivers = bakery_get_drivers($db);
+    $activeById = [];
+    foreach ($activeDrivers as $driver) {
+        $activeById[(int)$driver['id']] = (string)$driver['name'];
+    }
+    $model = is_array($GLOBALS['bakery_driver_assignment_route_model'] ?? null)
+        ? $GLOBALS['bakery_driver_assignment_route_model']
+        : bakery_route_load_model_maps($db);
+    $routeStops = [];
+    foreach ($stopsByDriver as $driverId => $stops) {
+        $routeStops[(int)$driverId] = [];
+        foreach ($stops as $stop) {
+            $routeStops[(int)$driverId][] = [
+                'customer_id' => (int)($stop['customer_id'] ?? 0),
+                'customer_name' => (string)($stop['customer_name'] ?? ''),
+                'latitude' => $stop['latitude'] ?? null,
+                'longitude' => $stop['longitude'] ?? null,
+                'daily_order_id' => (int)($stop['id'] ?? $stop['daily_order_id'] ?? 0),
+                'delivery_status' => (string)($stop['delivery_status'] ?? 'pending'),
+            ];
+        }
+    }
+
+    $advice = [];
+    foreach ($routeStops as $driverId => $stops) {
+        if ($limit < 1 || count($stops) <= $limit) {
+            continue;
+        }
+        $scored = [];
+        foreach ($stops as $index => $stop) {
+            $status = (string)($stop['delivery_status'] ?? 'pending');
+            if (in_array($status, ['delivered', 'in_transit'], true)) {
+                continue;
+            }
+            $bestAdded = null;
+            $bestDriver = 0;
+            foreach ($activeById as $otherId => $otherName) {
+                if ((int)$otherId === (int)$driverId) {
+                    continue;
+                }
+                $insert = bakery_route_load_cheapest_insert($model, $routeStops[$otherId] ?? [], $stop);
+                if ($bestAdded === null || $insert['added'] < $bestAdded) {
+                    $bestAdded = $insert['added'];
+                    $bestDriver = (int)$otherId;
+                }
+            }
+            if ($bestDriver <= 0 || $bestAdded === null) {
+                continue;
+            }
+            $scored[] = [
+                'customer_id' => (int)$stop['customer_id'],
+                'customer_name' => (string)$stop['customer_name'],
+                'daily_order_id' => (int)$stop['daily_order_id'],
+                'added' => (int)$bestAdded,
+                'to_driver_id' => $bestDriver,
+                'to_driver_name' => (string)$activeById[$bestDriver],
+                'route_index' => $index,
+            ];
+        }
+        usort($scored, static function (array $a, array $b): int {
+            $added = $a['added'] <=> $b['added'];
+            if ($added !== 0) {
+                return $added;
+            }
+            return $a['customer_id'] <=> $b['customer_id'];
+        });
+        $advice[$driverId] = array_slice($scored, 0, 2);
+    }
+    return $advice;
+}
+
+/**
+ * Append one unrouted order, then reorder that driver's remaining stops so the
+ * new store sits at the cheapest insertion point.
+ *
+ * @return array{success:bool,message:string,stop_count:int,limit:int,limit_label:string,driver_name:string}
+ */
+function bakery_driver_assignment_action_assign_unrouted(PDO $db, array $input, ?array $user = null): array
+{
+    $driverId = (int)($input['driver_id'] ?? 0);
+    $deliveryDate = bakery_driver_validate_delivery_date((string)($input['delivery_date'] ?? ''));
+    $dailyOrderId = (int)($input['daily_order_id'] ?? 0);
+    if ($driverId <= 0 || $dailyOrderId <= 0) {
+        throw new RuntimeException('Pick a store and a driver.');
+    }
+
+    bakery_driver_assign_orders($db, $driverId, $deliveryDate, [
+        ['daily_order_id' => $dailyOrderId, 'route_order' => 0],
+    ], 'append');
+
+    $stmt = $db->prepare(
+        "SELECT doa.daily_order_id, do.customer_id, c.latitude, c.longitude, doa.delivery_status, doa.route_order
+         FROM daily_order_assignments doa
+         JOIN daily_orders do ON do.id = doa.daily_order_id
+         JOIN customers c ON c.id = do.customer_id
+         WHERE doa.driver_id = ? AND doa.delivery_date = ?
+           AND COALESCE(doa.delivery_status, 'pending') <> 'cancelled'
+         ORDER BY doa.route_order, doa.id"
+    );
+    $stmt->execute([$driverId, $deliveryDate]);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $newStop = null;
+    $wholeRoute = [];
+    $locked = ['delivered', 'in_transit', 'cancelled'];
+    foreach ($rows as $row) {
+        $stop = [
+            'customer_id' => (int)$row['customer_id'],
+            'latitude' => $row['latitude'],
+            'longitude' => $row['longitude'],
+            'daily_order_id' => (int)$row['daily_order_id'],
+            'delivery_status' => (string)($row['delivery_status'] ?? 'pending'),
+        ];
+        if ((int)$row['daily_order_id'] === $dailyOrderId) {
+            $newStop = $stop;
+            continue;
+        }
+        $wholeRoute[] = $stop;
+    }
+    if ($newStop !== null) {
+        $model = bakery_route_load_model_maps($db);
+        $insert = bakery_route_load_cheapest_insert($model, $wholeRoute, $newStop);
+        $ordered = $wholeRoute;
+        array_splice($ordered, (int)$insert['index'], 0, [$newStop]);
+        $movableIds = [];
+        foreach ($ordered as $stop) {
+            if (!in_array((string)$stop['delivery_status'], $locked, true)) {
+                $movableIds[] = (int)$stop['daily_order_id'];
+            }
+        }
+        if ($movableIds !== []) {
+            try {
+                bakery_driver_reorder_remaining_stops($db, $driverId, $deliveryDate, $movableIds);
+            } catch (Throwable $reorderError) {
+                error_log('driver assignment add reorder: ' . $reorderError->getMessage());
+            }
+        }
+    }
+
+    $driver = bakery_get_driver_by_id($db, $driverId);
+    $driverName = (string)($driver['name'] ?? '');
+    $storeName = '';
+    $storeStmt = $db->prepare(
+        'SELECT c.name FROM daily_orders do JOIN customers c ON c.id = do.customer_id WHERE do.id = ?'
+    );
+    $storeStmt->execute([$dailyOrderId]);
+    $storeName = (string)$storeStmt->fetchColumn();
+    $stopCount = bakery_driver_dated_stop_count($db, $driverId, $deliveryDate);
+    $limit = (int)(bakery_route_load_settings($db)['max_stops'] ?? 15);
+
+    return [
+        'success' => true,
+        'message' => bakery_route_load_text(
+            'driver_assignment.ui.assigned_one',
+            ['store' => $storeName, 'driver' => $driverName],
+            'Put ' . $storeName . ' on ' . $driverName . '\'s route'
+        ),
+        'stop_count' => $stopCount,
+        'limit' => $limit,
+        'limit_label' => $limit > 0 ? ($stopCount . '/' . $limit) : (string)$stopCount,
+        'driver_name' => $driverName,
+    ];
+}
+
 function bakery_driver_assignment_dispatch(PDO $db, array $input, ?array $user = null): array
 {
     $action = (string)($input['action'] ?? '');
     switch ($action) {
         case 'assign_orders':
             return bakery_driver_assignment_action_assign_orders($db, $input, $user);
+        case 'assign_unrouted':
+            return bakery_driver_assignment_action_assign_unrouted($db, $input, $user);
         case 'get_optimized_route':
             return bakery_driver_assignment_action_get_optimized_route($db, $input, $user);
         case 'update_delivery_time':

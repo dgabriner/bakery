@@ -2,7 +2,8 @@
 /**
  * Integrated Materials / Ingredient Planner.
  *
- * Orders → Production Plan → Required Batches → Ingredient Requirements → Stock → Purchase hints
+ * Bake list → formula grams per piece → ingredient needs → reported stock → purchase hints.
+ * Estimates only. Does not write stock or create purchase orders.
  */
 define('ACCESS_ALLOWED', true);
 require_once 'includes/config.php';
@@ -11,18 +12,25 @@ require_once 'includes/product_inventory.php';
 require_once 'includes/ingredient_requirements.php';
 require_once 'includes/ingredient_purchase_notes.php';
 require_once 'includes/operational_exceptions.php';
+require_once 'includes/ui.php';
 
 $page_title = bakery_t('page.ingredient_requirements');
 
-$days = [
-    1 => 'Monday',
-    2 => 'Tuesday',
-    3 => 'Wednesday',
-    4 => 'Thursday',
-    5 => 'Friday',
-    6 => 'Saturday',
-    7 => 'Sunday',
-];
+function bakery_ingredient_planner_h(string $key, $fallback = [], array $params = []): string
+{
+    if (is_array($fallback)) {
+        $params = $fallback;
+    }
+    return bakery_ui_h(bakery_t($key, $params));
+}
+
+function bakery_ingredient_planner_text(string $key, $fallback = [], array $params = []): string
+{
+    if (is_array($fallback)) {
+        $params = $fallback;
+    }
+    return bakery_t($key, $params);
+}
 
 $selectedDate = bakery_ingredient_requirements_resolve_date(
     isset($_GET['date']) ? (string)$_GET['date'] : (isset($_POST['date']) ? (string)$_POST['date'] : null)
@@ -34,7 +42,9 @@ $sources = bakery_ingredient_requirements_sources();
 $exportCsv = isset($_GET['export']) && (string)$_GET['export'] === 'csv';
 $attentionExceptions = (string)($_GET['attention'] ?? '') === 'exceptions';
 $returnTarget = bakery_ops_return_resolve($_GET['return'] ?? null, $selectedDate);
-$attentionLabel = $attentionExceptions ? 'Showing configuration exceptions' : '';
+$attentionLabel = $attentionExceptions
+    ? bakery_ingredient_planner_text('ingredient_planner.showing_exceptions', 'Showing configuration exceptions')
+    : '';
 $plannerNotice = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? '') === 'save_purchase_note') {
@@ -54,15 +64,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? '') ==
             ],
             (int)(bakery_current_user()['id'] ?? 0)
         );
-        $plannerNotice = (string)bakery_t('ingredient_planner.note_saved', [], 'Purchase note saved.');
+        $plannerNotice = bakery_ingredient_planner_text('ingredient_planner.note_saved', 'Purchase note saved.');
     } catch (Throwable $e) {
         $plannerNotice = function_exists('bakery_error_message_for_user')
             ? bakery_error_message_for_user($e)
-            : 'Could not save purchase note.';
+            : bakery_ingredient_planner_text('ingredient_planner.note_failed', 'Could not save purchase note.');
     }
 }
 
 $plan = bakery_ingredient_requirements_build($db, $selectedDate, $selectedSource);
+
+$sourceLabel = bakery_t('ingredient_planner.source_' . $selectedSource);
+$sourceDetail = (string)$plan['source_detail'];
 
 if ($exportCsv && $plan['error'] === null) {
     $filename = 'ingredient-planner-' . $selectedDate . '-' . $selectedSource . '.csv';
@@ -72,15 +85,15 @@ if ($exportCsv && $plan['error'] === null) {
     $out = fopen('php://output', 'w');
     fprintf($out, chr(0xEF) . chr(0xBB) . chr(0xBF));
     fputcsv($out, [
-        'Ingredient',
-        'Required (g)',
-        'Required (kg)',
-        'Demand (g)',
-        'On Hand',
-        'Shortage',
-        'Suggested purchase',
-        'Quantity source',
-        'Planning date',
+        bakery_ingredient_planner_text('ingredient_planner.csv_ingredient', 'Ingredient'),
+        bakery_ingredient_planner_text('ingredient_planner.csv_required_g', 'Required (g)'),
+        bakery_ingredient_planner_text('ingredient_planner.csv_required_kg', 'Required (kg)'),
+        bakery_ingredient_planner_text('ingredient_planner.csv_demand_g', 'Demand (g)'),
+        bakery_ingredient_planner_text('ingredient_planner.csv_on_hand', 'On Hand'),
+        bakery_ingredient_planner_text('ingredient_planner.csv_shortage', 'Shortage'),
+        bakery_ingredient_planner_text('ingredient_planner.csv_suggested', 'Suggested purchase'),
+        bakery_ingredient_planner_text('ingredient_planner.csv_source', 'Quantity source'),
+        bakery_ingredient_planner_text('ingredient_planner.csv_date', 'Planning date'),
     ]);
     foreach ($plan['ingredients'] as $row) {
         fputcsv($out, [
@@ -91,7 +104,7 @@ if ($exportCsv && $plan['error'] === null) {
             $row['on_hand_display'] ?? '',
             $row['shortage_display'] ?? '',
             $row['suggested_purchase'] ?? '',
-            $plan['source_label'],
+            $sourceLabel,
             $selectedDate,
         ]);
     }
@@ -102,153 +115,240 @@ if ($exportCsv && $plan['error'] === null) {
 require_once 'includes/header.php';
 require_once 'includes/nav.php';
 
-$weekdayLabel = $days[(int)$plan['weekday']] ?? ('Day ' . $plan['weekday']);
+$locale = function_exists('bakery_locale') ? bakery_locale() : 'en';
+$dateLabel = $selectedDate;
+if (class_exists('IntlDateFormatter')) {
+    $fmt = new IntlDateFormatter(
+        $locale === 'es' ? 'es_MX' : 'en_US',
+        IntlDateFormatter::FULL,
+        IntlDateFormatter::NONE
+    );
+    $formatted = $fmt->format(strtotime($selectedDate . ' 12:00:00'));
+    if (is_string($formatted) && $formatted !== '') {
+        $dateLabel = $formatted;
+    }
+}
 $queryBase = [
     'date' => $selectedDate,
     'source' => $selectedSource,
 ];
-$pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)));
+$horizon = is_array($plan['horizon'] ?? null) ? $plan['horizon'] : ['dates' => [], 'ingredients' => []];
 ?>
 
 <div class="ipl-page">
     <?php echo bakery_ops_render_return_banner($returnTarget, $attentionLabel); ?>
     <?php if ($plannerNotice !== ''): ?>
-        <div class="ipl-notice ipl-notice--info" role="status"><?php echo htmlspecialchars($plannerNotice, ENT_QUOTES, 'UTF-8'); ?></div>
+        <div class="ipl-notice ipl-notice--info" role="status"><?php echo bakery_ui_h($plannerNotice); ?></div>
     <?php endif; ?>
     <header class="ipl-header">
         <div>
-            <p class="ipl-eyebrow">Production · materials planning</p>
-            <h1>Ingredient Planner</h1>
+            <p class="ipl-eyebrow"><?php echo bakery_ingredient_planner_h('ingredient_planner.eyebrow', 'Production · materials planning'); ?></p>
+            <h1><?php echo bakery_ui_h(bakery_t('page.ingredient_requirements')); ?></h1>
             <p class="ipl-lead">
-                Given what customers ordered and what you decided to produce, see required batches,
- aggregated ingredient needs, reported stock, and likely stocking gaps. Traceable back to each product and formula.
+                <?php echo bakery_ingredient_planner_h('ingredient_planner.lead', 'See what the bake list will use, what is reported on hand, and which ingredients may run short. Numbers are estimates. Nothing here changes stock.'); ?>
             </p>
         </div>
         <div class="ipl-actions no-print">
-            <a class="btn btn-outline" href="production_center.php?date=<?php echo urlencode($selectedDate); ?>">Production Center</a>
-            <a class="btn btn-outline" href="production.php?date=<?php echo urlencode($selectedDate); ?>">Daily Production</a>
-            <a class="btn btn-outline" href="ingredients.php">Ingredients</a>
+            <a class="btn btn-outline" href="production_center.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo bakery_ingredient_planner_h('ingredient_planner.link_production_center', 'Production Center'); ?></a>
+            <a class="btn btn-outline" href="production.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo bakery_ingredient_planner_h('ingredient_planner.link_daily_production', 'Daily Production'); ?></a>
+            <a class="btn btn-outline" href="ingredients.php"><?php echo bakery_ingredient_planner_h('ingredient_planner.link_ingredients', 'Ingredients'); ?></a>
             <?php if ($plan['error'] === null && !empty($plan['ingredients'])): ?>
-                <a class="btn btn-primary" href="?<?php echo htmlspecialchars(http_build_query(array_merge($queryBase, ['export' => 'csv'])), ENT_QUOTES, 'UTF-8'); ?>">Export CSV</a>
+                <a class="btn btn-primary" href="?<?php echo bakery_ui_h(http_build_query(array_merge($queryBase, ['export' => 'csv']))); ?>"><?php echo bakery_ingredient_planner_h('ingredient_planner.export_csv', 'Export CSV'); ?></a>
             <?php endif; ?>
-            <button type="button" class="btn btn-outline" onclick="window.print()">Print</button>
+            <button type="button" class="btn btn-outline" onclick="window.print()"><?php echo bakery_ingredient_planner_h('ingredient_planner.print', 'Print'); ?></button>
         </div>
     </header>
 
     <form class="ipl-controls no-print" method="get" action="ingredient_requirements.php">
         <label>
-            <span>Production / delivery date</span>
-            <input type="date" name="date" value="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>" required>
+            <span><?php echo bakery_ingredient_planner_h('ingredient_planner.date_label', 'Bake / delivery date'); ?></span>
+            <input type="date" name="date" value="<?php echo bakery_ui_h($selectedDate); ?>" required>
         </label>
         <fieldset class="ipl-source-fieldset">
-            <legend>Quantity source</legend>
+            <legend><?php echo bakery_ingredient_planner_h('ingredient_planner.source_legend', 'Quantity source'); ?></legend>
             <?php foreach ($sources as $key => $meta): ?>
                 <label class="ipl-source-option">
-                    <input type="radio" name="source" value="<?php echo htmlspecialchars($key, ENT_QUOTES, 'UTF-8'); ?>"
+                    <input type="radio" name="source" value="<?php echo bakery_ui_h($key); ?>"
                         <?php echo $selectedSource === $key ? 'checked' : ''; ?>>
                     <span>
-                        <strong><?php echo htmlspecialchars($meta['label'], ENT_QUOTES, 'UTF-8'); ?></strong>
-                        <small><?php echo htmlspecialchars($meta['description'], ENT_QUOTES, 'UTF-8'); ?></small>
+                        <strong><?php echo bakery_ingredient_planner_h((string)$meta['label_key']); ?></strong>
+                        <small><?php echo bakery_ingredient_planner_h((string)$meta['detail_key']); ?></small>
                     </span>
                 </label>
             <?php endforeach; ?>
         </fieldset>
-        <button type="submit" class="btn btn-primary">Calculate</button>
+        <button type="submit" class="btn btn-primary"><?php echo bakery_ingredient_planner_h('ingredient_planner.calculate', 'Calculate'); ?></button>
     </form>
 
-    <section class="ipl-context" aria-label="Planning context">
+    <section class="ipl-context" aria-label="<?php echo bakery_ingredient_planner_h('ingredient_planner.context', 'Planning context'); ?>">
         <div>
-            <span>Date</span>
-            <strong><?php echo htmlspecialchars(date('l, M j, Y', strtotime($selectedDate)), ENT_QUOTES, 'UTF-8'); ?></strong>
-            <small><?php echo htmlspecialchars($weekdayLabel, ENT_QUOTES, 'UTF-8'); ?></small>
+            <span><?php echo bakery_ingredient_planner_h('ingredient_planner.date_label_short', 'Date'); ?></span>
+            <strong><?php echo bakery_ui_h($dateLabel); ?></strong>
         </div>
         <div>
-            <span>Quantity source</span>
-            <strong class="ipl-source-badge ipl-source-badge--<?php echo htmlspecialchars($selectedSource, ENT_QUOTES, 'UTF-8'); ?>">
-                <?php echo htmlspecialchars($plan['source_label'], ENT_QUOTES, 'UTF-8'); ?>
+            <span><?php echo bakery_ingredient_planner_h('ingredient_planner.source_legend', 'Quantity source'); ?></span>
+            <strong class="ipl-source-badge ipl-source-badge--<?php echo bakery_ui_h($selectedSource); ?>">
+                <?php echo bakery_ui_h($sourceLabel); ?>
             </strong>
-            <small><?php echo htmlspecialchars($plan['source_detail'], ENT_QUOTES, 'UTF-8'); ?></small>
+            <small><?php echo bakery_ui_h($sourceDetail); ?></small>
         </div>
         <div>
-            <span>Demand mode</span>
-            <strong><?php echo $plan['demand_mode'] === 'daily_orders' ? 'Committed daily orders' : 'Standing forecast'; ?></strong>
- <small>Never switched silently. See quantity source above.</small>
+            <span><?php echo bakery_ingredient_planner_h('ingredient_planner.demand_mode', 'Demand mode'); ?></span>
+            <strong><?php echo bakery_ui_h((string)($plan['demand_mode_label'] ?? bakery_ingredient_requirements_demand_mode_label((string)$plan['demand_mode']))); ?></strong>
+            <small><?php echo bakery_ingredient_planner_h('ingredient_planner.demand_mode_note', 'This is how orders were read for the date. The quantity source above is what the grams follow.'); ?></small>
         </div>
-        <?php if ($selectedSource === 'plan' && empty($plan['error'])): ?>
+        <?php if (($selectedSource === 'plan' || $selectedSource === 'bake') && empty($plan['error'])): ?>
         <div>
-            <span>Plan vs demand</span>
+            <span><?php echo bakery_ingredient_planner_h('ingredient_planner.vs_demand', 'Bake vs demand'); ?></span>
             <strong>
                 <?php
                 $delta = (int)$plan['comparison']['delta_units'];
-                echo ($delta > 0 ? '+' : '') . number_format($delta) . ' units';
+                echo ($delta > 0 ? '+' : '') . number_format($delta) . ' ' . bakery_ingredient_planner_h('ingredient_planner.units', 'units');
                 ?>
             </strong>
             <small>
-                Plan <?php echo number_format((int)$plan['comparison']['plan_units']); ?> ·
-                Demand <?php echo number_format((int)$plan['comparison']['demand_units']); ?>
+                <?php echo bakery_ingredient_planner_h('ingredient_planner.bake_units', 'Bake'); ?>
+                <?php echo number_format((int)$plan['comparison']['plan_units']); ?> ·
+                <?php echo bakery_ingredient_planner_h('ingredient_planner.demand_units', 'Demand'); ?>
+                <?php echo number_format((int)$plan['comparison']['demand_units']); ?>
             </small>
         </div>
         <?php endif; ?>
         <div>
-            <span>Ingredient stock</span>
-            <strong><?php echo $plan['on_hand_trustworthy'] ? 'Comparable for some rows' : 'Limited comparison'; ?></strong>
-            <small><?php echo htmlspecialchars($plan['on_hand_note'], ENT_QUOTES, 'UTF-8'); ?></small>
+            <span><?php echo bakery_ingredient_planner_h('ingredient_planner.stock', 'Ingredient stock'); ?></span>
+            <strong><?php echo $plan['on_hand_trustworthy']
+                ? bakery_ingredient_planner_h('ingredient_planner.stock_some', 'Comparable for some rows')
+                : bakery_ingredient_planner_h('ingredient_planner.stock_limited', 'Limited comparison'); ?></strong>
+            <small><?php echo bakery_ui_h((string)$plan['on_hand_note']); ?></small>
         </div>
     </section>
 
     <?php if ($plan['error'] !== null): ?>
         <div class="ipl-notice ipl-notice--error" role="alert">
-            <?php echo htmlspecialchars($plan['error'], ENT_QUOTES, 'UTF-8'); ?>
+            <?php echo bakery_ui_h($plan['error']); ?>
         </div>
     <?php else: ?>
 
         <?php foreach ($plan['notes'] as $note): ?>
-            <div class="ipl-notice ipl-notice--info"><?php echo htmlspecialchars($note, ENT_QUOTES, 'UTF-8'); ?></div>
+            <div class="ipl-notice ipl-notice--info"><?php echo bakery_ui_h($note); ?></div>
         <?php endforeach; ?>
 
-        <section class="ipl-summary-metrics" aria-label="Totals">
+        <section class="ipl-summary-metrics" aria-label="<?php echo bakery_ingredient_planner_h('ingredient_planner.totals', 'Totals'); ?>">
             <div>
-                <span>Products</span>
+                <span><?php echo bakery_ingredient_planner_h('ingredient_planner.products', 'Products'); ?></span>
                 <strong><?php echo number_format((int)$plan['totals']['products']); ?></strong>
             </div>
             <div>
-                <span>Finished units</span>
+                <span><?php echo bakery_ingredient_planner_h('ingredient_planner.finished_units', 'Finished units'); ?></span>
                 <strong><?php echo number_format((int)$plan['totals']['units']); ?></strong>
             </div>
             <div>
-                <span>Total dough</span>
-                <strong><?php echo htmlspecialchars(bakery_ingredient_requirements_format_grams((float)$plan['totals']['dough_grams']), ENT_QUOTES, 'UTF-8'); ?></strong>
+                <span><?php echo bakery_ingredient_planner_h('ingredient_planner.total_dough', 'Total dough'); ?></span>
+                <strong><?php echo bakery_ui_h(bakery_ingredient_requirements_format_grams((float)$plan['totals']['dough_grams'])); ?></strong>
             </div>
             <div>
-                <span>Ingredients</span>
+                <span><?php echo bakery_ingredient_planner_h('ingredient_planner.ingredients', 'Ingredients'); ?></span>
                 <strong><?php echo number_format((int)$plan['totals']['ingredients']); ?></strong>
             </div>
             <div class="<?php echo (int)$plan['totals']['exceptions'] > 0 ? 'needs-attention' : ''; ?>">
-                <span>Config errors</span>
+                <span><?php echo bakery_ingredient_planner_h('ingredient_planner.config_errors', 'Config errors'); ?></span>
                 <strong><?php echo number_format((int)$plan['totals']['exceptions']); ?></strong>
             </div>
+        </section>
+
+        <section class="ipl-section" id="horizon">
+            <header class="ipl-section__header">
+                <h2><?php echo bakery_ingredient_planner_h('ingredient_planner.horizon_title'); ?></h2>
+                <p><?php echo bakery_ingredient_planner_h('ingredient_planner.horizon_lead'); ?></p>
+            </header>
+            <?php if (empty($horizon['ingredients'])): ?>
+                <p class="ipl-empty"><?php echo bakery_ingredient_planner_h('ingredient_planner.horizon_empty', 'No bake-list ingredients in the next 7 days. Check Daily Production for these dates.'); ?></p>
+            <?php else: ?>
+                <div class="ipl-table-wrap ipl-table-wrap--sticky">
+                    <table class="ipl-table ipl-table--horizon">
+                        <thead>
+                            <tr>
+                                <th class="ipl-sticky"><?php echo bakery_ingredient_planner_h('ingredient_planner.ingredient', 'Ingredient'); ?></th>
+                                <th><?php echo bakery_ingredient_planner_h('ingredient_planner.on_hand', 'On hand'); ?></th>
+                                <?php foreach ($horizon['dates'] as $horizonDate): ?>
+                                    <th><?php echo bakery_ui_h(bakery_t('ingredient_planner.for_delivery', ['day' => bakery_ingredient_planner_day_label($horizonDate)])); ?></th>
+                                <?php endforeach; ?>
+                                <th><?php echo bakery_ingredient_planner_h('ingredient_planner.run_out', 'Run-out day'); ?></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($horizon['ingredients'] as $hRow): ?>
+                            <tr>
+                                <td class="ipl-sticky">
+                                    <strong><?php echo bakery_ui_h($hRow['ingredient_name']); ?></strong>
+                                    <?php if (!empty($hRow['cant_compare'])): ?>
+                                        <small class="ipl-unit-warn"><?php echo bakery_ingredient_planner_h('ingredient_planner.cant_compare', 'Can\'t compare'); ?></small>
+                                    <?php elseif (!empty($hRow['missing_on_hand'])): ?>
+                                        <small class="ipl-muted"><?php echo bakery_ingredient_planner_h('ingredient_planner.no_on_hand', 'No reported on-hand quantity'); ?></small>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <?php if (!empty($hRow['on_hand_display'])): ?>
+                                        <?php echo bakery_ui_h($hRow['on_hand_display']); ?>
+                                    <?php else: ?>
+                                        <span class="ipl-muted">-</span>
+                                    <?php endif; ?>
+                                </td>
+                                <?php foreach ($horizon['dates'] as $horizonDate): ?>
+                                    <?php $cell = $hRow['by_date'][$horizonDate] ?? null; ?>
+                                    <td>
+                                        <?php if (is_array($cell)): ?>
+                                            <strong><?php echo bakery_ui_h((string)$cell['needed_display']); ?></strong>
+                                            <?php if ($cell['remaining_display'] !== null): ?>
+                                                <small><?php echo bakery_ingredient_planner_h('ingredient_planner.after_day', 'After'); ?>
+                                                    <?php echo bakery_ui_h((string)$cell['remaining_display']); ?></small>
+                                            <?php endif; ?>
+                                        <?php else: ?>
+                                            <span class="ipl-muted">-</span>
+                                        <?php endif; ?>
+                                    </td>
+                                <?php endforeach; ?>
+                                <td>
+                                    <?php if (!empty($hRow['cant_compare'])): ?>
+                                        <span class="ipl-muted"><?php echo bakery_ingredient_planner_h('ingredient_planner.cant_compare', 'Can\'t compare'); ?></span>
+                                    <?php elseif (!empty($hRow['missing_on_hand'])): ?>
+                                        <span class="ipl-muted"><?php echo bakery_ingredient_planner_h('ingredient_planner.no_on_hand', 'No reported on-hand quantity'); ?></span>
+                                    <?php elseif (!empty($hRow['run_out_date'])): ?>
+                                        <span class="ipl-short"><?php echo bakery_ui_h((string)($hRow['run_out_label'] ?? bakery_ingredient_planner_day_label((string)$hRow['run_out_date']))); ?></span>
+                                        <small><?php echo bakery_ingredient_planner_h('ingredient_planner.estimate'); ?></small>
+                                        <small><?php echo bakery_ingredient_planner_h('ingredient_planner.run_out_delivery'); ?></small>
+                                    <?php else: ?>
+                                        <span class="ipl-ok"><?php echo bakery_ingredient_planner_h('ingredient_planner.covers_horizon', 'Covers these 7 days'); ?></span>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
         </section>
 
         <?php if (!empty($plan['production_rows'])): ?>
         <section class="ipl-section" id="production">
             <header class="ipl-section__header">
-                <h2>Committed production &amp; batches</h2>
-                <p>Per-product plan quantities exploded through formula yield (weight_grams). Fractional batches are kept; suggested whole batches are rounded up for planning reference only.</p>
+                <h2><?php echo bakery_ingredient_planner_h('ingredient_planner.batches_title', 'Bake quantities and batches'); ?></h2>
+                <p><?php echo bakery_ingredient_planner_h('ingredient_planner.batches_lead', 'Pieces from the selected source, turned into dough grams with the formula piece weight. Whole batches are rounded up for reference only.'); ?></p>
             </header>
-            <div class="ipl-table-wrap">
+            <div class="ipl-table-wrap ipl-table-wrap--sticky">
                 <table class="ipl-table">
                     <thead>
                         <tr>
-                            <th>Product</th>
-                            <th>Planned</th>
-                            <th>Demand</th>
-                            <th>Δ plan−demand</th>
-                            <th>Weight</th>
-                            <th>Dough</th>
-                            <th>Reference yield</th>
-                            <th>Theoretical batches</th>
-                            <th>Suggested whole</th>
-                            <th>Status</th>
+                            <th class="ipl-sticky"><?php echo bakery_ingredient_planner_h('ingredient_planner.product', 'Product'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.planned', 'Bake'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.demand', 'Demand'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.delta', 'Bake − demand'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.weight', 'Weight'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.dough', 'Dough'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.yield', 'Reference yield'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.batches', 'Theoretical batches'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.whole_batches', 'Suggested whole'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.status', 'Status'); ?></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -267,10 +367,10 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
                         }
                         ?>
                         <tr class="<?php echo $row['explodable'] ? '' : 'ipl-row-error'; ?>">
-                            <td>
-                                <strong><?php echo htmlspecialchars($row['product_name'], ENT_QUOTES, 'UTF-8'); ?></strong>
+                            <td class="ipl-sticky">
+                                <strong><?php echo bakery_ui_h($row['product_name']); ?></strong>
                                 <?php if (!empty($row['dough_type_name'])): ?>
-                                    <small><?php echo htmlspecialchars($row['dough_type_name'], ENT_QUOTES, 'UTF-8'); ?></small>
+                                    <small><?php echo bakery_ui_h($row['dough_type_name']); ?></small>
                                 <?php endif; ?>
                             </td>
                             <td><strong><?php echo number_format((int)$row['planned_quantity']); ?></strong></td>
@@ -282,19 +382,20 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
                                 ?>
                             </td>
                             <td><?php echo $row['weight_grams'] ? number_format((int)$row['weight_grams']) . ' g' : '-'; ?></td>
-                            <td><?php echo $row['dough_grams'] !== null ? htmlspecialchars(bakery_ingredient_requirements_format_grams((float)$row['dough_grams']), ENT_QUOTES, 'UTF-8') : '-'; ?></td>
+                            <td><?php echo $row['dough_grams'] !== null ? bakery_ui_h(bakery_ingredient_requirements_format_grams((float)$row['dough_grams'])) : '-'; ?></td>
                             <td>
                                 <?php if (!empty($batches['batch_reference_configured']) && !empty($batches['reference_yield_units'])): ?>
-                                    <?php echo rtrim(rtrim(number_format((float)$batches['reference_yield_units'], 2), '0'), '.'); ?> units/batch
+                                    <?php echo rtrim(rtrim(number_format((float)$batches['reference_yield_units'], 2), '0'), '.'); ?>
+                                    <?php echo bakery_ingredient_planner_h('ingredient_planner.units_per_batch', 'units/batch'); ?>
                                 <?php else: ?>
-                                    <span class="ipl-muted">Not configured</span>
+                                    <span class="ipl-muted"><?php echo bakery_ingredient_planner_h('ingredient_planner.not_configured', 'Not configured'); ?></span>
                                 <?php endif; ?>
                             </td>
                             <td>
                                 <?php if (!empty($batches['theoretical_product_batches'])): ?>
                                     <?php echo rtrim(rtrim(number_format((float)$batches['theoretical_product_batches'], 3), '0'), '.'); ?>
                                 <?php elseif ($row['dough_grams'] !== null): ?>
-                                    <span class="ipl-muted" title="Continuous dough scale"><?php echo htmlspecialchars(bakery_ingredient_requirements_format_grams((float)$row['dough_grams']), ENT_QUOTES, 'UTF-8'); ?></span>
+                                    <span class="ipl-muted"><?php echo bakery_ui_h(bakery_ingredient_requirements_format_grams((float)$row['dough_grams'])); ?></span>
                                 <?php else: ?>-<?php endif; ?>
                             </td>
                             <td>
@@ -304,11 +405,11 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
                             </td>
                             <td>
                                 <?php if ($row['explodable']): ?>
-                                    <span class="ipl-ok">OK</span>
+                                    <span class="ipl-ok"><?php echo bakery_ingredient_planner_h('ingredient_planner.ok', 'OK'); ?></span>
                                 <?php elseif ($fixHref): ?>
-                                    <a href="<?php echo htmlspecialchars($fixHref, ENT_QUOTES, 'UTF-8'); ?>">Fix config →</a>
+                                    <a href="<?php echo bakery_ui_h($fixHref); ?>"><?php echo bakery_ingredient_planner_h('ingredient_planner.fix_config', 'Fix config'); ?></a>
                                 <?php else: ?>
-                                    <span class="ipl-warn">Error</span>
+                                    <span class="ipl-warn"><?php echo bakery_ingredient_planner_h('ingredient_planner.error', 'Error'); ?></span>
                                 <?php endif; ?>
                             </td>
                         </tr>
@@ -321,79 +422,82 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
 
         <section class="ipl-section" id="summary">
             <header class="ipl-section__header">
-                <h2>Ingredient requirements</h2>
-                <p>Required totals from the selected quantity source. Shortage shown only when on-hand unit converts to grams.</p>
+                <h2><?php echo bakery_ingredient_planner_h('ingredient_planner.requirements_title', 'Ingredient requirements'); ?></h2>
+                <p><?php echo bakery_ingredient_planner_h('ingredient_planner.requirements_lead', 'Required totals from the selected quantity source. Shortage shows only when on hand can be compared to grams.'); ?></p>
             </header>
             <?php if (empty($plan['ingredients'])): ?>
-                <p class="ipl-empty">No ingredient requirements for this date and source. Check configuration exceptions or choose another quantity source.</p>
+                <p class="ipl-empty"><?php echo bakery_ingredient_planner_h('ingredient_planner.requirements_empty', 'No ingredient requirements for this date and source. Check configuration exceptions or choose another quantity source.'); ?></p>
             <?php else: ?>
-                <div class="ipl-table-wrap">
+                <div class="ipl-table-wrap ipl-table-wrap--sticky">
                     <table class="ipl-table">
                         <thead>
                             <tr>
-                                <th>Ingredient</th>
-                                <th>Required</th>
-                                <?php if ($selectedSource !== 'demand'): ?><th>Demand</th><?php endif; ?>
-                                <th>Reported on hand</th>
-                                <th>Shortage / surplus</th>
-                                <th>Suggested purchase</th>
-                                <th>Ordered / received</th>
+                                <th class="ipl-sticky"><?php echo bakery_ingredient_planner_h('ingredient_planner.ingredient', 'Ingredient'); ?></th>
+                                <th><?php echo bakery_ingredient_planner_h('ingredient_planner.required', 'Required'); ?></th>
+                                <?php if ($selectedSource !== 'demand'): ?><th><?php echo bakery_ingredient_planner_h('ingredient_planner.demand', 'Demand'); ?></th><?php endif; ?>
+                                <th><?php echo bakery_ingredient_planner_h('ingredient_planner.on_hand_reported', 'Reported on hand'); ?></th>
+                                <th><?php echo bakery_ingredient_planner_h('ingredient_planner.shortage', 'Shortage / surplus'); ?></th>
+                                <th><?php echo bakery_ingredient_planner_h('ingredient_planner.suggested', 'Suggested purchase'); ?></th>
+                                <th><?php echo bakery_ingredient_planner_h('ingredient_planner.ordered_received', 'Ordered / received'); ?></th>
                             </tr>
                         </thead>
                         <tbody>
                         <?php foreach ($plan['ingredients'] as $row): ?>
                             <tr>
-                                <td>
-                                    <strong><?php echo htmlspecialchars($row['ingredient_name'], ENT_QUOTES, 'UTF-8'); ?></strong>
-                                    <a class="ipl-drill no-print" href="#contrib-<?php echo (int)$row['ingredient_id']; ?>">Sources ↓</a>
+                                <td class="ipl-sticky">
+                                    <strong><?php echo bakery_ui_h($row['ingredient_name']); ?></strong>
+                                    <a class="ipl-drill no-print" href="#contrib-<?php echo (int)$row['ingredient_id']; ?>"><?php echo bakery_ingredient_planner_h('ingredient_planner.sources', 'Sources'); ?></a>
                                     <?php if (!empty($row['stock_note']) && empty($row['stock_trustworthy'])): ?>
-                                        <small class="ipl-unit-warn"><?php echo htmlspecialchars($row['stock_note'], ENT_QUOTES, 'UTF-8'); ?></small>
+                                        <small class="ipl-unit-warn"><?php echo bakery_ui_h($row['stock_note']); ?></small>
                                     <?php endif; ?>
                                 </td>
                                 <td>
-                                    <strong><?php echo number_format((float)$row['required_grams'], 1); ?> g</strong>
-                                    <small><?php echo number_format((float)$row['required_grams'] / 1000, 3); ?> kg</small>
+                                    <strong><?php echo bakery_ui_h(bakery_ingredient_format_grams_in_catalogue_unit((float)$row['required_grams'], $row['catalogue_unit'] ?? null, $row['ingredient_name'] ?? null)); ?></strong>
+                                    <small><?php echo number_format((float)$row['required_grams'], 1); ?> g</small>
                                 </td>
                                 <?php if ($selectedSource !== 'demand'): ?>
                                 <td>
                                     <?php if ($row['demand_grams'] !== null): ?>
                                         <?php echo number_format((float)$row['demand_grams'], 1); ?> g
                                         <?php if ($row['plan_vs_demand_grams'] !== null && abs((float)$row['plan_vs_demand_grams']) >= 0.1): ?>
-                                            <small class="ipl-delta"><?php echo ((float)$row['plan_vs_demand_grams'] > 0 ? '+' : '') . number_format((float)$row['plan_vs_demand_grams'], 1); ?> vs demand</small>
+                                            <small class="ipl-delta"><?php echo ((float)$row['plan_vs_demand_grams'] > 0 ? '+' : '') . number_format((float)$row['plan_vs_demand_grams'], 1); ?>
+                                                <?php echo bakery_ingredient_planner_h('ingredient_planner.vs_demand_short', 'vs demand'); ?></small>
                                         <?php endif; ?>
                                     <?php else: ?>
- <span class="ipl-muted">-</span>
+                                        <span class="ipl-muted">-</span>
                                     <?php endif; ?>
                                 </td>
                                 <?php endif; ?>
                                 <td>
                                     <?php if ($row['on_hand_display'] !== null): ?>
-                                        <?php echo htmlspecialchars($row['on_hand_display'], ENT_QUOTES, 'UTF-8'); ?>
+                                        <?php echo bakery_ui_h($row['on_hand_display']); ?>
                                     <?php else: ?>
- <span class="ipl-muted">-</span>
+                                        <span class="ipl-muted">-</span>
                                     <?php endif; ?>
                                 </td>
                                 <td>
                                     <?php if (!empty($row['stock_trustworthy'])): ?>
                                         <?php if ((float)$row['shortage_grams'] > 0): ?>
-                                            <span class="ipl-short">−<?php echo htmlspecialchars($row['shortage_display'] ?? bakery_ingredient_requirements_format_grams((float)$row['shortage_grams']), ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <span class="ipl-short">−<?php echo bakery_ui_h($row['shortage_display'] ?? bakery_ingredient_requirements_format_grams((float)$row['shortage_grams'])); ?></span>
                                         <?php elseif ((float)$row['surplus_grams'] > 0): ?>
-                                            <span class="ipl-surplus">+<?php echo htmlspecialchars(bakery_ingredient_requirements_format_grams((float)$row['surplus_grams']), ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <span class="ipl-surplus">+<?php echo bakery_ui_h(bakery_ingredient_requirements_format_grams((float)$row['surplus_grams'])); ?></span>
                                         <?php else: ?>
-                                            <span class="ipl-ok">Covered</span>
+                                            <span class="ipl-ok"><?php echo bakery_ingredient_planner_h('ingredient_planner.covered', 'Covered'); ?></span>
                                         <?php endif; ?>
                                     <?php else: ?>
- <span class="ipl-muted">-</span>
+                                        <span class="ipl-muted"><?php echo empty($row['stock_unit_comparable'])
+                                            ? bakery_ingredient_planner_h('ingredient_planner.cant_compare', 'Can\'t compare')
+                                            : '-'; ?></span>
                                     <?php endif; ?>
                                 </td>
                                 <td>
                                     <?php if (!empty($row['suggested_purchase'])): ?>
-                                        <?php echo htmlspecialchars($row['suggested_purchase'], ENT_QUOTES, 'UTF-8'); ?>
+                                        <?php echo bakery_ui_h($row['suggested_purchase']); ?>
                                         <?php if ($plan['purchasing_ready']): ?>
-                                            <small><a href="ingredients.php">Update in Ingredients →</a></small>
+                                            <small><a href="ingredients.php"><?php echo bakery_ingredient_planner_h('ingredient_planner.update_ingredients', 'Update in Ingredients'); ?></a></small>
                                         <?php endif; ?>
                                     <?php else: ?>
- <span class="ipl-muted">-</span>
+                                        <span class="ipl-muted">-</span>
                                     <?php endif; ?>
                                 </td>
                                 <td class="ipl-purchase-note no-print">
@@ -408,16 +512,16 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
                                     <form method="post" class="ipl-note-form">
                                         <?php echo bakery_csrf_field(); ?>
                                         <input type="hidden" name="action" value="save_purchase_note">
-                                        <input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>">
-                                        <input type="hidden" name="source" value="<?php echo htmlspecialchars($selectedSource, ENT_QUOTES, 'UTF-8'); ?>">
+                                        <input type="hidden" name="date" value="<?php echo bakery_ui_h($selectedDate); ?>">
+                                        <input type="hidden" name="source" value="<?php echo bakery_ui_h($selectedSource); ?>">
                                         <input type="hidden" name="ingredient_id" value="<?php echo (int)$row['ingredient_id']; ?>">
-                                        <label><input type="checkbox" name="ordered" value="1" <?php echo $pnOrdered ? 'checked' : ''; ?>> <?php echo htmlspecialchars(bakery_t('ingredient_planner.ordered', [], 'Ordered'), ENT_QUOTES, 'UTF-8'); ?></label>
-                                        <label><input type="checkbox" name="received" value="1" <?php echo $pnReceived ? 'checked' : ''; ?>> <?php echo htmlspecialchars(bakery_t('ingredient_planner.received', [], 'Received'), ENT_QUOTES, 'UTF-8'); ?></label>
-                                        <input type="text" name="note" maxlength="500" value="<?php echo htmlspecialchars($pnNote, ENT_QUOTES, 'UTF-8'); ?>" placeholder="<?php echo htmlspecialchars(bakery_t('ingredient_planner.note_ph', [], 'Note'), ENT_QUOTES, 'UTF-8'); ?>">
-                                        <button type="submit" class="btn btn-outline btn-sm"><?php echo htmlspecialchars(bakery_t('common.save', [], 'Save'), ENT_QUOTES, 'UTF-8'); ?></button>
+                                        <label><input type="checkbox" name="ordered" value="1" <?php echo $pnOrdered ? 'checked' : ''; ?>> <?php echo bakery_ui_h(bakery_t('ingredient_planner.ordered')); ?></label>
+                                        <label><input type="checkbox" name="received" value="1" <?php echo $pnReceived ? 'checked' : ''; ?>> <?php echo bakery_ui_h(bakery_t('ingredient_planner.received')); ?></label>
+                                        <input type="text" name="note" maxlength="500" value="<?php echo bakery_ui_h($pnNote); ?>" placeholder="<?php echo bakery_ui_h(bakery_t('ingredient_planner.note_ph')); ?>">
+                                        <button type="submit" class="btn btn-outline btn-sm"><?php echo bakery_ui_h(bakery_t('common.save')); ?></button>
                                     </form>
                                     <?php if ($pnWho !== '' || $pnWhen !== ''): ?>
-                                        <small class="ipl-muted"><?php echo htmlspecialchars(trim($pnWho . ($pnWhen !== '' ? ' · ' . $pnWhen : '')), ENT_QUOTES, 'UTF-8'); ?></small>
+                                        <small class="ipl-muted"><?php echo bakery_ui_h(trim($pnWho . ($pnWhen !== '' ? ' · ' . $pnWhen : ''))); ?></small>
                                     <?php endif; ?>
                                 </td>
                             </tr>
@@ -431,28 +535,28 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
         <?php if (!empty($plan['purchase_suggestions'])): ?>
         <section class="ipl-section" id="purchase">
             <header class="ipl-section__header">
-                <h2>Suggested purchase need</h2>
- <p>Recommendations only. Nothing is ordered automatically. Update ingredient counts in Ingredients after purchasing.</p>
+                <h2><?php echo bakery_ingredient_planner_h('ingredient_planner.purchase_title', 'Suggested purchase need'); ?></h2>
+                <p><?php echo bakery_ingredient_planner_h('ingredient_planner.purchase_lead', 'Recommendations only. Nothing is ordered automatically. Update ingredient counts in Ingredients after purchasing.'); ?></p>
             </header>
-            <div class="ipl-table-wrap">
+            <div class="ipl-table-wrap ipl-table-wrap--sticky">
                 <table class="ipl-table">
                     <thead>
                         <tr>
-                            <th>Ingredient</th>
-                            <th>Required</th>
-                            <th>On hand</th>
-                            <th>Shortage</th>
-                            <th>Suggested quantity</th>
+                            <th class="ipl-sticky"><?php echo bakery_ingredient_planner_h('ingredient_planner.ingredient', 'Ingredient'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.required', 'Required'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.on_hand', 'On hand'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.shortage_only', 'Shortage'); ?></th>
+                            <th><?php echo bakery_ingredient_planner_h('ingredient_planner.suggested_qty', 'Suggested quantity'); ?></th>
                         </tr>
                     </thead>
                     <tbody>
                     <?php foreach ($plan['purchase_suggestions'] as $row): ?>
                         <tr>
-                            <td><strong><?php echo htmlspecialchars($row['ingredient_name'], ENT_QUOTES, 'UTF-8'); ?></strong></td>
+                            <td class="ipl-sticky"><strong><?php echo bakery_ui_h($row['ingredient_name']); ?></strong></td>
                             <td><?php echo number_format((float)$row['required_grams'], 1); ?> g</td>
-                            <td><?php echo htmlspecialchars($row['on_hand_display'] ?? '-', ENT_QUOTES, 'UTF-8'); ?></td>
-                            <td class="ipl-short"><?php echo htmlspecialchars($row['shortage_display'] ?? '', ENT_QUOTES, 'UTF-8'); ?></td>
-                            <td><?php echo htmlspecialchars($row['suggested_purchase'] ?? '-', ENT_QUOTES, 'UTF-8'); ?></td>
+                            <td><?php echo bakery_ui_h($row['on_hand_display'] ?? '-'); ?></td>
+                            <td class="ipl-short"><?php echo bakery_ui_h($row['shortage_display'] ?? ''); ?></td>
+                            <td><?php echo bakery_ui_h($row['suggested_purchase'] ?? '-'); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -463,8 +567,8 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
 
         <section class="ipl-section" id="detail">
             <header class="ipl-section__header">
-                <h2>Traceability</h2>
-                <p>Drill down from ingredient totals to contributing products, and dough-type mix totals.</p>
+                <h2><?php echo bakery_ingredient_planner_h('ingredient_planner.trace_title', 'Traceability'); ?></h2>
+                <p><?php echo bakery_ingredient_planner_h('ingredient_planner.trace_lead', 'Open an ingredient to see the products that use it, and the dough totals.'); ?></p>
             </header>
 
             <?php if (!empty($plan['dough_types'])): ?>
@@ -472,33 +576,35 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
                     <?php foreach ($plan['dough_types'] as $dough): ?>
                         <details class="ipl-dough">
                             <summary>
-                                <strong><?php echo htmlspecialchars($dough['dough_type_name'], ENT_QUOTES, 'UTF-8'); ?></strong>
+                                <strong><?php echo bakery_ui_h($dough['dough_type_name']); ?></strong>
                                 <span>
-                                    <?php echo number_format((int)$dough['units']); ?> units ·
-                                    <?php echo htmlspecialchars(bakery_ingredient_requirements_format_grams((float)$dough['dough_grams']), ENT_QUOTES, 'UTF-8'); ?> dough
+                                    <?php echo number_format((int)$dough['units']); ?>
+                                    <?php echo bakery_ingredient_planner_h('ingredient_planner.units', 'units'); ?> ·
+                                    <?php echo bakery_ui_h(bakery_ingredient_requirements_format_grams((float)$dough['dough_grams'])); ?>
+                                    <?php echo bakery_ingredient_planner_h('ingredient_planner.dough', 'Dough'); ?>
                                     <?php if (!empty($dough['theoretical_dough_batches'])): ?>
-                                        · <?php echo rtrim(rtrim(number_format((float)$dough['theoretical_dough_batches'], 3), '0'), '.'); ?> batches
-                                        (suggest <?php echo (int)$dough['suggested_whole_dough_batches']; ?> whole)
+                                        · <?php echo rtrim(rtrim(number_format((float)$dough['theoretical_dough_batches'], 3), '0'), '.'); ?>
+                                        <?php echo bakery_ingredient_planner_h('ingredient_planner.batches_word', 'batches'); ?>
+                                        (<?php echo bakery_ingredient_planner_h('ingredient_planner.suggest', 'suggest'); ?>
+                                        <?php echo (int)$dough['suggested_whole_dough_batches']; ?>)
                                     <?php endif; ?>
                                 </span>
                             </summary>
                             <ul class="ipl-product-list">
                                 <?php foreach ($dough['products'] as $p): ?>
                                     <li>
-                                        <span><?php echo htmlspecialchars($p['product_name'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                        <span><?php echo bakery_ui_h($p['product_name']); ?></span>
                                         <span>
-                                            <?php echo number_format((int)$p['quantity']); ?> planned ·
-                                            <?php echo htmlspecialchars(bakery_ingredient_requirements_format_grams((float)$p['dough_grams']), ENT_QUOTES, 'UTF-8'); ?>
-                                            <?php if (!empty($p['batches']['theoretical_product_batches'])): ?>
-                                                · <?php echo rtrim(rtrim(number_format((float)$p['batches']['theoretical_product_batches'], 3), '0'), '.'); ?> batches
-                                            <?php endif; ?>
+                                            <?php echo number_format((int)$p['quantity']); ?>
+                                            <?php echo bakery_ingredient_planner_h('ingredient_planner.planned_word', 'planned'); ?> ·
+                                            <?php echo bakery_ui_h(bakery_ingredient_requirements_format_grams((float)$p['dough_grams'])); ?>
                                         </span>
                                     </li>
                                 <?php endforeach; ?>
                             </ul>
                             <p class="ipl-dough-links no-print">
-                                <a href="formulas.php?dough_type=<?php echo (int)$dough['dough_type_id']; ?>">Edit formula</a>
-                                · <a href="dough_types.php">Set batch reference</a>
+                                <a href="formulas.php?dough_type=<?php echo (int)$dough['dough_type_id']; ?>"><?php echo bakery_ingredient_planner_h('ingredient_planner.edit_formula', 'Edit formula'); ?></a>
+                                · <a href="dough_types.php"><?php echo bakery_ingredient_planner_h('ingredient_planner.set_batch', 'Set batch reference'); ?></a>
                             </p>
                         </details>
                     <?php endforeach; ?>
@@ -509,15 +615,17 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
                 <?php foreach ($plan['ingredients'] as $ing): ?>
                     <details class="ipl-contrib" id="contrib-<?php echo (int)$ing['ingredient_id']; ?>">
                         <summary>
-                            <strong><?php echo htmlspecialchars($ing['ingredient_name'], ENT_QUOTES, 'UTF-8'); ?></strong>
-                            <span><?php echo number_format((float)$ing['required_grams'], 1); ?> g required</span>
+                            <strong><?php echo bakery_ui_h($ing['ingredient_name']); ?></strong>
+                            <span><?php echo number_format((float)$ing['required_grams'], 1); ?> g
+                                <?php echo bakery_ingredient_planner_h('ingredient_planner.required_word', 'required'); ?></span>
                         </summary>
                         <ul class="ipl-product-list">
                             <?php foreach ($ing['contributors'] as $c): ?>
                                 <li>
-                                    <span><?php echo htmlspecialchars($c['product_name'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                    <span><?php echo bakery_ui_h($c['product_name']); ?></span>
                                     <span>
-                                        <?php echo number_format((int)$c['finished_units']); ?> units →
+                                        <?php echo number_format((int)$c['finished_units']); ?>
+                                        <?php echo bakery_ingredient_planner_h('ingredient_planner.units', 'units'); ?> →
                                         <?php echo number_format((float)$c['required_grams'], 1); ?> g
                                         <?php if ($c['formula_percentage'] !== null): ?>
                                         @ <?php echo rtrim(rtrim(number_format((float)$c['formula_percentage'], 2), '0'), '.'); ?>%
@@ -533,34 +641,34 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
 
         <section class="ipl-section" id="exceptions">
             <header class="ipl-section__header">
-                <h2>Configuration exceptions</h2>
-                <p>Products and dough types that could not be fully exploded. Nothing with planned production disappears silently.</p>
+                <h2><?php echo bakery_ingredient_planner_h('ingredient_planner.exceptions_title', 'Configuration exceptions'); ?></h2>
+                <p><?php echo bakery_ingredient_planner_h('ingredient_planner.exceptions_lead', 'Products and dough types that could not be fully exploded. Nothing with planned production disappears silently.'); ?></p>
             </header>
             <?php
             $errors = array_filter($plan['exceptions'], static fn($ex) => ($ex['severity'] ?? 'error') === 'error');
             $infos = array_filter($plan['exceptions'], static fn($ex) => ($ex['severity'] ?? '') !== 'error');
             ?>
             <?php if (empty($plan['exceptions'])): ?>
-                <p class="ipl-empty ipl-empty--ok">No configuration gaps for products included in this calculation.</p>
+                <p class="ipl-empty ipl-empty--ok"><?php echo bakery_ingredient_planner_h('ingredient_planner.exceptions_none', 'No configuration gaps for products included in this calculation.'); ?></p>
             <?php else: ?>
                 <?php if ($errors): ?>
-                    <h3 class="ipl-subhead">Errors</h3>
+                    <h3 class="ipl-subhead"><?php echo bakery_ingredient_planner_h('ingredient_planner.errors', 'Errors'); ?></h3>
                     <ul class="ipl-exceptions ipl-exceptions--error">
                         <?php foreach ($errors as $ex): ?>
                             <li>
-                                <code><?php echo htmlspecialchars($ex['code'], ENT_QUOTES, 'UTF-8'); ?></code>
-                                <span><?php echo htmlspecialchars($ex['message'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                <code><?php echo bakery_ui_h($ex['code']); ?></code>
+                                <span><?php echo bakery_ui_h($ex['message']); ?></span>
                             </li>
                         <?php endforeach; ?>
                     </ul>
                 <?php endif; ?>
                 <?php if ($infos): ?>
-                    <h3 class="ipl-subhead">Informational</h3>
+                    <h3 class="ipl-subhead"><?php echo bakery_ingredient_planner_h('ingredient_planner.info', 'Informational'); ?></h3>
                     <ul class="ipl-exceptions ipl-exceptions--info">
                         <?php foreach ($infos as $ex): ?>
                             <li>
-                                <code><?php echo htmlspecialchars($ex['code'], ENT_QUOTES, 'UTF-8'); ?></code>
-                                <span><?php echo htmlspecialchars($ex['message'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                <code><?php echo bakery_ui_h($ex['code']); ?></code>
+                                <span><?php echo bakery_ui_h($ex['message']); ?></span>
                             </li>
                         <?php endforeach; ?>
                     </ul>
@@ -570,14 +678,14 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
 
         <section class="ipl-section ipl-method" id="method">
             <header class="ipl-section__header">
-                <h2>How this is calculated</h2>
+                <h2><?php echo bakery_ingredient_planner_h('ingredient_planner.method_title', 'How this is calculated'); ?></h2>
             </header>
             <ul>
-                <li><?php echo htmlspecialchars($plan['yield_note'], ENT_QUOTES, 'UTF-8'); ?></li>
-                <li><?php echo htmlspecialchars($plan['batch_note'], ENT_QUOTES, 'UTF-8'); ?></li>
-                <li><?php echo htmlspecialchars($plan['unit_note'], ENT_QUOTES, 'UTF-8'); ?></li>
-                <li><?php echo htmlspecialchars($plan['stock_formula_note'], ENT_QUOTES, 'UTF-8'); ?></li>
-                <li>Read-only: does not deduct stock, create POs, or alter production plans.</li>
+                <li><?php echo bakery_ui_h($plan['yield_note']); ?></li>
+                <li><?php echo bakery_ui_h($plan['batch_note']); ?></li>
+                <li><?php echo bakery_ui_h($plan['unit_note']); ?></li>
+                <li><?php echo bakery_ui_h($plan['stock_formula_note']); ?></li>
+                <li><?php echo bakery_ingredient_planner_h('ingredient_planner.read_only', 'Read-only: does not deduct stock, create purchase orders, or alter production plans.'); ?></li>
             </ul>
         </section>
     <?php endif; ?>
@@ -590,18 +698,21 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
 .ipl-header h1 { margin: 0 0 8px; font-size: 1.75rem; color: #56301d; }
 .ipl-lead { margin: 0; max-width: 68ch; color: #675b51; line-height: 1.45; }
 .ipl-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ipl-actions .btn, .ipl-controls .btn, .ipl-note-form .btn { min-height: 44px; }
 .ipl-controls { display: grid; gap: 14px; padding: 16px; margin-bottom: 16px; background: #f3faf7; border: 1px solid #cbe9d9; border-radius: 12px; }
 .ipl-controls label > span { display: block; font-weight: 700; margin-bottom: 6px; font-size: .9rem; }
-.ipl-controls input[type="date"] { min-height: 42px; padding: 8px 10px; border: 1px solid #64bd8e; border-radius: 8px; font-size: 1rem; }
+.ipl-controls input[type="date"], .ipl-note-form input[type="text"] { min-height: 44px; padding: 8px 10px; border: 1px solid #64bd8e; border-radius: 8px; font-size: 16px; }
 .ipl-source-fieldset { border: 1px solid #c0e4d1; border-radius: 10px; padding: 10px 12px; margin: 0; }
 .ipl-source-fieldset legend { padding: 0 6px; font-weight: 700; }
-.ipl-source-option { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 8px 4px; cursor: pointer; }
+.ipl-source-option { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 10px 4px; cursor: pointer; min-height: 44px; }
+.ipl-source-option input { width: 20px; height: 20px; margin-top: 4px; }
 .ipl-source-option small { display: block; color: #786b5e; margin-top: 2px; line-height: 1.35; }
 .ipl-context { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .ipl-context > div { background: #fff; border: 1px solid #cfebdc; border-radius: 10px; padding: 12px 14px; }
 .ipl-context span { display: block; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: #786a5e; font-weight: 700; }
 .ipl-context strong { display: block; margin-top: 4px; font-size: 1.05rem; color: #56301d; }
 .ipl-context small { display: block; margin-top: 4px; color: #786b5e; line-height: 1.35; }
+.ipl-source-badge--bake { color: #1f5f3d; }
 .ipl-source-badge--plan { color: #1e4f78; }
 .ipl-source-badge--demand { color: #1f5f3d; }
 .ipl-source-badge--to_produce { color: #9c3f00; }
@@ -614,13 +725,18 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
 .ipl-section__header h2 { margin: 0 0 6px; font-size: 1.25rem; color: #56301d; }
 .ipl-section__header p { margin: 0 0 12px; color: #675b51; }
 .ipl-subhead { font-size: 1rem; margin: 12px 0 8px; color: #56301d; }
-.ipl-table-wrap { overflow-x: auto; border: 1px solid #cfebdc; border-radius: 10px; background: #fff; }
+.ipl-table-wrap { overflow-x: auto; border: 1px solid #cfebdc; border-radius: 10px; background: #fff; -webkit-overflow-scrolling: touch; }
 .ipl-table { width: 100%; border-collapse: collapse; font-size: .95rem; }
 .ipl-table th, .ipl-table td { padding: 10px 12px; border-bottom: 1px solid #ddf1e6; text-align: left; vertical-align: top; }
+.ipl-table--horizon th, .ipl-table--horizon td, .ipl-table--horizon td strong { white-space: nowrap; }
+.ipl-table--horizon td:last-child, .ipl-table--horizon th:last-child { white-space: normal; min-width: 7.5rem; }
 .ipl-table th { background: #f3faf7; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: #5a4f47; }
 .ipl-table td small { display: block; color: #786a5e; margin-top: 2px; }
 .ipl-table .ipl-muted, .ipl-muted { color: #a19488; }
+.ipl-sticky { position: sticky; left: 0; background: #fff; z-index: 1; box-shadow: 1px 0 0 #ddf1e6; }
+.ipl-table th.ipl-sticky { background: #f3faf7; z-index: 2; }
 .ipl-row-error { background: #fff8f8; }
+.ipl-row-error .ipl-sticky { background: #fff8f8; }
 .ipl-delta { color: #9c3f00; font-weight: 600; }
 .ipl-short { color: #b1362a; font-weight: 700; }
 .ipl-surplus { color: #1f6a42; font-weight: 700; }
@@ -630,7 +746,7 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
 .ipl-drill { font-size: .78rem; margin-left: 8px; }
 .ipl-dough-blocks, .ipl-contrib { margin-bottom: 10px; }
 .ipl-dough, .ipl-contrib { border: 1px solid #cfebdc; border-radius: 10px; background: #fff; padding: 0 12px; }
-.ipl-dough summary, .ipl-contrib summary { cursor: pointer; padding: 12px 4px; display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; }
+.ipl-dough summary, .ipl-contrib summary { cursor: pointer; padding: 12px 4px; display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; min-height: 44px; }
 .ipl-dough summary span, .ipl-contrib summary span { color: #786b5e; font-size: .9rem; }
 .ipl-product-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
 .ipl-product-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; background: #f7fbf9; border-radius: 8px; }
@@ -649,12 +765,16 @@ $pcWeek = date('Y-m-d', strtotime('monday this week', strtotime($selectedDate)))
 .ipl-empty--ok { background: #f3fbf6; border-color: #acdbc2; color: #1f5f3d; }
 .ipl-method ul { margin: 0; padding-left: 1.2rem; color: #675b51; line-height: 1.5; }
 .ipl-method li { margin-bottom: 8px; }
+.ipl-note-form { display: grid; gap: 8px; }
+.ipl-note-form label { min-height: 44px; display: flex; align-items: center; gap: 8px; }
 @media print {
     .no-print, .navbar, nav, .main-nav, header.site-header { display: none !important; }
     .ipl-page { max-width: none; padding: 0; }
 }
 @media (max-width: 700px) {
     .ipl-exceptions li, .ipl-product-list li { grid-template-columns: 1fr; flex-direction: column; }
+    .ipl-page { padding: 8px 8px 28px; }
+    .ipl-header h1 { font-size: 1.4rem; }
 }
 </style>
 
@@ -666,5 +786,6 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 </script>
 <?php endif; ?>
+<?php echo bakery_ui_script_tag(); ?>
 
 <?php require_once 'includes/footer.php'; ?>

@@ -97,6 +97,19 @@
 .day-cell-head { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid #f3ede3; }
 .day-name { font-weight: 800; color: #301f17; }
 .day-count { color: #75685c; font-size: 0.78rem; font-weight: 600; }
+.day-count.is-over { color: #b42318; font-weight: 800; }
+.archive-warning { position: fixed; inset: 0; background: rgba(48, 31, 23, 0.45); display: flex; align-items: flex-end; justify-content: center; z-index: 40; padding: 16px; }
+.archive-warning[hidden] { display: none !important; }
+.archive-warning-card { background: #fff; color: #3b2a20; width: min(440px, 100%); border-radius: 12px 12px 0 0; padding: 18px 16px 20px; box-shadow: 0 -4px 24px rgba(0,0,0,0.18); }
+.archive-warning-card h2 { margin: 0 0 8px; font-size: 1.15rem; }
+.archive-warning-card p { margin: 0 0 10px; }
+.archive-warning-card a { display: inline-flex; align-items: center; min-height: 44px; }
+.archive-warning-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.archive-warning-actions .btn { min-height: 44px; flex: 1 1 140px; }
+@media (min-width: 700px) {
+    .archive-warning { align-items: center; }
+    .archive-warning-card { border-radius: 12px; }
+}
 .route-estimate { color: #75685c; font-size: 0.74rem; font-weight: 700; margin-left: auto; }
 .route-estimate.saving { opacity: 0.5; }
 .day-cell-head .btn { padding: 3px 8px; font-size: 0.74rem; }

@@ -253,41 +253,41 @@ function daBusy(on) {
 
 function daCleanUrl() {
     var url = new URL(window.location.href);
-    ['flash', 'msg', 'route_load'].forEach(function (key) { url.searchParams.delete(key); });
+    ['flash', 'msg', 'route_load', 'board'].forEach(function (key) { url.searchParams.delete(key); });
     return url;
 }
 
 function daRefresh() {
     var url = daCleanUrl();
+    url.searchParams.set('board', 'json');
     var scrollY = window.scrollY;
-    return fetch(url.toString(), { credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch' } })
+    return fetch(url.toString(), { credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch', 'Accept': 'application/json' } })
         .then(function (response) {
             if (!response.ok) {
                 throw new Error('HTTP ' + response.status);
             }
-            return response.text();
+            return response.json();
         })
-        .then(function (html) {
-            var doc = new DOMParser().parseFromString(html, 'text/html');
-            var root = doc.getElementById('da-board-root');
-            var top = doc.querySelector('.da-top');
-            var config = doc.getElementById('da-config');
-            if (!root || !config) {
+        .then(function (data) {
+            if (!data || !data.html || !data.config) {
                 throw new Error('refresh');
             }
-            document.getElementById('da-board-root').replaceWith(document.importNode(root, true));
-            var currentTop = document.querySelector('.da-top');
-            if (top && currentTop) {
-                var dateInput = document.getElementById('da-date-input');
-                var keepDate = dateInput ? dateInput.value : null;
-                currentTop.replaceWith(document.importNode(top, true));
-                var newInput = document.getElementById('da-date-input');
-                if (newInput && keepDate) {
-                    newInput.value = keepDate;
-                }
+            var wrap = document.createElement('div');
+            wrap.innerHTML = data.html;
+            var root = wrap.querySelector('#da-board-root');
+            if (!root) {
+                throw new Error('refresh');
             }
-            document.getElementById('da-config').textContent = config.textContent;
-            CFG = window.__DRIVER_ASSIGNMENT__ = JSON.parse(config.textContent || '{}');
+            document.getElementById('da-board-root').replaceWith(root);
+            var selectedDay = document.querySelector('.da-week-day.is-selected .da-week-stops');
+            if (selectedDay && data.week_stops_label) {
+                selectedDay.textContent = data.week_stops_label;
+            }
+            var configNode = document.getElementById('da-config');
+            if (configNode) {
+                configNode.textContent = JSON.stringify(data.config);
+            }
+            CFG = window.__DRIVER_ASSIGNMENT__ = data.config;
             daApplyCollapsed();
             daApplySearch();
             daUpdateSelection();
@@ -589,19 +589,31 @@ function daAssignUnrouted(orderIds, toDriverId) {
     var store = first ? first.getAttribute('data-name') : '';
     var name = daDriverName(toDriverId);
     daBusy(true);
-    return daPost({
-        action: 'assign_orders',
-        mode: 'append',
-        driver_id: toDriverId,
-        delivery_date: CFG.selectedDate,
-        assignments: orderIds.map(function (id) {
-            return { daily_order_id: id, driver_id: toDriverId, route_order: 0, scheduled_delivery_time: null };
-        })
-    }).then(function () {
+    var request;
+    if (orderIds.length === 1) {
+        request = daPost({
+            action: 'assign_unrouted',
+            driver_id: toDriverId,
+            delivery_date: CFG.selectedDate,
+            daily_order_id: orderIds[0]
+        });
+    } else {
+        request = daPost({
+            action: 'assign_orders',
+            mode: 'append',
+            driver_id: toDriverId,
+            delivery_date: CFG.selectedDate,
+            assignments: orderIds.map(function (id) {
+                return { daily_order_id: id, driver_id: toDriverId, route_order: 0, scheduled_delivery_time: null };
+            })
+        });
+    }
+    return request.then(function (data) {
         daToast(orderIds.length === 1
             ? daText('assigned_one', { store: store, driver: name })
             : daText('assigned_many', { count: orderIds.length, driver: name }));
-        var line = daStopLimitLine(name, daStopCount(toDriverId) + orderIds.length);
+        var nextCount = data && data.stop_count ? Number(data.stop_count) : (daStopCount(toDriverId) + orderIds.length);
+        var line = daStopLimitLine(name, nextCount);
         if (line) {
             daToast(line, { type: 'warn' });
         }

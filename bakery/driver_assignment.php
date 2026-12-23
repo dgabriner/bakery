@@ -67,6 +67,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 /** Short page text with an English fallback, so a missing key never shows its name. */
 function da_t(string $key, array $params = [], string $fallback = ''): string
 {
+    static $spanish = [
+        'reason_removed_prep' => 'Quitada en preparación por :name',
+        'reason_driver_archived' => 'repartidor archivado',
+        'reason_skip_restored' => 'Se restauró el día saltado',
+        'reason_new_store' => 'Tienda nueva',
+        'reason_no_standing' => 'Sin repartidor habitual',
+        'reason_not_on_route' => 'No está en la ruta de hoy',
+        'add_to_limit' => 'Agregar a :name → :stops',
+        'hidden_zero' => 'Se ocultan :count pedidos sin piezas',
+        'giveaway' => 'Más fáciles de pasar a otro: :stores',
+        'giveaway_detail' => 'Solo es un consejo. Más fáciles de pasar a otro: :stores. Usa Mover para cambiar la ruta.',
+        'save_weekday_confirm' => '¿Hacer de las rutas de hoy las rutas habituales del :day? Las tiendas que no están en la ruta de hoy conservan su repartidor habitual del :day.',
+        'save_weekday_done' => 'Se guardaron :count paradas como la ruta habitual del :day. Se conservaron :kept tiendas.',
+        'someone' => 'alguien',
+    ];
+    if ($fallback !== '' && function_exists('bakery_locale') && bakery_locale() === 'es' && isset($spanish[$key])) {
+        $fallback = $spanish[$key];
+    }
     return bakery_route_load_text('driver_assignment.ui.' . $key, $params, $fallback);
 }
 
@@ -148,6 +166,7 @@ $etaByOrder = [];
 $panCarryLabels = [];
 $routeLoadStores = [];
 $weekStrip = [];
+$boardJson = (string)($_GET['board'] ?? '') === 'json';
 $canSeeLoad = bakery_route_load_viewer_may_see_warning(bakery_current_user());
 $stopLimitPattern = bakery_route_load_text(
     'route_load.stop_limit',
@@ -161,11 +180,13 @@ $driverColors = [
     '#0f7c7a', '#8a6d00', '#b3266e', '#55606b', '#2b7a99',
 ];
 
-require_once 'includes/header.php';
-require_once 'includes/nav.php';
-?>
+if (!$boardJson) {
+    require_once 'includes/header.php';
+    require_once 'includes/nav.php';
+    ?>
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/driver_assignment.css'); ?>">
-<?php
+    <?php
+}
 
 try {
     $drivers = bakery_get_drivers($db);
@@ -224,9 +245,18 @@ try {
     foreach (bakery_unassigned_for_date($db, $selectedDate) as $gap) {
         $unassignedOrderIds[(int)$gap['daily_order_id']] = true;
     }
+    $archivedDriverIds = [];
+    foreach (bakery_get_drivers($db, true) as $driverRow) {
+        if ((int)($driverRow['archived'] ?? 0) === 1) {
+            $archivedDriverIds[(int)$driverRow['id']] = (string)$driverRow['name'];
+        }
+    }
 
     foreach ($dailyOrders as $order) {
-        if (isset($unassignedOrderIds[(int)$order['id']])) {
+        $assignedDriverId = (int)($order['assigned_driver_id'] ?? 0);
+        if (isset($unassignedOrderIds[(int)$order['id']]) || ($assignedDriverId > 0 && isset($archivedDriverIds[$assignedDriverId]))) {
+            $order['dated_driver_archived'] = $assignedDriverId > 0 && isset($archivedDriverIds[$assignedDriverId]) ? 1 : 0;
+            $order['dated_driver_name'] = $archivedDriverIds[$assignedDriverId] ?? (string)($order['assigned_driver_name'] ?? '');
             $unassignedOrders[] = $order;
             continue;
         }
@@ -307,22 +337,24 @@ try {
         ];
     }
 
-    $activeCustomers = $db->query("
-        SELECT c.id, c.name, c.address, c.zone
-        FROM customers c
-        WHERE c.is_active = 1
-        ORDER BY
-            CASE WHEN c.zone IS NULL OR c.zone = '' THEN 'ZZZ' ELSE c.zone END,
-            c.name
-    ")->fetchAll(PDO::FETCH_ASSOC);
+    if (!$boardJson) {
+        $activeCustomers = $db->query("
+            SELECT c.id, c.name, c.address, c.zone
+            FROM customers c
+            WHERE c.is_active = 1
+            ORDER BY
+                CASE WHEN c.zone IS NULL OR c.zone = '' THEN 'ZZZ' ELSE c.zone END,
+                c.name
+        ")->fetchAll(PDO::FETCH_ASSOC);
 
-    $productsForStanding = $db->query("
-        SELECT p.id, p.name, COALESCE(pl.name, 'Other') AS product_line_name
-        FROM products p
-        LEFT JOIN dough_types dt ON p.dough_type_id = dt.id
-        LEFT JOIN product_lines pl ON dt.product_line_id = pl.id
-        ORDER BY product_line_name, p.name
-    ")->fetchAll(PDO::FETCH_ASSOC);
+        $productsForStanding = $db->query("
+            SELECT p.id, p.name, COALESCE(pl.name, 'Other') AS product_line_name
+            FROM products p
+            LEFT JOIN dough_types dt ON p.dough_type_id = dt.id
+            LEFT JOIN product_lines pl ON dt.product_line_id = pl.id
+            ORDER BY product_line_name, p.name
+        ")->fetchAll(PDO::FETCH_ASSOC);
+    }
 
     $pageExceptions = bakery_ops_exceptions_for_date($db, $selectedDate, $pageReturnKey);
     try {
@@ -388,6 +420,25 @@ try {
     $pageLoadError = bakery_error_message_for_user($e);
     error_log('driver_assignment.php load failed: ' . $e->getMessage());
 }
+
+$stopsByDriver = [];
+foreach ($ordersByDriver as $driverId => $bundle) {
+    $stopsByDriver[(int)$driverId] = $bundle['orders'] ?? [];
+}
+$unroutedBoard = ['rows' => [], 'hidden_zero' => 0];
+$giveawayByDriver = [];
+$stopLimitWarnings = [];
+if (!$pageLoadError) {
+    try {
+        $unroutedBoard = bakery_driver_assignment_unrouted_board($db, $selectedDate, $unassignedOrders, $stopsByDriver);
+        $giveawayByDriver = bakery_driver_assignment_giveaway_advice($db, $selectedDate, $stopsByDriver);
+        $stopLimitWarnings = bakery_route_date_stop_limit_warnings($db, $selectedDate);
+    } catch (Throwable $boardError) {
+        error_log('driver_assignment morning board: ' . $boardError->getMessage());
+    }
+}
+$visibleUnassignedCount = count($unroutedBoard['rows']);
+$hiddenZeroCount = (int)$unroutedBoard['hidden_zero'];
 
 $dateHref = static function (string $date): string {
     return '?' . http_build_query(bakery_ops_workflow_query(['date' => $date]));
@@ -473,7 +524,7 @@ foreach ([
     'search_count' => ':count found',
     'search_none' => 'No store matches',
     'locked_skip' => 'Delivered and on-the-way stops stay where they are.',
-    'save_weekday_confirm' => 'Make today\'s routes the usual :day routes? Every future :day starts from them.',
+    'save_weekday_confirm' => 'Make today\'s routes the usual :day routes? Stores that are not on today\'s route keep their usual :day driver.',
     'close' => 'Close',
     'remove' => 'Remove',
     'edit_stop_number' => 'Stop number',
@@ -626,9 +677,20 @@ $renderStop = static function (array $order, int $driverId, int $position) use (
 };
 ?>
 
+<?php if ($boardJson) { ob_start(); } ?>
 <!-- BUILD: driver-assignment-board-20261220 -->
 
 <?php if ($pageLoadError): ?>
+<?php if ($boardJson): ?>
+<?php
+if (ob_get_level() > 0) {
+    ob_end_clean();
+}
+header('Content-Type: application/json');
+echo json_encode(['success' => false, 'error' => $pageLoadError]);
+exit;
+?>
+<?php endif; ?>
 <div class="container" style="padding:1.5rem;">
     <?php echo bakery_ops_render_flash(bakery_ops_read_flash()); ?>
   <div class="alert alert-danger" style="background:#f8d8d5;color:#6e221b;padding:1rem;border-radius:6px;">
@@ -725,13 +787,20 @@ $renderStop = static function (array $order, int $driverId, int $position) use (
             <div class="da-summary-totals">
                 <span class="da-total"><strong><?= count($dailyOrders) ?></strong> <?= da_h(da_t('sum_orders', [], 'orders')) ?></span>
                 <span class="da-total"><strong><?= $routedCount ?></strong> <?= da_h(da_t('sum_routed', [], 'on a route')) ?></span>
-                <?php if (!empty($unassignedOrders)): ?>
-                    <a class="da-total da-total-warn" href="#unassigned-orders"><strong><?= count($unassignedOrders) ?></strong> <?= da_h(da_t('sum_unrouted', [], 'not on a route')) ?></a>
+                <?php if ($visibleUnassignedCount > 0): ?>
+                    <a class="da-total da-total-warn" href="#unassigned-orders"><strong><?= $visibleUnassignedCount ?></strong> <?= da_h(da_t('sum_unrouted', [], 'not on a route')) ?></a>
                 <?php endif; ?>
                 <span class="da-total da-total-muted" title="<?= da_h(da_t('sum_standing_help', ['day' => $dayName], 'Stops on the usual :day routes')) ?>">
                     <strong><?= count($standingRoutes) ?></strong> <?= da_h(da_t('sum_standing', ['day' => $dayName], 'usual :day stops')) ?>
                 </span>
             </div>
+            <?php if ($stopLimitWarnings !== []): ?>
+                <ul class="da-limit-warnings">
+                    <?php foreach ($stopLimitWarnings as $warningLine): ?>
+                        <li><?= da_h($warningLine) ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
             <?php if (!empty($activeDrivers)): ?>
                 <ul class="da-cards">
                     <?php foreach ($activeDrivers as $driver): ?>
@@ -740,6 +809,7 @@ $renderStop = static function (array $order, int $driverId, int $position) use (
                         $stopCount = count($ordersByDriver[$id]['orders'] ?? []);
                         $load = $routeLoadByDriver[$id] ?? null;
                         $overStops = $routeMaxStops > 0 && $stopCount > $routeMaxStops;
+                        $limitWarning = $overStops ? bakery_route_stop_limit_line((string)$driver['name'], $stopCount, $routeMaxStops) : null;
                         $overTime = is_array($load) && !empty($load['over_time']);
                         $missing = isset($routeRestoreByDriver[$id]) ? count($routeRestoreByDriver[$id]['stops']) : 0;
                         $fill = $routeMaxStops > 0 ? min(100, (int)round($stopCount / $routeMaxStops * 100)) : 0;
@@ -758,7 +828,17 @@ $renderStop = static function (array $order, int $driverId, int $position) use (
                                 <?php if ($missing > 0): ?>
                                     <span class="da-card-flag"><?= da_h($missing === 1 ? da_t('missing_one', [], '1 usual stop missing') : da_t('missing_short', ['count' => $missing], ':count usual stops missing')) ?></span>
                                 <?php elseif ($overStops): ?>
-                                    <span class="da-card-flag"><?= da_h(da_t('over_limit', ['limit' => $routeMaxStops], 'Over the :limit-stop limit')) ?></span>
+                                    <span class="da-card-flag"><?= da_h($limitWarning ?: da_t('over_limit', ['limit' => $routeMaxStops], 'Over the :limit-stop limit')) ?></span>
+                                    <?php
+                                    $giveaways = $giveawayByDriver[$id] ?? [];
+                                    if ($giveaways !== []) {
+                                        $names = [];
+                                        foreach ($giveaways as $giveaway) {
+                                            $names[] = (string)$giveaway['customer_name'];
+                                        }
+                                        echo '<span class="da-card-giveaway">' . da_h(da_t('giveaway', ['stores' => implode(', ', $names)], 'Cheapest to give away: :stores')) . '</span>';
+                                    }
+                                    ?>
                                 <?php elseif ($overTime): ?>
                                     <span class="da-card-flag"><?= da_h(da_t('over_time', ['time' => da_clock($finishAfterMinutes)], 'Finishes after :time')) ?></span>
                                 <?php elseif ($routeMaxStops > 0 && count($standingRoutesByDriver[$id] ?? []) > $routeMaxStops): ?>
@@ -848,6 +928,16 @@ $renderStop = static function (array $order, int $driverId, int $position) use (
                             </p>
                             <?php if ($limitLine !== null): ?>
                                 <p class="da-limit route-stop-limit" role="status"><?= da_h($limitLine) ?></p>
+                                <?php
+                                $giveaways = $giveawayByDriver[$id] ?? [];
+                                if ($giveaways !== []) {
+                                    $bits = [];
+                                    foreach ($giveaways as $giveaway) {
+                                        $bits[] = (string)$giveaway['customer_name'] . ' → ' . (string)$giveaway['to_driver_name'];
+                                    }
+                                    echo '<p class="da-giveaway" role="status">' . da_h(da_t('giveaway_detail', ['stores' => implode('; ', $bits)], 'Advice only. Cheapest to give away: :stores. Use Move to change the route.')) . '</p>';
+                                }
+                                ?>
                             <?php endif; ?>
                         </div>
                         <div class="da-driver-actions">
@@ -912,12 +1002,15 @@ $renderStop = static function (array $order, int $driverId, int $position) use (
                 </section>
             <?php endif; ?>
 
-            <?php if (!empty($unassignedOrders)): ?>
+            <?php if ($visibleUnassignedCount > 0 || $hiddenZeroCount > 0): ?>
                 <section class="da-unrouted<?= $filterUnassigned ? ' ops-attention-row' : '' ?>" id="unassigned-orders">
                     <header class="da-unrouted-head">
                         <div>
-                            <h2><?= da_h(da_t('unrouted_title', ['count' => count($unassignedOrders)], 'Not on a route (:count)')) ?></h2>
+                            <h2><?= da_h(da_t('unrouted_title', ['count' => $visibleUnassignedCount], 'Not on a route (:count)')) ?></h2>
                             <p><?= da_h(bakery_t('driver_assignment.other_orders_help', ['day' => $dayName])) ?></p>
+                            <?php if ($hiddenZeroCount > 0): ?>
+                                <p class="da-hidden-zero"><?= da_h(da_t('hidden_zero', ['count' => $hiddenZeroCount], ':count with no pieces hidden')) ?></p>
+                            <?php endif; ?>
                         </div>
                         <div class="da-unrouted-bulk">
                             <label class="da-select-all">
@@ -927,13 +1020,24 @@ $renderStop = static function (array $order, int $driverId, int $position) use (
                         </div>
                     </header>
                     <ul class="da-unrouted-list unassigned-orders">
-                        <?php foreach ($unassignedOrders as $order): ?>
+                        <?php foreach ($unroutedBoard['rows'] as $boardRow): ?>
                             <?php
+                            $order = $boardRow['order'];
                             $orderId = (int)$order['id'];
                             $customerId = (int)$order['customer_id'];
                             $customerWeeklyRoutes = $weeklyStandingRoutesByCustomer[$customerId] ?? [];
-                            $usualDriverId = (int)($standingDriverByCustomer[$customerId] ?? ($customerWeeklyRoutes[$dayOfWeek]['driver_id'] ?? 0));
-                            $usualDriverName = (string)($driversById[$usualDriverId]['name'] ?? '');
+                            $usualDriverId = (int)$boardRow['suggest_driver_id'];
+                            $usualDriverName = (string)$boardRow['suggest_driver_name'];
+                            $reasonKey = (string)$boardRow['reason_key'];
+                            $reasonFallbacks = [
+                                'removed_prep' => 'Removed at prep by :name',
+                                'driver_archived' => 'driver archived',
+                                'skip_restored' => 'Skipped day restored',
+                                'new_store' => 'New store',
+                                'no_standing' => 'No standing driver',
+                                'not_on_route' => 'Not on today\'s route',
+                            ];
+                            $reasonText = da_t('reason_' . $reasonKey, $boardRow['reason_params'], $reasonFallbacks[$reasonKey] ?? 'Not on today\'s route');
                             $search = strtolower(trim((string)$order['customer_name'] . ' ' . (string)$order['address']));
                             ?>
                             <li class="da-unrouted-item unassigned-item" id="order-<?= $orderId ?>" data-order-id="<?= $orderId ?>"
@@ -956,6 +1060,7 @@ $renderStop = static function (array $order, int $driverId, int $position) use (
                                     <div class="da-stop-meta">
                                         <span class="da-stop-address"><?= da_h((string)$order['address']) ?></span>
                                         <span class="da-stop-amount">$<?= number_format((float)$order['total_amount'], 2) ?></span>
+                                        <span class="da-reason"><?= da_h($reasonText) ?></span>
                                     </div>
                                     <details class="da-weekly">
                                         <summary><?= da_h(da_t('weekly_label', [], 'Usual driver each week')) ?>
@@ -992,7 +1097,7 @@ $renderStop = static function (array $order, int $driverId, int $position) use (
                                     <?php if ($usualDriverId > 0 && $usualDriverName !== ''): ?>
                                         <button type="button" class="da-btn da-btn-primary da-btn-small" data-da-assign-to="<?= $usualDriverId ?>" data-order="<?= $orderId ?>"
                                                 title="<?= da_h(da_t('usual_driver', ['name' => $usualDriverName, 'day' => $dayName], 'Usually on :name\'s :day route')) ?>">
-                                            <?= da_h(da_t('add_to', ['name' => $usualDriverName], 'Add to :name')) ?>
+                                            <?= da_h(da_t('add_to_limit', ['name' => $usualDriverName, 'stops' => (string)$boardRow['limit_label']], 'Add to :name → :stops')) ?>
                                         </button>
                                     <?php endif; ?>
                                     <button type="button" class="da-btn da-btn-small" data-da-assign="<?= $orderId ?>" aria-haspopup="menu">
@@ -1141,6 +1246,38 @@ $renderStop = static function (array $order, int $driverId, int $position) use (
         </div>
     </div>
 </div>
+
+<?php if ($boardJson): ?>
+<?php
+$boardHtml = (string)ob_get_clean();
+$boardRoot = '';
+$dom = new DOMDocument();
+$previous = libxml_use_internal_errors(true);
+$dom->loadHTML('<?xml encoding="UTF-8"><div id="da-json-wrap">' . $boardHtml . '</div>');
+libxml_clear_errors();
+libxml_use_internal_errors($previous);
+$rootNode = $dom->getElementById('da-board-root');
+if ($rootNode) {
+    $boardRoot = (string)$dom->saveHTML($rootNode);
+}
+$selectedWeekStops = 0;
+foreach ($weekStrip as $weekDay) {
+    if (!empty($weekDay['selected'])) {
+        $selectedWeekStops = (int)$weekDay['stops'];
+        break;
+    }
+}
+header('Content-Type: application/json');
+echo json_encode([
+    'success' => $boardRoot !== '',
+    'html' => $boardRoot,
+    'config' => $daConfig,
+    'week_stops' => $selectedWeekStops,
+    'week_stops_label' => $selectedWeekStops > 0 ? da_stops_label($selectedWeekStops) : '—',
+]);
+exit;
+?>
+<?php endif; ?>
 
 <script type="application/json" id="da-config"><?php echo bakery_json_for_html($daConfig, '{}'); ?></script>
 <script>

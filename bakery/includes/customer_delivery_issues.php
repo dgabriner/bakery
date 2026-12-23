@@ -578,3 +578,500 @@ function bakery_delivery_issue_resolve(PDO $db, int $issueId, array $input, ?int
 
     return bakery_delivery_issue_get_manager($db, $issueId);
 }
+
+/**
+ * Customer change requests for the Service Issues screen.
+ * Open (pending) rows come first, then newest first.
+ *
+ * @param array{status?:string,limit?:int,customer_id?:int} $filters
+ * @return list<array<string,mixed>>
+ */
+function bakery_change_requests_manager_list(PDO $db, array $filters = []): array
+{
+    if (!function_exists('table_exists') || !table_exists($db, 'customer_change_requests')) {
+        return [];
+    }
+
+    $status = trim((string)($filters['status'] ?? 'open'));
+    $limit = max(1, min(200, (int)($filters['limit'] ?? 100)));
+    $customerId = max(0, (int)($filters['customer_id'] ?? 0));
+
+    $where = ['1=1'];
+    $params = [];
+    if ($status === 'open') {
+        $where[] = "r.status = 'pending'";
+    } elseif ($status !== 'all' && in_array($status, ['pending', 'resolved', 'declined'], true)) {
+        $where[] = 'r.status = ?';
+        $params[] = $status;
+    }
+    if ($customerId > 0) {
+        $where[] = 'r.customer_id = ?';
+        $params[] = $customerId;
+    }
+
+    $sql = 'SELECT r.*, c.name AS customer_name
+            FROM customer_change_requests r
+            JOIN customers c ON c.id = r.customer_id
+            WHERE ' . implode(' AND ', $where) . '
+            ORDER BY
+                CASE r.status WHEN \'pending\' THEN 0 ELSE 1 END,
+                r.created_at DESC,
+                r.id DESC
+            LIMIT ' . $limit;
+    $stmt = $db->prepare($sql);
+    $stmt->execute($params);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    return array_map('bakery_change_request_format_row', $rows);
+}
+
+function bakery_change_requests_open_count(PDO $db): int
+{
+    if (!function_exists('table_exists') || !table_exists($db, 'customer_change_requests')) {
+        return 0;
+    }
+    $stmt = $db->query("SELECT COUNT(*) FROM customer_change_requests WHERE status = 'pending'");
+    return (int)$stmt->fetchColumn();
+}
+
+/**
+ * @return array<string,mixed>
+ */
+function bakery_change_request_get_manager(PDO $db, int $requestId): array
+{
+    if ($requestId <= 0 || !function_exists('table_exists') || !table_exists($db, 'customer_change_requests')) {
+        throw new RuntimeException(bakery_service_issues_text('issue.request_not_found', [], 'Request not found.', 'No se encontró la solicitud.'));
+    }
+    $stmt = $db->prepare(
+        'SELECT r.*, c.name AS customer_name
+         FROM customer_change_requests r
+         JOIN customers c ON c.id = r.customer_id
+         WHERE r.id = ?
+         LIMIT 1'
+    );
+    $stmt->execute([$requestId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$row) {
+        throw new RuntimeException(bakery_service_issues_text('issue.request_not_found', [], 'Request not found.', 'No se encontró la solicitud.'));
+    }
+    return bakery_change_request_format_row($row);
+}
+
+/**
+ * @param array<string,mixed> $row
+ * @return array<string,mixed>
+ */
+function bakery_change_request_format_row(array $row): array
+{
+    $status = (string)($row['status'] ?? 'pending');
+    $meta = [];
+    if (!empty($row['metadata'])) {
+        $decoded = json_decode((string)$row['metadata'], true);
+        if (is_array($decoded)) {
+            $meta = $decoded;
+        }
+    }
+    $type = (string)($row['request_type'] ?? 'delivery_change');
+    $typeKey = $type === 'account_change' ? 'issue.request_type_account' : 'issue.request_type_delivery';
+    $statusKey = [
+        'pending' => 'issue.request_status_pending',
+        'resolved' => 'issue.request_status_done',
+        'declined' => 'issue.request_status_declined',
+    ][$status] ?? 'issue.request_status_pending';
+
+    return [
+        'id' => (int)$row['id'],
+        'customer_id' => (int)$row['customer_id'],
+        'customer_name' => (string)($row['customer_name'] ?? ''),
+        'order_date' => (string)$row['order_date'],
+        'daily_order_id' => $row['daily_order_id'] !== null ? (int)$row['daily_order_id'] : null,
+        'request_type' => $type,
+        'request_type_label' => bakery_service_issues_text(
+            $typeKey,
+            [],
+            $type === 'account_change' ? 'Account change' : 'Delivery change',
+            $type === 'account_change' ? 'Cambio de cuenta' : 'Cambio de entrega'
+        ),
+        'message' => (string)$row['message'],
+        'status' => $status,
+        'status_label' => bakery_service_issues_text(
+            $statusKey,
+            [],
+            $status === 'resolved' ? 'Done' : ($status === 'declined' ? "Can't do it" : 'Open'),
+            $status === 'resolved' ? 'Hecha' : ($status === 'declined' ? 'No se puede' : 'Abierta')
+        ),
+        'is_open' => $status === 'pending',
+        'staff_note' => isset($meta['staff_note']) ? (string)$meta['staff_note'] : '',
+        'created_at' => (string)$row['created_at'],
+        'created_at_label' => bakery_service_issues_datetime_label((string)$row['created_at']),
+        'resolved_at' => $row['resolved_at'] ?? null,
+        'customer_url' => 'customer_record.php?customer_id=' . (int)$row['customer_id'],
+        'metadata' => $meta,
+    ];
+}
+
+/**
+ * Close a pending change request and write one customer notice.
+ * $outcome is "done" (resolved) or "declined" (can't do it).
+ *
+ * @return array<string,mixed>
+ */
+function bakery_change_request_close(PDO $db, int $requestId, string $outcome, string $note = '', ?int $userId = null): array
+{
+    $request = bakery_change_request_get_manager($db, $requestId);
+    if (!$request['is_open']) {
+        throw new RuntimeException(bakery_service_issues_text('issue.request_already_closed', [], 'This request is already closed.', 'Esta solicitud ya está cerrada.'));
+    }
+
+    $outcome = $outcome === 'declined' ? 'declined' : 'done';
+    $note = trim($note);
+    if ($outcome === 'declined' && $note === '') {
+        throw new InvalidArgumentException(bakery_service_issues_text('issue.request_reason_required', [], 'Please say why you cannot do it.', 'Di por qué no se puede.'));
+    }
+    if (strlen($note) > 500) {
+        throw new InvalidArgumentException(bakery_service_issues_text('issue.request_note_too_long', [], 'That note is too long.', 'Esa nota es demasiado larga.'));
+    }
+
+    $status = $outcome === 'declined' ? 'declined' : 'resolved';
+    $meta = $request['metadata'];
+    $meta['staff_note'] = $note !== '' ? $note : null;
+    $meta['closed_as'] = $outcome;
+    $meta['closed_by_user_id'] = $userId;
+    $meta['closed_at'] = date('c');
+
+    $stmt = $db->prepare(
+        'UPDATE customer_change_requests
+         SET status = ?, metadata = ?, resolved_at = NOW()
+         WHERE id = ? AND status = \'pending\''
+    );
+    $stmt->execute([
+        $status,
+        json_encode($meta, JSON_UNESCAPED_UNICODE),
+        $requestId,
+    ]);
+    if ($stmt->rowCount() === 0) {
+        throw new RuntimeException(bakery_service_issues_text('issue.request_already_closed', [], 'This request is already closed.', 'Esta solicitud ya está cerrada.'));
+    }
+
+    bakery_change_request_notify_customer($db, $request, $outcome, $note);
+
+    if (function_exists('bakery_record_operational_event')) {
+        bakery_record_operational_event(
+            $db,
+            defined('BAKERY_OP_PORTAL_CHANGE_REQUESTED') ? BAKERY_OP_PORTAL_CHANGE_REQUESTED : 'portal_change_requested',
+            'Change request #' . $requestId . ' ' . $status,
+            [
+                'customer_id' => (int)$request['customer_id'],
+                'daily_order_id' => $request['daily_order_id'],
+                'operational_date' => (string)$request['order_date'],
+                'metadata' => [
+                    'request_id' => $requestId,
+                    'status' => $status,
+                    'staff_note' => $note !== '' ? $note : null,
+                ],
+            ]
+        );
+    }
+
+    return bakery_change_request_get_manager($db, $requestId);
+}
+
+/**
+ * Translate a loop 05 string. bakery_t returns the key when the catalog
+ * has no entry, so a short fallback is used only in that case.
+ *
+ * @param array<string, scalar|null> $params
+ */
+function bakery_service_issues_text(string $key, array $params = [], string $english = '', string $spanish = ''): string
+{
+    if (function_exists('bakery_t') && bakery_t($key) !== $key) {
+        return bakery_t($key, $params);
+    }
+    $fallback = $english !== '' ? $english : $key;
+    if ($spanish !== '' && function_exists('bakery_locale') && bakery_locale() === 'es') {
+        $fallback = $spanish;
+    }
+    foreach ($params as $name => $value) {
+        $token = ltrim((string)$name, ':');
+        if ($token === '') {
+            continue;
+        }
+        $fallback = str_replace(':' . $token, (string)$value, $fallback);
+    }
+    return $fallback;
+}
+
+/** Echo a loop 05 string, escaped, with the same missing-key fallback. */
+function bakery_service_issues_te(string $key, string $english, string $spanish = '', array $params = []): void
+{
+    echo htmlspecialchars(bakery_service_issues_text($key, $params, $english, $spanish), ENT_QUOTES, 'UTF-8');
+}
+
+/** Localized calendar label for a Y-m-d or datetime value. */
+function bakery_service_issues_date_label(string $value, bool $withWeekday = false, bool $withYear = false): string
+{
+    $raw = substr(trim($value), 0, 10);
+    $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $raw);
+    if (!$dt || !function_exists('bakery_localized_date_label')) {
+        return $value;
+    }
+    return bakery_localized_date_label($dt, $withYear, $withWeekday);
+}
+
+/** Localized date plus the clock time already stored on the row. */
+function bakery_service_issues_datetime_label(string $value): string
+{
+    $date = bakery_service_issues_date_label($value, false, true);
+    $time = function_exists('format_date') ? format_date($value, 'g:i A') : '';
+    return $time !== '' ? $date . ' ' . $time : $date;
+}
+
+/**
+ * One in-app notice through the public notify helper on main.
+ * Title and message are built in the store's language when loop 04's helper exists.
+ *
+ * @param array<string,mixed> $request
+ */
+function bakery_change_request_notify_customer(PDO $db, array $request, string $outcome, string $note): ?int
+{
+    if (!function_exists('bakery_customer_notify')) {
+        require_once __DIR__ . '/customer_notifications.php';
+    }
+    if (!function_exists('bakery_customer_notify')) {
+        return null;
+    }
+
+    $build = static function () use ($request, $outcome, $note): array {
+        $dateLabel = bakery_service_issues_date_label((string)$request['order_date'], true, false);
+        if ($outcome === 'declined') {
+            return [
+                bakery_service_issues_text(
+                    'portal.notify_change_declined_title',
+                    ['date' => $dateLabel],
+                    'We could not make the change for :date',
+                    'No pudimos hacer el cambio del :date'
+                ),
+                bakery_service_issues_text(
+                    'portal.notify_change_declined_message',
+                    ['reason' => $note],
+                    'The bakery could not do this: :reason',
+                    'La panadería no pudo hacerlo: :reason'
+                ),
+                'change_request_declined:' . (int)$request['id'],
+            ];
+        }
+        $message = $note !== ''
+            ? bakery_service_issues_text(
+                'portal.notify_change_done_message_note',
+                ['note' => $note],
+                'The bakery took care of your request. :note',
+                'La panadería atendió su solicitud. :note'
+            )
+            : bakery_service_issues_text(
+                'portal.notify_change_done_message',
+                [],
+                'The bakery took care of your request.',
+                'La panadería atendió su solicitud.'
+            );
+        return [
+            bakery_service_issues_text(
+                'portal.notify_change_done_title',
+                ['date' => $dateLabel],
+                'Your request for :date is done',
+                'Ya atendimos su solicitud del :date'
+            ),
+            $message,
+            'change_request_done:' . (int)$request['id'],
+        ];
+    };
+
+    if (function_exists('bakery_customer_notification_with_locale')) {
+        [$title, $message, $dedupe] = bakery_customer_notification_with_locale(
+            $db,
+            (int)$request['customer_id'],
+            $build
+        );
+    } else {
+        [$title, $message, $dedupe] = $build();
+    }
+
+    $event = defined('BAKERY_CN_SERVICE_CHANGE_REQUESTED')
+        ? BAKERY_CN_SERVICE_CHANGE_REQUESTED
+        : 'service_change_requested';
+
+    return bakery_customer_notify(
+        $db,
+        (int)$request['customer_id'],
+        $event,
+        $title,
+        $message,
+        [
+            'always_in_app' => true,
+            'dedupe_key' => $dedupe,
+            'link_url' => 'customer_portal_notifications.php',
+            'related_entity_type' => 'change_request',
+            'related_entity_id' => (int)$request['id'],
+        ]
+    );
+}
+
+/**
+ * A pending request alerts when its delivery date is yesterday or later.
+ * When loop 01's cut-off helper exists, the request must also have been
+ * created after that cut-off. Otherwise every recent open request alerts.
+ *
+ * @param array<string,mixed> $row
+ */
+function bakery_change_request_needs_staff_alert(array $row, ?string $today = null): bool
+{
+    if (((string)($row['status'] ?? 'pending')) !== 'pending') {
+        return false;
+    }
+    $today = $today ?: date('Y-m-d');
+    $orderDate = substr((string)($row['order_date'] ?? ''), 0, 10);
+    $from = date('Y-m-d', strtotime($today . ' -1 day'));
+    if ($orderDate === '' || $orderDate < $from) {
+        return false;
+    }
+    if (!function_exists('bakery_portal_order_cutoff')) {
+        return true;
+    }
+    try {
+        $cutoff = bakery_portal_order_cutoff($orderDate);
+        $created = new DateTimeImmutable((string)($row['created_at'] ?? 'now'));
+        return $created > $cutoff;
+    } catch (Throwable $e) {
+        return true;
+    }
+}
+
+/**
+ * Portal skips and pauses whose date still has an open route stop.
+ * One SELECT. Runtime-tolerant when a table is missing.
+ *
+ * @return list<array<string,mixed>>
+ */
+function bakery_portal_skip_stops_still_on_route(PDO $db, ?string $today = null): array
+{
+    if (!function_exists('table_exists') || !table_exists($db, 'daily_order_assignments')) {
+        return [];
+    }
+
+    $today = $today ?: date('Y-m-d');
+    $from = date('Y-m-d', strtotime($today . ' -1 day'));
+    $to = date('Y-m-d', strtotime($today . ' +14 days'));
+    $parts = [];
+    $params = [];
+
+    $openStop = "a.delivery_status NOT IN ('delivered', 'cancelled')";
+
+    if (table_exists($db, 'customer_delivery_skips')) {
+        $parts[] = "SELECT 'skip' AS kind, c.id AS customer_id, c.name AS customer_name,
+                           s.skip_date AS delivery_date, o.id AS daily_order_id,
+                           d.name AS driver_name, a.id AS assignment_id
+                    FROM customer_delivery_skips s
+                    JOIN customers c ON c.id = s.customer_id
+                    JOIN daily_orders o ON o.customer_id = s.customer_id AND o.order_date = s.skip_date
+                    JOIN daily_order_assignments a ON a.daily_order_id = o.id AND {$openStop}
+                    JOIN drivers d ON d.id = a.driver_id
+                    WHERE s.skip_date BETWEEN ? AND ?";
+        $params[] = $from;
+        $params[] = $to;
+    }
+    if (table_exists($db, 'customer_delivery_pauses')) {
+        $parts[] = "SELECT 'pause' AS kind, c.id AS customer_id, c.name AS customer_name,
+                           a.delivery_date AS delivery_date, o.id AS daily_order_id,
+                           d.name AS driver_name, a.id AS assignment_id
+                    FROM customer_delivery_pauses p
+                    JOIN customers c ON c.id = p.customer_id
+                    JOIN daily_orders o ON o.customer_id = p.customer_id
+                      AND o.order_date BETWEEN p.pause_start AND p.pause_end
+                    JOIN daily_order_assignments a ON a.daily_order_id = o.id AND {$openStop}
+                    JOIN drivers d ON d.id = a.driver_id
+                    WHERE p.pause_end >= ? AND p.pause_start <= ?
+                      AND a.delivery_date BETWEEN ? AND ?";
+        $params[] = $from;
+        $params[] = $to;
+        $params[] = $from;
+        $params[] = $to;
+    }
+    if (table_exists($db, 'standing_order_pauses')) {
+        $parts[] = "SELECT 'pause' AS kind, c.id AS customer_id, c.name AS customer_name,
+                           a.delivery_date AS delivery_date, o.id AS daily_order_id,
+                           d.name AS driver_name, a.id AS assignment_id
+                    FROM standing_order_pauses w
+                    JOIN customers c ON c.id = w.customer_id
+                    JOIN daily_orders o ON o.customer_id = w.customer_id
+                      AND o.order_date BETWEEN w.week_start AND DATE_ADD(w.week_start, INTERVAL 6 DAY)
+                    JOIN daily_order_assignments a ON a.daily_order_id = o.id AND {$openStop}
+                    JOIN drivers d ON d.id = a.driver_id
+                    WHERE a.delivery_date BETWEEN ? AND ?";
+        $params[] = $from;
+        $params[] = $to;
+    }
+
+    if ($parts === []) {
+        return [];
+    }
+
+    $sql = implode(' UNION ALL ', $parts) . ' ORDER BY delivery_date, customer_name, daily_order_id';
+    try {
+        $stmt = $db->prepare($sql);
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    } catch (Throwable $e) {
+        error_log('portal skip stops: ' . $e->getMessage());
+        return [];
+    }
+
+    $seen = [];
+    $out = [];
+    foreach ($rows as $row) {
+        $orderId = (int)$row['daily_order_id'];
+        if ($orderId <= 0 || isset($seen[$orderId])) {
+            continue;
+        }
+        $seen[$orderId] = true;
+        $out[] = [
+            'kind' => (string)$row['kind'],
+            'customer_id' => (int)$row['customer_id'],
+            'customer_name' => (string)$row['customer_name'],
+            'delivery_date' => (string)$row['delivery_date'],
+            'daily_order_id' => $orderId,
+            'driver_name' => (string)$row['driver_name'],
+            'assignment_id' => (int)$row['assignment_id'],
+        ];
+    }
+    return $out;
+}
+
+/**
+ * Manager tap: take one leftover stop off the route through the shared skip helper.
+ */
+function bakery_portal_skip_remove_stop(PDO $db, int $dailyOrderId): void
+{
+    if ($dailyOrderId <= 0) {
+        throw new InvalidArgumentException(bakery_service_issues_text('issue.skip_stop_missing', [], 'That stop could not be found.', 'No se encontró esa parada.'));
+    }
+
+    $stillOpen = false;
+    foreach (bakery_portal_skip_stops_still_on_route($db) as $row) {
+        if ((int)$row['daily_order_id'] === $dailyOrderId) {
+            $stillOpen = true;
+            break;
+        }
+    }
+    if (!$stillOpen) {
+        throw new RuntimeException(bakery_service_issues_text('issue.skip_stop_already_gone', [], 'That stop is no longer waiting on a route.', 'Esa parada ya no está esperando en una ruta.'));
+    }
+
+    require_once __DIR__ . '/delivery_skip.php';
+    try {
+        bakery_skip_delivery_stop(
+            $db,
+            $dailyOrderId,
+            bakery_service_issues_text('issue.skip_stop_reason', [], 'Store asked to skip this delivery', 'La tienda pidió saltar esta entrega')
+        );
+    } catch (Throwable $e) {
+        throw new RuntimeException($e->getMessage() !== '' ? $e->getMessage() : bakery_service_issues_text('issue.skip_stop_failed', [], 'Could not remove that stop.', 'No se pudo quitar esa parada.'));
+    }
+}

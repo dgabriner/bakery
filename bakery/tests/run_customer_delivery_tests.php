@@ -51,6 +51,13 @@ t_assert($delivered['key'] === 'delivered', 'delivered + confirmed → delivered
 $skipped = bakery_customer_delivery_derive_status(['status' => 'pending'], ['delivery_status' => 'cancelled']);
 t_assert($skipped['key'] === 'skipped', 'cancelled assignment → skipped');
 
+$failed = bakery_customer_delivery_derive_status(['status' => 'out_for_delivery'], ['delivery_status' => 'failed']);
+t_assert($failed['key'] === 'failed', 'failed assignment → failed');
+t_assert(($failed['label'] ?? '') !== '', 'failed status has a translated label');
+
+$upcoming = bakery_customer_delivery_derive_status(['status' => 'pending'], ['delivery_status' => 'pending']);
+t_assert($upcoming['key'] === 'upcoming', 'pending order → upcoming');
+
 // GPS privacy — no coordinates in summary text
 $gpsSummary = bakery_customer_delivery_gps_summary([
     'gps_latitude' => 37.77,

@@ -1459,3 +1459,76 @@ function bakery_driver_last_used_rows(PDO $db, ?int $now = null): array
     }
     return $rows;
 }
+
+/**
+ * Service, drive, and override maps loaded once for minutes previews.
+ *
+ * @return array{settings:array<string,mixed>,overrides:array<int,int>,service:array<int,array{median:float,samples:int}>,drive:array<string,array{median:float,samples:int}>}
+ */
+function bakery_route_load_model_maps(PDO $db): array
+{
+    return [
+        'settings' => bakery_route_load_settings($db),
+        'overrides' => bakery_route_load_overrides($db),
+        'service' => bakery_route_load_service_stat_map($db),
+        'drive' => bakery_route_load_drive_stat_map($db),
+    ];
+}
+
+/**
+ * Drive and stop minutes for one ordered list of stores.
+ *
+ * @param array{settings:array<string,mixed>,overrides:array<int,int>,service:array<int,array{median:float,samples:int}>,drive:array<string,array{median:float,samples:int}>} $model
+ * @param list<array{customer_id?:int,latitude?:mixed,longitude?:mixed,customer_name?:string,daily_order_id?:int}> $stops
+ */
+function bakery_route_load_minutes_for_stops(array $model, array $stops): int
+{
+    $rows = [];
+    $previous = null;
+    foreach ($stops as $stop) {
+        $row = $stop;
+        $row['prev_lat'] = is_array($previous) ? ($previous['latitude'] ?? null) : null;
+        $row['prev_lng'] = is_array($previous) ? ($previous['longitude'] ?? null) : null;
+        $rows[] = $row;
+        $previous = $stop;
+    }
+    $settings = $model['settings'];
+    $projected = bakery_route_load_project_rows(
+        $settings,
+        $model['overrides'],
+        $model['service'],
+        $model['drive'],
+        $rows,
+        (string)($settings['route_start'] ?? '08:00:00')
+    );
+    return (int)$projected['minutes'];
+}
+
+/**
+ * Cheapest place to insert one store into a route, and the minutes that adds.
+ *
+ * @param array{settings:array<string,mixed>,overrides:array<int,int>,service:array<int,array{median:float,samples:int}>,drive:array<string,array{median:float,samples:int}>} $model
+ * @param list<array{customer_id?:int,latitude?:mixed,longitude?:mixed}> $routeStops
+ * @param array{customer_id?:int,latitude?:mixed,longitude?:mixed} $newStop
+ * @return array{added:int,index:int}
+ */
+function bakery_route_load_cheapest_insert(array $model, array $routeStops, array $newStop): array
+{
+    $base = bakery_route_load_minutes_for_stops($model, $routeStops);
+    $bestAdded = null;
+    $bestIndex = count($routeStops);
+    $limit = count($routeStops);
+    for ($index = 0; $index <= $limit; $index++) {
+        $trial = $routeStops;
+        array_splice($trial, $index, 0, [$newStop]);
+        $added = bakery_route_load_minutes_for_stops($model, $trial) - $base;
+        if ($bestAdded === null || $added < $bestAdded) {
+            $bestAdded = $added;
+            $bestIndex = $index;
+        }
+    }
+    return [
+        'added' => (int)($bestAdded ?? 0),
+        'index' => $bestIndex,
+    ];
+}

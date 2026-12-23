@@ -12,6 +12,7 @@ require_once __DIR__ . '/demand_review.php';
 require_once __DIR__ . '/production_cadence.php';
 require_once __DIR__ . '/product_inventory.php';
 require_once __DIR__ . '/product_pack_yields.php';
+require_once __DIR__ . '/order_goods.php';
 
 /**
  * Normalize Y-m-d focus date.
@@ -54,13 +55,15 @@ function bakery_product_manager_plan_standing_by_product(PDO $db, int $weekday):
     if ($weekday < 1 || $weekday > 7 || !table_exists($db, 'standing_orders')) {
         return [];
     }
+    $dayClause = bakery_standing_day_in_clause($weekday);
     $stmt = $db->prepare('
-        SELECT product_id, SUM(quantity) AS qty
-        FROM standing_orders
-        WHERE day_of_week = ?
-        GROUP BY product_id
+        SELECT so.product_id, SUM(so.quantity) AS qty
+        FROM standing_orders so
+        JOIN customers c ON c.id = so.customer_id AND c.is_active = 1
+        WHERE so.day_of_week ' . $dayClause['sql'] . '
+        GROUP BY so.product_id
     ');
-    $stmt->execute([$weekday]);
+    $stmt->execute($dayClause['values']);
     $out = [];
     foreach ($stmt as $row) {
         $out[(int)$row['product_id']] = (int)$row['qty'];

@@ -2,6 +2,10 @@
 /**
  * Print real DB connection status (CLI). Does not print passwords.
  */
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit;
+}
 define('ACCESS_ALLOWED', true);
 $root = dirname(__DIR__);
 require_once $root . '/includes/config.php';

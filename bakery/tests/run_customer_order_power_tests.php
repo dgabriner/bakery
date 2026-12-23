@@ -98,6 +98,7 @@ test_assert(bakery_customer_standing_qty($db, $customerId, $productId, $friday) 
     'Standing still 20 after dated change');
 
 // Skip week 3 Friday
+bakery_customer_ensure_daily_order($db, $customer, $thirdFriday);
 bakery_customer_skip_delivery($db, $customer, $thirdFriday, 'Test skip');
 test_assert(bakery_customer_delivery_is_skipped($db, $customerId, $thirdFriday), 'Third Friday marked skipped');
 test_assert(bakery_customer_standing_qty($db, $customerId, $productId, $friday) === 20,
@@ -105,6 +106,19 @@ test_assert(bakery_customer_standing_qty($db, $customerId, $productId, $friday) 
 
 $state = bakery_customer_delivery_state($db, $customerId, $thirdFriday);
 test_assert($state['skipped'] === true && $state['editable'] === false, 'Skipped date not editable');
+
+bakery_customer_unskip_delivery($db, $customer, $thirdFriday);
+$restoredQty = 0;
+$restoredOrder = bakery_customer_daily_order_row($db, $customerId, $thirdFriday);
+if ($restoredOrder) {
+    foreach (bakery_customer_daily_items($db, (int)$restoredOrder['id']) as $restoredLine) {
+        if ((int)$restoredLine['product_id'] === $productId) {
+            $restoredQty = (int)$restoredLine['quantity'];
+        }
+    }
+}
+test_assert($restoredQty === 20, 'Unskip restores the regular Friday quantity of 20');
+bakery_customer_skip_delivery($db, $customer, $thirdFriday, 'Test skip');
 
 // Pause range covering week 1
 $pauseEnd = date('Y-m-d', strtotime($nextFriday . ' +2 days'));

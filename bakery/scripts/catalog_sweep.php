@@ -8,6 +8,10 @@
  * --import and --distinct recreate placeholder files, so they refuse to run
  * unless --force is also passed.
  */
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit;
+}
 define('ACCESS_ALLOWED', true);
 require_once dirname(__DIR__) . '/includes/config.php';
 require_once dirname(__DIR__) . '/includes/database.php';

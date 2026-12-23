@@ -36,13 +36,67 @@ function daily_status_clear_session(): void
     unset($_SERVER['HTTP_AUTHORIZATION'], $_SERVER['REDIRECT_HTTP_AUTHORIZATION']);
 }
 
+function daily_status_ensure_role_user(PDO $db, string $role): array
+{
+    $stmt = $db->prepare(
+        'SELECT u.id, u.email, u.display_name, u.role_id, u.login_code, r.slug AS role_slug
+         FROM users u
+         JOIN roles r ON r.id = u.role_id
+         WHERE r.slug = ? AND u.is_active = 1
+         ORDER BY u.id
+         LIMIT 1'
+    );
+    $stmt->execute([$role]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if ($row) {
+        return $row;
+    }
+    $roleStmt = $db->prepare('SELECT id FROM roles WHERE slug = ? LIMIT 1');
+    $roleStmt->execute([$role]);
+    $roleId = (int)$roleStmt->fetchColumn();
+    if ($roleId <= 0) {
+        throw new RuntimeException('Missing role ' . $role);
+    }
+    $codeStmt = $db->prepare('SELECT 1 FROM users WHERE login_code = ? LIMIT 1');
+    $code = '4821';
+    for ($i = 0; $i < 30; $i++) {
+        $candidate = str_pad((string)random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+        $codeStmt->execute([$candidate]);
+        if (!$codeStmt->fetchColumn()) {
+            $code = $candidate;
+            break;
+        }
+    }
+    $email = 'daily-status-' . $role . '@example.test';
+    $db->prepare(
+        'INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active)
+         VALUES (?, ?, ?, ?, ?, 1)'
+    )->execute([$email, password_hash($code, PASSWORD_DEFAULT), $code, 'Daily Status ' . $role, $roleId]);
+    $stmt->execute([$role]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$row) {
+        throw new RuntimeException('Could not create a ' . $role . ' fixture');
+    }
+    return $row;
+}
+
 function daily_status_session(string $role): void
 {
+    global $db;
     daily_status_clear_session();
-    $_SESSION['user_id'] = 1;
-    $_SESSION['user_email'] = 'daily-status@example.test';
-    $_SESSION['user_display_name'] = 'Daily Status';
+    $row = daily_status_ensure_role_user($db, $role);
+    $_SESSION['user_id'] = (int)$row['id'];
+    $_SESSION['user_email'] = (string)$row['email'];
+    $_SESSION['user_display_name'] = (string)$row['display_name'];
     $_SESSION['user_role_slug'] = $role;
+    $_SESSION['auth_login_at'] = time();
+    $_SESSION['auth_last_activity'] = time();
+    $_SESSION['auth_access_stamp'] = bakery_session_access_stamp(1, (int)$row['role_id']);
+    if (function_exists('column_exists') && column_exists($db, 'users', 'session_version')) {
+        $versionStmt = $db->prepare('SELECT session_version FROM users WHERE id = ?');
+        $versionStmt->execute([(int)$row['id']]);
+        $_SESSION['auth_session_version'] = (int)$versionStmt->fetchColumn();
+    }
 }
 
 function daily_status_table_counts(PDO $db): array
@@ -186,6 +240,47 @@ assert_eq(200, $admin['status'], 'administrator session is allowed without a tok
 daily_status_session('driver');
 $driver = bakery_daily_status_dispatch($db, 'GET', $date, $_SERVER);
 assert_eq(403, $driver['status'], 'driver session cannot read the snapshot');
+
+daily_status_session('manager');
+$_SESSION['auth_last_activity'] = time() - BAKERY_SESSION_IDLE_SECONDS - 10;
+$timedOut = bakery_daily_status_dispatch($db, 'GET', $date, $_SERVER);
+assert_eq(401, $timedOut['status'], 'timed-out manager session is 401');
+
+$dailyStatusManager = daily_status_ensure_role_user($db, 'manager');
+$dailyStatusManagerId = (int)$dailyStatusManager['id'];
+daily_status_session('manager');
+$db->prepare('UPDATE users SET is_active = 0 WHERE id = ?')->execute([$dailyStatusManagerId]);
+$deactivated = bakery_daily_status_dispatch($db, 'GET', $date, $_SERVER);
+assert_eq(401, $deactivated['status'], 'deactivated manager session is 401');
+$db->prepare('UPDATE users SET is_active = 1 WHERE id = ?')->execute([$dailyStatusManagerId]);
+
+$goneRoleId = (int)$db->query("SELECT id FROM roles WHERE slug = 'manager' LIMIT 1")->fetchColumn();
+$goneCodeStmt = $db->prepare('SELECT 1 FROM users WHERE login_code = ? LIMIT 1');
+$goneCode = '4830';
+for ($i = 0; $i < 20; $i++) {
+    $candidate = str_pad((string)random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+    $goneCodeStmt->execute([$candidate]);
+    if (!$goneCodeStmt->fetchColumn()) {
+        $goneCode = $candidate;
+        break;
+    }
+}
+$db->prepare(
+    'INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active)
+     VALUES (?, ?, ?, ?, ?, 1)'
+)->execute(['daily-status-gone@example.test', password_hash($goneCode, PASSWORD_DEFAULT), $goneCode, 'Gone Status Manager', $goneRoleId]);
+$goneId = (int)$db->lastInsertId();
+daily_status_clear_session();
+$_SESSION['user_id'] = $goneId;
+$_SESSION['user_email'] = 'daily-status-gone@example.test';
+$_SESSION['user_display_name'] = 'Gone Status Manager';
+$_SESSION['user_role_slug'] = 'manager';
+$_SESSION['auth_login_at'] = time();
+$_SESSION['auth_last_activity'] = time();
+$_SESSION['auth_access_stamp'] = bakery_session_access_stamp(1, $goneRoleId);
+$db->prepare('DELETE FROM users WHERE id = ?')->execute([$goneId]);
+$gone = bakery_daily_status_dispatch($db, 'GET', $date, $_SERVER);
+assert_eq(401, $gone['status'], 'a session for a deleted user is 401');
 
 echo "\n=== GET only ===\n";
 daily_status_session('manager');
@@ -421,6 +516,113 @@ if ($ready) {
     assert_eq(200, $okCode, 'HTTP bearer GET is 200');
     assert_eq($date, $okBody['date'] ?? null, 'HTTP payload date matches');
     assert_true(isset($okBody['blockers'], $okBody['drivers'], $okBody['stops'], $okBody['survey']), 'HTTP payload has the snapshot sections');
+
+    $managerLogin = daily_status_ensure_role_user($db, 'manager');
+    assert_true(is_array($managerLogin) && (string)$managerLogin['login_code'] !== '', 'HTTP manager fixture has a sign-in code');
+    $loginPage = (string)@file_get_contents($base . '/login.php', false, stream_context_create([
+        'http' => ['method' => 'GET', 'follow_location' => 0, 'ignore_errors' => true, 'timeout' => 20],
+    ]));
+    $loginCookies = [];
+    foreach ($http_response_header ?? [] as $header) {
+        if (stripos($header, 'Set-Cookie:') === 0 && preg_match('/Set-Cookie:\s*([^=]+)=([^;]+)/i', $header, $cookieMatch)) {
+            $loginCookies[$cookieMatch[1]] = $cookieMatch[1] . '=' . $cookieMatch[2];
+        }
+    }
+    $loginCookie = implode('; ', $loginCookies);
+    $loginCsrf = '';
+    if (preg_match('/name="csrf_token"\s+value="([^"]+)"/', $loginPage, $csrfMatch)) {
+        $loginCsrf = $csrfMatch[1];
+    }
+    $loginPostCtx = stream_context_create([
+        'http' => [
+            'method' => 'POST',
+            'follow_location' => 0,
+            'ignore_errors' => true,
+            'timeout' => 20,
+            'header' => "Content-Type: application/x-www-form-urlencoded\r\nCookie: " . $loginCookie,
+            'content' => http_build_query([
+                'csrf_token' => $loginCsrf,
+                'code' => (string)$managerLogin['login_code'],
+                'next' => '/today.php',
+            ]),
+        ],
+    ]);
+    @file_get_contents($base . '/login.php', false, $loginPostCtx);
+    $sessionCookies = $loginCookies;
+    foreach ($http_response_header ?? [] as $header) {
+        if (stripos($header, 'Set-Cookie:') === 0 && preg_match('/Set-Cookie:\s*([^=]+)=([^;]+)/i', $header, $cookieMatch)) {
+            $sessionCookies[$cookieMatch[1]] = $cookieMatch[1] . '=' . $cookieMatch[2];
+        }
+    }
+    $sessionCookie = implode('; ', $sessionCookies);
+    [$sessionOk] = $httpStatus('/daily_status_api.php?date=' . rawurlencode($date), [
+        'Cookie: ' . $sessionCookie,
+    ]);
+    assert_eq(200, $sessionOk, 'HTTP manager session can read daily_status_api');
+
+    $sessionId = '';
+    if (!empty($sessionCookies['PHPSESSID']) && preg_match('/^[^=]+=(.+)$/', $sessionCookies['PHPSESSID'], $cookieParts)) {
+        $sessionId = $cookieParts[1];
+    }
+    $sessionFile = $root . '/tmp/sessions/sess_' . $sessionId;
+    if ($sessionId !== '' && is_file($sessionFile)) {
+        $rawSession = (string)file_get_contents($sessionFile);
+        $expired = time() - BAKERY_SESSION_IDLE_SECONDS - 10;
+        $rawSession = preg_replace('/auth_last_activity\|i:\d+/', 'auth_last_activity|i:' . $expired, $rawSession, 1);
+        file_put_contents($sessionFile, $rawSession);
+        [$timedOutHttp] = $httpStatus('/daily_status_api.php?date=' . rawurlencode($date), [
+            'Cookie: ' . $sessionCookie,
+        ]);
+        assert_eq(401, $timedOutHttp, 'HTTP daily_status_api refuses a timed-out manager session');
+    } else {
+        assert_true(false, 'HTTP manager session file exists for the timeout check');
+    }
+
+    $loginPage = (string)@file_get_contents($base . '/login.php', false, stream_context_create([
+        'http' => ['method' => 'GET', 'follow_location' => 0, 'ignore_errors' => true, 'timeout' => 20],
+    ]));
+    $loginCookies = [];
+    foreach ($http_response_header ?? [] as $header) {
+        if (stripos($header, 'Set-Cookie:') === 0 && preg_match('/Set-Cookie:\s*([^=]+)=([^;]+)/i', $header, $cookieMatch)) {
+            $loginCookies[$cookieMatch[1]] = $cookieMatch[1] . '=' . $cookieMatch[2];
+        }
+    }
+    $loginCsrf = '';
+    if (preg_match('/name="csrf_token"\s+value="([^"]+)"/', $loginPage, $csrfMatch)) {
+        $loginCsrf = $csrfMatch[1];
+    }
+    $loginPostCtx = stream_context_create([
+        'http' => [
+            'method' => 'POST',
+            'follow_location' => 0,
+            'ignore_errors' => true,
+            'timeout' => 20,
+            'header' => "Content-Type: application/x-www-form-urlencoded\r\nCookie: " . implode('; ', $loginCookies),
+            'content' => http_build_query([
+                'csrf_token' => $loginCsrf,
+                'code' => (string)$managerLogin['login_code'],
+                'next' => '/today.php',
+            ]),
+        ],
+    ]);
+    @file_get_contents($base . '/login.php', false, $loginPostCtx);
+    $sessionCookies = $loginCookies;
+    foreach ($http_response_header ?? [] as $header) {
+        if (stripos($header, 'Set-Cookie:') === 0 && preg_match('/Set-Cookie:\s*([^=]+)=([^;]+)/i', $header, $cookieMatch)) {
+            $sessionCookies[$cookieMatch[1]] = $cookieMatch[1] . '=' . $cookieMatch[2];
+        }
+    }
+    $sessionCookie = implode('; ', $sessionCookies);
+    [$sessionAgain] = $httpStatus('/daily_status_api.php?date=' . rawurlencode($date), [
+        'Cookie: ' . $sessionCookie,
+    ]);
+    assert_eq(200, $sessionAgain, 'HTTP manager can sign in again after the timeout check');
+    $db->prepare('UPDATE users SET is_active = 0 WHERE id = ?')->execute([(int)$managerLogin['id']]);
+    [$deactivatedHttp] = $httpStatus('/daily_status_api.php?date=' . rawurlencode($date), [
+        'Cookie: ' . $sessionCookie,
+    ]);
+    assert_eq(401, $deactivatedHttp, 'HTTP daily_status_api refuses a deactivated manager session');
+    $db->prepare('UPDATE users SET is_active = 1 WHERE id = ?')->execute([(int)$managerLogin['id']]);
 }
 
 if (is_resource($server)) {

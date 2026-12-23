@@ -675,5 +675,20 @@ try {
     }
 }
 
+foreach ([
+    'production.php',
+    'production_manager.php',
+    'production_center.php',
+    'product_manager_plan.php',
+    'product_distribution.php',
+] as $memoPage) {
+    $memoSource = (string)file_get_contents($root . '/' . $memoPage);
+    $assert(strpos($memoSource, 'bakery_demand_review_memo_enable()') !== false, $memoPage . ' turns the demand memo on');
+    $assert(
+        strpos($memoSource, "['GET', 'HEAD']") !== false,
+        $memoPage . ' turns the demand memo on only for GET and HEAD'
+    );
+}
+
 echo $fail === 0 ? "\n$pass passed, 0 failed\n" : "\n$pass passed, $fail failed\n";
 exit($fail > 0 ? 1 : 0);

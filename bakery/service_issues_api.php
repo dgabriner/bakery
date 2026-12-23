@@ -43,6 +43,24 @@ try {
             safe_redirect($redirect ?: ('service_issues.php?id=' . $issueId . '&flash=resolved'));
             break;
 
+        case 'request_done':
+            $requestId = (int)($_POST['request_id'] ?? 0);
+            bakery_change_request_close($db, $requestId, 'done', (string)($_POST['note'] ?? ''), $userId);
+            safe_redirect($redirect ?: ('service_issues.php?view=requests&request_id=' . $requestId . '&flash=request_done'));
+            break;
+
+        case 'request_decline':
+            $requestId = (int)($_POST['request_id'] ?? 0);
+            bakery_change_request_close($db, $requestId, 'declined', (string)($_POST['reason'] ?? ''), $userId);
+            safe_redirect($redirect ?: ('service_issues.php?view=requests&request_id=' . $requestId . '&flash=request_declined'));
+            break;
+
+        case 'remove_stop':
+            $orderId = (int)($_POST['daily_order_id'] ?? 0);
+            bakery_portal_skip_remove_stop($db, $orderId);
+            safe_redirect($redirect ?: 'service_issues.php?view=stops&flash=stop_removed');
+            break;
+
         default:
             throw new RuntimeException('Unknown action');
     }

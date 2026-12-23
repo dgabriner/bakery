@@ -870,17 +870,20 @@ $_SESSION['locale'] = 'en';
 if (function_exists('bakery_locale')) {
     bakery_locale(true);
 }
-$earlierPunch = ['clock_in_at' => '2098-03-17 22:16:00'];
+$earlierPunch = ['clock_in_at' => '2098-03-17 14:10:00'];
 $todayPunch = ['clock_in_at' => '2098-03-18 08:05:00'];
+$nightPunch = ['clock_in_at' => '2098-03-17 22:16:00'];
 $clockNow = strtotime('2098-03-18 09:30:00');
 $earlierLabel = bakery_time_clock_open_label($earlierPunch, $clockNow);
 $todayLabel = bakery_time_clock_open_label($todayPunch, $clockNow);
+$nightLabel = bakery_time_clock_open_label($nightPunch, $clockNow);
 $earlierNav = bakery_time_clock_nav_label($earlierPunch, $clockNow);
 driver_ux_assert(
     'an earlier open punch uses one sentence on the page and in More',
     $earlierLabel === 'Clock-in from 3/17 still open, clock out to fix'
         && $earlierNav === $earlierLabel
         && strpos($todayLabel, 'Clocked in since') === 0
+        && strpos($nightLabel, 'Clocked in since') === 0
         && strpos($todayLabel, 'p. m..') === false
         && strpos($page, 'bakery_time_clock_open_label') === false
         && strpos((string)file_get_contents($root . '/time_clock.php'), 'bakery_time_clock_open_label') !== false

@@ -20,6 +20,21 @@ $role = (string)($user['role_slug'] ?? '');
 $canSeeBoard = in_array($role, ['administrator', 'manager'], true);
 $ready = bakery_time_clock_ready($db);
 
+if (($_GET['export'] ?? '') === 'csv') {
+    $export = bakery_time_clock_payroll_csv($db, $role, (string)($_GET['week'] ?? ''));
+    http_response_code((int)$export['status']);
+    if ((int)$export['status'] !== 200) {
+        header('Content-Type: text/plain; charset=utf-8');
+        echo "Forbidden: your role cannot access this resource.\n";
+        exit;
+    }
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="' . $export['filename'] . '"');
+    header('Cache-Control: no-store');
+    echo $export['body'];
+    exit;
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     bakery_require_csrf();
     $action = (string)($_POST['action'] ?? '');
@@ -30,8 +45,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $result = bakery_time_clock_in($db, $userId);
         $notice = !empty($result['ok']) ? 'in' : (string)($result['error'] ?? 'save_failed');
     } elseif ($action === 'clock_out') {
-        $result = bakery_time_clock_out($db, $userId);
+        $leaveAt = trim((string)($_POST['leave_at'] ?? ''));
+        $result = bakery_time_clock_out($db, $userId, $leaveAt !== '' ? $leaveAt : null);
         $notice = !empty($result['ok']) ? 'out' : (string)($result['error'] ?? 'save_failed');
+        if (($result['error'] ?? '') === 'leave_time_required') {
+            $location = BASE_URL . 'time_clock.php?leave=1';
+            $returnTo = bakery_time_clock_safe_return((string)($_POST['return'] ?? ''));
+            if ($returnTo !== '') {
+                $location .= '&return=' . rawurlencode($returnTo);
+            }
+            header('Location: ' . $location);
+            exit;
+        }
     } elseif ($action === 'override') {
         if (!$canSeeBoard) {
             $notice = 'forbidden';
@@ -82,6 +107,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         header('Location: ' . $returnTo);
         exit;
     }
+    if ($notice === 'out' && trim((string)($_POST['leave_at'] ?? '')) !== '') {
+        $notice = 'leave_saved';
+    }
     $location = BASE_URL . 'time_clock.php?notice=' . rawurlencode($notice);
     if ($action === 'override' || $action === 'review_close' || $action === 'review_keep') {
         $location .= '&week=' . rawurlencode(bakery_time_clock_week_monday((string)($_POST['week'] ?? '')));
@@ -110,6 +138,8 @@ $noticeKeys = [
     'not_stale' => 'time_clock.review_not_stale',
     'review_kept' => 'time_clock.notice_override',
     'overlap' => 'time_clock.review_overlap',
+    'leave_time_required' => 'time_clock.leave_required',
+    'leave_saved' => 'time_clock.leave_saved',
 ];
 $noticeKey = $noticeKeys[$notice] ?? '';
 
@@ -121,8 +151,11 @@ $clockedIn = is_array($open);
 $openSplit = bakery_time_clock_split_open($canSeeBoard && $ready ? bakery_time_clock_who_is_in($db) : []);
 $whoIsIn = $openSplit['now'];
 $whoEarlier = $openSplit['earlier'];
-$todayPunches = $canSeeBoard && $ready ? bakery_time_clock_punches_for_day($db, date('Y-m-d')) : [];
+$todayPunches = $canSeeBoard && $ready ? bakery_time_clock_punches_for_operating_day($db, bakery_time_clock_board_day()) : [];
 $reviewRows = $canSeeBoard && $ready ? bakery_time_clock_review($db) : [];
+$needsLeave = $clockedIn && bakery_time_clock_needs_leave_time($open);
+$leaveEstimate = $needsLeave ? bakery_time_clock_leave_estimate($db, $open) : '';
+$leaveReturn = bakery_time_clock_safe_return((string)($_GET['return'] ?? ''));
 
 $page_title = bakery_t('page.time_clock');
 require_once __DIR__ . '/includes/header.php';
@@ -150,6 +183,8 @@ $flagKey = static function (string $flag): string {
             return 'time_clock.flag_next_day';
         case 'auto_closed':
             return 'time_clock.flag_auto_closed';
+        case 'estimated':
+            return 'time_clock.flag_estimated';
         default:
             return 'time_clock.flag_no_out';
     }
@@ -249,13 +284,30 @@ $renderFix = static function (array $punch, string $anchor = 'week') use ($h, $w
       <?php else: ?>
         <p class="time-clock__status"><?php echo $h(bakery_t('time_clock.status_out')); ?></p>
       <?php endif; ?>
-      <form method="post" action="<?php echo $h(BASE_URL . 'time_clock.php'); ?>">
+      <?php if ($needsLeave): ?>
+        <p class="time-clock__leave-help"><?php echo $h(bakery_t('time_clock.leave_help')); ?></p>
+        <form method="post" action="<?php echo $h(BASE_URL . 'time_clock.php'); ?>" class="time-clock__leave" data-lock-save>
+          <?php echo bakery_csrf_field(); ?>
+          <input type="hidden" name="action" value="clock_out">
+          <?php if ($leaveReturn !== ''): ?>
+            <input type="hidden" name="return" value="<?php echo $h($leaveReturn); ?>">
+          <?php endif; ?>
+          <label class="time-clock__field"><?php echo $h(bakery_t('time_clock.when_left')); ?>
+            <input type="datetime-local" name="leave_at" required value="<?php echo $h(bakery_time_clock_local_input($leaveEstimate)); ?>">
+          </label>
+          <button class="time-clock__punch time-clock__punch--out" type="submit">
+            <?php echo $h(bakery_t('time_clock.leave_save')); ?>
+          </button>
+        </form>
+      <?php else: ?>
+      <form method="post" action="<?php echo $h(BASE_URL . 'time_clock.php'); ?>" data-lock-save>
         <?php echo bakery_csrf_field(); ?>
         <input type="hidden" name="action" value="<?php echo $clockedIn ? 'clock_out' : 'clock_in'; ?>">
         <button class="time-clock__punch<?php echo $clockedIn ? ' time-clock__punch--out' : ''; ?>" type="submit">
           <?php echo $h(bakery_t($clockedIn ? 'time_clock.clock_out' : 'time_clock.clock_in')); ?>
         </button>
       </form>
+      <?php endif; ?>
     </section>
   <?php endif; ?>
 
@@ -263,7 +315,7 @@ $renderFix = static function (array $punch, string $anchor = 'week') use ($h, $w
     <?php if ($ready): ?>
     <section class="time-clock__review" id="time-clock-review" aria-labelledby="time-clock-review-title">
       <h2 id="time-clock-review-title"><?php echo $h(bakery_t('time_clock.review_title')); ?></h2>
-      <p class="time-clock__earlier"><?php echo $h(bakery_t('time_clock.review_help')); ?></p>
+      <p class="time-clock__earlier"><?php echo $h(bakery_t('time_clock.review_help_held')); ?></p>
       <?php if (!$reviewRows): ?>
         <p class="time-clock__empty"><?php echo $h(bakery_t('time_clock.review_empty')); ?></p>
       <?php else: ?>
@@ -409,6 +461,7 @@ $renderFix = static function (array $punch, string $anchor = 'week') use ($h, $w
         $weekRange = bakery_time_clock_week_range_parts((string)$week['monday']);
       ?>
       <section class="time-clock__week" id="time-clock-week">
+        <p class="time-clock__export"><a href="<?php echo $h(BASE_URL . 'time_clock.php?export=csv&week=' . rawurlencode((string)$week['monday'])); ?>"><?php echo $h(bakery_t('time_clock.export_csv')); ?></a></p>
         <div class="time-clock__week-nav">
           <a href="<?php echo $h(BASE_URL . 'time_clock.php?week=' . rawurlencode($prevMonday) . '#time-clock-week'); ?>"><?php echo $h(bakery_t('time_clock.prev_week')); ?></a>
           <div class="time-clock__week-heading">
@@ -482,4 +535,20 @@ $renderFix = static function (array $punch, string $anchor = 'week') use ($h, $w
   <?php endif; ?>
 </main>
 
+<?php
+require_once __DIR__ . '/includes/ui.php';
+echo bakery_ui_script_tag();
+?>
+<script>
+(function () {
+  document.querySelectorAll('form[data-lock-save]').forEach(function (form) {
+    form.addEventListener('submit', function () {
+      var btn = form.querySelector('button[type="submit"]');
+      if (btn) {
+        btn.disabled = true;
+      }
+    });
+  });
+})();
+</script>
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

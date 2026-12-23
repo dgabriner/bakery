@@ -165,6 +165,10 @@ function bakery_apply_pan_dulce_daily_standard(PDO $db, $orderId, $multiplier = 
     if (!$order) {
         throw new InvalidArgumentException('Daily order not found');
     }
+    if (!function_exists('bakery_order_lock_refuse_closed_demand')) {
+        require_once __DIR__ . '/order_reprice.php';
+    }
+    bakery_order_lock_refuse_closed_demand($db, ['id' => $orderId]);
 
     $products = bakery_pan_dulce_standard_products($db);
     if ($products === []) {

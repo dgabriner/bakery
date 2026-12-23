@@ -13,6 +13,8 @@
 
     const boot = window.__DRIVERS__ || {};
     const S = boot.strings || {};
+    const maxStops = Number(boot.maxStops) > 0 ? Number(boot.maxStops) : 15;
+    const holds = boot.holds || {};
     const dayNames = boot.dayNames || {};
     const dayShortNames = boot.dayShortNames || {};
     const driversById = boot.drivers || {};
@@ -201,8 +203,14 @@
         });
 
         const count = cell.querySelector('.day-count');
-        if (count) count.textContent = countLabel(S.stopsOne, S.stopsMany, stops.length);
+        if (count) {
+            count.textContent = fmt(S.stopLimit || ':stops / :limit', { stops: stops.length, limit: maxStops });
+            const over = stops.length > maxStops;
+            count.classList.toggle('is-over', over);
+            count.title = over ? fmt(S.stopLimitOver || '', { limit: maxStops }) : '';
+        }
         cell.classList.toggle('is-empty', !stops.length);
+        cell.classList.toggle('is-over', stops.length > maxStops);
 
         const estimate = cell.querySelector('.route-estimate');
         const optimizeButton = cell.querySelector('.optimize-route-btn');
@@ -1180,10 +1188,65 @@
         driverAction('delete', id, 'drivers.php');
     };
 
+    let pendingArchiveId = 0;
+
+    function closeArchiveWarning() {
+        const panel = document.getElementById('archive-warning');
+        if (panel) panel.hidden = true;
+        pendingArchiveId = 0;
+    }
+
     window.archiveDriver = function (id, name) {
-        if (!window.confirm(fmt(S.archiveConfirm, { name }))) return;
-        driverAction('archive', id, 'drivers.php');
+        const panel = document.getElementById('archive-warning');
+        const hold = holds[id] || holds[String(id)] || { stores: 0, days: 0 };
+        const stores = Number(hold.stores) || 0;
+        const days = Number(hold.days) || 0;
+        if (!panel) {
+            driverAction('archive', id, 'drivers.php');
+            return;
+        }
+        pendingArchiveId = Number(id) || 0;
+        const body = document.getElementById('archive-warning-body');
+        const holdLine = document.getElementById('archive-warning-hold');
+        const link = document.getElementById('archive-warning-link');
+        if (body) body.textContent = fmt(S.archiveConfirm, { name });
+        if (holdLine) {
+            holdLine.hidden = false;
+            holdLine.textContent = stores > 0
+                ? fmt(S.archiveHolds, { name: name, stores: stores, days: days })
+                : fmt(S.archiveHoldsNone, { name: name });
+        }
+        if (link) {
+            if (stores > 0) {
+                link.hidden = false;
+                link.href = 'standing_routes.php?view=board&driver_id=' + pendingArchiveId;
+                link.textContent = S.archiveReview || link.textContent;
+            } else {
+                link.hidden = true;
+            }
+        }
+        panel.hidden = false;
+        const go = document.getElementById('archive-warning-go');
+        if (go) go.focus();
     };
+
+    const archiveCancel = document.getElementById('archive-warning-cancel');
+    if (archiveCancel) archiveCancel.addEventListener('click', closeArchiveWarning);
+    const archiveGo = document.getElementById('archive-warning-go');
+    if (archiveGo) {
+        archiveGo.addEventListener('click', function () {
+            const id = pendingArchiveId;
+            closeArchiveWarning();
+            if (id > 0) driverAction('archive', id, 'drivers.php');
+        });
+    }
+    const archivePanel = document.getElementById('archive-warning');
+    if (archivePanel) {
+        archivePanel.addEventListener('sf:overlay-close', closeArchiveWarning);
+        archivePanel.addEventListener('click', function (event) {
+            if (event.target === archivePanel) closeArchiveWarning();
+        });
+    }
 
     window.unarchiveDriver = function (id) {
         driverAction('unarchive', id, 'drivers.php?driver_id=' + id);

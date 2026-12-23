@@ -819,5 +819,83 @@ if (!empty($closeoutFail)) {
     $fail += (int)$closeoutFail;
 }
 
+echo "\n=== Give-away advice picks the two cheapest stops ===\n";
+require_once $root . '/includes/driver_assignment_actions.php';
+$_SESSION['user_role_slug'] = 'administrator';
+$_SESSION['user_id'] = 1;
+if (bakery_route_load_ready($db)) {
+    $db->prepare('UPDATE route_load_settings SET max_stops = 15 WHERE id = 1')->execute();
+}
+$giveDate = '2099-12-08';
+$giveProduct = (int)$db->query('SELECT id FROM products ORDER BY id LIMIT 1')->fetchColumn();
+$driverA = 1;
+$driverB = 2;
+$driverArchiveSnapshot = [];
+foreach ($db->query('SELECT id, COALESCE(archived, 0) AS archived FROM drivers') as $archiveRow) {
+    $driverArchiveSnapshot[(int)$archiveRow['id']] = (int)$archiveRow['archived'];
+}
+try {
+$db->prepare('UPDATE drivers SET archived = 0 WHERE id IN (1, 2)')->execute();
+$db->prepare('UPDATE drivers SET archived = 1 WHERE id NOT IN (1, 2)')->execute();
+// Driver B sits at the bakery corner. Two of A's 17 stops share that corner,
+// so those two add the fewest minutes when given to B.
+$db->prepare('INSERT INTO customers (name, is_active, latitude, longitude) VALUES (?, 1, 37.7500, -122.4000)')->execute(['Give B Home']);
+$bHome = (int)$db->lastInsertId();
+$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 6)")->execute([$bHome, $giveDate]);
+$bOrder = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 4, 1.50, 6)')->execute([$bOrder, $giveProduct]);
+$db->prepare("INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status) VALUES (?, ?, ?, 1, 'pending')")->execute([$bOrder, $driverB, $giveDate]);
+
+$giveStops = [];
+$cheapIds = [];
+for ($i = 0; $i < 17; $i++) {
+    $lat = ($i === 3 || $i === 11) ? 37.7501 : (37.8000 + ($i * 0.01));
+    $lng = ($i === 3 || $i === 11) ? -122.4001 : -122.5000;
+    $db->prepare('INSERT INTO customers (name, is_active, latitude, longitude) VALUES (?, 1, ?, ?)')->execute(['Give A ' . $i, $lat, $lng]);
+    $cid = (int)$db->lastInsertId();
+    if ($i === 3 || $i === 11) {
+        $cheapIds[] = $cid;
+    }
+    $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 6)")->execute([$cid, $giveDate]);
+    $oid = (int)$db->lastInsertId();
+    $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 4, 1.50, 6)')->execute([$oid, $giveProduct]);
+    $db->prepare("INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status) VALUES (?, ?, ?, ?, 'pending')")->execute([$oid, $driverA, $giveDate, $i + 1]);
+    $giveStops[] = [
+        'id' => $oid,
+        'customer_id' => $cid,
+        'customer_name' => 'Give A ' . $i,
+        'latitude' => $lat,
+        'longitude' => $lng,
+        'delivery_status' => 'pending',
+    ];
+}
+$bStops = [[
+    'id' => $bOrder,
+    'customer_id' => $bHome,
+    'customer_name' => 'Give B Home',
+    'latitude' => 37.7500,
+    'longitude' => -122.4000,
+    'delivery_status' => 'pending',
+]];
+$advice = bakery_driver_assignment_giveaway_advice($db, $giveDate, [
+    $driverA => $giveStops,
+    $driverB => $bStops,
+]);
+$picked = $advice[$driverA] ?? [];
+$assert(count($picked) === 2, 'a 17-stop route names two give-away stops');
+$pickedIds = [(int)($picked[0]['customer_id'] ?? 0), (int)($picked[1]['customer_id'] ?? 0)];
+sort($pickedIds);
+sort($cheapIds);
+$assert($pickedIds === $cheapIds, 'the two give-away stops are the two nearest driver B');
+$assert((int)($picked[0]['added'] ?? 0) <= (int)($picked[1]['added'] ?? 0), 'the first suggestion adds no more minutes than the second');
+$warnings = bakery_route_date_stop_limit_warnings($db, $giveDate);
+$assert($warnings !== [], 'the 17-stop date reports a stop-limit warning');
+} finally {
+    $restoreArchive = $db->prepare('UPDATE drivers SET archived = ? WHERE id = ?');
+    foreach ($driverArchiveSnapshot as $driverId => $archived) {
+        $restoreArchive->execute([$archived, $driverId]);
+    }
+}
+
 echo "\n=== " . ($fail === 0 ? 'OK' : 'FAILED') . " failures=$fail ===\n";
 exit($fail === 0 ? 0 : 1);

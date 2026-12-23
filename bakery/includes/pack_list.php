@@ -7,6 +7,61 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/production_plan.php';
+require_once __DIR__ . '/ui.php';
+
+/**
+ * English and Spanish copy for Pack List keys the integrator has not added yet.
+ *
+ * @return array{en:array<string,string>,es:array<string,string>}
+ */
+function bakery_pack_text_fallbacks(): array
+{
+    return [
+        'en' => [
+            'pack_list.sheet_changes' => 'Changes since the sheet: :count · Late: :late',
+            'pack_list.sheet_late' => 'Late',
+            'pack_list.since_sheet' => ':delta since sheet',
+            'pack_list.not_on_route' => 'Not on today\'s route',
+            'pack_list.sheet_change_order' => 'Order change',
+            'pack_list.sheet_change_day' => 'This delivery day',
+        ],
+        'es' => [
+            'pack_list.sheet_changes' => 'Cambios desde la hoja: :count · De último momento: :late',
+            'pack_list.sheet_late' => 'De último momento',
+            'pack_list.since_sheet' => ':delta desde la hoja',
+            'pack_list.not_on_route' => 'No está en la ruta de hoy',
+            'pack_list.sheet_change_order' => 'Cambio de pedido',
+            'pack_list.sheet_change_day' => 'Este día de entrega',
+        ],
+    ];
+}
+
+/**
+ * Pack List text. Uses the lang catalog when the key is present.
+ * A missing key uses the English or Spanish fallback instead of the key name.
+ *
+ * @param array<string,scalar|null> $params
+ */
+function bakery_pack_t(string $key, array $params = []): string
+{
+    if (function_exists('bakery_t')) {
+        $text = bakery_t($key, $params);
+        if ($text !== '' && $text !== $key) {
+            return $text;
+        }
+    }
+    $fallbacks = bakery_pack_text_fallbacks();
+    $locale = function_exists('bakery_locale') ? bakery_locale() : 'en';
+    $text = $fallbacks[$locale][$key] ?? $fallbacks['en'][$key] ?? $key;
+    foreach ($params as $name => $value) {
+        $token = ltrim((string)$name, ':');
+        if ($token === '') {
+            continue;
+        }
+        $text = str_replace(':' . $token, (string)$value, $text);
+    }
+    return $text;
+}
 
 function bakery_pack_line_key(int $customerId, int $productId): string
 {
@@ -832,4 +887,164 @@ function bakery_pack_print_href(array $query): string
 {
     $query['print'] = '1';
     return 'pack_list.php?' . http_build_query($query);
+}
+
+/**
+ * Customers whose pack pile is a driver whose dated route is already built,
+ * but who have no open stop on that route. Pieces still pack.
+ *
+ * @param array<int,array<string,mixed>> $customerRouteById
+ * @param array<int,true> $datedOpenStopCustomerIds
+ * @param array<int,true> $builtDriverIds
+ * @return array<int,true>
+ */
+function bakery_pack_off_route_customer_ids(array $customerRouteById, array $datedOpenStopCustomerIds, array $builtDriverIds): array
+{
+    $off = [];
+    foreach ($customerRouteById as $customerId => $route) {
+        $customerId = (int)$customerId;
+        $driverId = (int)($route['driver_id'] ?? 0);
+        if ($customerId <= 0 || $driverId <= 0) {
+            continue;
+        }
+        if (!isset($builtDriverIds[$driverId])) {
+            continue;
+        }
+        if (isset($datedOpenStopCustomerIds[$customerId])) {
+            continue;
+        }
+        $off[$customerId] = true;
+    }
+    return $off;
+}
+
+/**
+ * Banner for changes since the bake sheet was committed.
+ *
+ * @param array<string,mixed> $sheet
+ */
+function bakery_pack_sheet_changes_banner_html(array $sheet): string
+{
+    $count = (int)($sheet['count'] ?? 0);
+    if ($count <= 0) {
+        return '';
+    }
+    $late = (int)($sheet['late_count'] ?? 0);
+    $summary = bakery_pack_t('pack_list.sheet_changes', [
+        'count' => number_format($count),
+        'late' => number_format($late),
+    ]);
+    $html = '<details class="pack-sheet-changes">';
+    $html .= '<summary class="pack-sheet-changes__summary">' . bakery_ui_h($summary) . '</summary>';
+    $html .= '<ul class="pack-sheet-changes__list">';
+    foreach (($sheet['changes'] ?? []) as $change) {
+        if (!is_array($change)) {
+            continue;
+        }
+        $delta = (int)($change['pieces_delta'] ?? 0);
+        $deltaLabel = ($delta > 0 ? '+' : '') . number_format($delta);
+        $product = trim((string)($change['product_name'] ?? ''));
+        $store = trim((string)($change['customer_name'] ?? ''));
+        $summary = trim((string)($change['summary'] ?? ''));
+        if ($product === '' && $store === '' && $summary !== '') {
+            $product = $summary;
+            $store = bakery_pack_t('pack_list.sheet_change_day');
+        } else {
+            if ($product === '') {
+                $product = bakery_pack_t('pack_list.sheet_change_order');
+            }
+            if ($store === '') {
+                $store = bakery_pack_t('pack_list.sheet_change_day');
+            }
+        }
+        $whenTs = strtotime((string)($change['occurred_at'] ?? ''));
+        $when = $whenTs ? (function_exists('bakery_locale_time') ? bakery_locale_time($whenTs) : date('g:i A', $whenTs)) : '';
+        $html .= '<li class="pack-sheet-changes__item">';
+        $html .= '<span class="pack-sheet-changes__delta">' . bakery_ui_h($deltaLabel) . '</span> ';
+        $html .= bakery_ui_h($product) . ' · ' . bakery_ui_h($store);
+        if ($when !== '') {
+            $html .= ' · ' . bakery_ui_h($when);
+        }
+        if (!empty($change['late'])) {
+            $html .= ' <span class="pack-chip pack-chip--late">' . bakery_ui_h(bakery_pack_t('pack_list.sheet_late')) . '</span>';
+        }
+        $html .= '</li>';
+    }
+    $html .= '</ul></details>';
+    return $html;
+}
+
+/**
+ * Line chips: net pieces since the sheet, and not on today's built route.
+ *
+ * @param array<string,int> $netByLine
+ * @param array<int,true> $offRouteCustomerIds
+ */
+function bakery_pack_line_truth_chips_html(int $customerId, int $productId, array $netByLine, array $offRouteCustomerIds): string
+{
+    $html = '';
+    $key = bakery_pack_line_key($customerId, $productId);
+    $delta = (int)($netByLine[$key] ?? 0);
+    if ($delta !== 0) {
+        $label = bakery_pack_t('pack_list.since_sheet', [
+            'delta' => ($delta > 0 ? '+' : '') . number_format($delta),
+        ]);
+        $html .= '<span class="pack-chip pack-chip--since">' . bakery_ui_h($label) . '</span>';
+    }
+    if (isset($offRouteCustomerIds[$customerId])) {
+        $html .= '<span class="pack-chip pack-chip--offroute">' . bakery_ui_h(bakery_pack_t('pack_list.not_on_route')) . '</span>';
+    }
+    return $html;
+}
+
+/**
+ * Keep the sheet-change banner on the stores and products this Pack List is showing.
+ * Count-only changes with no product stay when the store is on the filtered list.
+ *
+ * @param array<string,mixed> $sheet
+ * @param array<int,true>|null $customerIds Null means every customer
+ * @param array<int,true>|null $productIds Null means every product
+ * @return array<string,mixed>
+ */
+function bakery_pack_sheet_changes_for_page(array $sheet, ?array $customerIds, ?array $productIds): array
+{
+    if ($customerIds === null && $productIds === null) {
+        return $sheet;
+    }
+    $kept = [];
+    foreach (($sheet['changes'] ?? []) as $change) {
+        if (!is_array($change)) {
+            continue;
+        }
+        $customerId = (int)($change['customer_id'] ?? 0);
+        $productId = (int)($change['product_id'] ?? 0);
+        if ($customerIds !== null && ($customerId <= 0 || !isset($customerIds[$customerId]))) {
+            continue;
+        }
+        // Count-only rows such as a portal skip have no product. Keep them when
+        // the store belongs on this filtered list.
+        if ($productIds !== null && $productId > 0 && !isset($productIds[$productId])) {
+            continue;
+        }
+        $kept[] = $change;
+    }
+    $late = 0;
+    $net = [];
+    foreach ($kept as $change) {
+        if (!empty($change['late'])) {
+            $late++;
+        }
+        $customerId = (int)($change['customer_id'] ?? 0);
+        $productId = (int)($change['product_id'] ?? 0);
+        $delta = (int)($change['pieces_delta'] ?? 0);
+        if ($customerId > 0 && $productId > 0 && $delta !== 0) {
+            $key = bakery_pack_line_key($customerId, $productId);
+            $net[$key] = ($net[$key] ?? 0) + $delta;
+        }
+    }
+    $sheet['changes'] = $kept;
+    $sheet['count'] = count($kept);
+    $sheet['late_count'] = $late;
+    $sheet['net_by_line'] = $net;
+    return $sheet;
 }

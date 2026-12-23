@@ -137,8 +137,14 @@ $portalCustomerName = $customer['name'];
           <?php if (!empty($nextDelivery['status_message'])): ?>
             <p class="delivery-card-summary"><?php echo htmlspecialchars($nextDelivery['status_message']); ?></p>
           <?php endif; ?>
+          <?php if (($nextDelivery['status']['key'] ?? '') === 'failed' && function_exists('bakery_portal_contact_links_html')): ?>
+            <?php echo bakery_portal_contact_links_html(true); ?>
+          <?php endif; ?>
           <?php if (!empty($nextDelivery['progress'])): ?>
             <p class="delivery-progress" style="font-weight:600;margin-top:8px"><?php echo htmlspecialchars($nextDelivery['progress']); ?></p>
+          <?php endif; ?>
+          <?php if (!empty($nextDelivery['cutoff_label'])): ?>
+            <p class="delivery-card-summary"><?php echo htmlspecialchars($nextDelivery['cutoff_label']); ?></p>
           <?php endif; ?>
           <div class="btn-row">
             <?php if (!empty($nextDelivery['can_edit'])): ?>
@@ -191,6 +197,9 @@ $portalCustomerName = $customer['name'];
                   <?php echo htmlspecialchars(bakery_t('portal.item_count', ['count' => (int)$card['total_units']])); ?>
                   · <?php echo htmlspecialchars($card['schedule_note']); ?>
                 </p>
+                <?php if (!empty($card['cutoff_label'])): ?>
+                  <p class="delivery-card-summary"><?php echo htmlspecialchars($card['cutoff_label']); ?></p>
+                <?php endif; ?>
               </div>
               <span class="badge <?php echo bakery_portal_status_badge_class($card['status']['tone']); ?>">
                 <?php echo htmlspecialchars($card['status']['label']); ?>
