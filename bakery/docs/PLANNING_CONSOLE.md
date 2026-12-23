@@ -5,7 +5,7 @@
 | Piece | File |
 |---|---|
 | Page script (GET only; JSON when `part=` is set) | `planning_console.php` |
-| Loaders, derivations, rules, renderers | `includes/planning_console.php` |
+| Loaders, derivations, rules, renderers | `includes/planning_console.php` (contract and requires) loads 16 parts in section order: `planning_console_config`, `_links`, `_loaders`, `_derive`, `_lens_derive`, `_cells`, `_rows`, `_insights`, `_build`, `_gaps`, `_render`, `_render_page`, `_lens_today`, `_lens_plan`, `_lens_kitchen`, `_lens_results` (all `includes/planning_console_*.php`) |
 | Drawer fetch, in-page actions, filters, phone day switch, carry fragment | `includes/planning_console.js` |
 | Styles (`pc-` prefix, tokens, dark mode) | `css/planning_console.css` |
 | Tests | `tests/run_planning_console_tests.php` |

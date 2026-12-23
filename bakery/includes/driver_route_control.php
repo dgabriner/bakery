@@ -374,63 +374,92 @@ function bakery_driver_route_control_save_quantities(PDO $db, int $dailyOrderId,
     $before = [];
     $after = [];
     $customer = null;
-    foreach ($quantities as $productId => $raw) {
-        $productId = (int)$productId;
-        if ($productId <= 0) {
-            continue;
-        }
-        $quantity = bakery_driver_route_parse_count((string)$raw);
-        $existing = bakery_audit_daily_line_lookup($db, $dailyOrderId, $productId);
-        $oldQty = $existing ? (int)$existing['quantity'] : 0;
-        $before[$productId] = $oldQty;
-        $after[$productId] = $quantity;
-        if ($quantity > 0) {
-            $unitPrice = $existing ? (float)$existing['unit_price'] : 0.0;
-            // A line removed in the portal or Daily Orders is kept as 0 pieces
-            // at $0. Its price was never set, so price it like a new line. A
-            // line with a real price keeps it, and a no-charge line stays $0.
-            $priceNotSet = !$existing
-                || (round($unitPrice, 2) <= 0
-                    && !bakery_driver_route_control_line_is_no_charge($db, (int)$existing['id']));
-            $filledPrice = false;
-            if ($priceNotSet && function_exists('bakery_resolve_customer_price')) {
-                if ($customer === null) {
-                    $customerStmt = $db->prepare('SELECT * FROM customers WHERE id = ? LIMIT 1');
-                    $customerStmt->execute([(int)$stop['customer_id']]);
-                    $customer = $customerStmt->fetch(PDO::FETCH_ASSOC) ?: [];
-                }
-                $product = function_exists('bakery_customer_product_row')
-                    ? (bakery_customer_product_row($db, $productId) ?: [])
-                    : [];
-                if ($customer && $product) {
-                    $unitPrice = (float)bakery_resolve_customer_price($db, $customer, $product);
-                    $filledPrice = $existing && $unitPrice > 0;
-                }
-            }
-            $lineTotal = round($quantity * $unitPrice, 2);
-            if ($existing && $filledPrice) {
-                $db->prepare('UPDATE daily_order_items SET quantity = ?, unit_price = ?, line_total = ? WHERE id = ?')
-                    ->execute([$quantity, $unitPrice, $lineTotal, (int)$existing['id']]);
-            } elseif ($existing) {
-                $db->prepare('UPDATE daily_order_items SET quantity = ?, line_total = ? WHERE id = ?')
-                    ->execute([$quantity, $lineTotal, (int)$existing['id']]);
-            } else {
-                $db->prepare(
-                    'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
-                     VALUES (?, ?, ?, ?, ?)'
-                )->execute([$dailyOrderId, $productId, $quantity, $unitPrice, $lineTotal]);
-            }
-        } elseif ($existing) {
-            // A missing line looks undecided, so the next standing sync copies
-            // standing back. Quantity 0 is the dated decision and must stay.
-            $db->prepare('UPDATE daily_order_items SET quantity = 0, line_total = 0 WHERE id = ?')
-                ->execute([(int)$existing['id']]);
-        }
-        $updated = bakery_audit_daily_line_lookup($db, $dailyOrderId, $productId);
-        bakery_audit_daily_line_diff($db, $existing, $updated);
+    $anyPositive = false;
+    // All lines of one stop change together or not at all.
+    $ownTransaction = !$db->inTransaction();
+    if ($ownTransaction) {
+        $db->beginTransaction();
     }
-    if (function_exists('bakery_customer_update_daily_total')) {
-        bakery_customer_update_daily_total($db, $dailyOrderId);
+    try {
+        foreach ($quantities as $productId => $raw) {
+            $productId = (int)$productId;
+            if ($productId <= 0) {
+                continue;
+            }
+            $quantity = bakery_driver_route_parse_count((string)$raw);
+            if ($quantity > 0) {
+                $anyPositive = true;
+            }
+            $existing = bakery_audit_daily_line_lookup($db, $dailyOrderId, $productId);
+            $oldQty = $existing ? (int)$existing['quantity'] : 0;
+            $before[$productId] = $oldQty;
+            $after[$productId] = $quantity;
+            if ($quantity > 0) {
+                $unitPrice = $existing ? (float)$existing['unit_price'] : 0.0;
+                // A line removed in the portal or Daily Orders is kept as 0 pieces
+                // at $0. Its price was never set, so price it like a new line. A
+                // line with a real price keeps it, and a no-charge line stays $0.
+                $priceNotSet = !$existing
+                    || (round($unitPrice, 2) <= 0
+                        && !bakery_driver_route_control_line_is_no_charge($db, (int)$existing['id']));
+                $filledPrice = false;
+                if ($priceNotSet && function_exists('bakery_resolve_customer_price')) {
+                    if ($customer === null) {
+                        $customerStmt = $db->prepare('SELECT * FROM customers WHERE id = ? LIMIT 1');
+                        $customerStmt->execute([(int)$stop['customer_id']]);
+                        $customer = $customerStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+                    }
+                    $product = function_exists('bakery_customer_product_row')
+                        ? (bakery_customer_product_row($db, $productId) ?: [])
+                        : [];
+                    if ($customer && $product) {
+                        $unitPrice = (float)bakery_resolve_customer_price($db, $customer, $product);
+                        $filledPrice = $existing && $unitPrice > 0;
+                    }
+                }
+                $lineTotal = round($quantity * $unitPrice, 2);
+                if ($existing && $filledPrice) {
+                    $db->prepare('UPDATE daily_order_items SET quantity = ?, unit_price = ?, line_total = ? WHERE id = ?')
+                        ->execute([$quantity, $unitPrice, $lineTotal, (int)$existing['id']]);
+                } elseif ($existing) {
+                    $db->prepare('UPDATE daily_order_items SET quantity = ?, line_total = ? WHERE id = ?')
+                        ->execute([$quantity, $lineTotal, (int)$existing['id']]);
+                } else {
+                    $db->prepare(
+                        'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total)
+                         VALUES (?, ?, ?, ?, ?)'
+                    )->execute([$dailyOrderId, $productId, $quantity, $unitPrice, $lineTotal]);
+                }
+            } elseif ($existing) {
+                // A missing line looks undecided, so the next standing sync copies
+                // standing back. Quantity 0 is the dated decision and must stay.
+                $db->prepare('UPDATE daily_order_items SET quantity = 0, line_total = 0 WHERE id = ?')
+                    ->execute([(int)$existing['id']]);
+            }
+            $updated = bakery_audit_daily_line_lookup($db, $dailyOrderId, $productId);
+            bakery_audit_daily_line_diff($db, $existing, $updated);
+        }
+        if (function_exists('bakery_customer_update_daily_total')) {
+            bakery_customer_update_daily_total($db, $dailyOrderId);
+        }
+        // Same rule as Daily Orders: a stop emptied here is the dated decision for
+        // that day. Without the mark, operating demand reads the all-zero order as
+        // undecided and puts the standing quantities back on Pack List.
+        if ($anyPositive) {
+            if (function_exists('bakery_daily_order_set_standing_fill_blocked')) {
+                bakery_daily_order_set_standing_fill_blocked($db, $dailyOrderId, false);
+            }
+        } elseif (function_exists('bakery_daily_order_block_standing_fill_if_empty')) {
+            bakery_daily_order_block_standing_fill_if_empty($db, $dailyOrderId);
+        }
+        if ($ownTransaction) {
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($ownTransaction && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
     }
     bakery_driver_route_control_log(
         $db,

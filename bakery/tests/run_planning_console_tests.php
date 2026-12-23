@@ -54,7 +54,7 @@ require_once $root . '/includes/planning_console.php';
 // "not recorded" on the page and nobody would see it.
 $GLOBALS['PC_PHP_WARNINGS'] = [];
 set_error_handler(static function (int $no, string $msg, string $file = '', int $line = 0): bool {
-    if ((error_reporting() & $no) && strpos(str_replace('\\', '/', $file), '/includes/planning_console.php') !== false) {
+    if ((error_reporting() & $no) && strpos(str_replace('\\', '/', $file), '/includes/planning_console') !== false) {
         $GLOBALS['PC_PHP_WARNINGS'][] = $msg . ' @' . basename($file) . ':' . $line;
     }
     return false;
@@ -469,7 +469,11 @@ $forbidden = ['reprice_order_from_catalog', 'clear_day', 'apply_suggested', 'upd
     'copy_orders', 'bakery_ensure_', 'bakery_fill_demand_horizon', 'bakery_daily_run_build', 'bakery_demand_review_build',
     'bakery_billing_store_credit_product_id', 'new PhotoHandler', 'bakery_get_drivers(', 'bakery_customer_delivery_state(',
     'bakery_standing_route_store_analysis(', 'products.price', 'p.price', 'INSERT ', 'UPDATE ', 'DELETE '];
-$sources = ['includes/planning_console.php' => true, 'planning_console.php' => false, 'includes/planning_console.js' => false];
+$sources = ['includes/planning_console.php' => true];
+foreach (glob($root . '/includes/planning_console_*.php') ?: [] as $partPath) {
+    $sources['includes/' . basename($partPath)] = true;
+}
+$sources += ['planning_console.php' => false, 'includes/planning_console.js' => false];
 foreach ($sources as $file => $required) {
     $src = @file_get_contents($root . '/' . $file);
     if ($src === false) {
@@ -484,7 +488,13 @@ foreach ($sources as $file => $required) {
         assert_true(strpos($src, $token) === false, "$file has no $token");
     }
 }
+// The console is includes/planning_console.php plus its parts, read in load order.
 $inc = (string)file_get_contents($root . '/includes/planning_console.php');
+preg_match_all("/require_once __DIR__ \\. '\\/(planning_console_[a-z_]+\\.php)'/", $inc, $partFiles);
+assert_true(count($partFiles[1]) === count(glob($root . '/includes/planning_console_*.php') ?: []), 'every planning_console_*.php part is loaded by includes/planning_console.php');
+foreach ($partFiles[1] as $partFile) {
+    $inc .= "\n" . (string)file_get_contents($root . '/includes/' . $partFile);
+}
 assert_true(strpos($inc, 'bakery_sfb_ops_origin_clause') !== false, 'include applies bakery_sfb_ops_origin_clause');
 assert_true(strpos($inc, 'bakery_customer_zone_join_sql') !== false, 'include uses bakery_customer_zone_join_sql');
 assert_true(strpos($inc, "require_once __DIR__ . '/pan_carry.php'") !== false && strpos($inc, "require_once __DIR__ . '/pan_carry.php'") > strpos($inc, 'function bakery_planning_carry_exposure'), 'pan_carry.php is required only inside the carry exposure');
@@ -1108,6 +1118,18 @@ assert_true($dm['shell'] === 1 && $dm['shell_pcs'] === 6 && $dm['by_customer'][4
 assert_true(!isset($dm['by_customer'][5]), 'an order emptied to 0 wins over standing');
 assert_true($dm['unrouted'] === 1 && $dm['unrouted_pcs'] === 4 && $dm['by_customer'][6]['routed'] === false, 'an order with no driver is still baked, flagged unrouted');
 assert_true(!isset($dm['by_customer'][7]), 'an inactive customer never forecasts');
+// A credit-only order is a dated zero, the way operating demand counts it
+// (includes/demand_review.php): it never falls back to standing.
+$creditCore = $dCore;
+$creditCore['customers'][8] = ['id' => 8];
+$creditCore['orders_idx'] = bakery_planning_index_orders(array_merge($dOrders, [
+    $mkO(8, 8, $dW, 0, ['n_lines' => 0, 'credit_lines' => 1, 'assignment_id' => 803, 'driver_id' => 1]),
+]));
+$creditCore['standing']['qty'][8] = [3 => [10 => 5]];
+$creditCore['standing']['pcs'][8] = [3 => 5];
+$creditCore['standing']['route'][8] = [3 => 4];
+$dmCredit = bakery_planning_demand_for_date($creditCore, $dW, $T0, '2026-12-07');
+assert_true(!isset($dmCredit['by_customer'][8]) && $dmCredit['shell'] === 1 && $dmCredit['shell_pcs'] === 6, 'a credit-only order is a dated zero, not an empty shell (matches operating demand)');
 $dCore['series'][$dW]['not_generated'] = true;
 $dmNg = bakery_planning_demand_for_date($dCore, $dW, $T0, '2026-12-07');
 assert_true($dmNg['basis'] === 'forecast' && $dmNg['missing'] === 0 && $dmNg['by_customer'][2]['basis'] === 'forecast', 'a date the generator has not filled forecasts standing instead of missing');

@@ -293,7 +293,7 @@ function bakery_daily_run_required_products(PDO $db, string $date, int $weekday,
             SELECT doi.product_id, SUM(doi.quantity) AS qty
             FROM daily_order_items doi
             JOIN daily_orders do ON do.id = doi.daily_order_id
-            WHERE do.order_date = ? AND doi.quantity > 0
+            WHERE do.order_date = ? AND doi.quantity > 0" . bakery_order_goods_only_sql($db, 'doi') . "
             GROUP BY doi.product_id
         ");
         $stmt->execute([$date]);

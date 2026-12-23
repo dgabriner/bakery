@@ -102,9 +102,10 @@ try {
         $driverId = (int)$db->lastInsertId();
     }
 
-    $mkCustomer = static function (PDO $db, $name, $code) use (&$customerIds) {
-        $db->prepare('INSERT INTO customers (name, zone, payment_collection, is_active, portal_enabled, portal_code) VALUES (?, ?, ?, 1, 1, ?)')
-            ->execute([$name, 'Test Zone', 'cod', $code]);
+    // Portal sign-in takes phone + code, so each fixture gets its own phone.
+    $mkCustomer = static function (PDO $db, $name, $code, $phone) use (&$customerIds) {
+        $db->prepare('INSERT INTO customers (name, zone, payment_collection, is_active, portal_enabled, portal_code, phone, portal_phone_key) VALUES (?, ?, ?, 1, 1, ?, ?, ?)')
+            ->execute([$name, 'Test Zone', 'cod', $code, $phone, $phone]);
         $id = (int)$db->lastInsertId();
         $customerIds[] = $id;
         return $id;
@@ -117,8 +118,10 @@ try {
         $codeB = '86' . str_pad((string)random_int(10, 99), 2, '0', STR_PAD_LEFT);
     }
 
-    $customerA = $mkCustomer($db, '__photo_a_' . uniqid(), $codeA);
-    $customerB = $mkCustomer($db, '__photo_b_' . uniqid(), $codeB);
+    $phoneA = '415' . (string)random_int(1000000, 4999999);
+    $phoneB = '415' . (string)random_int(5000000, 9999999);
+    $customerA = $mkCustomer($db, '__photo_a_' . uniqid(), $codeA, $phoneA);
+    $customerB = $mkCustomer($db, '__photo_b_' . uniqid(), $codeB, $phoneB);
     $date = (new DateTimeImmutable('-1 day'))->format('Y-m-d');
 
     $db->prepare(
@@ -234,7 +237,7 @@ try {
     }
     photo_assert($ready, 'php -S answered customer login');
 
-    $login = static function ($code, $cookieFile) use ($port) {
+    $login = static function ($code, $phone, $cookieFile) use ($port) {
         $ch = curl_init('http://127.0.0.1:' . $port . '/customer_login.php');
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
@@ -257,6 +260,7 @@ try {
             CURLOPT_POSTFIELDS => http_build_query([
                 'csrf_token' => html_entity_decode($m[1], ENT_QUOTES, 'UTF-8'),
                 'mode' => 'signin',
+                'phone' => $phone,
                 'code' => $code,
                 'next' => '/customer_portal.php',
             ]),
@@ -268,8 +272,8 @@ try {
         return in_array($status, [302, 303], true);
     };
 
-    photo_assert($login($codeA, $cookieA), 'Customer A signed in to the portal');
-    photo_assert($login($codeB, $cookieB), 'Customer B signed in to the portal');
+    photo_assert($login($codeA, $phoneA, $cookieA), 'Customer A signed in to the portal');
+    photo_assert($login($codeB, $phoneB, $cookieB), 'Customer B signed in to the portal');
 
     $fetch = static function ($url, $cookieFile) {
         $ch = curl_init($url);

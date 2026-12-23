@@ -91,7 +91,8 @@ ob_start();
 bakery_google_analytics_render('bakery.sourflour.org');
 $liveOut = ob_get_clean();
 ga_assert('renders gtag.js on bakery host', strpos($liveOut, 'https://www.googletagmanager.com/gtag/js?id=GT-5MGVGM88') !== false);
-ga_assert('renders gtag config GT-5MGVGM88', strpos($liveOut, "gtag('config', 'GT-5MGVGM88')") !== false);
+ga_assert('renders gtag config GT-5MGVGM88', strpos($liveOut, "gtag('config', 'GT-5MGVGM88',") !== false);
+ga_assert('reports the page without its query string (tokens stay out of analytics)', strpos($liveOut, 'page_location: location.origin + location.pathname') !== false);
 ga_assert('rendered snippet has no UA-2133452-10', strpos($liveOut, 'UA-2133452-10') === false);
 
 ob_start();

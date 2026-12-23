@@ -37,7 +37,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $result = $mode === 'create'
                 ? bakery_portal_sign_in_or_register($db, $phone, $code)
-                : ['success' => bakery_portal_login_by_code($db, $code), 'first_batch' => false];
+                : ['success' => bakery_portal_login($db, $phone, $code), 'first_batch' => false];
             if (!empty($result['success'])) {
                 // An education invite claims exactly one new baker.
                 if (!empty($result['first_batch']) && function_exists('bakery_sfb_invite_lookup')) {
@@ -76,7 +76,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $error = (string)($result['error'] ?? bakery_t('portal.error_wrong_code'));
             $failurePrincipal = $mode === 'create' ? 'Customer portal signup' : 'Customer portal login';
-            bakery_login_audit_record_failure($db, 'customer', $failurePrincipal, (string)$code);
+            // A sign-in failure counts against the account that phone opens,
+            // which is what locks that account after repeated guesses.
+            $attemptedCustomerId = $mode === 'create' ? null : bakery_portal_attempted_customer_id($db, $phone);
+            bakery_login_audit_record_failure($db, 'customer', $failurePrincipal, (string)$code, $attemptedCustomerId);
             $pressure = function_exists('bakery_login_failure_pressure')
                 ? bakery_login_failure_pressure($db, 'customer')
                 : ['locked' => false, 'failures' => 0];
@@ -189,9 +192,9 @@ $toggleToCreate = bakery_t('portal.signin_first_time');
       <input type="hidden" name="mode" id="mode" value="<?php echo $createMode ? 'create' : 'signin'; ?>">
       <input type="hidden" name="invite" value="<?php echo bakery_ui_h($inviteQ); ?>">
       <input type="hidden" name="remember_present" value="1">
-      <div id="phoneField"<?php echo $createMode ? '' : ' hidden'; ?>>
+      <div id="phoneField">
       <label for="phone"><?php bakery_te('portal.signin_phone'); ?></label>
-      <input type="tel" id="phone" name="phone"<?php echo $createMode ? ' required' : ''; ?>
+      <input type="tel" id="phone" name="phone" required
              inputmode="tel" autocomplete="tel-national" placeholder="(555) 555-5555"
              value="<?php echo bakery_ui_h($_POST['phone'] ?? ''); ?>">
       </div>
@@ -215,7 +218,6 @@ $toggleToCreate = bakery_t('portal.signin_first_time');
       var codeInput = document.getElementById('code');
       var form = codeInput ? codeInput.form : null;
       var modeInput = document.getElementById('mode');
-      var phoneField = document.getElementById('phoneField');
       var createLink = document.getElementById('createLink');
       var submitButton = document.getElementById('submitButton');
       var codeLabel = document.getElementById('codeLabel');
@@ -244,8 +246,6 @@ $toggleToCreate = bakery_t('portal.signin_first_time');
         event.preventDefault();
         var creating = modeInput.value !== 'create';
         modeInput.value = creating ? 'create' : 'signin';
-        phoneField.hidden = !creating;
-        phoneInput.required = creating;
         codeLabel.textContent = creating ? labelCreate : labelSignin;
         submitButton.textContent = creating ? ctaCreate : ctaSignin;
         signinCopy.textContent = creating ? copyCreate : copySignin;

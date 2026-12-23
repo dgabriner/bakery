@@ -224,6 +224,20 @@ function bakery_login_failure_window_minutes(): int
     return 15;
 }
 
+/**
+ * The sign-in throttle key for an address: IPv4 as it is, IPv6 by its /64
+ * network, since one home or phone connection is handed a whole /64 and could
+ * otherwise try a fresh address for every guess.
+ */
+function bakery_login_throttle_bucket(string $ip): string
+{
+    $packed = @inet_pton($ip);
+    if ($packed !== false && strlen($packed) === 16) {
+        return (string)inet_ntop(substr($packed, 0, 8) . str_repeat("\0", 8)) . '/64';
+    }
+    return $ip;
+}
+
 /** @return array{failures:int,limit:int,window_minutes:int,locked:bool} */
 function bakery_login_failure_pressure(PDO $db, string $authType): array
 {
@@ -235,14 +249,31 @@ function bakery_login_failure_pressure(PDO $db, string $authType): array
         return $empty;
     }
     $ip = substr(trim((string)($_SERVER['REMOTE_ADDR'] ?? 'unknown')), 0, 64);
+    $bucket = bakery_login_throttle_bucket($ip);
     try {
-        $stmt = $db->prepare(
-            "SELECT COUNT(*) FROM login_audit
-             WHERE auth_type = ? AND outcome = 'failure' AND ip_address = ?
-               AND login_at >= DATE_SUB(NOW(), INTERVAL {$window} MINUTE)"
-        );
-        $stmt->execute([$authType === 'customer' ? 'customer' : 'staff', $ip]);
-        $failures = (int)$stmt->fetchColumn();
+        if ($bucket === $ip) {
+            $stmt = $db->prepare(
+                "SELECT COUNT(*) FROM login_audit
+                 WHERE auth_type = ? AND outcome = 'failure' AND ip_address = ?
+                   AND login_at >= DATE_SUB(NOW(), INTERVAL {$window} MINUTE)"
+            );
+            $stmt->execute([$authType === 'customer' ? 'customer' : 'staff', $ip]);
+            $failures = (int)$stmt->fetchColumn();
+        } else {
+            // One IPv6 customer holds a whole /64, so count the network, not the address.
+            $stmt = $db->prepare(
+                "SELECT ip_address FROM login_audit
+                 WHERE auth_type = ? AND outcome = 'failure' AND ip_address LIKE '%:%'
+                   AND login_at >= DATE_SUB(NOW(), INTERVAL {$window} MINUTE)"
+            );
+            $stmt->execute([$authType === 'customer' ? 'customer' : 'staff']);
+            $failures = 0;
+            foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $seen) {
+                if (bakery_login_throttle_bucket((string)$seen) === $bucket) {
+                    $failures++;
+                }
+            }
+        }
         return [
             'failures' => $failures,
             'limit' => $limit,
@@ -338,7 +369,12 @@ function bakery_login_audit_actor_type_for_session(PDO $db): string
     return bakery_actor_type_for_action($user, (string)($user['role_slug'] ?? ''), null);
 }
 
-function bakery_login_audit_record_failure(PDO $db, string $authType, string $principal = 'unknown', string $credentialCode = ''): void
+/**
+ * @param ?int $customerId The portal account a phone + code attempt was aimed at.
+ *                         When set, the row belongs to that account (its lockout)
+ *                         rather than to whoever owns the mistyped code.
+ */
+function bakery_login_audit_record_failure(PDO $db, string $authType, string $principal = 'unknown', string $credentialCode = '', ?int $customerId = null): void
 {
     try {
         bakery_ensure_login_audit_schema($db);
@@ -347,6 +383,16 @@ function bakery_login_audit_record_failure(PDO $db, string $authType, string $pr
             return;
         }
         $subject = bakery_login_failure_subject($db, $authType, $credentialCode, $principal);
+        if ($customerId !== null && $customerId > 0 && $authType === 'customer') {
+            $named = $db->prepare('SELECT name FROM customers WHERE id = ? LIMIT 1');
+            $named->execute([$customerId]);
+            $subject = [
+                'principal' => substr((string)($named->fetchColumn() ?: $principal), 0, 255),
+                'user_id' => null,
+                'customer_id' => $customerId,
+                'actor_type' => 'customer',
+            ];
+        }
         $pressure = bakery_login_failure_pressure($db, $authType);
         $context = bakery_login_audit_request_context();
         $credential = bakery_login_audit_credential_context($credentialCode, $authType);

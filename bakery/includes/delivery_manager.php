@@ -3980,58 +3980,8 @@ function bakery_dm_unassigned_orders(PDO $db, string $date): array
             'zone' => (string)($row['zone'] ?? ''),
         ];
     }
-    // Loop 17's shared list will treat an archived driver as no driver.
-    // Until that lands, keep those stores on this board so Assign can move them.
-    if (table_exists($db, 'daily_order_assignments') && table_exists($db, 'drivers')
-        && function_exists('bakery_drivers_support_archive_column')
-        && bakery_drivers_support_archive_column($db)
-    ) {
-        $origin = bakery_dm_origin($db);
-        $goodsSql = bakery_order_goods_only_sql($db, 'doi');
-        $stmt = $db->prepare(
-            "SELECT do.id AS daily_order_id, do.customer_id, c.name AS customer_name,
-                    COALESCE(NULLIF(c.zone, ''), '') AS zone
-             FROM daily_orders do
-             JOIN customers c ON c.id = do.customer_id
-             WHERE do.order_date = ?
-               {$origin}
-               AND EXISTS (
-                   SELECT 1 FROM daily_order_items doi
-                   WHERE doi.daily_order_id = do.id AND doi.quantity > 0{$goodsSql}
-               )
-               AND EXISTS (
-                   SELECT 1 FROM daily_order_assignments doa
-                   JOIN drivers d ON d.id = doa.driver_id
-                   WHERE doa.daily_order_id = do.id
-                     AND doa.delivery_date = do.order_date
-                     AND COALESCE(d.archived, 0) = 1
-                     AND COALESCE(doa.delivery_status, 'pending') NOT IN ('delivered', 'in_transit', 'cancelled')
-               )
-               AND NOT EXISTS (
-                   SELECT 1 FROM daily_order_assignments doa
-                   JOIN drivers d ON d.id = doa.driver_id
-                   WHERE doa.daily_order_id = do.id
-                     AND doa.delivery_date = do.order_date
-                     AND COALESCE(d.archived, 0) = 0
-                     AND COALESCE(doa.delivery_status, 'pending') <> 'cancelled'
-               )
-             ORDER BY c.name, do.id"
-        );
-        $stmt->execute([$date]);
-        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $orderId = (int)$row['daily_order_id'];
-            if ($orderId <= 0 || isset($seen[$orderId])) {
-                continue;
-            }
-            $seen[$orderId] = true;
-            $out[] = [
-                'daily_order_id' => $orderId,
-                'customer_id' => (int)$row['customer_id'],
-                'name' => (string)$row['customer_name'],
-                'zone' => (string)$row['zone'],
-            ];
-        }
-    }
+    // bakery_unassigned_for_date() already treats a stop on an archived driver
+    // as unassigned, so Assign can move it. No second query is needed here.
     return $out;
 }
 

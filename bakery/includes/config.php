@@ -137,6 +137,11 @@ if (PHP_SAPI !== 'cli') {
     header('Referrer-Policy: strict-origin-when-cross-origin');
 
     if (!IS_LOCAL && !isDevelopment()) {
+        // Browsers that have seen the site once never try plain HTTP again, so a
+        // driver on public Wi-Fi cannot be downgraded before the redirect above.
+        if (isHTTPS()) {
+            header('Strict-Transport-Security: max-age=31536000');
+        }
         // Allow Google Maps JS API tiles/fonts, plus the Sour Flour Google tag (gtag.js)
         // on bakery and hosted staging. Tile fetches also need *.googleapis.com,
         // *.gstatic.com, and *.google.com or the Route map never receives tiles.
@@ -354,6 +359,19 @@ if (DEBUG_MODE) {
     }
 }
 
+/** Seconds a replaced session record keeps working, for requests already in flight. */
+function bakery_session_replaced_grace(): int
+{
+    return 600;
+}
+
+/** True when this session record was replaced by a newer id longer ago than the grace window. */
+function bakery_session_record_is_stale(array $session, int $now): bool
+{
+    return isset($session['bakery_replaced_at'])
+        && $now - (int)$session['bakery_replaced_at'] > bakery_session_replaced_grace();
+}
+
 // Session security (web only)
 if (PHP_SAPI !== 'cli') {
     $cookiePath = (defined('BASE_URL') && BASE_URL !== '') ? BASE_URL : '/';
@@ -403,15 +421,33 @@ if (PHP_SAPI !== 'cli') {
         session_start();
     }
 
+    // A record replaced by a newer id that is still in use after the grace
+    // window is a stale or copied cookie: start it over, signed out. (A
+    // driver's trusted phone rebuilds its session on the next page.)
+    if (bakery_session_record_is_stale($_SESSION, time())) {
+        $_SESSION = [];
+        session_regenerate_id(true);
+        $_SESSION['last_regeneration'] = time();
+    }
+
     if (!isset($_SESSION['last_regeneration'])) {
         session_regenerate_id(true);
         $_SESSION['last_regeneration'] = time();
-    } elseif (time() - $_SESSION['last_regeneration'] > 300) {
+    } elseif (time() - $_SESSION['last_regeneration'] > 300 && empty($_SESSION['bakery_replaced_at'])) {
         // A driver can return from the phone camera into several concurrent API
-        // requests. Keep the previous session record until normal garbage
-        // collection so a sibling request using the prior cookie does not lose
-        // authentication or the CSRF token mid-workflow.
+        // requests. Keep the previous session record so a
+        // sibling request using the prior cookie does not lose authentication or
+        // the CSRF token mid-workflow, but only for a grace window
+        // (bakery_session_replaced_grace)
+        // and no longer: it is stamped
+        // with the moment it was replaced before the new id takes over. A copy
+        // of an older cookie therefore stops working soon after the next
+        // rotation, and logging out ends every earlier copy.
+        $_SESSION['bakery_replaced_at'] = time();
+        session_write_close();
+        session_start();
         session_regenerate_id(false);
+        unset($_SESSION['bakery_replaced_at']);
         $_SESSION['last_regeneration'] = time();
     }
 }

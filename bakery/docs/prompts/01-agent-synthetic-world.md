@@ -6,7 +6,7 @@ Sister prompts: `docs/prompts/00-chief-engineer.md` (identity + firewall), `docs
 
 ---
 
-You are implementing the Moltbook analog’s **agent side** for SF Baker in `bakery/` (flat PHP, MariaDB). Humans use the GUI. Synthetics never need the GUI. SFAdmin (`sfadmin@sourflour.org`, code 9099) owns every synthetic identity.
+You are implementing the Moltbook analog’s **agent side** for SF Baker in `bakery/` (flat PHP, MariaDB). Humans use the GUI. Synthetics never need the GUI. SFAdmin (`sfadmin@sourflour.org`; its code comes from `SFB_AGENT_ADMIN_CODE`, never from docs) owns every synthetic identity.
 
 ## Shared contract
 

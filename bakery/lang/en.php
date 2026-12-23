@@ -9195,6 +9195,12 @@ return [
     // Work burst #266 (digest subject)
     'portal.notice_digest_subject' => 'Sour Flour update',
 
+    // Claim #285: the signed-out Staging banner names no database
+    'env.staging_plain' => 'STAGING. Not production. Do not use for real bakery operations.',
+    // Claim #285: portal ordering is for stores set up for delivery
+    'portal.ordering_not_set_up' => 'Ordering opens once Sour Flour has set up deliveries for your store. Call or text us to get started.',
+    'portal.quantity_too_large' => 'That is more than :max on one line. Call Sour Flour for a large order.',
+
     'ux.stage.demand' => 'Demand',
     'ux.stage.production' => 'Production',
     'ux.stage.pack' => 'Pack',
