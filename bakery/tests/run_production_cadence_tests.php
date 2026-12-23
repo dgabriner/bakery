@@ -199,6 +199,14 @@ if (count($aheadIds) === 2) {
     }
 }
 
+$christmas = bakery_production_holiday_for_date('2026-12-25');
+$assert(is_array($christmas), 'Christmas is a named holiday');
+$assert(($christmas['date'] ?? '') === '2026-12-25', 'Christmas keeps its date');
+$assert(($christmas['name_en'] ?? '') === 'Christmas', 'Christmas has an English name');
+$assert(($christmas['name_es'] ?? '') === 'Navidad', 'Christmas has a Spanish name');
+$assert(bakery_production_holiday_for_date('2026-12-22') === null, 'an ordinary day is not a holiday');
+$assert(bakery_production_holiday_for_date('not-a-date') === null, 'a bad date is not a holiday');
+
 if ($failures > 0) {
     fwrite(STDERR, "$failures production cadence assertion(s) failed\n");
     exit(1);
