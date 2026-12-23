@@ -682,6 +682,33 @@
     color: var(--sf-danger);
 }
 
+.da-giveaway,
+.da-card-giveaway,
+.da-reason,
+.da-hidden-zero {
+    display: block;
+    margin: 0.25rem 0 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--sf-text-secondary);
+}
+
+.da-card-giveaway {
+    font-size: 0.82rem;
+}
+
+.da-limit-warnings {
+    margin: 0.5rem 0 0;
+    padding: 0;
+    list-style: none;
+    color: var(--sf-danger);
+    font-weight: 700;
+}
+
+.da-unrouted-item .da-btn {
+    min-height: 44px;
+}
+
 .da-driver-actions {
     display: flex;
     flex-wrap: wrap;

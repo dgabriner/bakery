@@ -25,6 +25,19 @@ $_SESSION['user_id'] = 1;
 $_SESSION['user_email'] = 'driver-workflow@example.test';
 $_SESSION['user_display_name'] = 'Driver Workflow Test';
 $_SESSION['user_role_slug'] = 'administrator';
+unset($_SESSION['auth_access_stamp']);
+
+$driverArchiveSnapshot = [];
+foreach ($db->query('SELECT id, COALESCE(archived, 0) AS archived FROM drivers') as $archiveRow) {
+    $driverArchiveSnapshot[(int)$archiveRow['id']] = (int)$archiveRow['archived'];
+}
+$restoreDriverArchives = static function () use ($db, $driverArchiveSnapshot): void {
+    $restore = $db->prepare('UPDATE drivers SET archived = ? WHERE id = ?');
+    foreach ($driverArchiveSnapshot as $driverId => $archived) {
+        $restore->execute([$archived, $driverId]);
+    }
+};
+register_shutdown_function($restoreDriverArchives);
 
 $date = '2099-08-17';
 $snapshotCustomerIds = $db->query("SELECT id FROM customers ORDER BY id LIMIT 3")->fetchAll(PDO::FETCH_COLUMN);
@@ -71,6 +84,7 @@ $_SESSION['user_id'] = (int)$assistant['id'];
 $_SESSION['user_email'] = (string)$assistant['email'];
 $_SESSION['user_display_name'] = (string)$assistant['display_name'];
 $_SESSION['user_role_slug'] = 'driver_assistant';
+unset($_SESSION['auth_access_stamp']);
 $_SESSION['user_driver_id'] = (int)$assistant['driver_id'];
 bakery_delivery_assert_driver_access($db, $completedOrderId);
 assert_true(true, 'assistant may progress a stop on the paired driver route');
@@ -88,6 +102,7 @@ $_SESSION['user_id'] = 1;
 $_SESSION['user_email'] = 'driver-workflow@example.test';
 $_SESSION['user_display_name'] = 'Driver Workflow Test';
 $_SESSION['user_role_slug'] = 'administrator';
+unset($_SESSION['auth_access_stamp']);
 $_SESSION['user_driver_id'] = null;
 
 $db->prepare(
@@ -380,6 +395,7 @@ $_SESSION['user_id'] = (int)$assistant['id'];
 $_SESSION['user_email'] = (string)$assistant['email'];
 $_SESSION['user_display_name'] = (string)$assistant['display_name'];
 $_SESSION['user_role_slug'] = 'driver_assistant';
+unset($_SESSION['auth_access_stamp']);
 $_SESSION['user_driver_id'] = (int)$assistant['driver_id'];
 $assistantReorder = bakery_driver_reorder_remaining_stops($db, 1, $reorderDate, [$secondOrderId, $thirdOrderId]);
 assert_eq($secondOrderId, $assistantReorder['next_daily_order_id'], 'assistant can reorder the paired driver route');
@@ -399,6 +415,7 @@ $_SESSION['user_id'] = 1;
 $_SESSION['user_email'] = 'driver-workflow@example.test';
 $_SESSION['user_display_name'] = 'Driver Workflow Test';
 $_SESSION['user_role_slug'] = 'administrator';
+unset($_SESSION['auth_access_stamp']);
 $_SESSION['user_driver_id'] = null;
 
 echo "\n=== Driver night-before add and remove ===\n";
@@ -427,6 +444,7 @@ $_SESSION['user_id'] = (int)$driverUser['id'];
 $_SESSION['user_email'] = (string)$driverUser['email'];
 $_SESSION['user_display_name'] = (string)$driverUser['display_name'];
 $_SESSION['user_role_slug'] = 'driver';
+unset($_SESSION['auth_access_stamp']);
 $_SESSION['user_driver_id'] = (int)$driverUser['driver_id'];
 
 $prepDate = '2099-09-03';
@@ -440,6 +458,7 @@ $already = bakery_driver_plan_add_stop($db, 1, $prepDate, $prepCustomerA, false)
 assert_eq('already_on_route', $already['code'], 'adding an existing stop is a no-op');
 
 $_SESSION['user_role_slug'] = 'administrator';
+unset($_SESSION['auth_access_stamp']);
 $_SESSION['user_id'] = 1;
 $customerBStmt = $db->prepare('SELECT * FROM customers WHERE id = ?');
 $customerBStmt->execute([$prepCustomerB]);
@@ -451,6 +470,7 @@ bakery_driver_assign_orders($db, 2, $prepDate, [
 
 $_SESSION['user_id'] = (int)$driverUser['id'];
 $_SESSION['user_role_slug'] = 'driver';
+unset($_SESSION['auth_access_stamp']);
 $_SESSION['user_driver_id'] = 1;
 $blockedTake = bakery_driver_plan_add_stop($db, 1, $prepDate, $prepCustomerB, false);
 assert_eq('on_other_route', $blockedTake['code'], 'taking another driver stop needs confirm');
@@ -666,6 +686,7 @@ $_SESSION['user_id'] = 1;
 $_SESSION['user_email'] = 'driver-workflow@example.test';
 $_SESSION['user_display_name'] = 'Driver Workflow Test';
 $_SESSION['user_role_slug'] = 'administrator';
+unset($_SESSION['auth_access_stamp']);
 $_SESSION['user_driver_id'] = null;
 
 echo "\n=== Manager pulse on My Route matches the Missed tab ===\n";
@@ -719,45 +740,52 @@ $limitCustomer = 'Limit ' . substr(bin2hex(random_bytes(4)), 0, 8);
 $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute([$limitCustomer]);
 $limitCustomerId = (int)$db->lastInsertId();
 $db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id) VALUES (1, 1, ?)')->execute([$limitCustomerId]);
-$db->prepare('UPDATE drivers SET archived = 1 WHERE id = 2')->execute();
-$archivedRejected = false;
 try {
+    $db->prepare('UPDATE drivers SET archived = 1 WHERE id = 2')->execute();
+    $archivedRejected = false;
+    try {
+        bakery_driver_assignment_action_save_standing_route($db, [
+            'customer_id' => $limitCustomerId,
+            'day_of_week' => 1,
+            'driver_id' => 2,
+        ]);
+    } catch (Throwable $e) {
+        $archivedRejected = true;
+    }
+    assert_true($archivedRejected, 'an archived driver is rejected');
+    $kept = $db->prepare('SELECT driver_id, day_of_week FROM standing_routes WHERE customer_id = ? AND day_of_week = 1');
+    $kept->execute([$limitCustomerId]);
+    $keptRow = $kept->fetch(PDO::FETCH_ASSOC);
+    assert_eq(1, (int)($keptRow['driver_id'] ?? 0), 'an archived driver leaves the standing route untouched');
+    $invalidRejected = false;
+    try {
+        bakery_driver_assignment_action_save_standing_route($db, [
+            'customer_id' => $limitCustomerId,
+            'day_of_week' => 1,
+            'driver_id' => 999999,
+        ]);
+    } catch (Throwable $e) {
+        $invalidRejected = true;
+    }
+    assert_true($invalidRejected, 'an unknown driver is rejected');
+    $kept->execute([$limitCustomerId]);
+    assert_eq(1, (int)$kept->fetchColumn(), 'an unknown driver leaves the standing route untouched');
+    $db->prepare('UPDATE drivers SET archived = 0 WHERE id = 2')->execute();
     bakery_driver_assignment_action_save_standing_route($db, [
         'customer_id' => $limitCustomerId,
         'day_of_week' => 1,
         'driver_id' => 2,
     ]);
-} catch (Throwable $e) {
-    $archivedRejected = true;
+    $kept->execute([$limitCustomerId]);
+    assert_eq(2, (int)$kept->fetchColumn(), 'a valid driver still replaces the standing route');
+} finally {
+    $restoreDriverArchives();
 }
-assert_true($archivedRejected, 'an archived driver is rejected');
-$kept = $db->prepare('SELECT driver_id, day_of_week FROM standing_routes WHERE customer_id = ? AND day_of_week = 1');
-$kept->execute([$limitCustomerId]);
-$keptRow = $kept->fetch(PDO::FETCH_ASSOC);
-assert_eq(1, (int)($keptRow['driver_id'] ?? 0), 'an archived driver leaves the standing route untouched');
-$invalidRejected = false;
-try {
-    bakery_driver_assignment_action_save_standing_route($db, [
-        'customer_id' => $limitCustomerId,
-        'day_of_week' => 1,
-        'driver_id' => 999999,
-    ]);
-} catch (Throwable $e) {
-    $invalidRejected = true;
-}
-assert_true($invalidRejected, 'an unknown driver is rejected');
-$kept->execute([$limitCustomerId]);
-assert_eq(1, (int)$kept->fetchColumn(), 'an unknown driver leaves the standing route untouched');
-$db->prepare('UPDATE drivers SET archived = 0 WHERE id = 2')->execute();
-bakery_driver_assignment_action_save_standing_route($db, [
-    'customer_id' => $limitCustomerId,
-    'day_of_week' => 1,
-    'driver_id' => 2,
-]);
-$kept->execute([$limitCustomerId]);
-assert_eq(2, (int)$kept->fetchColumn(), 'a valid driver still replaces the standing route');
 
-echo "\n=== Sunday standing save clears legacy day 0 ===\n";
+echo "\n=== Sunday standing save keeps a skipped regular store ===\n";
+$_SESSION['user_role_slug'] = 'administrator';
+unset($_SESSION['auth_access_stamp']);
+$_SESSION['user_id'] = 1;
 $sundayDate = '2026-12-13';
 assert_eq(7, (int)date('N', strtotime($sundayDate)), '2026-12-13 is a Sunday');
 $legacyName = 'Legacy Sunday ' . substr(bin2hex(random_bytes(3)), 0, 6);
@@ -766,7 +794,7 @@ $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute([
 $legacyId = (int)$db->lastInsertId();
 $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute([$datedName]);
 $datedId = (int)$db->lastInsertId();
-$db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id) VALUES (0, 1, ?)')->execute([$legacyId]);
+$db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (0, 1, ?, 1)')->execute([$legacyId]);
 $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 0)")->execute([$datedId, $sundayDate]);
 $sundayOrderId = (int)$db->lastInsertId();
 $db->prepare(
@@ -775,15 +803,22 @@ $db->prepare(
 )->execute([$sundayOrderId, $sundayDate]);
 $sundaySaved = bakery_driver_assignment_action_save_as_standing_route($db, ['delivery_date' => $sundayDate]);
 assert_true(!empty($sundaySaved['success']), 'Sunday standing save succeeds');
-$legacyLeft = $db->prepare('SELECT COUNT(*) FROM standing_routes WHERE customer_id = ? AND day_of_week = 0');
+assert_true((int)($sundaySaved['kept_count'] ?? 0) >= 1, 'Sunday save keeps stores that were not on today\'s route');
+$legacyLeft = $db->prepare('SELECT COUNT(*) FROM standing_routes WHERE customer_id = ? AND day_of_week IN (0, 7)');
 $legacyLeft->execute([$legacyId]);
-assert_eq(0, (int)$legacyLeft->fetchColumn(), 'legacy Sunday 0 is removed when the day is saved');
-$sundayRow = $db->prepare('SELECT day_of_week, driver_id FROM standing_routes WHERE customer_id = ?');
+assert_eq(1, (int)$legacyLeft->fetchColumn(), 'a skipped Sunday store keeps its standing row');
+$legacyDriver = $db->prepare('SELECT driver_id FROM standing_routes WHERE customer_id = ? AND day_of_week IN (0, 7)');
+$legacyDriver->execute([$legacyId]);
+assert_eq(1, (int)$legacyDriver->fetchColumn(), 'the skipped Sunday store keeps driver 1');
+$sundayRow = $db->prepare('SELECT day_of_week, driver_id FROM standing_routes WHERE customer_id = ? AND day_of_week IN (0, 7)');
 $sundayRow->execute([$datedId]);
 $sundayStored = $sundayRow->fetch(PDO::FETCH_ASSOC);
 assert_eq(7, (int)($sundayStored['day_of_week'] ?? 0), 'the saved Sunday route is stored as day 7');
 assert_eq(1, (int)($sundayStored['driver_id'] ?? 0), 'the saved Sunday route keeps its driver');
 $actionsSrc = (string)file_get_contents($root . '/includes/driver_assignment_actions.php');
+assert_true(strpos($actionsSrc, 'DELETE FROM standing_routes WHERE day_of_week') === false, 'save as usual no longer deletes the weekday standing rows');
+assert_true(strpos($actionsSrc, 'bakery_standing_route_save(') !== false, 'save as usual calls the standing-route writer');
+assert_true(strpos($actionsSrc, 'bakery_standing_route_save_order(') !== false, 'save as usual calls the standing order writer');
 assert_true(preg_match("/date\\('N'[^\\n;]*===\\s*7/", $actionsSrc) !== 1, 'Sunday is not compared with a string === 7');
 $overviewSrc = (string)file_get_contents($root . '/customer_overview.php');
 assert_true(strpos($overviewSrc, "0 => 'Sun'") === false, 'Customer Overview no longer keys Sunday as 0');
@@ -829,6 +864,296 @@ foreach ($limitOrderIds as $index => $orderId) {
 $suggested = bakery_route_suggest_deliver_by_order($suggestInput);
 assert_eq($limitOrderIds[7], (int)$suggested[0]['daily_order_id'], 'a 7:00 deliver-by stop moves ahead of the earlier stops');
 assert_eq($limitOrderIds[0], (int)$suggested[1]['daily_order_id'], 'the stop that was first stays next when it has no deadline');
+
+echo "\n=== Morning board: archived driver, 16/15 add, hidden zero pieces ===\n";
+$_SESSION['user_role_slug'] = 'administrator';
+unset($_SESSION['auth_access_stamp']);
+$_SESSION['user_id'] = 1;
+$boardDate = '2099-11-04';
+$productId = (int)$db->query('SELECT id FROM products ORDER BY id LIMIT 1')->fetchColumn();
+assert_true($productId > 0, 'fixture catalog has a product for piece counts');
+
+$archivedStore = 'Archived Usual ' . substr(bin2hex(random_bytes(3)), 0, 6);
+$db->prepare('INSERT INTO customers (name, is_active, latitude, longitude) VALUES (?, 1, 37.7600, -122.4200)')->execute([$archivedStore]);
+$archivedStoreId = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (3, 2, ?, 1)')->execute([$archivedStoreId]);
+$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 12)")->execute([$archivedStoreId, $boardDate]);
+$archivedOrderId = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 8, 1.50, 12.00)')->execute([$archivedOrderId, $productId]);
+try {
+$db->prepare('UPDATE drivers SET archived = 1 WHERE id = 2')->execute();
+
+$zeroStore = 'Zero Pieces ' . substr(bin2hex(random_bytes(3)), 0, 6);
+$db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute([$zeroStore]);
+$zeroStoreId = (int)$db->lastInsertId();
+$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 0)")->execute([$zeroStoreId, $boardDate]);
+$zeroOrderId = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 0, 1.50, 0)')->execute([$zeroOrderId, $productId]);
+
+$unassignedBoardOrders = [];
+foreach (bakery_unassigned_for_date($db, $boardDate) as $gap) {
+    $unassignedBoardOrders[] = [
+        'id' => (int)$gap['daily_order_id'],
+        'customer_id' => (int)$gap['id'],
+        'customer_name' => (string)$gap['name'],
+        'address' => (string)$gap['address'],
+        'latitude' => null,
+        'longitude' => null,
+    ];
+}
+$board = bakery_driver_assignment_unrouted_board($db, $boardDate, $unassignedBoardOrders, []);
+assert_eq(1, (int)$board['hidden_zero'], '1 zero-piece unrouted order is hidden');
+$archivedRow = null;
+foreach ($board['rows'] as $row) {
+    if ((int)$row['order']['customer_id'] === $archivedStoreId) {
+        $archivedRow = $row;
+    }
+    assert_true((int)$row['order']['customer_id'] !== $zeroStoreId, 'the zero-piece store is not on the visible board');
+}
+assert_true(is_array($archivedRow), 'the archived-driver store stays on the board');
+assert_eq('driver_archived', (string)($archivedRow['reason_key'] ?? ''), 'reason is driver archived');
+assert_eq(1, (int)($archivedRow['suggest_driver_id'] ?? 0), 'an active driver is suggested');
+assert_true((int)$archivedRow['suggest_driver_id'] !== 2, 'the archived driver is not suggested');
+
+$limitDate = '2099-11-05';
+$limitDriver = 1;
+for ($i = 0; $i < 15; $i++) {
+    $db->prepare('INSERT INTO customers (name, is_active, latitude, longitude) VALUES (?, 1, ?, ?)')->execute([
+        'Fifteen ' . $i . ' ' . substr(bin2hex(random_bytes(2)), 0, 4),
+        37.7700 + ($i * 0.001),
+        -122.4100,
+    ]);
+    $cid = (int)$db->lastInsertId();
+    $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 6)")->execute([$cid, $limitDate]);
+    $oid = (int)$db->lastInsertId();
+    $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 4, 1.50, 6.00)')->execute([$oid, $productId]);
+    $db->prepare(
+        "INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
+         VALUES (?, ?, ?, ?, 'pending')"
+    )->execute([$oid, $limitDriver, $limitDate, $i + 1]);
+}
+$db->prepare('INSERT INTO customers (name, is_active, latitude, longitude) VALUES (?, 1, 37.7800, -122.4000)')->execute(['Add Sixteenth ' . substr(bin2hex(random_bytes(2)), 0, 4)]);
+$sixteenthId = (int)$db->lastInsertId();
+$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 6)")->execute([$sixteenthId, $limitDate]);
+$sixteenthOrder = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 4, 1.50, 6.00)')->execute([$sixteenthOrder, $productId]);
+$limitBoard = bakery_driver_assignment_unrouted_board($db, $limitDate, [[
+    'id' => $sixteenthOrder,
+    'customer_id' => $sixteenthId,
+    'customer_name' => 'Add Sixteenth',
+    'address' => '',
+    'latitude' => 37.7800,
+    'longitude' => -122.4000,
+]], [
+    $limitDriver => array_map(static function (array $row): array {
+        return $row;
+    }, $db->query("SELECT do.id, do.customer_id, c.latitude, c.longitude, c.name AS customer_name FROM daily_order_assignments doa JOIN daily_orders do ON do.id = doa.daily_order_id JOIN customers c ON c.id = do.customer_id WHERE doa.driver_id = 1 AND doa.delivery_date = " . $db->quote($limitDate))->fetchAll(PDO::FETCH_ASSOC)),
+]);
+assert_eq('16/15', (string)($limitBoard['rows'][0]['limit_label'] ?? ''), 'adding onto a 15-stop route shows 16/15');
+$added = bakery_driver_assignment_action_assign_unrouted($db, [
+    'driver_id' => $limitDriver,
+    'delivery_date' => $limitDate,
+    'daily_order_id' => $sixteenthOrder,
+]);
+assert_true(!empty($added['success']), 'adding a 16th stop still works');
+assert_eq(16, (int)$added['stop_count'], 'the route now has 16 stops');
+assert_eq('16/15', (string)$added['limit_label'], 'the saved route reads 16/15');
+$stillAssigned = $db->prepare("SELECT COUNT(*) FROM daily_order_assignments WHERE driver_id = 1 AND delivery_date = ? AND delivery_status <> 'cancelled'");
+$stillAssigned->execute([$limitDate]);
+assert_eq(16, (int)$stillAssigned->fetchColumn(), 'all 16 stops stay assigned');
+} finally {
+    $restoreDriverArchives();
+}
+
+echo "\n=== One move refreshes the board in fewer statements ===\n";
+$_SESSION['user_id'] = 1;
+$_SESSION['user_role_slug'] = 'administrator';
+unset($_SESSION['auth_access_stamp']);
+$moveDate = '2099-11-06';
+$moveOrderIds = [];
+for ($i = 0; $i < 2; $i++) {
+    $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute(['Move Count ' . $i . ' ' . substr(bin2hex(random_bytes(2)), 0, 4)]);
+    $cid = (int)$db->lastInsertId();
+    $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 6)")->execute([$cid, $moveDate]);
+    $oid = (int)$db->lastInsertId();
+    $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 4, 1.50, 6)')->execute([$oid, $productId]);
+    $db->prepare("INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status) VALUES (?, 1, ?, ?, 'pending')")->execute([$oid, $moveDate, $i + 1]);
+    $moveOrderIds[] = $oid;
+}
+$statementCount = static function () use ($db): int {
+    return (int)$db->query("SHOW GLOBAL STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+};
+$port = 8098;
+$server = proc_open(
+    [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $root],
+    [1 => ['file', '/tmp/da-move-server.log', 'w'], 2 => ['file', '/tmp/da-move-server.log', 'a']],
+    $pipes,
+    $root
+);
+$ready = false;
+for ($i = 0; $i < 40; $i++) {
+    $fp = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
+    if ($fp) {
+        fclose($fp);
+        $ready = true;
+        break;
+    }
+    usleep(100000);
+}
+assert_true($ready && is_resource($server), 'php -S started for the move statement count');
+$cookie = tempnam(sys_get_temp_dir(), 'dacookie');
+$http = static function (string $method, string $url, array $opts = []) use ($cookie): array {
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HEADER => true,
+        CURLOPT_COOKIEJAR => $cookie,
+        CURLOPT_COOKIEFILE => $cookie,
+        CURLOPT_CUSTOMREQUEST => $method,
+    ]);
+    if (!empty($opts['body'])) {
+        curl_setopt($ch, CURLOPT_POSTFIELDS, $opts['body']);
+    }
+    if (!empty($opts['headers'])) {
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $opts['headers']);
+    }
+    $raw = (string)curl_exec($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $headerSize = (int)curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+    curl_close($ch);
+    return ['status' => $status, 'body' => substr($raw, $headerSize)];
+};
+$loginPage = $http('GET', 'http://127.0.0.1:' . $port . '/login.php');
+preg_match('/name="csrf_token" value="([^"]+)"/', $loginPage['body'], $csrfMatch);
+$adminCode = (string)$db->query('SELECT login_code FROM users WHERE id = 1')->fetchColumn();
+$http('POST', 'http://127.0.0.1:' . $port . '/login.php', [
+    'body' => http_build_query(['code' => $adminCode, 'csrf_token' => $csrfMatch[1] ?? '']),
+]);
+$page = $http('GET', 'http://127.0.0.1:' . $port . '/driver_assignment.php?date=' . $moveDate);
+preg_match('/csrf-token" content="([^"]+)"/', $page['body'], $pageCsrf);
+$beforeFull = $statementCount();
+$http('POST', 'http://127.0.0.1:' . $port . '/driver_assignment.php', [
+    'headers' => ['X-CSRF-Token: ' . ($pageCsrf[1] ?? ''), 'X-Requested-With: XMLHttpRequest'],
+    'body' => http_build_query([
+        'action' => 'transfer_assignments',
+        'to_driver_id' => 2,
+        'delivery_date' => $moveDate,
+        'daily_order_ids' => json_encode([$moveOrderIds[0]]),
+    ]),
+]);
+$http('GET', 'http://127.0.0.1:' . $port . '/driver_assignment.php?date=' . $moveDate);
+$fullMove = $statementCount() - $beforeFull;
+$db->prepare('UPDATE daily_order_assignments SET route_order = -id WHERE delivery_date = ?')->execute([$moveDate]);
+$db->prepare('UPDATE daily_order_assignments SET driver_id = 1, route_order = 1 WHERE daily_order_id = ?')->execute([$moveOrderIds[0]]);
+$db->prepare('UPDATE daily_order_assignments SET driver_id = 1, route_order = 2 WHERE daily_order_id = ?')->execute([$moveOrderIds[1]]);
+$beforeJson = $statementCount();
+$http('POST', 'http://127.0.0.1:' . $port . '/driver_assignment.php', [
+    'headers' => ['X-CSRF-Token: ' . ($pageCsrf[1] ?? ''), 'X-Requested-With: XMLHttpRequest'],
+    'body' => http_build_query([
+        'action' => 'transfer_assignments',
+        'to_driver_id' => 2,
+        'delivery_date' => $moveDate,
+        'daily_order_ids' => json_encode([$moveOrderIds[0]]),
+    ]),
+]);
+$jsonReply = $http('GET', 'http://127.0.0.1:' . $port . '/driver_assignment.php?date=' . $moveDate . '&board=json');
+$jsonMove = $statementCount() - $beforeJson;
+$jsonBody = json_decode($jsonReply['body'], true);
+assert_true(is_array($jsonBody) && !empty($jsonBody['success']) && strpos((string)($jsonBody['html'] ?? ''), 'da-board-root') !== false, 'board=json returns the board');
+assert_true($jsonMove < $fullMove, 'one move plus a JSON board refresh uses fewer statements than a full page refresh (' . $jsonMove . ' < ' . $fullMove . ')');
+echo "NOTE  move+full page statements={$fullMove}; move+json statements={$jsonMove}\n";
+
+echo "\n=== Review fixes: started route, archived dated driver, save skip, board chip ===\n";
+$fixDate = '2099-11-07';
+$db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute(['Delivered Keep ' . substr(bin2hex(random_bytes(2)), 0, 4)]);
+$deliveredCustomer = (int)$db->lastInsertId();
+$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 6)")->execute([$deliveredCustomer, $fixDate]);
+$deliveredOrder = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 4, 1.50, 6)')->execute([$deliveredOrder, $productId]);
+$db->prepare("INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status) VALUES (?, 1, ?, 1, 'delivered')")->execute([$deliveredOrder, $fixDate]);
+$db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute(['Pending Keep ' . substr(bin2hex(random_bytes(2)), 0, 4)]);
+$pendingCustomer = (int)$db->lastInsertId();
+$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 6)")->execute([$pendingCustomer, $fixDate]);
+$pendingOrder = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 4, 1.50, 6)')->execute([$pendingOrder, $productId]);
+$db->prepare("INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status) VALUES (?, 1, ?, 2, 'pending')")->execute([$pendingOrder, $fixDate]);
+$db->prepare('INSERT INTO customers (name, is_active, latitude, longitude) VALUES (?, 1, 37.7610, -122.4210)')->execute(['Late Add ' . substr(bin2hex(random_bytes(2)), 0, 4)]);
+$lateCustomer = (int)$db->lastInsertId();
+$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 6)")->execute([$lateCustomer, $fixDate]);
+$lateOrder = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 4, 1.50, 6)')->execute([$lateOrder, $productId]);
+$lateAdd = bakery_driver_assignment_action_assign_unrouted($db, [
+    'driver_id' => 1,
+    'delivery_date' => $fixDate,
+    'daily_order_id' => $lateOrder,
+]);
+assert_true(!empty($lateAdd['success']), 'Add succeeds after a stop on that route is already delivered');
+$deliveredPlace = $db->prepare('SELECT route_order, delivery_status FROM daily_order_assignments WHERE daily_order_id = ? AND delivery_date = ?');
+$deliveredPlace->execute([$deliveredOrder, $fixDate]);
+$deliveredRow = $deliveredPlace->fetch(PDO::FETCH_ASSOC);
+assert_eq(1, (int)($deliveredRow['route_order'] ?? 0), 'the delivered stop keeps its place');
+assert_eq('delivered', (string)($deliveredRow['delivery_status'] ?? ''), 'the delivered stop stays delivered');
+$lateAssigned = $db->prepare('SELECT driver_id FROM daily_order_assignments WHERE daily_order_id = ? AND delivery_date = ?');
+$lateAssigned->execute([$lateOrder, $fixDate]);
+assert_eq(1, (int)$lateAssigned->fetchColumn(), 'the late add is on the route');
+
+try {
+$db->prepare('UPDATE drivers SET archived = 1 WHERE id = 2')->execute();
+$db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute(['Dated Archived ' . substr(bin2hex(random_bytes(2)), 0, 4)]);
+$datedArchivedCustomer = (int)$db->lastInsertId();
+$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 6)")->execute([$datedArchivedCustomer, $fixDate]);
+$datedArchivedOrder = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 4, 1.50, 6)')->execute([$datedArchivedOrder, $productId]);
+$db->prepare("INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status) VALUES (?, 2, ?, 1, 'pending')")->execute([$datedArchivedOrder, $fixDate]);
+$archivedBoard = bakery_driver_assignment_unrouted_board($db, $fixDate, [[
+    'id' => $datedArchivedOrder,
+    'customer_id' => $datedArchivedCustomer,
+    'customer_name' => 'Dated Archived',
+    'address' => '',
+    'dated_driver_archived' => 1,
+    'dated_driver_name' => 'Demo Driver Ben',
+]], []);
+assert_eq('driver_archived', (string)($archivedBoard['rows'][0]['reason_key'] ?? ''), 'a stop dated to an archived driver has reason driver archived');
+assert_true((int)($archivedBoard['rows'][0]['suggest_driver_id'] ?? 0) !== 2, 'the archived dated driver is not suggested');
+assert_true((int)($archivedBoard['rows'][0]['suggest_driver_id'] ?? 0) > 0, 'an active driver is suggested for the archived dated stop');
+$datedArchivedName = (string)$db->query('SELECT name FROM customers WHERE id = ' . (int)$datedArchivedCustomer)->fetchColumn();
+$archivedPage = $http('GET', 'http://127.0.0.1:' . $port . '/driver_assignment.php?date=' . $fixDate . '&board=json');
+$archivedPageBody = json_decode($archivedPage['body'], true);
+$archivedHtml = (string)($archivedPageBody['html'] ?? '');
+assert_true(strpos($archivedHtml, $datedArchivedName) !== false && strpos($archivedHtml, 'driver archived') !== false, 'the board lists the archived-driver stop under Not on a route');
+assert_true(strpos($archivedHtml, 'id="order-' . $datedArchivedOrder . '"') !== false && strpos($archivedHtml, 'da-unrouted-item') !== false, 'the archived-driver stop is an unrouted row');
+assert_true(preg_match('/<li class="da-stop[^"]*"[^>]*id="order-' . $datedArchivedOrder . '"/', $archivedHtml) !== 1, 'the archived-driver stop is not counted on a driver route');
+
+$db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute(['Standing Keep ' . substr(bin2hex(random_bytes(2)), 0, 4)]);
+$standingKeepCustomer = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (6, 1, ?, 4)')->execute([$standingKeepCustomer]);
+$db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 6)")->execute([$standingKeepCustomer, $fixDate]);
+$standingKeepOrder = (int)$db->lastInsertId();
+$db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 4, 1.50, 6)')->execute([$standingKeepOrder, $productId]);
+$db->prepare("INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status) VALUES (?, 2, ?, 2, 'pending')")->execute([$standingKeepOrder, $fixDate]);
+$saveSkip = bakery_driver_assignment_action_save_as_standing_route($db, ['delivery_date' => $fixDate]);
+assert_true(!empty($saveSkip['success']), 'save as usual succeeds when one stop is on an archived driver');
+assert_true((int)($saveSkip['kept_count'] ?? 0) >= 1, 'save as usual reports the skipped archived-driver store as kept');
+$keptStanding = $db->prepare('SELECT driver_id, route_order FROM standing_routes WHERE customer_id = ? AND day_of_week = 6');
+$keptStanding->execute([$standingKeepCustomer]);
+$keptStandingRow = $keptStanding->fetch(PDO::FETCH_ASSOC);
+assert_eq(1, (int)($keptStandingRow['driver_id'] ?? 0), 'the archived-driver stop keeps its standing driver');
+assert_eq(4, (int)($keptStandingRow['route_order'] ?? 0), 'the archived-driver stop keeps its standing place');
+
+$db->prepare("UPDATE daily_order_assignments SET delivery_status = 'failed' WHERE daily_order_id = ? AND delivery_date = ?")->execute([$pendingOrder, $fixDate]);
+$chipReply = $http('GET', 'http://127.0.0.1:' . $port . '/driver_assignment.php?date=' . $fixDate . '&board=json');
+$chipBody = json_decode($chipReply['body'], true);
+assert_true(is_array($chipBody) && strpos((string)($chipBody['html'] ?? ''), 'ops-row-chips') !== false, 'board=json still contains the exception chip on a routed stop');
+assert_true(isset($chipBody['week_stops']), 'board=json returns the selected day stop count');
+} finally {
+    $restoreDriverArchives();
+}
+
+if (is_resource($server)) {
+    proc_terminate($server);
+    proc_close($server);
+}
+@unlink($cookie);
 
 echo "\n=== Summary ===\n";
 echo "Passed: {$GLOBALS['TEST_PASS']}\n";
