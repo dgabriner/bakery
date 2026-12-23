@@ -282,9 +282,7 @@ function bakery_pack_to_pieces(PDO $db, int $productId, float $qty, ?string $uni
             : null;
 
         if ($traysPerGal === null || $pcsPerTray === null) {
-            $stmt = $db->prepare('SELECT dough_type_id FROM products WHERE id = ? LIMIT 1');
-            $stmt->execute([$productId]);
-            $doughTypeId = (int)$stmt->fetchColumn();
+            $doughTypeId = bakery_pack_product_dough_type_id($db, (int)$productId);
             $dough = bakery_pack_dough_yield($db, $doughTypeId);
             if ($dough) {
                 if ($traysPerGal === null) {
@@ -1130,9 +1128,7 @@ function bakery_pack_input_scale(PDO $db, int $productId): array
         $per = $yield && $yield['pieces_per_input'] !== null ? (float)$yield['pieces_per_input'] : 1.0;
         return ['unit' => 'barra', 'pcs_per' => $per > 0 ? $per : 1.0];
     }
-    $stmt = $db->prepare('SELECT dough_type_id FROM products WHERE id = ? LIMIT 1');
-    $stmt->execute([$productId]);
-    $dough = bakery_pack_dough_yield($db, (int)$stmt->fetchColumn());
+    $dough = bakery_pack_dough_yield($db, bakery_pack_product_dough_type_id($db, (int)$productId));
     if ($dough) {
         $perGal = (float)$dough['trays_per_gallon'] * (int)$dough['pieces_per_tray'];
         if ($perGal > 0) {

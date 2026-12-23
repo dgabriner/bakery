@@ -426,7 +426,25 @@ try {
     if (function_exists('bakery_locale')) {
         bakery_locale(true);
     }
-    bakery_change_request_close($db, $spanishId, 'done', '', $adminId);
+    // Store notices follow the store's saved language when loop 04 is merged.
+    $savedNoticeLocale = false;
+    if (function_exists('bakery_customer_notification_save_preferences')
+        && function_exists('bakery_customer_notice_locale_column_ready')
+        && bakery_customer_notice_locale_column_ready($db)
+    ) {
+        $prevLocaleStmt = $db->prepare('SELECT locale FROM customer_notification_preferences WHERE customer_id = ?');
+        $prevLocaleStmt->execute([$customerId]);
+        $savedNoticeLocale = $prevLocaleStmt->fetchColumn();
+        bakery_customer_notification_save_preferences($db, $customerId, ['locale' => 'es']);
+    }
+    try {
+        bakery_change_request_close($db, $spanishId, 'done', '', $adminId);
+    } finally {
+        if ($savedNoticeLocale !== false) {
+            $db->prepare('UPDATE customer_notification_preferences SET locale = ? WHERE customer_id = ?')
+                ->execute([$savedNoticeLocale ?: null, $customerId]);
+        }
+    }
     $noticeTextStmt->execute([$customerId, 'change_request_done:' . $spanishId]);
     $spanishNotice = $noticeTextStmt->fetch(PDO::FETCH_ASSOC) ?: [];
     $spanishTitle = (string)($spanishNotice['title'] ?? '');

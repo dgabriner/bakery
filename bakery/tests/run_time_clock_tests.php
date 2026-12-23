@@ -1272,13 +1272,17 @@ tc_assert(
     'missing review columns return not_ready before a stale punch is closed'
 );
 $_SESSION['locale'] = 'es';
-if (function_exists('bakery_locale')) {
+if (function_exists('bakery_reset_locale_cache')) {
+    bakery_reset_locale_cache();
+} elseif (function_exists('bakery_locale')) {
     bakery_locale(true);
 }
 $esWhen = bakery_t('time_clock.when_left');
 tc_assert($esWhen === 'time_clock.when_left' || $esWhen === '¿A qué hora saliste?', 'Spanish leave-time label is the key until merge, or the Spanish sentence');
 $_SESSION['locale'] = 'en';
-if (function_exists('bakery_locale')) {
+if (function_exists('bakery_reset_locale_cache')) {
+    bakery_reset_locale_cache();
+} elseif (function_exists('bakery_locale')) {
     bakery_locale(true);
 }
 $enWhen = bakery_t('time_clock.when_left');

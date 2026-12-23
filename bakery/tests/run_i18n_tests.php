@@ -348,6 +348,7 @@ i18n_assert(
 // Identical English/Spanish values are allowed only on this explicit list
 // (shared words, placeholders, brand names, and owner-held Balance labels).
 $prefixAllowIdentical = [
+    'portal.catalog_add_preview', // ':from → :to', a quantity change arrow
     'driver.invoice_total',
     'driver.map_duration_distance',
     'driver.map_minutes_short',

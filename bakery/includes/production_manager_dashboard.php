@@ -2375,7 +2375,7 @@ function bakery_pmd_sum_family_covers(array $byDate, array $coversByFamily, arra
  * @param array<string, list<string>> $coversByFamily
  * @param array<int, array{product_line_name:string}> $lineNames
  */
-function bakery_pmd_family_list_or_null(array $byDate, array $hasList, array $coversByFamily, array $lineNames, int $productId): ?int
+function bakery_pmd_family_list_or_null(array $byDate, array $hasList, array $coversByFamily, array $lineNames, int $productId, array $ordersByDate = []): ?int
 {
     if (!function_exists('bakery_production_cadence_family')) {
         require_once __DIR__ . '/production_cadence.php';
@@ -2388,10 +2388,13 @@ function bakery_pmd_family_list_or_null(array $byDate, array $hasList, array $co
     $sum = 0;
     $sawList = false;
     foreach ($covers as $cover) {
-        // Every day of the bake needs a list; a partial list would compare
-        // against all of the bake's orders and show a made-up gap.
         if (empty($hasList[$cover])) {
-            return null;
+            // A bake day with orders but no list would be compared against all
+            // of the bake's orders and show a made-up gap, so show nothing.
+            if ((int)($ordersByDate[$cover][$productId] ?? 0) > 0) {
+                return null;
+            }
+            continue;
         }
         $sawList = true;
         $sum += (int)($byDate[$cover][$productId] ?? 0);
@@ -2478,7 +2481,7 @@ function bakery_pmd_list_fit(PDO $db, string $bakeDate, int $weeks = 8): array
         $latest = null;
         foreach ($samples as $sample) {
             $covers = $sample['covers_by_family'];
-            $list = bakery_pmd_family_list_or_null($listByDate, $listHas, $covers, $lineNames, $pid);
+            $list = bakery_pmd_family_list_or_null($listByDate, $listHas, $covers, $lineNames, $pid, $ordersByDate);
             $orders = bakery_pmd_sum_family_covers($ordersByDate, $covers, $lineNames, $pid);
             $carried = bakery_pmd_sum_family_covers($carriedByDate, $covers, $lineNames, $pid);
             $delivered = bakery_pmd_sum_family_covers($deliveredByDate, $covers, $lineNames, $pid);

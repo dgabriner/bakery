@@ -711,9 +711,17 @@ function bakery_driver_assignment_unrouted_board(
                 'longitude' => $coords[$customerId]['longitude'] ?? ($order['longitude'] ?? null),
             ];
             $bestAdded = null;
+            // Prefer drivers already working today (Delivery Manager's rule). Only
+            // when no route exists yet for the day does every active driver count.
+            $anyRouteToday = false;
+            foreach ($activeById as $activeDriverId => $unused) {
+                if (($routeStops[$activeDriverId] ?? []) !== []) {
+                    $anyRouteToday = true;
+                    break;
+                }
+            }
             foreach ($activeById as $driverId => $driver) {
-                // Only drivers already working today; never suggest an empty route.
-                if (($routeStops[$driverId] ?? []) === []) {
+                if ($anyRouteToday && ($routeStops[$driverId] ?? []) === []) {
                     continue;
                 }
                 $insert = bakery_route_load_cheapest_insert($model, $routeStops[$driverId] ?? [], $newStop);
