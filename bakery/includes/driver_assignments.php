@@ -1345,7 +1345,16 @@ function bakery_driver_transfer_assignments(
     $holderIds = array_map('intval', $holderStmt->fetchAll(PDO::FETCH_COLUMN));
     $db->beginTransaction();
     try {
+        // Queue behind any other write to the routes involved (target and
+        // every current holder, lowest driver id first), then lock the
+        // orders and their stops. Status is read under the lock: a driver
+        // can mark a stop delivered, or another manager can move it, between
+        // a plain read and the write.
+        bakery_driver_route_mutex($db, array_merge([$toDriverId], $holderIds));
+        bakery_driver_lock_orders($db, $dailyOrderIds);
         // The same click sent twice: the first one already moved these.
+        // Checked under the lock, so a duplicate sent at the same moment
+        // waits and then sees the first one's rows.
         if ($logChanges && bakery_route_change_set_rows($db, (string)$changeSet) !== []) {
             $db->rollBack();
             return [
@@ -1357,13 +1366,6 @@ function bakery_driver_transfer_assignments(
                 'change_set' => $changeSet,
             ];
         }
-        // Queue behind any other write to the routes involved (target and
-        // every current holder, lowest driver id first), then lock the
-        // orders and their stops. Status is read under the lock: a driver
-        // can mark a stop delivered, or another manager can move it, between
-        // a plain read and the write.
-        bakery_driver_route_mutex($db, array_merge([$toDriverId], $holderIds));
-        bakery_driver_lock_orders($db, $dailyOrderIds);
 
         $fetchStmt = $db->prepare("
             SELECT doa.id, doa.daily_order_id, doa.driver_id, doa.delivery_status, doa.scheduled_delivery_time, doa.route_order

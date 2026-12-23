@@ -1109,11 +1109,9 @@ function bakery_driver_assignment_action_split_apply(PDO $db, array $input, ?arr
         (string)($input['change_set'] ?? '')
     );
     $count = (int)($result['moved_stops'] ?? 0);
-    $result['message'] = bakery_route_load_text(
-        'driver_assignment.ui.split_done',
-        ['count' => (string)$count],
-        $count === 1 ? '1 stop moved.' : ':count stops moved.'
-    );
+    $result['message'] = $count === 1
+        ? bakery_route_load_text('driver_assignment.ui.split_done_one', [], '1 stop moved.')
+        : bakery_route_load_text('driver_assignment.ui.split_done', ['count' => (string)$count], ':count stops moved.');
     return $result;
 }
 
@@ -1123,11 +1121,13 @@ function bakery_driver_assignment_action_undo_change_set(PDO $db, array $input, 
     $keptIds = array_map(static fn(array $row): int => (int)$row['daily_order_id'], $result['kept']);
     $result['message'] = $result['already_undone']
         ? bakery_route_load_text('driver_assignment.ui.undo_already', [], 'That change was already undone.')
-        : bakery_route_load_text(
-            'driver_assignment.ui.undo_done',
-            ['count' => (string)$result['restored']],
-            ':count stops are back where they were.'
-        );
+        : ((int)$result['restored'] === 1
+            ? bakery_route_load_text('driver_assignment.ui.undo_done_one', [], '1 stop is back where it was.')
+            : bakery_route_load_text(
+                'driver_assignment.ui.undo_done',
+                ['count' => (string)$result['restored']],
+                ':count stops are back where they were.'
+            ));
     $result['kept_text'] = $keptIds === [] ? '' : bakery_route_load_text(
         'driver_assignment.ui.undo_kept',
         ['stores' => implode(', ', bakery_driver_assignment_order_names($db, $keptIds))],

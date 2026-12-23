@@ -427,13 +427,18 @@ var daSplit = null;
 
 /** Open the spread panel for a driver's open stops (or only the given ones). */
 function daSplitOpen(fromId, onlyIds) {
+    var opener = document.activeElement && document.activeElement.closest
+        ? document.activeElement.closest('details.da-menu') : null;
     daSplit = {
         from: Number(fromId),
         only: onlyIds && onlyIds.length ? onlyIds.map(Number) : null,
         receivers: [],
         signature: '',
         changeSet: daNewChangeSet(),
-        busy: false
+        busy: false,
+        seq: 0,
+        notice: '',
+        opener: opener ? opener.querySelector('summary') : null
     };
     var panel = document.getElementById('da-split');
     if (!panel) {
@@ -445,16 +450,53 @@ function daSplitOpen(fromId, onlyIds) {
     document.getElementById('da-split-body').innerHTML = '<p class="da-split-loading">' + escapeRouteHtml(daText('split_loading')) + '</p>';
     document.getElementById('da-split-apply').disabled = true;
     panel.style.display = 'flex';
+    var close = panel.querySelector('.close-btn');
+    if (close) {
+        close.focus();
+    }
     daSplitLoad();
 }
 
 function daSplitClose() {
     var panel = document.getElementById('da-split');
+    var opener = daSplit ? daSplit.opener : null;
     if (panel) {
         panel.style.display = 'none';
     }
     daSplit = null;
+    if (opener && document.body.contains(opener)) {
+        opener.focus();
+    }
 }
+
+// Esc closes the panel; Tab stays inside it while it is open.
+document.addEventListener('keydown', function (event) {
+    var panel = document.getElementById('da-split');
+    if (!daSplit || !panel || panel.style.display === 'none') {
+        return;
+    }
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        daSplitClose();
+        return;
+    }
+    if (event.key === 'Tab') {
+        var focusable = Array.from(panel.querySelectorAll('button:not([disabled]), input:not([disabled])'));
+        if (!focusable.length) {
+            return;
+        }
+        var first = focusable[0];
+        var last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+        }
+    }
+}, true);
 
 function daSplitOptions() {
     return {
@@ -467,10 +509,13 @@ function daSplitOptions() {
 
 function daSplitLoad() {
     var state = daSplit;
+    var seq = ++state.seq;
+    document.getElementById('da-split-apply').disabled = true;
     var params = daSplitOptions();
     params.action = 'split_plan';
     return daPost(params).then(function (data) {
-        if (daSplit !== state) {
+        // Only the reply to the latest request counts.
+        if (daSplit !== state || seq !== state.seq) {
             return;
         }
         if (!data.success) {
@@ -480,7 +525,7 @@ function daSplitLoad() {
         state.receivers = (data.receivers || []).map(Number);
         daSplitRender(data);
     }).catch(function (error) {
-        if (daSplit !== state) {
+        if (daSplit !== state || seq !== state.seq) {
             return;
         }
         document.getElementById('da-split-body').innerHTML = '<p class="da-split-error" role="alert">' + escapeRouteHtml(error.message || String(error)) + '</p>'
@@ -511,7 +556,11 @@ function daSplitArrow(before, after, warn) {
 }
 
 function daSplitRender(data) {
-    var html = daSplitReceiverPicker(daSplit.receivers);
+    var html = '';
+    if (daSplit.notice) {
+        html += '<p class="da-split-error" role="alert">' + escapeRouteHtml(daSplit.notice) + '</p>';
+    }
+    html += daSplitReceiverPicker(daSplit.receivers);
     html += '<table class="da-split-table"><thead><tr><th>' + escapeRouteHtml(daText('split_col_driver')) + '</th><th>'
         + escapeRouteHtml(daText('split_col_stops')) + '</th><th>' + escapeRouteHtml(daText('split_col_pieces')) + '</th><th>'
         + escapeRouteHtml(daText('split_col_done')) + '</th></tr></thead><tbody>';
@@ -540,7 +589,7 @@ function daSplitRender(data) {
         + escapeRouteHtml(daText('split_estimate')) + '</li></ul>';
     document.getElementById('da-split-body').innerHTML = html;
     var apply = document.getElementById('da-split-apply');
-    apply.textContent = daText('split_apply', { count: data.moved_stops });
+    apply.textContent = data.moved_stops === 1 ? daText('split_apply_one') : daText('split_apply', { count: data.moved_stops });
     apply.disabled = !(data.moved_stops > 0);
 }
 
@@ -563,16 +612,19 @@ function daSplitApply() {
         }
         daSplitClose();
         daToast(data.message || daText('split_done', { count: data.moved_stops }), {
-            undo: data.change_set ? function () { daUndoChangeSet(data.change_set); } : null
+            undo: (data.change_set && data.undo_available !== false) ? function () { daUndoChangeSet(data.change_set); } : null
         });
         return daRefresh();
     }).catch(function (error) {
-        // The routes changed since the preview: show the new plan.
+        // The routes changed since the preview: say so inside the panel and
+        // show the new plan to approve.
         state.busy = false;
-        daFail(error);
         if (daSplit === state) {
+            state.notice = (error && error.message) ? error.message : String(error);
             state.changeSet = daNewChangeSet();
             daSplitLoad();
+        } else {
+            daFail(error);
         }
     }).finally(function () { daBusy(false); });
 }

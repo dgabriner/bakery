@@ -61,45 +61,56 @@ function bakery_route_driver_stops(PDO $db, array $driverIds, string $date, bool
         return $byDriver;
     }
     $placeholders = implode(',', array_fill(0, count($driverIds), '?'));
+    $params = array_merge([$date], $driverIds);
     if ($lock) {
         // Same order as every other route writer: drivers (lowest first),
-        // then their dated orders, then the stops.
+        // then their dated orders, then the stops. The stop rows come from a
+        // locking read, which always sees the latest committed rows (a plain
+        // read could return an older snapshot under REPEATABLE READ).
         bakery_driver_route_mutex($db, $driverIds);
         $orderStmt = $db->prepare(
             "SELECT daily_order_id FROM daily_order_assignments
-             WHERE delivery_date = ? AND driver_id IN ($placeholders)"
-        );
-        $orderStmt->execute(array_merge([$date], $driverIds));
-        bakery_driver_lock_orders($db, array_map('intval', $orderStmt->fetchAll(PDO::FETCH_COLUMN)));
-        $db->prepare(
-            "SELECT id FROM daily_order_assignments
              WHERE delivery_date = ? AND driver_id IN ($placeholders)
-             ORDER BY driver_id, id
              FOR UPDATE"
-        )->execute(array_merge([$date], $driverIds));
+        );
+        $orderStmt->execute($params);
+        bakery_driver_lock_orders($db, array_map('intval', $orderStmt->fetchAll(PDO::FETCH_COLUMN)));
     }
     $stmt = $db->prepare(
-        "SELECT doa.id AS assignment_id, doa.daily_order_id, doa.driver_id, doa.route_order,
-                COALESCE(doa.delivery_status, 'pending') AS delivery_status,
-                do.customer_id, c.name AS customer_name, c.latitude, c.longitude
-         FROM daily_order_assignments doa
-         JOIN daily_orders do ON do.id = doa.daily_order_id
-         JOIN customers c ON c.id = do.customer_id
-         WHERE doa.delivery_date = ? AND doa.driver_id IN ($placeholders)
-         ORDER BY doa.driver_id, doa.route_order, doa.id"
+        "SELECT id AS assignment_id, daily_order_id, driver_id, route_order,
+                COALESCE(delivery_status, 'pending') AS delivery_status
+         FROM daily_order_assignments
+         WHERE delivery_date = ? AND driver_id IN ($placeholders)
+         ORDER BY driver_id, route_order, id" . ($lock ? ' FOR UPDATE' : '')
     );
-    $stmt->execute(array_merge([$date], $driverIds));
-    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    $stmt->execute($params);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $stores = [];
+    $orderIds = array_values(array_unique(array_map(static fn(array $r): int => (int)$r['daily_order_id'], $rows)));
+    if ($orderIds !== []) {
+        $storePlaceholders = implode(',', array_fill(0, count($orderIds), '?'));
+        $storeStmt = $db->prepare(
+            "SELECT do.id, do.customer_id, c.name, c.latitude, c.longitude
+             FROM daily_orders do JOIN customers c ON c.id = do.customer_id
+             WHERE do.id IN ($storePlaceholders)"
+        );
+        $storeStmt->execute($orderIds);
+        foreach ($storeStmt->fetchAll(PDO::FETCH_ASSOC) as $store) {
+            $stores[(int)$store['id']] = $store;
+        }
+    }
+    foreach ($rows as $row) {
+        $store = $stores[(int)$row['daily_order_id']] ?? [];
         $byDriver[(int)$row['driver_id']][] = [
             'assignment_id' => (int)$row['assignment_id'],
             'daily_order_id' => (int)$row['daily_order_id'],
             'driver_id' => (int)$row['driver_id'],
             'route_order' => (int)$row['route_order'],
             'delivery_status' => (string)$row['delivery_status'],
-            'customer_id' => (int)$row['customer_id'],
-            'customer_name' => (string)$row['customer_name'],
-            'latitude' => $row['latitude'],
-            'longitude' => $row['longitude'],
+            'customer_id' => (int)($store['customer_id'] ?? 0),
+            'customer_name' => (string)($store['name'] ?? ''),
+            'latitude' => $store['latitude'] ?? null,
+            'longitude' => $store['longitude'] ?? null,
         ];
     }
     return $byDriver;
@@ -264,7 +275,11 @@ function bakery_route_split_build(PDO $db, int $fromDriverId, string $date, arra
     }
     foreach ($receivers as $id) {
         if (!isset($active[$id])) {
-            throw new RuntimeException('Pick active drivers to take the stops.');
+            throw new RuntimeException(bakery_route_split_text(
+                'driver_assignment.ui.split_pick_active',
+                [],
+                'Pick active drivers to take the stops.'
+            ));
         }
     }
     if ($receivers === []) {
@@ -464,20 +479,34 @@ function bakery_route_split_apply(
     $changeSet = bakery_route_change_set_id($changeSet);
     bakery_dated_route_removal_log_ready($db);
     $ready = bakery_route_stop_changes_ready($db);
+    $alreadyApplied = static function () use ($db, $ready, $changeSet): ?array {
+        if (!$ready) {
+            return null;
+        }
+        $done = bakery_route_change_set_rows($db, $changeSet);
+        return $done === [] ? null : [
+            'success' => true,
+            'already_applied' => true,
+            'change_set' => $changeSet,
+            'moved_stops' => count($done),
+            'undo_available' => true,
+        ];
+    };
+    if (($done = $alreadyApplied()) !== null) {
+        return $done;
+    }
+    // Which drivers are involved, worked out before the transaction. Inside
+    // it the driver lock is the first statement, so every read that decides
+    // the write sees the routes as they are once nobody else can change them.
+    $scope = bakery_route_split_build($db, $fromDriverId, $date, $options, false);
+    $options['receivers'] = $scope['receivers'];
 
     $db->beginTransaction();
     try {
-        if ($ready) {
-            $done = bakery_route_change_set_rows($db, $changeSet);
-            if ($done !== []) {
-                $db->rollBack();
-                return [
-                    'success' => true,
-                    'already_applied' => true,
-                    'change_set' => $changeSet,
-                    'moved_stops' => count($done),
-                ];
-            }
+        bakery_driver_route_mutex($db, array_merge([$fromDriverId], $scope['receivers']));
+        if (($done = $alreadyApplied()) !== null) {
+            $db->rollBack();
+            return $done;
         }
 
         $build = bakery_route_split_build($db, $fromDriverId, $date, $options, true);
@@ -495,12 +524,31 @@ function bakery_route_split_apply(
              WHERE delivery_date = ? AND driver_id IN ($placeholders)"
         )->execute(array_merge([$build['date']], $involved));
 
-        $setStmt = $db->prepare(
-            "UPDATE daily_order_assignments
-             SET driver_id = ?, route_order = ?,
-                 delivery_status = CASE WHEN delivery_status = 'failed' THEN 'pending' ELSE delivery_status END
-             WHERE id = ?"
+        // A moved stop that failed earlier gets a fresh pending row for its
+        // second try (the failed row is the failure on record), the same as a
+        // single Move. Nothing else changes status.
+        $retryInsert = $db->prepare(
+            "INSERT INTO daily_order_assignments (
+                daily_order_id, driver_id, delivery_date, route_order,
+                scheduled_delivery_time, delivery_status, notes
+             )
+             SELECT daily_order_id, ?, delivery_date, ?, scheduled_delivery_time, 'pending', notes
+             FROM daily_order_assignments WHERE id = ?"
         );
+        $retryDelete = $db->prepare('DELETE FROM daily_order_assignments WHERE id = ?');
+        foreach ($build['routes_after'] as $driverId => $stops) {
+            foreach ($stops as $index => $stop) {
+                $orderId = (int)$stop['daily_order_id'];
+                if (($build['placed'][$orderId] ?? 0) === (int)$driverId && (string)$stop['delivery_status'] === 'failed') {
+                    $retryInsert->execute([(int)$driverId, -1000000 - (int)$stop['assignment_id'], (int)$stop['assignment_id']]);
+                    $newId = (int)$db->lastInsertId();
+                    $retryDelete->execute([(int)$stop['assignment_id']]);
+                    $build['routes_after'][$driverId][$index]['assignment_id'] = $newId;
+                    $build['routes_after'][$driverId][$index]['delivery_status'] = 'pending';
+                }
+            }
+        }
+        $setStmt = $db->prepare('UPDATE daily_order_assignments SET driver_id = ?, route_order = ? WHERE id = ?');
         $legacyStmt = $db->prepare('UPDATE daily_orders SET driver_id = ? WHERE id = ?');
         $fromOrderById = [];
         foreach ($build['from_stops'] as $position => $stop) {
@@ -569,7 +617,7 @@ function bakery_route_split_apply(
         );
     }
 
-    $summary['change_set'] = $changeSet;
+    $summary['change_set'] = $ready ? $changeSet : null;
     $summary['undo_available'] = $ready;
     return $summary;
 }
@@ -628,17 +676,31 @@ function bakery_route_change_set_undo(PDO $db, string $changeSet): array
 {
     bakery_require_role(['administrator', 'manager']);
     if (!bakery_route_stop_changes_ready($db)) {
-        throw new RuntimeException('Undo needs the route history table (schema 138).');
+        throw new RuntimeException(bakery_route_split_text(
+            'driver_assignment.ui.undo_unavailable',
+            [],
+            'Undo is not available yet: the route history table is not installed.'
+        ));
     }
     $changeSet = bakery_route_change_set_id($changeSet);
+    // Same lock order as every route writer: learn the drivers first, take
+    // the driver lock, then read the history rows and the routes under it.
+    $peek = $db->prepare('SELECT from_driver_id, to_driver_id FROM route_stop_changes WHERE change_set = ?');
+    $peek->execute([$changeSet]);
+    $lockDrivers = [];
+    foreach ($peek->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $lockDrivers[] = (int)$row['from_driver_id'];
+        $lockDrivers[] = (int)$row['to_driver_id'];
+    }
+    if ($lockDrivers === []) {
+        throw new RuntimeException(bakery_route_split_text('driver_assignment.ui.undo_nothing', [], 'Nothing to undo.'));
+    }
     $db->beginTransaction();
     try {
+        bakery_driver_route_mutex($db, $lockDrivers);
         $stmt = $db->prepare('SELECT * FROM route_stop_changes WHERE change_set = ? ORDER BY id FOR UPDATE');
         $stmt->execute([$changeSet]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        if ($rows === []) {
-            throw new RuntimeException('Nothing to undo.');
-        }
         $open = array_values(array_filter($rows, static fn(array $r): bool => $r['undone_at'] === null));
         if ($open === []) {
             $db->rollBack();
@@ -658,9 +720,21 @@ function bakery_route_change_set_undo(PDO $db, string $changeSet): array
             }
         }
 
+        // A later action that is still in force placed the stop after this
+        // one: undoing this one must not reverse it.
+        $laterStmt = $db->prepare(
+            'SELECT COUNT(*) FROM route_stop_changes
+             WHERE daily_order_id = ? AND delivery_date = ? AND id > ? AND undone_at IS NULL AND change_set <> ?
+             FOR UPDATE'
+        );
         $kept = [];
         $back = [];
         foreach ($open as $row) {
+            $laterStmt->execute([(int)$row['daily_order_id'], $date, (int)$row['id'], $changeSet]);
+            if ((int)$laterStmt->fetchColumn() > 0) {
+                $kept[] = ['daily_order_id' => (int)$row['daily_order_id'], 'reason' => 'moved_since'];
+                continue;
+            }
             $assignmentId = (int)$row['assignment_id'];
             $stop = $current[$assignmentId] ?? null;
             $fromDriver = (int)$row['from_driver_id'];

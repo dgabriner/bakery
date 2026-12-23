@@ -8722,6 +8722,12 @@ return [
     'driver_assignment.ui.undo_done' => ':count stops are back where they were.',
     'driver_assignment.ui.undo_already' => 'That change was already undone.',
     'driver_assignment.ui.undo_kept' => 'Left where they are: :stores. They were delivered, skipped or moved again since.',
+    'driver_assignment.ui.split_apply_one' => 'Move 1 stop',
+    'driver_assignment.ui.split_done_one' => '1 stop moved.',
+    'driver_assignment.ui.undo_done_one' => '1 stop is back where it was.',
+    'driver_assignment.ui.undo_nothing' => 'Nothing to undo.',
+    'driver_assignment.ui.undo_unavailable' => 'Undo is not available yet: the route history table is not installed.',
+    'driver_assignment.ui.split_pick_active' => 'Pick active drivers to take the stops.',
     'driver_assignment.ui.nothing_to_move' => 'Nothing moved: those stops are delivered, skipped, already there, or were moved on another screen. The board was refreshed.',
     'driver_assignment.ui.someone' => 'someone',
 

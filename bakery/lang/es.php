@@ -8723,6 +8723,12 @@ return [
     'driver_assignment.ui.undo_done' => ':count paradas volvieron a su lugar.',
     'driver_assignment.ui.undo_already' => 'Ese cambio ya se deshizo.',
     'driver_assignment.ui.undo_kept' => 'Se quedaron donde están: :stores. Se entregaron, se saltaron o se movieron otra vez.',
+    'driver_assignment.ui.split_apply_one' => 'Mover 1 parada',
+    'driver_assignment.ui.split_done_one' => 'Se movió 1 parada.',
+    'driver_assignment.ui.undo_done_one' => '1 parada volvió a su lugar.',
+    'driver_assignment.ui.undo_nothing' => 'No hay nada que deshacer.',
+    'driver_assignment.ui.undo_unavailable' => 'Deshacer aún no está disponible: falta instalar la tabla del historial de rutas.',
+    'driver_assignment.ui.split_pick_active' => 'Elige repartidores activos para tomar las paradas.',
     'driver_assignment.ui.nothing_to_move' => 'No se movió nada: esas paradas ya se entregaron, se saltaron, ya están ahí o se movieron en otra pantalla. Se actualizó el tablero.',
     'driver_assignment.ui.someone' => 'alguien',
 
