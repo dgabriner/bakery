@@ -388,7 +388,7 @@ morning_brief_assert(
     'bakery_money_day collected_recorded is used when the function exists'
 );
 
-$cleanupUsers = [$carlaId, $diegoId, $elenaId, $nightId];
+$cleanupUsers = [$carlaId, $diegoId, $elenaId, $twelveId, $nightId];
 $db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (' . implode(',', $cleanupUsers) . ')')->execute();
 $db->prepare('DELETE FROM users WHERE id IN (' . implode(',', $cleanupUsers) . ')')->execute();
 $allCustomers = array_merge($customerIds, [$lapsedId, $bound14, $bound15]);

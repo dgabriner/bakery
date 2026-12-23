@@ -363,9 +363,9 @@ function bakery_portal_billing_account(PDO $db, $customerId, $startDate, $endDat
         if (!empty($inv['customer_payment']['open_invoice'])) {
             $openInvoiceCount++;
         }
-        if (in_array($statusKey, ['pay_now', 'cod_due', 'cod_partial'], true)) {
-            $openTotal += (float)$inv['settlement']['open_balance'];
-        }
+        // Every counted row adds what is still owed, so Delivered = Collected + Open
+        // also holds for invoice-terms rows not yet sent to Square.
+        $openTotal += max(0.0, (float)($inv['settlement']['open_balance'] ?? 0));
     }
     unset($inv);
 

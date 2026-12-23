@@ -186,18 +186,19 @@ function bakery_daily_order_recompute_total(PDO $db, int $orderId, bool $allowDe
     $orderId = (int)$orderId;
     $get = $db->prepare('SELECT COALESCE(total_amount, 0) FROM daily_orders WHERE id = ? LIMIT 1');
     $deliveredStaffEdit = false;
-    if (bakery_billing_header_is_historical($db, $orderId)) {
-        if ($allowDelivered) {
-            if (!function_exists('bakery_order_lock_state')) {
-                require_once __DIR__ . '/order_reprice.php';
-            }
-            $lock = bakery_order_lock_state($db, $orderId);
-            $deliveredStaffEdit = ($lock['level'] === 'delivered');
+    if ($allowDelivered) {
+        // Decide from the lock first: an order can be delivered (status, a
+        // delivered stop, or a stored delivery total) before its header looks
+        // historical, and its delivery total must still be rebuilt.
+        if (!function_exists('bakery_order_lock_state')) {
+            require_once __DIR__ . '/order_reprice.php';
         }
-        if (!$deliveredStaffEdit) {
-            $get->execute([$orderId]);
-            return (float)$get->fetchColumn();
-        }
+        $lock = bakery_order_lock_state($db, $orderId);
+        $deliveredStaffEdit = (($lock['level'] ?? '') === 'delivered');
+    }
+    if (!$deliveredStaffEdit && bakery_billing_header_is_historical($db, $orderId)) {
+        $get->execute([$orderId]);
+        return (float)$get->fetchColumn();
     }
 
     if ($deliveredStaffEdit) {

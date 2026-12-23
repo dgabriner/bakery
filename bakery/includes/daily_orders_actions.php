@@ -463,9 +463,9 @@ function bakery_daily_orders_action_add_item(PDO $db, array $input, ?array $user
                 'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, delivered_quantity, unit_price, line_total)
                  VALUES (?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
+                    delivered_quantity = COALESCE(delivered_quantity, quantity) + VALUES(quantity),
                     quantity = quantity + VALUES(quantity),
-                    delivered_quantity = COALESCE(delivered_quantity, 0) + VALUES(quantity),
-                    line_total = COALESCE(delivered_quantity, quantity) * unit_price'
+                    line_total = delivered_quantity * unit_price'
             );
             $stmt->execute([$orderId, $productId, $quantity, $quantity, $unitPrice, $lineTotal]);
         } else {

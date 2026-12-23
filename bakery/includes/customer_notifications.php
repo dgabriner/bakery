@@ -102,9 +102,6 @@ function bakery_customer_notice_delivery_schema_ready(PDO $db) {
     if (!table_exists($db, 'customer_notifications') || !function_exists('column_exists')) {
         return false;
     }
-    if (function_exists('bakery_forget_column_exists')) {
-        bakery_forget_column_exists('customer_notifications', 'email_attempts');
-    }
     if (!column_exists($db, 'customer_notifications', 'email_attempts')) {
         return false;
     }
@@ -128,9 +125,6 @@ function bakery_customer_notice_locale_column_ready(PDO $db) {
     }
     if (!table_exists($db, 'customer_notification_preferences') || !function_exists('column_exists')) {
         return false;
-    }
-    if (function_exists('bakery_forget_column_exists')) {
-        bakery_forget_column_exists('customer_notification_preferences', 'locale');
     }
     $ready = column_exists($db, 'customer_notification_preferences', 'locale');
     return $ready;
@@ -857,9 +851,9 @@ function bakery_customer_notice_send_run(PDO $db, array $options = []) {
             }
         }
         $locale = bakery_customer_notification_locale_for($db, $customerId);
-        $subject = $locale === 'es'
-            ? 'Resumen de Sour Flour'
-            : 'Sour Flour update';
+        $subject = bakery_customer_notification_with_locale($db, $customerId, static function (): string {
+            return bakery_t('portal.notice_digest_subject');
+        });
         $body = implode("\n\n", $lines);
 
         if ($dryRun) {
@@ -1030,7 +1024,11 @@ function bakery_customer_notice_cron_last_runs(PDO $db, array $names) {
         $stmt = $db->query(
             "SELECT summary, metadata, occurred_at
              FROM operational_events
-             WHERE event_type = 'cron_run' AND summary LIKE 'Cron %'
+             WHERE id IN (
+                 SELECT MAX(id) FROM operational_events
+                 WHERE event_type = 'cron_run' AND summary LIKE 'Cron %'
+                 GROUP BY SUBSTRING_INDEX(summary, ' ', 2)
+             )
              ORDER BY id DESC"
         );
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {

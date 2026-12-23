@@ -9186,6 +9186,9 @@ return [
     'driver_assignment.restore_removed_at_prep' => 'Removed at prep by :driver, :time',
     'driver_assignment.restore_removed_at_prep_unknown' => 'Removed at prep, :time',
 
+    // Work burst #266 (digest subject)
+    'portal.notice_digest_subject' => 'Sour Flour update',
+
     'ux.stage.demand' => 'Demand',
     'ux.stage.production' => 'Production',
     'ux.stage.pack' => 'Pack',

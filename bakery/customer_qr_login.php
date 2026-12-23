@@ -27,8 +27,12 @@ $invite = ($status['state'] === 'valid') ? $status['invite'] : null;
 $error = '';
 
 // A valid invite for a different store wins over a remembered session.
+// Don't restore a remembered phone while an invite is open: restoring starts
+// a new session (new CSRF token), so the invite form could never be submitted.
 // Clear only the session so the other store's device row stays.
-bakery_portal_restore_trusted_device($db);
+if (!$invite) {
+    bakery_portal_restore_trusted_device($db);
+}
 if ($invite && bakery_portal_customer_id() > 0 && bakery_portal_customer_id() !== (int)$invite['customer_id']) {
     bakery_portal_clear_session();
 } elseif (bakery_portal_customer_id() > 0) {

@@ -9187,6 +9187,9 @@ return [
     'driver_assignment.restore_removed_at_prep' => 'Quitada al preparar la ruta por :driver, :time',
     'driver_assignment.restore_removed_at_prep_unknown' => 'Quitada al preparar la ruta, :time',
 
+    // Work burst #266 (digest subject)
+    'portal.notice_digest_subject' => 'Resumen de Sour Flour',
+
     'ux.stage.demand' => 'Demanda',
     'ux.stage.production' => 'Producción',
     'ux.stage.pack' => 'Empaque',
