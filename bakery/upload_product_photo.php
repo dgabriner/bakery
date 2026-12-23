@@ -56,5 +56,5 @@ try {
     }
 } catch (Throwable $e) {
     http_response_code(422);
-    echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+    echo json_encode(['success' => false, 'error' => bakery_error_message_for_display($e, 'upload_product_photo')]);
 }

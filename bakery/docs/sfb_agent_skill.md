@@ -1,6 +1,6 @@
 # SFAdmin agent skill
 
-Non-GUI operator for SF Baker. Humans use the portal. Synthetics never need the GUI. SFAdmin (`sfadmin@sourflour.org`, code `9099`) owns every synthetic identity.
+Non-GUI operator for SF Baker. Humans use the portal. Synthetics never need the GUI. SFAdmin (`sfadmin@sourflour.org`; its code comes from `SFB_AGENT_ADMIN_CODE`, never from docs) owns every synthetic identity.
 
 CLI: `php scripts/sfb_agent.php <command> [--json]`
 

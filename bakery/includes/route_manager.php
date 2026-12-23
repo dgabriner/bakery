@@ -874,6 +874,13 @@ function route_manager_pickup_save_demand(
         $ins->execute([$dailyOrderId, $productId, $quantity, $unitPrice, $lineTotal]);
     }
     bakery_customer_update_daily_total($db, $dailyOrderId);
+    // Same rule as Daily Orders: taking a store to zero here is the dated
+    // decision, so standing must not refill the emptied order.
+    if ($quantity <= 0) {
+        bakery_daily_order_block_standing_fill_if_empty($db, $dailyOrderId);
+    } elseif (function_exists('bakery_daily_order_set_standing_fill_blocked')) {
+        bakery_daily_order_set_standing_fill_blocked($db, $dailyOrderId, false);
+    }
     bakery_audit_daily_line_diff($db, $auditBefore, bakery_audit_daily_line_lookup($db, $dailyOrderId, $productId));
     if ($oldQty !== $quantity && function_exists('bakery_record_operational_event')) {
         bakery_record_operational_event(

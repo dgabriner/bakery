@@ -20,7 +20,8 @@ try {
 
     bakery_require_role(['cashier', 'manager', 'administrator']);
 
-    $db      = check_mysql_connection();
+    // Reuse the connection includes/database.php opened for this request.
+    $db = (isset($db) && $db instanceof PDO) ? $db : check_mysql_connection();
     $handler = new ShopPhotoHandler();
     $action  = isset($_POST['action']) ? trim((string)$_POST['action']) : 'upload';
     if ($action === '' && isset($_FILES['photo'])) {
@@ -44,7 +45,7 @@ try {
             throw new Exception('Unknown action');
     }
 } catch (Exception $e) {
-    echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_INVALID_UTF8_SUBSTITUTE);
+    echo json_encode(['success' => false, 'error' => bakery_error_message_for_display($e, 'upload_shop_photo')], JSON_INVALID_UTF8_SUBSTITUTE);
 }
 
 // ---------------------------------------------------------------------------

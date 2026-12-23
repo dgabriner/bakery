@@ -87,6 +87,20 @@ jobs:
           # Strip any YAML-inherited leading spaces from heredoc lines.
           sed -i 's/^[[:space:]]\+//' .env
 
+      # Nothing else parses JavaScript before it ships. In October one bad
+      # bulk edit left a stray quote in route_manager.js and a broken regex in
+      # driver_delivery.js, and every My Route load failed until someone noticed.
+      - name: JavaScript parses (node --check)
+        run: |
+          status=0
+          while IFS= read -r -d '' f; do
+            if ! node --check "$f"; then
+              echo "::error file=bakery/$f::JavaScript does not parse"
+              status=1
+            fi
+          done < <(git ls-files -z -- '*.js')
+          exit $status
+
       - name: Assert fail-closed production target
         run: php tests/run_local_test_target_guard_tests.php
 

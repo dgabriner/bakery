@@ -714,11 +714,8 @@ function bakery_delivery_log_price_repair(
  * counting it would change the price and the delivered split on a re-confirm.
  */
 function bakery_delivery_goods_only_sql(PDO $db, string $alias = ''): string {
-    if (!function_exists('column_exists') || !column_exists($db, 'daily_order_items', 'is_store_credit')) {
-        return '';
-    }
-    $column = ($alias !== '' ? $alias . '.' : '') . 'is_store_credit';
-    return " AND COALESCE({$column}, 0) = 0";
+    require_once __DIR__ . '/includes/order_goods.php';
+    return bakery_order_goods_only_sql($db, $alias);
 }
 
 /**

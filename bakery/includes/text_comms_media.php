@@ -61,6 +61,15 @@ function bakery_text_media_fetch(string $url): ?array
         return is_array($fetched) ? $fetched : null;
     }
 
+    // The account SID and auth token ride along as basic auth, so only ever
+    // send them to Twilio over HTTPS, whatever URL the request carried.
+    $parts = parse_url($url);
+    $host = strtolower((string)($parts['host'] ?? ''));
+    if (strtolower((string)($parts['scheme'] ?? '')) !== 'https'
+        || ($host !== 'twilio.com' && substr($host, -strlen('.twilio.com')) !== '.twilio.com')) {
+        error_log('text media fetch refused: not a Twilio HTTPS URL');
+        return null;
+    }
     $ch = curl_init($url);
     if ($ch === false) {
         return null;
@@ -69,6 +78,8 @@ function bakery_text_media_fetch(string $url): ?array
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_USERPWD => TWILIO_ACCOUNT_SID . ':' . TWILIO_AUTH_TOKEN,
         CURLOPT_TIMEOUT => 30,
+        CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+        CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
     ]);
     $body = curl_exec($ch);
     $errno = curl_errno($ch);
@@ -92,9 +103,10 @@ function bakery_text_media_fetch(string $url): ?array
  */
 function bakery_text_media_store(string $sid, int $index, string $url, ?array $preFetched = null): ?array
 {
-    $sid = trim($sid);
+    // The message id becomes part of a file name: letters and digits only.
+    $sid = (string)preg_replace('/[^A-Za-z0-9]/', '', trim($sid));
     $url = trim($url);
-    if ($sid === '' || $url === '') {
+    if ($sid === '' || strlen($sid) > 64 || $url === '') {
         return null;
     }
     $fetched = $preFetched ?? bakery_text_media_fetch($url);

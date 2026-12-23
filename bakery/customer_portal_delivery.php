@@ -84,11 +84,13 @@ $reorderPreview = null;
 if ($reorderFrom > 0 && $card) {
     $reorderSource = bakery_portal_cmd_load_owned_daily_order($db, $customerId, $reorderFrom);
     if ($reorderSource) {
+        // Same lines bakery_portal_cmd_apply_reorder copies: goods only, so a
+        // store-credit line is never offered as something to order again.
         $itemsStmt = $db->prepare(
             'SELECT doi.product_id, doi.quantity, p.name AS product_name
              FROM daily_order_items doi
              JOIN products p ON p.id = doi.product_id
-             WHERE doi.daily_order_id = ? AND doi.quantity > 0
+             WHERE doi.daily_order_id = ? AND doi.quantity > 0' . bakery_order_goods_only_sql($db, 'doi') . '
              ORDER BY p.name'
         );
         $itemsStmt->execute([$reorderFrom]);

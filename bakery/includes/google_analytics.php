@@ -72,7 +72,9 @@ function bakery_google_analytics_render(?string $host = null): void
     echo "window.dataLayer = window.dataLayer || [];\n";
     echo "function gtag(){dataLayer.push(arguments);}\n";
     echo "gtag('js', new Date());\n";
-    echo "gtag('config', '" . $id . "');\n";
+    // Report the page without its query string: sign-in, invite and survey
+    // links carry tokens there, and a token must never reach a third party.
+    echo "gtag('config', '" . $id . "', {page_location: location.origin + location.pathname});\n";
     echo "</script>\n";
 }
 
