@@ -15,9 +15,14 @@ require_once __DIR__ . '/lead_signup.php';
 const BAKERY_LEAD_SIGNUP_FLASH = 'lead_signup_flash';
 
 /** Keep the new link for this lead so the next page view can draw its QR. */
-function bakery_lead_signup_flash_store(int $leadId, string $token): void
+function bakery_lead_signup_flash_store(int $leadId, string $token, string $locale = ''): void
 {
-    $_SESSION[BAKERY_LEAD_SIGNUP_FLASH] = ['lead_id' => $leadId, 'token' => $token, 'at' => time()];
+    $_SESSION[BAKERY_LEAD_SIGNUP_FLASH] = [
+        'lead_id' => $leadId,
+        'token' => $token,
+        'at' => time(),
+        'locale' => in_array($locale, ['en', 'es'], true) ? $locale : '',
+    ];
 }
 
 /** The link made for this lead in the last two hours on this session, or ''. */
@@ -33,6 +38,17 @@ function bakery_lead_signup_flash_token(int $leadId): string
     }
     $token = (string)($flash['token'] ?? '');
     return bakery_lead_signup_token_ok($token) ? $token : '';
+}
+
+/** Language chosen when the fresh link was made, or ''. */
+function bakery_lead_signup_flash_locale(int $leadId): string
+{
+    $flash = $_SESSION[BAKERY_LEAD_SIGNUP_FLASH] ?? null;
+    if (!is_array($flash) || (int)($flash['lead_id'] ?? 0) !== $leadId) {
+        return '';
+    }
+    $locale = (string)($flash['locale'] ?? '');
+    return in_array($locale, ['en', 'es'], true) ? $locale : '';
 }
 
 /** One line that says where this lead's sign-up stands. */
@@ -55,8 +71,8 @@ function bakery_lead_signup_state_text(array $status): string
 }
 
 /**
- * The card's HTML. Returns '' when the lead was converted another way (no
- * sign-up) or the table is not installed yet.
+ * The card's HTML. A lead already linked to a customer still gets a link to
+ * that customer. Returns '' when the sign-up table is not installed yet.
  *
  * @param array<string, mixed> $lead Row from bakery_sales_leads_find
  * @param array{lead_key?:string,zones?:list<array{id:int,name:string}>,can_confirm?:bool,customer_href_base?:string} $options
@@ -70,7 +86,15 @@ function bakery_lead_signup_card_html(PDO $db, array $lead, array $options = [])
     $status = bakery_lead_signup_status_for_lead($db, $leadId);
     $isCustomer = !empty($lead['customer_id']);
     if ($isCustomer && $status['signup'] === null) {
-        return '';
+        $customerId = (int)$lead['customer_id'];
+        $h = static function ($value): string {
+            return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+        };
+        return '<section class="sales-signup" id="signup" data-lead-signup-card="1" data-signup-state="confirmed">'
+            . '<h2>' . $h(bakery_t('signup.section_title')) . '</h2>'
+            . '<p class="sales-signup__customer"><a href="' . $h(BASE_URL . 'customer_record.php?customer_id=' . $customerId) . '">'
+            . $h(bakery_t('signup.view_customer', ['id' => (string)$customerId])) . '</a></p>'
+            . '</section>';
     }
     $h = static function ($value): string {
         return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
@@ -86,11 +110,22 @@ function bakery_lead_signup_card_html(PDO $db, array $lead, array $options = [])
     if (in_array($state, ['none', 'sent', 'opened', 'expired'], true)) {
         $html .= '<p class="sales-signup__help">' . $h(bakery_t('signup.section_help')) . '</p>';
     }
+    $chipKey = [
+        'sent' => 'signup.chip_sent',
+        'opened' => 'signup.chip_opened',
+        'signed_up' => 'signup.chip_signed_up',
+        'expired' => 'signup.chip_expired',
+        'confirmed' => 'signup.chip_signed_up',
+    ];
+    if (isset($chipKey[$state])) {
+        $html .= '<p class="sales-signup__chip" data-signup-chip="' . $h($state) . '">' . $h(bakery_sales_copy($chipKey[$state])) . '</p>';
+    }
     $html .= '<p class="sales-signup__state" data-signup-state-text>' . $h(bakery_lead_signup_state_text($status)) . '</p>';
 
     $token = $isCustomer ? '' : bakery_lead_signup_flash_token($leadId);
     if ($token !== '') {
-        $path = bakery_lead_signup_url($token);
+        $linkLocale = bakery_lead_signup_flash_locale($leadId);
+        $path = bakery_lead_signup_url($token, $linkLocale);
         $phoneDigits = '';
         $phone = trim((string)($lead['phone'] ?? ''));
         if ($phone === '') {
@@ -101,9 +136,10 @@ function bakery_lead_signup_card_html(PDO $db, array $lead, array $options = [])
             $phoneDigits = '+1' . $normalized;
         }
         $contact = bakery_lead_signup_contact_name($lead);
+        $smsLocale = $linkLocale !== '' ? $linkLocale : (function_exists('bakery_locale') ? bakery_locale() : 'en');
         $smsTemplate = $contact !== ''
-            ? bakery_t('signup.sms_body', ['name' => $contact, 'url' => '__URL__'])
-            : bakery_t('signup.sms_body_generic', ['url' => '__URL__']);
+            ? bakery_lead_signup_text_in($smsLocale, 'signup.sms_body', ['name' => $contact, 'url' => '__URL__'])
+            : bakery_lead_signup_text_in($smsLocale, 'signup.sms_body_generic', ['url' => '__URL__']);
         $smsFallback = 'sms:' . $phoneDigits . '?&body=' . rawurlencode(str_replace('__URL__', $path, $smsTemplate));
         $html .= '<div class="sales-signup__qr" data-signup-qr data-signup-path="' . $h($path) . '"'
             . ' data-signup-phone="' . $h($phoneDigits) . '"'
@@ -129,8 +165,13 @@ function bakery_lead_signup_card_html(PDO $db, array $lead, array $options = [])
         $html .= bakery_csrf_field();
         $html .= '<input type="hidden" name="action" value="signup_link">';
         $html .= '<input type="hidden" name="internal_id" value="' . $leadId . '">';
-        $label = ($token !== '' || in_array($state, ['sent', 'opened'], true))
-            ? bakery_t('signup.make_link_again')
+        $html .= '<fieldset class="sales-signup__lang"><legend>' . $h(bakery_sales_copy('signup.link_language')) . '</legend>';
+        $defaultLang = (function_exists('bakery_locale') && bakery_locale() === 'es') ? 'es' : 'en';
+        $html .= '<label><input type="radio" name="signup_lang" value="en"' . ($defaultLang === 'en' ? ' checked' : '') . '> ' . $h(bakery_sales_copy('signup.lang_en')) . '</label>';
+        $html .= '<label><input type="radio" name="signup_lang" value="es"' . ($defaultLang === 'es' ? ' checked' : '') . '> ' . $h(bakery_sales_copy('signup.lang_es')) . '</label>';
+        $html .= '</fieldset>';
+        $label = ($token !== '' || in_array($state, ['sent', 'opened', 'expired'], true))
+            ? bakery_sales_copy('signup.send_again')
             : bakery_t('signup.make_link');
         $html .= '<button type="submit" class="sales-signup__make-btn' . ($token !== '' ? ' is-secondary' : '') . '">' . $h($label) . '</button>';
         $html .= '</form>';

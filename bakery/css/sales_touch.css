@@ -1,0 +1,180 @@
+/* Sales lead page: one-tap touch, contact links. Phone first. */
+.sales-touch,
+.sales-contact-links {
+  background: #fff;
+  border: 2px solid var(--sf-border, #d8b299);
+  border-radius: 16px;
+  margin: 0 0 1.15rem;
+  padding: 1rem;
+}
+
+.sales-touch h2,
+.sales-contact-links h2 {
+  font-size: 1.25rem;
+  margin: 0 0 0.7rem;
+}
+
+.sales-contact-links__row {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.sales-contact-links a,
+.sales-contact-links__missing {
+  align-items: center;
+  border-radius: 14px;
+  display: flex;
+  font-size: 1.2rem;
+  font-weight: 700;
+  justify-content: center;
+  min-height: 56px;
+  padding: 0.7rem 1rem;
+  text-align: center;
+  text-decoration: none;
+}
+
+.sales-contact-links a {
+  background: var(--sf-primary, #206e44);
+  color: #fff;
+}
+
+.sales-contact-links__missing {
+  background: #fff8e6;
+  border: 2px dashed var(--sf-border, #d8b299);
+  color: inherit;
+}
+
+.sales-touch__kinds,
+.sales-touch__follow {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: 1fr 1fr;
+  margin: 0 0 0.85rem;
+}
+
+.sales-touch__kinds label,
+.sales-touch__follow label {
+  margin: 0;
+}
+
+.sales-touch__kinds input,
+.sales-touch__follow input {
+  height: 1px;
+  opacity: 0;
+  position: absolute;
+  width: 1px;
+}
+
+.sales-touch__kinds span,
+.sales-touch__follow span {
+  align-items: center;
+  background: #fff;
+  border: 2px solid var(--sf-border, #d8b299);
+  border-radius: 12px;
+  cursor: pointer;
+  display: flex;
+  font-size: 1.05rem;
+  font-weight: 700;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0.45rem 0.6rem;
+  text-align: center;
+}
+
+.sales-touch__kinds input:checked + span,
+.sales-touch__follow input:checked + span {
+  background: var(--sf-primary, #206e44);
+  border-color: var(--sf-primary, #206e44);
+  color: #fff;
+}
+
+.sales-touch__kinds input:focus-visible + span,
+.sales-touch__follow input:focus-visible + span {
+  outline: 3px solid rgba(32, 110, 68, 0.4);
+  outline-offset: 2px;
+}
+
+.sales-touch__pick[hidden] {
+  display: none;
+}
+
+.sales-touch button[type="submit"] {
+  min-height: 56px;
+  width: 100%;
+}
+
+.sales-touch input,
+.sales-touch select,
+.sales-touch textarea,
+.sales-home__form input,
+.sales-home__form select,
+.sales-home__form textarea {
+  font-size: 16px;
+}
+
+.sales-dup-links {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.4rem 0 0.9rem;
+}
+
+.sales-dup-links a {
+  align-items: center;
+  display: inline-flex;
+  font-weight: 700;
+  min-height: 44px;
+}
+
+.sales-customer-link {
+  display: inline-flex;
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin: 0 0 0.9rem;
+  min-height: 44px;
+}
+
+.sales-signup__chip {
+  display: inline-block;
+  font-size: 1.05rem;
+  font-weight: 800;
+  margin: 0 0 0.45rem;
+}
+
+.sales-signup__lang {
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+}
+
+.sales-signup__lang legend {
+  font-weight: 700;
+  margin: 0 0 0.4rem;
+  width: 100%;
+}
+
+.sales-signup__lang label {
+  align-items: center;
+  display: inline-flex;
+  font-weight: 700;
+  gap: 0.4rem;
+  min-height: 44px;
+}
+
+.sales-signup__lang input {
+  height: 22px;
+  width: 22px;
+}
+
+@media (min-width: 640px) {
+  .sales-contact-links__row {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+
+  .sales-touch__kinds,
+  .sales-touch__follow {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}

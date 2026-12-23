@@ -351,7 +351,31 @@ if (is_resource($proc)) {
     $detail = $http($base . '/leads.php?lead=' . rawurlencode($marker . '-P'));
     sales_role_assert($detail['status'] === 200 && strpos($detail['body'], 'data-sales-detail="1"') !== false, 'sales lead detail renders');
     sales_role_assert(strpos($detail['body'], 'name="stage"') !== false && strpos($detail['body'], 'name="note"') !== false && strpos($detail['body'], 'name="next_action_date"') !== false, 'detail can change stage, note, and follow-up');
+    sales_role_assert(strpos($detail['body'], 'data-sales-touch="1"') !== false && strpos($detail['body'], 'value="log_touch"') !== false, 'detail logs a touch in one form');
+    sales_role_assert(strpos($detail['body'], 'tel:') !== false && strpos($detail['body'], 'sms:') !== false, 'detail has tap-to-call and text links');
+    sales_role_assert(strpos($detail['body'], '>leads.activity<') === false, 'detail does not print the raw leads.activity key');
+    sales_role_assert(strpos($detail['body'], 'sales_touch.title') === false, 'detail does not print the raw sales_touch.title key');
+    sales_role_assert(strpos($detail['body'], 'Log a touch') !== false || strpos($detail['body'], 'Registrar visita') !== false, 'detail shows the touch title in English or Spanish');
+    sales_role_assert(strpos($detail['body'], 'name="contact_name"') !== false, 'detail has a contact person field');
     sales_role_assert(strpos($detail['body'], 'name="fit_score"') === false && strpos($detail['body'], 'name="source_url"') === false && strpos($detail['body'], 'name="priority"') === false, 'detail hides internal fields');
+    $csrf = '';
+    if (preg_match('/name="csrf_token" value="([^"]+)"/', $detail['body'], $csrfMatch) === 1) {
+        $csrf = $csrfMatch[1];
+    }
+    $failedSave = $http($base . '/leads.php?lead=' . rawurlencode($marker . '-P'), [
+        'csrf_token' => $csrf,
+        'action' => 'save',
+        'internal_id' => (string)$pipeId,
+        'name' => '',
+        'contact_name' => 'Typed Contact',
+        'phone' => '4155550199',
+        'email' => 'typed@example.test',
+        'address' => 'Typed Address 9',
+        'neighborhood' => 'Typed Hood',
+        'stage' => 'Proposal',
+        'notes' => 'Typed notes stay',
+    ]);
+    sales_role_assert($failedSave['status'] === 200 && strpos($failedSave['body'], 'Typed Address 9') !== false && strpos($failedSave['body'], 'Typed Contact') !== false, 'a failed save re-shows the typed values');
     $customers = $http($base . '/customers.php');
     sales_role_assert($customers['status'] === 200 && strpos($customers['body'], 'customers.sales_readonly') === false, 'customers lookup renders the read only notice');
     sales_role_assert(strpos($customers['body'], 'name="default_pan_dulce_price"') === false, 'customers lookup has no price field');

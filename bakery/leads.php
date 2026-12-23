@@ -7,6 +7,7 @@ define('ACCESS_ALLOWED', true);
 require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 require_once __DIR__ . '/includes/sales_leads.php';
+require_once __DIR__ . '/includes/sales_touch.php';
 require_once __DIR__ . '/includes/lead_signup_card.php';
 
 bakery_sales_leads_require_access();
@@ -71,7 +72,29 @@ if (!$ready) {
             header('Location: ' . BASE_URL . 'leads.php?lead=' . rawurlencode($target) . '&saved=1');
             exit;
         }
-        $error = bakery_sales_leads_error_text((string)($saved['error'] ?? 'save_failed'));
+        $saveError = (string)($saved['error'] ?? 'save_failed');
+        $error = $saveError === 'linked_won'
+            ? bakery_t('leads.sales_forbidden_won')
+            : bakery_sales_leads_error_text($saveError);
+    } elseif ($action === 'log_touch') {
+        $touched = bakery_sales_touch_apply($db, $_POST, $actorId);
+        if (!empty($touched['ok'])) {
+            $target = (string)(($touched['external_id'] ?? '') !== '' ? $touched['external_id'] : $touched['id']);
+            header('Location: ' . BASE_URL . 'leads.php?lead=' . rawurlencode($target) . '&touched=1');
+            exit;
+        }
+        $touchError = (string)($touched['error'] ?? 'save_failed');
+        if ($touchError === 'linked_won') {
+            $error = bakery_t('leads.sales_forbidden_won');
+        } elseif ($touchError === 'missing_reason') {
+            $error = bakery_sales_leads_error_text('missing_note');
+        } elseif ($touchError === 'bad_touch_date') {
+            $error = bakery_sales_leads_error_text('bad_date');
+        } elseif ($touchError === 'followup_required' || $touchError === 'bad_kind') {
+            $error = bakery_sales_copy('sales_touch.error.' . $touchError);
+        } else {
+            $error = bakery_sales_leads_error_text($touchError);
+        }
     } elseif ($action === 'add_note') {
         $leadId = (int)($_POST['internal_id'] ?? 0);
         $added = bakery_sales_leads_add_note(
@@ -185,9 +208,9 @@ if (!$ready) {
             ? (string)$signupLead['external_id']
             : (string)$leadId;
         if ($action === 'signup_link') {
-            $made = bakery_lead_signup_create_link($db, $leadId, $actorId);
+            $made = bakery_lead_signup_create_link($db, $leadId, $actorId, (string)($_POST['signup_lang'] ?? ''));
             if (!empty($made['ok'])) {
-                bakery_lead_signup_flash_store($leadId, (string)$made['token']);
+                bakery_lead_signup_flash_store($leadId, (string)$made['token'], (string)($made['locale'] ?? ''));
                 header('Location: ' . BASE_URL . 'leads.php?lead=' . rawurlencode($target) . '#signup');
                 exit;
             }
@@ -205,6 +228,8 @@ if (!$ready) {
 
 if (isset($_GET['saved'])) {
     $notice = bakery_t('leads.saved');
+} elseif (isset($_GET['touched'])) {
+    $notice = bakery_sales_copy('sales_touch.saved');
 } elseif (isset($_GET['noted'])) {
     $notice = bakery_t('leads.note_saved');
 } elseif (isset($_GET['converted'])) {
