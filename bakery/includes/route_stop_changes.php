@@ -60,6 +60,15 @@ function bakery_route_driver_stops(PDO $db, array $driverIds, string $date, bool
     }
     $placeholders = implode(',', array_fill(0, count($driverIds), '?'));
     if ($lock) {
+        // Same order as every other route writer: drivers (lowest first),
+        // then their dated orders, then the stops.
+        bakery_driver_route_mutex($db, $driverIds);
+        $orderStmt = $db->prepare(
+            "SELECT daily_order_id FROM daily_order_assignments
+             WHERE delivery_date = ? AND driver_id IN ($placeholders)"
+        );
+        $orderStmt->execute(array_merge([$date], $driverIds));
+        bakery_driver_lock_orders($db, array_map('intval', $orderStmt->fetchAll(PDO::FETCH_COLUMN)));
         $db->prepare(
             "SELECT id FROM daily_order_assignments
              WHERE delivery_date = ? AND driver_id IN ($placeholders)

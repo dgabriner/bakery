@@ -592,7 +592,8 @@ $renderStop = static function (array $order, int $driverId, int $position) use (
 ): string {
     $orderId = (int)$order['id'];
     $status = (string)($order['delivery_status'] ?? 'pending');
-    $isLocked = in_array($status, ['delivered', 'in_transit'], true);
+    // Skipped stops stay with their driver too: un-skipping is its own action.
+    $isLocked = in_array($status, ['delivered', 'in_transit', 'cancelled'], true);
     $isFailed = $status === 'failed';
     $loadStop = $routeLoadStops[$orderId] ?? null;
     $search = strtolower(trim((string)$order['customer_name'] . ' ' . (string)$order['address']));

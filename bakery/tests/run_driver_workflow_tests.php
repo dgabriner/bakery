@@ -795,6 +795,10 @@ $legacyId = (int)$db->lastInsertId();
 $db->prepare('INSERT INTO customers (name, is_active) VALUES (?, 1)')->execute([$datedName]);
 $datedId = (int)$db->lastInsertId();
 $db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (0, 1, ?, 1)')->execute([$legacyId]);
+// The dated store is a usual Sunday store (legacy day 0, on driver 2) that
+// rides with driver 1 today. Save as usual only rewrites usual stores; a
+// store with no usual Sunday route stays one-time (#289).
+$db->prepare('INSERT INTO standing_routes (day_of_week, driver_id, customer_id, route_order) VALUES (0, 2, ?, 1)')->execute([$datedId]);
 $db->prepare("INSERT INTO daily_orders (customer_id, order_date, status, total_amount) VALUES (?, ?, 'pending', 0)")->execute([$datedId, $sundayDate]);
 $sundayOrderId = (int)$db->lastInsertId();
 $db->prepare(

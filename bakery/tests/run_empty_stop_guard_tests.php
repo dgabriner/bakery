@@ -368,7 +368,7 @@ $surveyOrder = (string)file_get_contents($root . '/includes/survey_route_order.p
 $reorder = (string)file_get_contents($root . '/includes/driver_assignments.php');
 $specialSource = (string)file_get_contents($root . '/includes/special_orders.php');
 $assert(substr_count($generation, 'bakery_route_stop_restore_removed_day') === 4, 'route generation restores before both assignment inserts');
-$assert(strpos($surveyOrder, 'bakery_route_stop_restore_removed_day') !== false, 'survey route order restores a removed-day skip');
+$assert(strpos($surveyOrder, 'bakery_route_stop_restore_removed_day') === false, 'survey route reorder never refills a zeroed stop');
 $assert(substr_count($reorder, 'bakery_route_stop_restore_removed_day') >= 5, 'assignment, add, prep, and rebuild call the shared helper');
 $transferSource = substr($reorder, (int)strpos($reorder, 'function bakery_driver_transfer_assignments('));
 $transferSource = substr($transferSource, 0, (int)strpos($transferSource, "\nfunction ", 10));
