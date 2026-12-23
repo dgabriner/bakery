@@ -527,6 +527,7 @@ foreach ([
     'split_estimate' => 'Times are estimates from past visits and straight-line distance.',
     'split_how' => 'Each stop goes where it adds the least driving, keeping loads even and under :limit stops.',
     'split_apply' => 'Move :count stops',
+    'split_apply_one' => 'Move 1 stop',
     'split_done' => ':count stops moved.',
     'split_one_driver' => 'Pick stops from one driver to spread them.',
     'assigned_one' => 'Put :store on :driver\'s route',

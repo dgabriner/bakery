@@ -296,5 +296,37 @@ $undo = bakery_route_change_set_undo($db, $moveSet);
 $assert_eq(1, $undo['restored'], 'undo puts the stop back');
 $assert_eq($one, $routeOf($west)[0], 'back at its old place, first on West');
 
+echo "\n=== A split changes status only for stops it moves ===\n";
+$statusOf = static function (int $orderId) use ($db, $date): array {
+    $stmt = $db->prepare('SELECT id, delivery_status, driver_id FROM daily_order_assignments WHERE daily_order_id = ? AND delivery_date = ?');
+    $stmt->execute([$orderId, $date]);
+    return $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+};
+$fd = $newDriver('Failed From');
+$fr = $newDriver('Failed To');
+$staysFailed = $stop('Receiver failed', $fr, 4, 37.70, -122.30, 'failed');
+$movesFailed = $stop('Mover failed', $fd, 4, 37.70, -122.30, 'failed');
+$oldFailedId = (int)$statusOf($movesFailed)['id'];
+$plan = bakery_route_split_plan($db, $fd, $date, ['receivers' => [$fr]]);
+bakery_route_split_apply($db, $fd, $date, ['receivers' => [$fr]], $plan['signature'], bakery_route_change_set_id(null));
+$assert_eq('failed', (string)$statusOf($staysFailed)['delivery_status'], 'a failed stop already on the receiving route stays failed');
+$moved = $statusOf($movesFailed);
+$assert_eq('pending', (string)$moved['delivery_status'], 'the moved failed stop is pending for its second try');
+$assert($oldFailedId !== (int)$moved['id'], 'and it got a fresh row, like a single Move');
+$assert_eq($fr, (int)$moved['driver_id'], 'the moved failed stop is on the receiving driver');
+
+echo "\n=== Undo never reverses a later action ===\n";
+$a = $newDriver('Later A');
+$b = $newDriver('Later B');
+$c = $newDriver('Later C');
+$s = $stop('Later stop', $a, 3, 37.70, -122.30);
+$cs1 = bakery_route_change_set_id(null);
+bakery_driver_transfer_assignments($db, [$s], $b, $date, $a, false, [], $cs1);
+bakery_driver_transfer_assignments($db, [$s], $c, $date, $b, false, [], bakery_route_change_set_id(null));
+bakery_driver_transfer_assignments($db, [$s], $b, $date, $c, false, [], bakery_route_change_set_id(null));
+$undo = bakery_route_change_set_undo($db, $cs1);
+$assert_eq(0, $undo['restored'], 'undoing the first move does nothing once later moves placed the stop');
+$assert_eq($b, (int)$statusOf($s)['driver_id'], 'the stop stays where the latest move put it');
+
 echo "\nRoute callout: $pass passed, $fail failed\n";
 exit($fail > 0 ? 1 : 0);
