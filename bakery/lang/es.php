@@ -8723,6 +8723,7 @@ return [
     'driver_assignment.ui.undo_done' => ':count paradas volvieron a su lugar.',
     'driver_assignment.ui.undo_already' => 'Ese cambio ya se deshizo.',
     'driver_assignment.ui.undo_kept' => 'Se quedaron donde están: :stores. Se entregaron, se saltaron o se movieron otra vez.',
+    'driver_assignment.ui.build_kept_by_hand' => 'Se quedaron donde las moviste: :stores.',
     'driver_assignment.ui.split_apply_one' => 'Mover 1 parada',
     'driver_assignment.ui.split_done_one' => 'Se movió 1 parada.',
     'driver_assignment.ui.undo_done_one' => '1 parada volvió a su lugar.',

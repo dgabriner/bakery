@@ -995,8 +995,28 @@ function bakery_driver_assign_from_standing_routes(PDO $db, string $deliveryDate
 
     bakery_dated_route_removals_ready($db);
     bakery_dated_route_removal_log_ready($db);
+    require_once __DIR__ . '/route_stop_changes.php';
+    // Drivers with stops that day, read before the transaction: inside it the
+    // driver lock comes first, so every read that decides the rebuild sees
+    // the routes as they are once nobody else can change them.
+    $dayDrivers = $db->prepare('SELECT DISTINCT driver_id FROM daily_order_assignments WHERE delivery_date = ?');
+    $dayDrivers->execute([$deliveryDate]);
+    $dayDriverIds = array_map('intval', $dayDrivers->fetchAll(PDO::FETCH_COLUMN));
     $db->beginTransaction();
     try {
+        // Queue behind every other route write for this date, then check
+        // again under the lock: a driver may have loaded, skipped or
+        // delivered a stop while demand was being prepared.
+        bakery_driver_route_mutex($db, array_merge(
+            $dayDriverIds,
+            array_map(static fn(array $r): int => (int)$r['driver_id'], $standingRoutes)
+        ));
+        $db->prepare('SELECT id FROM daily_order_assignments WHERE delivery_date = ? FOR UPDATE')->execute([$deliveryDate]);
+        $progressStmt->execute([$deliveryDate]);
+        if ((int)$progressStmt->fetchColumn() > 0) {
+            throw new RuntimeException(bakery_t('driver_assignment.error_progressed_route'));
+        }
+
         $tombstones = bakery_dated_route_removed_customer_ids($db, $deliveryDate);
         $blockedCustomerIds = bakery_route_blocked_customer_ids($db, $deliveryDate);
         $carriedCustomerIds = bakery_route_carried_customer_ids($db, $deliveryDate);
@@ -1055,17 +1075,47 @@ function bakery_driver_assign_from_standing_routes(PDO $db, string $deliveryDate
         $priorStmt->execute([$deliveryDate]);
         $priorStops = $priorStmt->fetchAll(PDO::FETCH_ASSOC);
 
+        // Dated beats standing: a stop a manager moved by hand for this date
+        // (Move, Move all, Driver out) stays where they put it, as long as
+        // it is on an active driver other than its usual one. Undoing the
+        // move hands the stop back to the usual route.
+        $standingDriverByCustomer = [];
+        foreach ($standingRoutes as $route) {
+            $standingDriverByCustomer[(int)$route['customer_id']] = (int)$route['driver_id'];
+        }
+        $handMovedTo = [];
+        if (bakery_route_stop_changes_ready($db)) {
+            $moveStmt = $db->prepare(
+                'SELECT customer_id, to_driver_id FROM route_stop_changes
+                 WHERE delivery_date = ? AND undone_at IS NULL
+                 ORDER BY id'
+            );
+            $moveStmt->execute([$deliveryDate]);
+            foreach ($moveStmt->fetchAll(PDO::FETCH_ASSOC) as $move) {
+                $handMovedTo[(int)$move['customer_id']] = (int)$move['to_driver_id'];
+            }
+        }
+        $keptByHand = [];
+
         $preserved = [];
         $preservedCustomerIds = [];
         foreach ($priorStops as $priorStop) {
             $customerId = (int)$priorStop['customer_id'];
+            $priorDriver = (int)($priorStop['driver_id'] ?? 0);
+            $isHandMoved = isset($handMovedTo[$customerId])
+                && $handMovedTo[$customerId] === $priorDriver
+                && $priorDriver !== ($standingDriverByCustomer[$customerId] ?? 0)
+                && (int)($priorStop['driver_archived'] ?? 0) !== 1;
+            if ($isHandMoved) {
+                $keptByHand[] = (int)$priorStop['daily_order_id'];
+            }
             $isOneOff = !isset($standingCustomerIds[$customerId]);
             $isCarried = isset($carriedCustomerIds[$customerId]);
             $keepActiveStop = isset($standingDriverArchived[$customerId])
                 && (int)($priorStop['driver_id'] ?? 0) > 0
                 && (int)($priorStop['driver_archived'] ?? 0) !== 1;
             $keepProtected = isset($protectedCustomerIds[$customerId]);
-            if (!$isOneOff && !$isCarried && !$keepActiveStop && !$keepProtected) {
+            if (!$isOneOff && !$isCarried && !$keepActiveStop && !$keepProtected && !$isHandMoved) {
                 continue;
             }
             if (!$keepProtected && (int)($priorStop['driver_archived'] ?? 0) === 1) {
@@ -1244,6 +1294,7 @@ function bakery_driver_assign_from_standing_routes(PDO $db, string $deliveryDate
         'stop_count' => count($assignments),
         'assignments' => $assignments,
         'demand' => $demandResult,
+        'kept_by_hand_order_ids' => $keptByHand,
     ];
 }
 

@@ -440,13 +440,23 @@ function bakery_driver_assignment_action_create_orders_and_assign(PDO $db, array
 {
     $deliveryDate = $input['delivery_date'];
     $result = bakery_driver_assign_from_standing_routes($db, $deliveryDate);
+    $message = bakery_t('driver_assignment.build_success', [
+        'count' => $result['stop_count'],
+        'date' => date('l, F j, Y', strtotime($deliveryDate)),
+    ]);
+    $kept = array_values(bakery_driver_assignment_order_names($db, $result['kept_by_hand_order_ids'] ?? []));
+    if ($kept !== []) {
+        $message .= ' ' . bakery_route_load_text(
+            'driver_assignment.ui.build_kept_by_hand',
+            ['stores' => implode(', ', $kept)],
+            'Kept where you moved them: :stores.'
+        );
+    }
 
     return [
         'success' => true,
-        'message' => bakery_t('driver_assignment.build_success', [
-            'count' => $result['stop_count'],
-            'date' => date('l, F j, Y', strtotime($deliveryDate)),
-        ]),
+        'message' => $message,
+        'kept_by_hand' => $kept,
         'assignments' => $result['assignments'],
         'demand' => $result['demand'],
     ];
