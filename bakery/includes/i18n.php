@@ -15,7 +15,7 @@ define('BAKERY_LOCALE_COOKIE_DAYS', 365);
  */
 function bakery_default_locale_for_role(?string $roleSlug, bool $isPortalCustomer = false): string {
     if ($isPortalCustomer) {
-        return 'en';
+        return function_exists('bakery_portal_signin_locale') ? bakery_portal_signin_locale() : 'en';
     }
     if (in_array($roleSlug, ['baker', 'driver', 'manager'], true)) {
         return 'es';

@@ -8,6 +8,7 @@ if (!defined('ACCESS_ALLOWED')) {
 
 require_once __DIR__ . '/brand.php';
 require_once __DIR__ . '/customer_order_mutations.php';
+require_once __DIR__ . '/customer_portal_trust.php';
 
 /** Scripts for the customer self-service portal (separate from staff auth). */
 function bakery_customer_portal_scripts() {
@@ -285,8 +286,8 @@ function bakery_portal_code_available(PDO $db, string $code, int $exceptCustomer
 function bakery_portal_find_by_phone(PDO $db, string $phoneNorm, bool $forUpdate = false): ?array {
     $lock = $forUpdate ? ' FOR UPDATE' : '';
     $stmt = $db->prepare(
-        "SELECT id, name, phone, portal_phone, portal_phone_key, portal_code, portal_code_hash,
-                portal_enabled, is_active
+        "SELECT id, name, phone, address, portal_phone, portal_phone_key, portal_code, portal_code_hash,
+                portal_enabled, is_active, pricing_tier
          FROM customers
          WHERE portal_phone_key = ?
             OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(NULLIF(portal_phone, ''), phone), '-', ''), '(', ''), ')', ''), ' ', ''), '+', '') IN (?, ?)
@@ -295,6 +296,24 @@ function bakery_portal_find_by_phone(PDO $db, string $phoneNorm, bool $forUpdate
     $stmt->execute([$phoneNorm, $phoneNorm, '1' . $phoneNorm]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     return $row ?: null;
+}
+
+/** A wholesale stop, or a customer with a street address, is a store we deliver to. */
+function bakery_portal_phone_belongs_to_store(PDO $db, array $customer): bool {
+    $tier = (string)($customer['pricing_tier'] ?? '');
+    if (in_array($tier, ['wholesale', 'custom'], true)) {
+        return true;
+    }
+    if (trim((string)($customer['address'] ?? '')) !== '') {
+        return true;
+    }
+    $customerId = (int)($customer['id'] ?? 0);
+    if ($customerId <= 0 || !function_exists('table_exists') || !table_exists($db, 'standing_orders')) {
+        return false;
+    }
+    $stmt = $db->prepare('SELECT 1 FROM standing_orders WHERE customer_id = ? LIMIT 1');
+    $stmt->execute([$customerId]);
+    return (bool)$stmt->fetchColumn();
 }
 
 /** Make the required name unique while keeping it obviously provisional. */
@@ -340,11 +359,21 @@ function bakery_portal_sign_in_or_register(PDO $db, $phone, $code): array {
             // A phone already on file never becomes a credential by itself.
             // Anyone can learn a cafe's public phone number, so claiming an
             // existing account here would hand over its invoices, photos, and
-            // orders. Existing customers get their code or a sign-in QR from
-            // staff. One message for both cases so this form does not reveal
-            // whether the account already has a code.
+            // orders. Existing customers get their code or a sign-in invite
+            // from staff.
             $db->rollBack();
-            return ['success' => false, 'error' => 'That phone number is already on file. Sign in with your 4-digit code, or ask Sour Flour for a sign-in link.'];
+            if (bakery_portal_phone_belongs_to_store($db, $customer)) {
+                $storeMessage = bakery_t('portal.store_phone_invite', ['phone' => BAKERY_PUBLIC_PHONE]);
+                if (strpos($storeMessage, '509-1210') === false) {
+                    $storeMessage .= ' ' . BAKERY_PUBLIC_PHONE;
+                }
+                return [
+                    'success' => false,
+                    'error' => $storeMessage,
+                    'store_invite' => true,
+                ];
+            }
+            return ['success' => false, 'error' => bakery_t('portal.phone_on_file')];
         } else {
             $firstBatch = true;
             if (!bakery_portal_code_available($db, $code)) {
@@ -436,7 +465,8 @@ function bakery_portal_login_by_code(PDO $db, $code) {
     return true;
 }
 
-function bakery_portal_logout() {
+/** Drop the portal session keys without touching a remember-me cookie. */
+function bakery_portal_clear_session() {
     if (function_exists('bakery_login_audit_current_id') && bakery_login_audit_current_id()
         && isset($GLOBALS['db']) && $GLOBALS['db'] instanceof PDO) {
         bakery_login_audit_close($GLOBALS['db']);
@@ -449,6 +479,15 @@ function bakery_portal_logout() {
     );
 }
 
+function bakery_portal_logout() {
+    if (isset($GLOBALS['db']) && $GLOBALS['db'] instanceof PDO) {
+        bakery_portal_revoke_current_trusted_device($GLOBALS['db']);
+    } else {
+        bakery_portal_clear_trust_cookie();
+    }
+    bakery_portal_clear_session();
+}
+
 function bakery_portal_touch_session() {
     $now = time();
     if (empty($_SESSION['portal_login_at'])) {
@@ -457,12 +496,12 @@ function bakery_portal_touch_session() {
     $maxIdle = 8 * 60 * 60;
     $maxAbsolute = 12 * 60 * 60;
     if (($now - (int)$_SESSION['portal_login_at']) > $maxAbsolute) {
-        bakery_portal_logout();
+        bakery_portal_clear_session();
         return;
     }
     if (isset($_SESSION['portal_last_activity']) &&
         ($now - (int)$_SESSION['portal_last_activity']) > $maxIdle) {
-        bakery_portal_logout();
+        bakery_portal_clear_session();
         return;
     }
     $_SESSION['portal_last_activity'] = $now;
@@ -470,6 +509,10 @@ function bakery_portal_touch_session() {
 
 function bakery_require_portal_login(PDO $db = null) {
     bakery_portal_touch_session();
+    if (bakery_portal_customer_id() <= 0) {
+        $restoreDb = $db instanceof PDO ? $db : ((isset($GLOBALS['db']) && $GLOBALS['db'] instanceof PDO) ? $GLOBALS['db'] : null);
+        bakery_portal_restore_trusted_device($restoreDb);
+    }
     if (bakery_portal_customer_id() <= 0) {
         if (is_ajax_request() || bakery_wants_json()) {
             http_response_code(401);
@@ -485,6 +528,10 @@ function bakery_require_portal_login(PDO $db = null) {
     if ($db instanceof PDO) {
         $customer = bakery_portal_customer($db);
         if (!$customer) {
+            $disabledId = bakery_portal_customer_id();
+            if ($disabledId > 0) {
+                bakery_portal_revoke_customer_trusted_devices($db, $disabledId);
+            }
             bakery_portal_logout();
             if (is_ajax_request() || bakery_wants_json()) {
                 http_response_code(401);
@@ -515,6 +562,10 @@ function bakery_portal_require_customer(PDO $db) {
     bakery_require_portal_login($db);
     $customer = bakery_portal_customer($db);
     if (!$customer) {
+        $disabledId = bakery_portal_customer_id();
+        if ($disabledId > 0) {
+            bakery_portal_revoke_customer_trusted_devices($db, $disabledId);
+        }
         bakery_portal_logout();
         header('Location: ' . bakery_customer_login_url());
         exit;
