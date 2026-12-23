@@ -8696,6 +8696,7 @@ return [
     'driver_assignment.ui.move_kept' => 'Not moved: :stores. They are delivered, skipped, or were moved on another screen.',
     'driver_assignment.ui.move_empty' => ':stores: nothing ordered for this day. Moving the stop did not add bread; change the order in Daily Orders if they need some.',
     'driver_assignment.ui.save_weekday_one_offs' => 'One-time stops stayed one-time: :stores. To deliver one every :day, use Add stop and choose every week.',
+    'driver_assignment.ui.nothing_to_move' => 'Nothing moved: those stops are delivered, skipped, already there, or were moved on another screen. The board was refreshed.',
     'driver_assignment.ui.someone' => 'someone',
 
     // Work burst #272

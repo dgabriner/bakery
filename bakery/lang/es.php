@@ -8697,6 +8697,7 @@ return [
     'driver_assignment.ui.move_kept' => 'No se movieron: :stores. Ya se entregaron, se saltaron o se movieron en otra pantalla.',
     'driver_assignment.ui.move_empty' => ':stores: no hay pedido para este día. Mover la parada no agregó pan; cambia el pedido en Pedidos del día si lo necesitan.',
     'driver_assignment.ui.save_weekday_one_offs' => 'Las paradas de una sola vez siguieron así: :stores. Para entregar a una cada :day, usa Agregar parada y elige cada semana.',
+    'driver_assignment.ui.nothing_to_move' => 'No se movió nada: esas paradas ya se entregaron, se saltaron, ya están ahí o se movieron en otra pantalla. Se actualizó el tablero.',
     'driver_assignment.ui.someone' => 'alguien',
 
     // Work burst #272

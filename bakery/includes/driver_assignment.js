@@ -509,6 +509,10 @@ function daRestoreSnapshot(snapshot, movedTo) {
             }).then(function (data) {
                 daMoveNotes(data);
                 return data;
+            }).catch(function (error) {
+                // Those stops were moved again elsewhere; restore the rest.
+                daToast(error.message || String(error), { type: 'warn' });
+                return null;
             });
         }).then(function () {
             var previous = snapshot.lists[driverId] || [];
@@ -586,6 +590,12 @@ function daMoveStops(orderIds, toDriverId, options) {
         return data;
     }).then(function (data) {
         var moved = (data && data.transferred_count) || orderIds.length;
+        var skippedIds = ((data && data.skipped) || []).map(function (row) { return Number(row.daily_order_id); });
+        var firstMoved = orderIds.filter(function (id) { return skippedIds.indexOf(id) === -1; })[0];
+        var movedStop = firstMoved ? document.querySelector('.da-stop[data-order-id="' + firstMoved + '"]') : null;
+        if (movedStop) {
+            firstName = movedStop.getAttribute('data-name') || firstName;
+        }
         var message = moved === 1
             ? daText('moved_one', { store: firstName, driver: name })
             : daText('moved_many', { count: moved, driver: name });
@@ -651,7 +661,10 @@ function daAssignUnrouted(orderIds, toDriverId) {
             daToast(line, { type: 'warn' });
         }
         return daRefresh();
-    }).catch(daFail).finally(function () { daBusy(false); });
+    }).catch(function (error) {
+        daFail(error);
+        return daRefresh();
+    }).finally(function () { daBusy(false); });
 }
 
 function daSaveReorder(list) {
@@ -1823,12 +1836,23 @@ function saveAssignments(assignments, mode) {
             closeEditModal();
         }
         daToast(data.message || daText('order_saved', { driver: daDriverName(driverId) }));
+        if (data.warning) {
+            daToast(data.warning, { type: 'warn' });
+        }
         var line = daStopLimitLine(daDriverName(driverId), Number(data.stop_count) || 0);
         if (line && saveMode !== 'append') {
             daToast(line, { type: 'warn' });
         }
         return daRefresh();
-    }).catch(daFail).finally(function () { daBusy(false); });
+    }).catch(function (error) {
+        // Refused because the route changed: close the editor and show the
+        // board as it is now, so the next edit starts from the truth.
+        daFail(error);
+        if (fromModal) {
+            closeEditModal();
+        }
+        return daRefresh();
+    }).finally(function () { daBusy(false); });
 }
 
 function closeEditModal() {

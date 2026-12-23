@@ -268,8 +268,10 @@ $assert_eq($o4Assignment, (int)$after[0]['id'], 'the moved stop keeps its assign
 $assert_eq('Use back door', (string)$after[0]['notes'], 'the moved stop keeps its notes');
 $assert_eq($cruz, (int)$after[0]['driver_id'], 'the moved stop is on Cruz');
 $failedAfter = $holder($oFailed);
-$assert_eq($failedAssignment, (int)$failedAfter[0]['id'], 'the failed stop keeps its id (recovery cases still point at it)');
+$assert_eq(1, count($failedAfter), 'the failed stop has one assignment after the move');
+$assert($failedAssignment !== (int)$failedAfter[0]['id'], 'the second try gets a fresh row, so a second failure is recorded on its own');
 $assert_eq('pending', (string)$failedAfter[0]['delivery_status'], 'the failed stop is pending again for its second try');
+$assert_eq($cruz, (int)$failedAfter[0]['driver_id'], 'the second try is on Cruz');
 $assert_eq('delivered', (string)$holder($oDone)[0]['delivery_status'], 'the delivered stop stays delivered');
 $assert_eq($ana, (int)$holder($oDone)[0]['driver_id'], 'the delivered stop stays with Ana');
 $assert_eq('cancelled', (string)$holder($oSkip)[0]['delivery_status'], 'the skipped stop stays skipped');
@@ -343,6 +345,33 @@ $refused = $throws(static fn() => bakery_driver_assign_orders($db, $ana, $date, 
 ), 'replace', ['seen_order_ids' => $seen]));
 $assert($refused !== '', 'saving the edit dialog is refused when the route gained a stop');
 $assert(in_array($extra, $routeIds($ana), true), 'the stop added elsewhere is still on the route');
+
+// The edit dialog showed Late Add's neighbour on Ana; someone moved it to
+// Cruz since. Saving the dialog must not pull it back.
+$movedAway = $order($newCustomer('Moved Away'), 3);
+$route($movedAway, $ana);
+$seen = $routeIds($ana);
+bakery_driver_transfer_assignments($db, [$movedAway], $cruz, $date, $ana);
+$refused = $throws(static fn() => bakery_driver_assign_orders($db, $ana, $date, array_map(
+    static fn(int $id, int $i): array => ['daily_order_id' => $id, 'route_order' => $i + 1],
+    array_values(array_filter($seen, static fn(int $id): bool => $id !== $extra)),
+    array_keys(array_values(array_filter($seen, static fn(int $id): bool => $id !== $extra)))
+), 'replace', ['seen_order_ids' => $seen]));
+$assert(strpos($refused, 'RouteSafety Cruz') !== false, 'saving the edit dialog refuses a stop that moved to Cruz since');
+$assert_eq($cruz, (int)$holder($movedAway)[0]['driver_id'], 'the moved stop stays on Cruz');
+
+echo "\n=== The driver survey reorder never refills a zero ===\n";
+require_once $root . '/includes/survey_route_order.php';
+$sv = $newDriver('Survey');
+$svOpen = $order($newCustomer('Survey Open'), 4);
+$svClosedCustomer = $newCustomer('Survey Closed');
+$standing($svClosedCustomer, 9);
+$svClosed = $order($svClosedCustomer, 0, true);
+$route($svOpen, $sv);
+$route($svClosed, $sv);
+$applied = bakery_survey_route_order_apply($db, $sv, $date, [$svClosed, $svOpen]);
+$assert(!empty($applied['ok']), 'the survey reorder saves');
+$assert_eq(0, $qty($svClosed), 'the survey reorder keeps the closed store at 0 (was refilled to 9)');
 
 echo "\n=== Add stop leaves delivered work alone ===\n";
 $deliveredElsewhere = $newCustomer('Delivered By Bob');
