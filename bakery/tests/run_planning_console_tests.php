@@ -1118,6 +1118,18 @@ assert_true($dm['shell'] === 1 && $dm['shell_pcs'] === 6 && $dm['by_customer'][4
 assert_true(!isset($dm['by_customer'][5]), 'an order emptied to 0 wins over standing');
 assert_true($dm['unrouted'] === 1 && $dm['unrouted_pcs'] === 4 && $dm['by_customer'][6]['routed'] === false, 'an order with no driver is still baked, flagged unrouted');
 assert_true(!isset($dm['by_customer'][7]), 'an inactive customer never forecasts');
+// A credit-only order is a dated zero, the way operating demand counts it
+// (includes/demand_review.php): it never falls back to standing.
+$creditCore = $dCore;
+$creditCore['customers'][8] = ['id' => 8];
+$creditCore['orders_idx'] = bakery_planning_index_orders(array_merge($dOrders, [
+    $mkO(8, 8, $dW, 0, ['n_lines' => 0, 'credit_lines' => 1, 'assignment_id' => 803, 'driver_id' => 1]),
+]));
+$creditCore['standing']['qty'][8] = [3 => [10 => 5]];
+$creditCore['standing']['pcs'][8] = [3 => 5];
+$creditCore['standing']['route'][8] = [3 => 4];
+$dmCredit = bakery_planning_demand_for_date($creditCore, $dW, $T0, '2026-12-07');
+assert_true(!isset($dmCredit['by_customer'][8]) && $dmCredit['shell'] === 1 && $dmCredit['shell_pcs'] === 6, 'a credit-only order is a dated zero, not an empty shell (matches operating demand)');
 $dCore['series'][$dW]['not_generated'] = true;
 $dmNg = bakery_planning_demand_for_date($dCore, $dW, $T0, '2026-12-07');
 assert_true($dmNg['basis'] === 'forecast' && $dmNg['missing'] === 0 && $dmNg['by_customer'][2]['basis'] === 'forecast', 'a date the generator has not filled forecasts standing instead of missing');

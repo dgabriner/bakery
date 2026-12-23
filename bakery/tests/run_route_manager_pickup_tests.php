@@ -276,6 +276,25 @@ if ($qtyA !== 8) {
 }
 echo "PASS  store quantity can be edited from the pickup board helpers\n";
 
+// Taking a store to zero from the pickup board is a dated decision: the order
+// is marked so standing does not refill it; a positive quantity clears it.
+if (function_exists('bakery_daily_order_standing_fill_column_ready') && bakery_daily_order_standing_fill_column_ready($db)) {
+    $positiveLines = (int)$db->query('SELECT COUNT(*) FROM daily_order_items WHERE quantity > 0 AND product_id <> ' . (int)$productId . ' AND daily_order_id = ' . $orderA)->fetchColumn();
+    route_manager_pickup_set_store($db, $rebalanceDate, $productId, $storeA, 0);
+    $blockedA = (int)$db->query('SELECT standing_fill_blocked FROM daily_orders WHERE id = ' . $orderA)->fetchColumn();
+    if ($positiveLines === 0 && $blockedA !== 1) {
+        fwrite(STDERR, "FAIL  a store emptied from the pickup board should be marked so standing does not refill it\n");
+        exit(1);
+    }
+    route_manager_pickup_set_store($db, $rebalanceDate, $productId, $storeA, 8);
+    $blockedA = (int)$db->query('SELECT standing_fill_blocked FROM daily_orders WHERE id = ' . $orderA)->fetchColumn();
+    if ($blockedA !== 0) {
+        fwrite(STDERR, "FAIL  a positive pickup-board quantity should clear the emptied mark\n");
+        exit(1);
+    }
+    echo "PASS  emptying a store from the pickup board blocks the standing refill; refilling clears it\n";
+}
+
 $moved = route_manager_pickup_shift($db, $rebalanceDate, $productId, $lauraId, $marcosId, 4, 'existing');
 if ((int)$moved['moved'] !== 4) {
     fwrite(STDERR, "FAIL  shift should move 4 unlocked pieces to the other driver\n");

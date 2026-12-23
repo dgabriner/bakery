@@ -24,17 +24,12 @@ $assert = static function (bool $ok, string $msg) use (&$pass, &$fail): void {
     }
 };
 
+// Files whose piece sums are checked elsewhere or are money, not pieces.
+// The burst loops that once owned driver, carry, delivery, bake and pack
+// files have landed, so those files are guarded like every other file.
 $allowFiles = [
-    'driver.php' => 'loop 01',
-    'includes/pan_carry.php' => 'loop 02',
-    'planning_console.php' => 'loop 08',
-    'includes/planning_console.php' => 'loop 08',
-    'includes/closeout_radar.php' => 'loop 10 deletes it',
-    'complete_delivery.php' => 'loop 12',
-    'includes/baker_day.php' => 'loop 03',
-    'includes/production_plan.php' => 'loop 03',
-    'pack_list.php' => 'loop 05',
-    'includes/pack_list.php' => 'loop 05',
+    'planning_console.php' => 'Planning Console reads credit lines on purpose; see run_planning_console_tests',
+    'includes/planning_console.php' => 'Planning Console reads credit lines on purpose; see run_planning_console_tests',
     'includes/billing.php' => 'money',
     'includes/billing_header.php' => 'money',
     'includes/billing_aging.php' => 'money',
@@ -53,6 +48,9 @@ $helperNeedles = [
     '$goodsDoi2',
     '{$goodsSql}',
     '{$goodsJoin}',
+    // driver.php builds its stop piece filter from bakery_order_goods_only_sql
+    // further up than the window this scan reads.
+    '{$stopPiecesSql}',
 ];
 
 $files = [];
@@ -68,7 +66,7 @@ foreach ($files as $path) {
     if (isset($allowFiles[$rel])) {
         continue;
     }
-    if (strpos($rel, 'planning_console') !== false || strpos($rel, 'pack_list') !== false) {
+    if (strpos($rel, 'planning_console') !== false) {
         continue;
     }
     if (preg_match('/(?:^|\/)billing[^\/]*\.php$/', $rel) === 1) {
@@ -97,9 +95,6 @@ foreach ($files as $path) {
             continue;
         }
         if (stripos($window, 'daily_order_items') === false && stripos($window, 'doi.') === false) {
-            continue;
-        }
-        if ($rel === 'includes/daily_run.php' && strpos($window, 'SELECT doi.product_id, SUM(doi.quantity) AS qty') !== false) {
             continue;
         }
         if ($rel === 'includes/customer_order_mutations.php' && strpos($window, 'bakery_billing_chargeable_line_sum_sql') !== false) {

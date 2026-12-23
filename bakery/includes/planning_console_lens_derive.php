@@ -232,7 +232,10 @@ function bakery_planning_demand_for_date(array $core, string $d, string $today, 
             $out['carry_pcs'] += (int)$order['pcs'];
             continue;
         }
+        // A credit-only order is a dated zero, as operating demand counts it
+        // (includes/demand_review.php): only an order with no line at all is a shell.
         $shell = $order !== null && (int)$order['pcs'] <= 0 && (int)($order['n_lines'] ?? 0) === 0
+            && (int)($order['credit_lines'] ?? 0) === 0
             && (int)($order['standing_fill_blocked'] ?? 0) !== 1;
         if ($order !== null && !$shell) {
             $pcs = (int)$order['pcs'];
