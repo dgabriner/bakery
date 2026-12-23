@@ -196,6 +196,208 @@ function bakery_order_reprice_authorize(?array $user, bool $requireCsrf): array
     return ['ok' => true, 'error' => null, 'updated' => 0, 'message' => null];
 }
 
+/**
+ * Spanish sentences used until the integrator adds the keys to lang/es.php.
+ *
+ * @return array<string, string>
+ */
+function bakery_order_lock_spanish_fallbacks(): array
+{
+    return [
+        'order_lock.delivered_warn' => 'Entregado: el precio se queda como se entregó.',
+        'order_lock.invoiced_readonly' => 'Este pedido ya está facturado. Las líneas se quedan como se cobraron. Pida un crédito para cambiar el monto.',
+        'order_lock.invoiced_refused' => 'Este pedido ya está facturado. Pida un crédito para cambiarlo.',
+        'order_lock.invoiced_kept' => 'Este pedido facturado se conservó. Pida un crédito para cambiarlo.',
+        'order_lock.request_credit' => 'Pedir crédito',
+        'order_lock.delivered_bulk_refused' => 'Este pedido ya está entregado. Aplicar el pedido habitual, copiar ayer y poner cantidades de este día no pueden cambiarlo.',
+        'order_lock.delivered_no_charge' => 'Entregado: el precio se queda como se entregó.',
+        'order_lock.admin_only_delete' => 'Solo un administrador puede quitar un pedido entregado.',
+        'order_lock.admin_reason_required' => 'Escriba un motivo para quitar este pedido entregado.',
+        'order_lock.delete_reason_prompt' => 'Escriba un motivo para quitar este pedido entregado.',
+        'order_lock.kept_invoiced' => 'Se conservaron :count pedidos facturados.',
+        'order_lock.clear_done' => 'Se limpiaron :deleted pedido(s) de este día.',
+        'order_lock.credit_pieces' => '¿Cuántas piezas se deben acreditar?',
+        'order_lock.credit_reason' => '¿Por qué hace falta este crédito?',
+        'order_lock.credit_done' => 'Se guardó la solicitud de crédito. La factura no cambió.',
+        'order_lock.credit_invalid' => 'Elija un producto y cuántas piezas acreditar.',
+        'order_lock.credit_invoiced_only' => 'Pida un crédito en un pedido facturado.',
+        'order_lock.credit_too_many' => 'Las piezas de crédito no pueden ser más que las de esta línea.',
+        'order_lock.credit_default_reason' => 'El personal pidió un crédito desde Pedidos del día.',
+        'order_lock.credit_not_on_credit' => 'Una línea de crédito de la tienda no puede recibir otro crédito.',
+        'order_lock.missing' => 'No se encontró el pedido',
+    ];
+}
+
+function bakery_order_lock_text(string $key, string $fallback, array $params = []): string
+{
+    $text = $fallback;
+    if (function_exists('bakery_t')) {
+        $translated = bakery_t($key, $params);
+        if ($translated !== '' && $translated !== $key) {
+            $text = $translated;
+        }
+    }
+    $locale = function_exists('bakery_locale') ? bakery_locale() : 'en';
+    if ($locale === 'es') {
+        $spanishCatalog = function_exists('bakery_load_lang_catalog')
+            ? bakery_load_lang_catalog('es')
+            : [];
+        $hasSpanishKey = isset($spanishCatalog[$key]) && (string)$spanishCatalog[$key] !== '';
+        if (!$hasSpanishKey) {
+            $spanish = bakery_order_lock_spanish_fallbacks()[$key] ?? null;
+            if (is_string($spanish) && $spanish !== '') {
+                $text = $spanish;
+            }
+        }
+    }
+    foreach ($params as $name => $value) {
+        $token = ltrim((string)$name, ':');
+        if ($token === '') {
+            continue;
+        }
+        $text = str_replace(':' . $token, (string)$value, $text);
+    }
+    return $text;
+}
+
+/**
+ * Delivery snapshot is the billing truth: confirmed-at, a stored snapshot
+ * total, delivered status, or a delivered assignment.
+ */
+function bakery_order_lock_snapshot_exists(array $row): bool
+{
+    if (!empty($row['delivery_confirmed_at'])) {
+        return true;
+    }
+    if (array_key_exists('delivery_order_total', $row)
+        && $row['delivery_order_total'] !== null
+        && $row['delivery_order_total'] !== ''
+    ) {
+        return true;
+    }
+    if ((string)($row['status'] ?? '') === 'delivered') {
+        return true;
+    }
+    if (!empty($row['has_delivered_assignment'])) {
+        return true;
+    }
+    return (string)($row['locked_assignment'] ?? '') === 'delivered';
+}
+
+function bakery_order_lock_is_invoiced_row(array $row): bool
+{
+    if ((string)($row['status'] ?? '') === 'invoiced') {
+        return true;
+    }
+    if (trim((string)($row['square_invoice_id'] ?? '')) !== '') {
+        return true;
+    }
+    return (int)($row['invoice_sends'] ?? 0) > 0;
+}
+
+/**
+ * One lock check for Daily Orders writes.
+ *
+ * Invoiced wins over delivered: status invoiced, a Square invoice id, or a
+ * recorded send. Delivered means a delivery snapshot exists.
+ *
+ * @return array{locked:bool, level:'open'|'delivered'|'invoiced', reason:string}
+ */
+function bakery_order_lock_state_from_header(array $row): array
+{
+    if (bakery_order_lock_is_invoiced_row($row)) {
+        return [
+            'locked' => true,
+            'level' => 'invoiced',
+            'reason' => bakery_order_lock_text(
+                'order_lock.invoiced_refused',
+                'This order is invoiced. Request a credit to change it.'
+            ),
+        ];
+    }
+    if (bakery_order_lock_snapshot_exists($row)) {
+        return [
+            'locked' => true,
+            'level' => 'delivered',
+            'reason' => bakery_order_lock_text(
+                'order_lock.delivered_warn',
+                'Delivered: the price stays as delivered.'
+            ),
+        ];
+    }
+    return [
+        'locked' => false,
+        'level' => 'open',
+        'reason' => '',
+    ];
+}
+
+/**
+ * @return array{locked:bool, level:'open'|'delivered'|'invoiced', reason:string}
+ */
+function bakery_order_lock_state(PDO $db, int $orderId): array
+{
+    if ($orderId <= 0) {
+        return [
+            'locked' => true,
+            'level' => 'open',
+            'reason' => bakery_order_lock_text('order_lock.missing', 'Order not found'),
+        ];
+    }
+    $header = bakery_order_reprice_order_header($db, $orderId);
+    if (!$header) {
+        return [
+            'locked' => true,
+            'level' => 'open',
+            'reason' => bakery_order_lock_text('order_lock.missing', 'Order not found'),
+        ];
+    }
+    return bakery_order_lock_state_from_header($header);
+}
+
+/**
+ * @param list<int> $orderIds
+ * @return array<int, array{locked:bool, level:'open'|'delivered'|'invoiced', reason:string}>
+ */
+function bakery_order_lock_states(PDO $db, array $orderIds): array
+{
+    $orderIds = array_values(array_unique(array_filter(array_map('intval', $orderIds))));
+    $out = [];
+    if ($orderIds === []) {
+        return $out;
+    }
+    foreach (bakery_order_reprice_order_headers($db, $orderIds) as $row) {
+        $out[(int)$row['id']] = bakery_order_lock_state_from_header($row);
+    }
+    return $out;
+}
+
+/**
+ * Apply standing, copy yesterday, set dated, and Pan Dulce standard must not
+ * rewrite a delivered or invoiced order.
+ */
+function bakery_order_lock_refuse_closed_demand(PDO $db, ?array $existing): void
+{
+    if (!$existing) {
+        return;
+    }
+    $orderId = (int)($existing['id'] ?? 0);
+    if ($orderId <= 0) {
+        return;
+    }
+    $lock = bakery_order_lock_state($db, $orderId);
+    if ($lock['level'] === 'delivered' || $lock['level'] === 'invoiced') {
+        $reason = $lock['reason'];
+        if ($lock['level'] === 'delivered') {
+            $reason = bakery_order_lock_text(
+                'order_lock.delivered_bulk_refused',
+                'This order is delivered. Apply standing, copy yesterday, and set dated quantities cannot change it.'
+            );
+        }
+        throw new RuntimeException($reason);
+    }
+}
+
 function bakery_order_reprice_block_reason(array $row, string $today): ?string
 {
     $status = (string)($row['status'] ?? '');
@@ -239,6 +441,9 @@ function bakery_order_reprice_flag_sql(PDO $db): array
     $confirmed = column_exists($db, 'daily_orders', 'delivery_confirmed_at')
         ? 'do.delivery_confirmed_at'
         : 'NULL AS delivery_confirmed_at';
+    $snapshot = column_exists($db, 'daily_orders', 'delivery_order_total')
+        ? 'do.delivery_order_total'
+        : 'NULL AS delivery_order_total';
     if (table_exists($db, 'operating_day_closeouts')) {
         $close = 'odc.closed_at, odc.reopened_at';
         $join = 'LEFT JOIN operating_day_closeouts odc ON odc.operating_date = do.order_date';
@@ -253,8 +458,11 @@ function bakery_order_reprice_flag_sql(PDO $db): array
         WHERE doa.daily_order_id = do.id
           AND doa.delivery_status IN ('in_transit','delivered','failed','cancelled')
         ORDER BY doa.id DESC LIMIT 1) AS locked_assignment";
+    $deliveredAssignment = "EXISTS (SELECT 1 FROM daily_order_assignments delivered_doa
+        WHERE delivered_doa.daily_order_id = do.id
+          AND delivered_doa.delivery_status = 'delivered') AS has_delivered_assignment";
     return [
-        'select' => "{$confirmed}, {$square}, {$close}, {$sends}, {$locked}",
+        'select' => "{$confirmed}, {$square}, {$snapshot}, {$close}, {$sends}, {$locked}, {$deliveredAssignment}",
         'join' => $join,
     ];
 }

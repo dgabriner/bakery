@@ -89,6 +89,8 @@ assert_true(function_exists('bakery_order_reprice_list_stale'), 'stale-line list
 assert_true(function_exists('bakery_order_reprice_apply_product'), 'product reprice action exists');
 assert_true(function_exists('bakery_order_reprice_apply_order'), 'single-order reprice action exists');
 assert_true(function_exists('bakery_order_reprice_zero_catalog_blocked'), 'zero catalog add guard exists');
+assert_true(function_exists('bakery_order_lock_state'), 'order lock state helper exists');
+assert_true(function_exists('bakery_order_lock_spanish_fallbacks'), 'order lock Spanish fallbacks exist');
 
 $stamp = 'orp' . bin2hex(random_bytes(3));
 $today = '2098-04-02';
@@ -294,6 +296,11 @@ try {
     assert_true(!in_array($lockedAssign, $staleIds, true), 'in-transit assignment is not listed');
     assert_true(!in_array($closed, $staleIds, true), 'closed operating day is not listed');
     assert_true(!in_array($past, $staleIds, true), 'past pending order is not listed');
+    assert_eq('delivered', bakery_order_lock_state($db, $delivered)['level'], 'lock state reads the delivered snapshot');
+    assert_eq('invoiced', bakery_order_lock_state($db, $invoiced)['level'], 'lock state reads invoiced status');
+    assert_eq('invoiced', bakery_order_lock_state($db, $sentInvoice)['level'], 'lock state reads a recorded invoice send');
+    assert_eq('invoiced', bakery_order_lock_state($db, $squareOrder)['level'], 'lock state reads a Square invoice id');
+    assert_eq('open', bakery_order_lock_state($db, $openFuture)['level'], 'lock state leaves a future pending order open');
 
     $unchanged = bakery_order_reprice_note_price_change($db, $bagelId, 0.75, 2.00, 0.75, 2.00, $today);
     assert_true($unchanged === null, 'saving the same price does not warn');

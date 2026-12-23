@@ -2398,6 +2398,11 @@ function bakery_demand_set_dated_quantity(PDO $db, int $customerId, string $date
         throw new RuntimeException('Customer not found or inactive');
     }
 
+    if (!function_exists('bakery_order_lock_refuse_closed_demand')) {
+        require_once __DIR__ . '/order_reprice.php';
+    }
+    bakery_order_lock_refuse_closed_demand($db, bakery_customer_daily_order_row($db, $customerId, $date));
+
     $existing = bakery_customer_daily_order_row($db, $customerId, $date);
     if (!$existing && $quantity <= 0) {
         return [
@@ -2536,6 +2541,11 @@ function bakery_demand_copy_prior_quantities_to_dated(PDO $db, int $customerId, 
         throw new RuntimeException('Customer not found or inactive');
     }
 
+    if (!function_exists('bakery_order_lock_refuse_closed_demand')) {
+        require_once __DIR__ . '/order_reprice.php';
+    }
+    bakery_order_lock_refuse_closed_demand($db, bakery_customer_daily_order_row($db, $customerId, $date));
+
     $prior = bakery_customer_daily_order_row($db, $customerId, $priorDate);
     if (!$prior) {
         throw new RuntimeException('No dated order on the previous day to copy');
@@ -2644,6 +2654,11 @@ function bakery_demand_apply_standing_to_dated(PDO $db, int $customerId, string 
     if (!$customer) {
         throw new RuntimeException('Customer not found or inactive');
     }
+
+    if (!function_exists('bakery_order_lock_refuse_closed_demand')) {
+        require_once __DIR__ . '/order_reprice.php';
+    }
+    bakery_order_lock_refuse_closed_demand($db, bakery_customer_daily_order_row($db, $customerId, $date));
 
     $existing = bakery_customer_daily_order_row($db, $customerId, $date);
     $created = !$existing;

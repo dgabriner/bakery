@@ -178,14 +178,67 @@ function bakery_daily_order_find_or_create(PDO $db, int $customerId, string $dat
 
 /**
  * Recompute daily_orders.total_amount from line items; returns the new total.
+ * Pass $allowDelivered true only from a Daily Orders staff edit of a delivered
+ * order. Other callers keep the confirmed snapshot frozen.
  */
-function bakery_daily_order_recompute_total(PDO $db, int $orderId): float
+function bakery_daily_order_recompute_total(PDO $db, int $orderId, bool $allowDelivered = false): float
 {
     $orderId = (int)$orderId;
     $get = $db->prepare('SELECT COALESCE(total_amount, 0) FROM daily_orders WHERE id = ? LIMIT 1');
+    $deliveredStaffEdit = false;
     if (bakery_billing_header_is_historical($db, $orderId)) {
-        $get->execute([$orderId]);
-        return (float)$get->fetchColumn();
+        if ($allowDelivered) {
+            if (!function_exists('bakery_order_lock_state')) {
+                require_once __DIR__ . '/order_reprice.php';
+            }
+            $lock = bakery_order_lock_state($db, $orderId);
+            $deliveredStaffEdit = ($lock['level'] === 'delivered');
+        }
+        if (!$deliveredStaffEdit) {
+            $get->execute([$orderId]);
+            return (float)$get->fetchColumn();
+        }
+    }
+
+    if ($deliveredStaffEdit) {
+        $orderStmt = $db->prepare(
+            'SELECT id, status, delivery_confirmed_at, delivery_order_total, total_amount
+             FROM daily_orders WHERE id = ? LIMIT 1'
+        );
+        $orderStmt->execute([$orderId]);
+        $order = $orderStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+        $noCharge = function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_no_charge')
+            ? 'is_no_charge'
+            : '0 AS is_no_charge';
+        $storeCredit = function_exists('column_exists') && column_exists($db, 'daily_order_items', 'is_store_credit')
+            ? 'is_store_credit'
+            : '0 AS is_store_credit';
+        $lineStmt = $db->prepare(
+            "SELECT quantity, delivered_quantity, unit_price, line_total, {$noCharge}, {$storeCredit}
+             FROM daily_order_items WHERE daily_order_id = ?"
+        );
+        $lineStmt->execute([$orderId]);
+        $panTotal = bakery_billing_header_from_lines($lineStmt->fetchAll(PDO::FETCH_ASSOC), $order);
+        if (!function_exists('bakery_special_order_chargeable_total')) {
+            $specialPath = __DIR__ . '/special_orders.php';
+            if (is_file($specialPath)) {
+                require_once $specialPath;
+            }
+        }
+        if (function_exists('bakery_special_order_chargeable_total')) {
+            $special = bakery_special_order_chargeable_total($db, $orderId, false);
+            if ($special > 0) {
+                $panTotal = round($panTotal + $special, 2);
+            }
+        }
+        if (function_exists('column_exists') && column_exists($db, 'daily_orders', 'delivery_order_total')) {
+            $db->prepare('UPDATE daily_orders SET total_amount = ?, delivery_order_total = ? WHERE id = ?')
+                ->execute([$panTotal, $panTotal, $orderId]);
+        } else {
+            $db->prepare('UPDATE daily_orders SET total_amount = ? WHERE id = ?')
+                ->execute([$panTotal, $orderId]);
+        }
+        return $panTotal;
     }
 
     $sumExpr = bakery_billing_chargeable_line_sum_sql($db);
@@ -1008,7 +1061,9 @@ function bakery_remove_empty_dated_order(
     PDO $db,
     int $dailyOrderId,
     string $date,
-    bool $confirmedDelivered = false
+    bool $confirmedDelivered = false,
+    string $reason = '',
+    ?array $actor = null
 ): array {
     bakery_require_role(['administrator', 'manager']);
 
@@ -1041,14 +1096,39 @@ function bakery_remove_empty_dated_order(
     }
 
     $status = (string)$order['status'];
-    if (in_array($status, ['delivered', 'invoiced'], true) && !$confirmedDelivered) {
-        return [
-            'removed' => false,
-            'requires_confirmation' => true,
-            'status' => $status,
-            'customer_name' => (string)$order['customer_name'],
-            'message' => '',
-        ];
+    if (!function_exists('bakery_order_lock_state')) {
+        require_once __DIR__ . '/order_reprice.php';
+    }
+    $lock = bakery_order_lock_state($db, $dailyOrderId);
+    if ($lock['level'] === 'invoiced') {
+        throw new RuntimeException(bakery_order_lock_text(
+            'order_lock.invoiced_kept',
+            'This invoiced order was kept. Request a credit to change it.'
+        ));
+    }
+    if ($lock['level'] === 'delivered' || in_array($status, ['delivered', 'invoiced'], true)) {
+        $user = $actor ?? (function_exists('bakery_current_user') ? bakery_current_user() : null);
+        $role = (string)($user['role_slug'] ?? '');
+        $reason = trim($reason);
+        if ($role !== 'administrator') {
+            throw new RuntimeException(bakery_order_lock_text(
+                'order_lock.admin_only_delete',
+                'Only an administrator can remove a delivered order.'
+            ));
+        }
+        if (!$confirmedDelivered || $reason === '') {
+            return [
+                'removed' => false,
+                'requires_confirmation' => true,
+                'needs_reason' => true,
+                'status' => 'delivered',
+                'customer_name' => (string)$order['customer_name'],
+                'message' => bakery_order_lock_text(
+                    'order_lock.admin_reason_required',
+                    'Type a reason to remove this delivered order.'
+                ),
+            ];
+        }
     }
 
     bakery_ensure_operational_events_schema($db);
@@ -1060,6 +1140,7 @@ function bakery_remove_empty_dated_order(
         }
         // Record while the FK target still exists. ON DELETE SET NULL keeps
         // the audit event after the empty order shell is removed.
+        $removeReason = trim($reason);
         bakery_record_operational_event(
             $db,
             BAKERY_OP_DAILY_ORDER_CLEARED,
@@ -1068,6 +1149,7 @@ function bakery_remove_empty_dated_order(
                 'operational_date' => $date,
                 'customer_id' => (int)$order['customer_id'],
                 'daily_order_id' => $dailyOrderId,
+                'metadata' => $removeReason !== '' ? ['reason' => $removeReason, 'delivered_override' => true] : [],
             ]
         );
         $deleteStmt = $db->prepare('DELETE FROM daily_orders WHERE id = ?');
