@@ -44,7 +44,7 @@ try {
             throw new Exception('Unknown action');
     }
 } catch (Exception $e) {
-    echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_INVALID_UTF8_SUBSTITUTE);
+    echo json_encode(['success' => false, 'error' => bakery_error_message_for_display($e, 'upload_shop_photo')], JSON_INVALID_UTF8_SUBSTITUTE);
 }
 
 // ---------------------------------------------------------------------------

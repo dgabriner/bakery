@@ -227,6 +227,68 @@ function bakery_portal_start_session(array $row, string $credentialCode = '', ar
     }
 }
 
+/**
+ * Portal accounts that sign in with this phone (normally exactly one).
+ *
+ * @return list<array{id:int|string,name:string,portal_code:?string,portal_code_hash:?string}>
+ */
+function bakery_portal_accounts_for_phone(PDO $db, string $phoneNorm): array {
+    if ($phoneNorm === '') {
+        return [];
+    }
+    $stmt = $db->prepare(
+        "SELECT id, name, portal_code, portal_code_hash
+         FROM customers
+         WHERE portal_enabled = 1 AND is_active = 1
+           AND (
+             portal_phone_key = ?
+             OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(portal_phone, '-', ''), '(', ''), ')', ''), ' ', ''), '+', '') IN (?, ?)
+             OR (portal_phone IS NULL OR portal_phone = '')
+               AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, '-', ''), '(', ''), ')', ''), ' ', ''), '+', '') IN (?, ?)
+           )
+         ORDER BY id
+         LIMIT 10"
+    );
+    $stmt->execute([$phoneNorm, $phoneNorm, '1' . $phoneNorm, $phoneNorm, '1' . $phoneNorm]);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+}
+
+/** Failed sign-ins aimed at one portal account that lock it for the hour. */
+function bakery_portal_account_lock_limit(): int {
+    return 10;
+}
+
+/** Failed portal sign-ins recorded against one account in the last hour. */
+function bakery_portal_recent_failures(PDO $db, int $customerId): int {
+    if ($customerId <= 0 || !function_exists('bakery_login_audit_ready') || !bakery_login_audit_ready($db)) {
+        return 0;
+    }
+    try {
+        $stmt = $db->prepare(
+            "SELECT COUNT(*) FROM login_audit
+             WHERE auth_type = 'customer' AND outcome = 'failure' AND customer_id = ?
+               AND login_at >= DATE_SUB(NOW(), INTERVAL 60 MINUTE)"
+        );
+        $stmt->execute([$customerId]);
+        return (int)$stmt->fetchColumn();
+    } catch (Throwable $e) {
+        error_log('Portal account lockout lookup failed: ' . $e->getMessage());
+        return 0;
+    }
+}
+
+/** The account a failed phone + code sign-in was aimed at, for its audit row and lockout. */
+function bakery_portal_attempted_customer_id(PDO $db, $phone): ?int {
+    $accounts = bakery_portal_accounts_for_phone($db, bakery_normalize_phone($phone));
+    return $accounts !== [] ? (int)$accounts[0]['id'] : null;
+}
+
+/**
+ * Sign a customer in with their phone and 4-digit code. Codes are short, so a
+ * code alone would let a guess open whichever account owns it; the phone ties
+ * every guess to one account, and that account locks for an hour after
+ * bakery_portal_account_lock_limit() failures (a trusted device still works).
+ */
 function bakery_portal_login(PDO $db, $phone, $code) {
     bakery_ensure_portal_schema($db);
 
@@ -240,26 +302,16 @@ function bakery_portal_login(PDO $db, $phone, $code) {
         return false;
     }
 
-    $stmt = $db->prepare(
-        "SELECT id, name, portal_code, portal_code_hash
-         FROM customers
-         WHERE portal_enabled = 1 AND is_active = 1
-           AND (
-             portal_phone_key = ?
-             OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(portal_phone, '-', ''), '(', ''), ')', ''), ' ', ''), '+', '') IN (?, ?)
-             OR (portal_phone IS NULL OR portal_phone = '')
-               AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, '-', ''), '(', ''), ')', ''), ' ', ''), '+', '') IN (?, ?)
-           )
-         LIMIT 1"
-    );
-    $stmt->execute([$phoneNorm, $phoneNorm, '1' . $phoneNorm, $phoneNorm, '1' . $phoneNorm]);
-    $row = $stmt->fetch();
-    if (!$row || !bakery_portal_code_matches($row, $code)) {
-        return false;
+    foreach (bakery_portal_accounts_for_phone($db, $phoneNorm) as $row) {
+        if (bakery_portal_recent_failures($db, (int)$row['id']) >= bakery_portal_account_lock_limit()) {
+            continue;
+        }
+        if (bakery_portal_code_matches($row, $code)) {
+            bakery_portal_start_session($row, $code);
+            return true;
+        }
     }
-
-    bakery_portal_start_session($row, $code);
-    return true;
+    return false;
 }
 
 /** Verify a modern PIN hash, with a safe fallback for pre-hash accounts. */
@@ -334,7 +386,7 @@ function bakery_portal_provisional_name(PDO $db, string $phoneNorm): string {
 
 /**
  * Create the smallest possible baking account. Returning customers sign in
- * through bakery_portal_login_by_code(), so a phone is only needed once.
+ * with the same phone and code through bakery_portal_login().
  */
 function bakery_portal_sign_in_or_register(PDO $db, $phone, $code): array {
     bakery_ensure_portal_schema($db);
@@ -434,35 +486,6 @@ function bakery_portal_safe_next($candidate, string $fallback): string
         return $fallback;
     }
     return $candidate;
-}
-
-/** Sign in with 4-digit passcode only (must match exactly one enabled customer). */
-function bakery_portal_login_by_code(PDO $db, $code) {
-    bakery_ensure_portal_schema($db);
-
-    if (!function_exists('bakery_login_attempt_allowed') || !bakery_login_attempt_allowed($db, 'customer')) {
-        return false;
-    }
-
-    $code = bakery_normalize_login_code($code);
-    if ($code === '') {
-        return false;
-    }
-
-    $stmt = $db->prepare(
-        "SELECT id, name
-         FROM customers
-         WHERE portal_enabled = 1 AND is_active = 1 AND portal_code = ?
-         LIMIT 2"
-    );
-    $stmt->execute([$code]);
-    $rows = $stmt->fetchAll();
-    if (count($rows) !== 1) {
-        return false;
-    }
-
-    bakery_portal_start_session($rows[0], $code);
-    return true;
 }
 
 /** Drop the portal session keys without touching a remember-me cookie. */
@@ -1176,6 +1199,53 @@ function bakery_portal_ordered_product_ids(PDO $db, $customerId) {
     );
     $stmt->execute([(int)$customerId]);
     return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+}
+
+/** The most a portal customer can put on one line; bigger orders go through the bakery. */
+function bakery_portal_max_line_quantity(): int
+{
+    return 999;
+}
+
+/**
+ * Portal ordering writes straight into production, packing and routes, so it
+ * is open only to a store the bakery has set up for delivery: one on a
+ * standing route, or with a delivery the bakery has confirmed. A
+ * self-registered account (a home baker, or a lead whose sign-up a manager
+ * has not confirmed yet, see includes/lead_signup.php) cannot order.
+ */
+function bakery_portal_customer_may_order(PDO $db, int $customerId): bool
+{
+    if ($customerId <= 0 || !function_exists('table_exists')) {
+        return false;
+    }
+    if (table_exists($db, 'lead_signups') && column_exists($db, 'lead_signups', 'confirmed_at')
+        && column_exists($db, 'lead_signups', 'customer_id')) {
+        $pending = $db->prepare(
+            'SELECT 1 FROM lead_signups WHERE customer_id = ? AND completed_at IS NOT NULL AND confirmed_at IS NULL LIMIT 1'
+        );
+        $pending->execute([$customerId]);
+        if ($pending->fetchColumn()) {
+            return false;
+        }
+    }
+    if (table_exists($db, 'standing_routes')) {
+        $route = $db->prepare('SELECT 1 FROM standing_routes WHERE customer_id = ? LIMIT 1');
+        $route->execute([$customerId]);
+        if ($route->fetchColumn()) {
+            return true;
+        }
+    }
+    if (table_exists($db, 'daily_orders') && column_exists($db, 'daily_orders', 'delivery_confirmed_at')) {
+        $delivered = $db->prepare(
+            'SELECT 1 FROM daily_orders WHERE customer_id = ? AND delivery_confirmed_at IS NOT NULL LIMIT 1'
+        );
+        $delivered->execute([$customerId]);
+        if ($delivered->fetchColumn()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /**

@@ -17,7 +17,6 @@ require_once __DIR__ . '/sfb_synthetic_eval.php';
 
 define('BAKERY_SFB_AGENT_EMAIL_DEFAULT', 'sfadmin@sourflour.org');
 define('BAKERY_SFB_AGENT_NAME_DEFAULT', 'SFAdmin');
-define('BAKERY_SFB_AGENT_CODE_DEFAULT', '9099');
 
 /**
  * @return array{admin:?array, customer:?array}
@@ -42,9 +41,13 @@ function bakery_sfb_agent_display_name() {
     return $name !== '' ? $name : BAKERY_SFB_AGENT_NAME_DEFAULT;
 }
 
+/**
+ * SFAdmin's code comes only from SFB_AGENT_ADMIN_CODE. There is no built-in
+ * default: a code written in this public repository is a published
+ * administrator password. Empty means "pick an unused code at random".
+ */
 function bakery_sfb_agent_preferred_code() {
-    $code = bakery_normalize_login_code($_ENV['SFB_AGENT_ADMIN_CODE'] ?? getenv('SFB_AGENT_ADMIN_CODE') ?: BAKERY_SFB_AGENT_CODE_DEFAULT);
-    return $code !== '' ? $code : BAKERY_SFB_AGENT_CODE_DEFAULT;
+    return bakery_normalize_login_code($_ENV['SFB_AGENT_ADMIN_CODE'] ?? getenv('SFB_AGENT_ADMIN_CODE') ?: '');
 }
 
 /** Isolated test databases only — never the live production host. */
@@ -85,9 +88,10 @@ function bakery_sfb_agent_load_admin(PDO $db) {
 }
 
 function bakery_sfb_agent_allocate_staff_code(PDO $db, $preferred, $exceptEmail) {
+    // The preferred code first, then random ones: never a predictable range.
     $candidates = [$preferred];
-    for ($n = 9080; $n <= 9098; $n++) {
-        $candidates[] = (string)$n;
+    for ($n = 0; $n < 200; $n++) {
+        $candidates[] = (string)random_int(1000, 9999);
     }
     $candidates = array_values(array_unique($candidates));
     $stmt = $db->prepare(

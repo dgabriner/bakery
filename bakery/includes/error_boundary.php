@@ -100,6 +100,24 @@ function bakery_error_message_for_user(Throwable $e, string $context = ''): stri
     return bakery_error_public_message() . ' (' . $id . ')';
 }
 
+/**
+ * For endpoints whose validation errors are plain Exceptions with words a
+ * person should read (upload checks, portal rules): keep those, but never
+ * send database or PHP error text. Those are logged and replaced with the
+ * public message plus an error_id the person can read out.
+ */
+function bakery_error_message_for_display(Throwable $e, string $context = ''): string
+{
+    if (!($e instanceof PDOException) && !bakery_error_message_looks_technical($e->getMessage())) {
+        return $e->getMessage();
+    }
+    $id = bakery_error_log_throwable($e, $context);
+    if (bakery_error_boundary_is_local()) {
+        return $e->getMessage() . ' [error_id ' . $id . ']';
+    }
+    return bakery_error_public_message() . ' (' . $id . ')';
+}
+
 function bakery_error_message_looks_technical(string $message): bool
 {
     return (bool)preg_match('/SQLSTATE|syntax error|Unknown column|Table \'|Duplicate entry|Integrity constraint|Call to |Undefined |stack trace|\.php:\d+|\.php on line|Uncaught/i', $message);

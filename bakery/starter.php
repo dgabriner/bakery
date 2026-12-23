@@ -30,7 +30,9 @@ if (!is_array($draft)) {
 $purchasedId = (int)($_GET['purchased'] ?? 0);
 if ($purchasedId > 0 && bakery_sfb_starter_jar_ready($db)) {
     $orderSummary = bakery_sfb_starter_jar_for_purchase($db, $purchasedId);
-    if ($orderSummary && $customerId > 0 && (int)$orderSummary['customer_id'] !== $customerId) {
+    // Purchase ids are sequential and the summary holds a name and address:
+    // only the signed-in buyer sees it.
+    if ($orderSummary && ($customerId <= 0 || (int)$orderSummary['customer_id'] !== $customerId)) {
         $orderSummary = null;
     }
 }

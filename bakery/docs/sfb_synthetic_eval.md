@@ -40,7 +40,7 @@ Pass: `Bulk was 4 hours at 78F, 75% hydration, bread flour. The dough felt slack
 
 Fail: `Love this community, we are all real bakers here.`
 
-Fail: `The Fairmount standing order and pack list are 40 loaves; login code 1101.`
+Fail: `The Fairmount standing order and pack list are 40 loaves; login code 0000.`
 
 ## Ship rule
 
