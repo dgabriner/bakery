@@ -68,19 +68,29 @@
     return input ? String(input.value).trim() : '';
   }
 
+  function sameQty(a, b) {
+    if (a == null || b == null) {
+      return false;
+    }
+    var x = parseFloat(String(a).replace(',', '.'));
+    var y = parseFloat(String(b).replace(',', '.'));
+    return !isNaN(x) && !isNaN(y) ? x === y : String(a) === String(b);
+  }
+
   function saveCount(item) {
     var id = item.getAttribute('data-id');
     var raw = qtyText(item);
     if (!id || raw === '') {
       return;
     }
-    if (raw === item.getAttribute('data-saved')) {
+    if (sameQty(raw, item.getAttribute('data-saved'))) {
       return;
     }
     if (pending[id]) {
       return;
     }
     pending[id] = true;
+    var sent = raw;
     item.classList.add('is-saving');
     toast(strings.saving || 'Saving…', false);
     post({
@@ -102,7 +112,10 @@
     }).finally(function () {
       pending[id] = false;
       item.classList.remove('is-saving');
-      if (qtyText(item) !== '' && qtyText(item) !== item.getAttribute('data-saved')) {
+      // Save again only if the baker typed something new while this save
+      // was in flight. A failed save is not retried on its own.
+      var now = qtyText(item);
+      if (now !== '' && !sameQty(now, sent)) {
         saveCount(item);
       }
     });

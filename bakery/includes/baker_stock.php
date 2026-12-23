@@ -264,6 +264,6 @@ function bakery_baker_stock_handle_post(PDO $db, ?array $user, bool $wantsJson):
         exit;
     }
     $date = (string)($_POST['date'] ?? date('Y-m-d'));
-    header('Location: baker_day.php?' . http_build_query(['stage' => 'inventory', 'date' => $date]));
+    header('Location: ' . BASE_URL . 'baker_day.php?' . http_build_query(['stage' => 'inventory', 'date' => $date]));
     exit;
 }
