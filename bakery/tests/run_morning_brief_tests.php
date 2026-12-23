@@ -167,7 +167,13 @@ $insertUser->execute([$prefix . '.short@example.test', 'x', $prefix . ' Elena', 
 $elenaId = (int)$db->lastInsertId();
 $insertPunch->execute([$carlaId, $yesterday . ' 08:00:00', null]);
 $insertPunch->execute([$diegoId, $yesterday . ' 04:00:00', $yesterday . ' 19:00:00']);
-$insertPunch->execute([$elenaId, $yesterday . ' 06:00:00', $yesterday . ' 19:00:00']);
+$insertPunch->execute([$elenaId, $yesterday . ' 06:00:00', $yesterday . ' 17:00:00']);
+$insertUser->execute([$prefix . '.twelve@example.test', 'x', $prefix . ' Twelve', $roleId]);
+$twelveId = (int)$db->lastInsertId();
+$insertPunch->execute([$twelveId, $yesterday . ' 06:00:00', $yesterday . ' 18:00:00']);
+$insertUser->execute([$prefix . '.night@example.test', 'x', $prefix . ' Night', $roleId]);
+$nightId = (int)$db->lastInsertId();
+$insertPunch->execute([$nightId, $yesterday . ' 22:00:00', null]);
 
 $brief = bakery_morning_brief($db, $date);
 morning_brief_assert(!empty($brief['available']), 'the brief loads for the fixture day');
@@ -198,6 +204,7 @@ morning_brief_assert(!empty($brief['cash']['recorded']) && abs((float)$brief['ca
 $openNames = array_column($brief['clock']['open_earlier'] ?? [], 'name');
 $longNames = array_column($brief['clock']['long_shifts'] ?? [], 'name');
 morning_brief_assert(in_array($prefix . ' Carla', $openNames, true), 'Carla still has an open punch from yesterday');
+morning_brief_assert(!in_array($prefix . ' Night', $openNames, true), 'a 10 PM punch from last night is still this shift, not open from yesterday');
 morning_brief_assert(!in_array($prefix . ' Carla', $longNames, true), 'an open punch over 14 h is listed once, not again as a long shift');
 $carlaHours = 0.0;
 foreach (($brief['clock']['open_earlier'] ?? []) as $row) {
@@ -207,7 +214,9 @@ foreach (($brief['clock']['open_earlier'] ?? []) as $row) {
 }
 morning_brief_assert($carlaHours >= 14.0, 'the open punch carries its hours');
 morning_brief_assert(in_array($prefix . ' Diego', $longNames, true), 'Diego has a 15 h shift');
-morning_brief_assert(!in_array($prefix . ' Elena', $longNames, true), 'a 13 h closed shift is not listed');
+morning_brief_assert(!in_array($prefix . ' Elena', $longNames, true), 'an 11 h closed shift is not listed');
+morning_brief_assert(!in_array($prefix . ' Twelve', $longNames, true), 'an exactly 12 h closed shift is not listed');
+morning_brief_assert(in_array($prefix . ' Diego', $longNames, true), 'a 15 h shift is listed at the 12 h line');
 $diegoHours = 0.0;
 foreach (($brief['clock']['long_shifts'] ?? []) as $shift) {
     if (($shift['name'] ?? '') === $prefix . ' Diego') {
@@ -338,7 +347,8 @@ morning_brief_assert(
     'the open punch name appears once'
 );
 morning_brief_assert(strpos($html, $prefix . ' Diego') !== false, 'the card names the long shift');
-morning_brief_assert(strpos($html, $prefix . ' Elena') === false, 'the 13 h shift is not named');
+morning_brief_assert(strpos($html, $prefix . ' Elena') === false, 'the 11 h shift is not named');
+morning_brief_assert(strpos($html, $prefix . ' Twelve') === false, 'the 12 h shift is not named');
 morning_brief_assert(strpos($html, $prefix . ' Lapsed') !== false, 'the card names the lapsed store');
 morning_brief_assert(strpos($html, 'customer_record.php?customer_id=' . $lapsedId) !== false, 'a lapsed store links to its customer record');
 morning_brief_assert(strpos($html, 'account_health.php') === false, 'the lapsed row does not open the 56-day Account Health list');
@@ -378,7 +388,7 @@ morning_brief_assert(
     'bakery_money_day collected_recorded is used when the function exists'
 );
 
-$cleanupUsers = [$carlaId, $diegoId, $elenaId];
+$cleanupUsers = [$carlaId, $diegoId, $elenaId, $nightId];
 $db->prepare('DELETE FROM time_clock_punches WHERE user_id IN (' . implode(',', $cleanupUsers) . ')')->execute();
 $db->prepare('DELETE FROM users WHERE id IN (' . implode(',', $cleanupUsers) . ')')->execute();
 $allCustomers = array_merge($customerIds, [$lapsedId, $bound14, $bound15]);
