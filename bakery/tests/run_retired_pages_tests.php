@@ -50,6 +50,9 @@ $liveSources = [
     'planning_console.php',
     'includes/planning_console.php',
 ];
+foreach (glob($root . '/includes/planning_console_*.php') ?: [] as $partPath) {
+    $liveSources[] = 'includes/' . basename($partPath);
+}
 foreach ($liveSources as $file) {
     $src = (string)@file_get_contents($root . '/' . $file);
     foreach (array_keys($retired) as $page) {
