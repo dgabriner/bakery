@@ -103,7 +103,10 @@ $assert(strpos($ht, '<FilesMatch "^\.">') !== false, 'dotfiles are never served'
 $assert(strpos($ht, 'oauth_tokens\.json') !== false, 'the OAuth token file is never served');
 $assert(strpos($ht, 'RewriteRule ^(scripts|tests|docs|database|tools)(/|$) - [F,L]') !== false, 'tooling folders are not web paths');
 $assert(strpos($ht, 'health_local') !== false, 'the local health page is denied on hosts');
-$assert(strpos($src('login.php'), "bakery_t('env.staging_plain')") !== false, 'the signed-out Staging banner names no database');
+$loginSrc = $src('login.php');
+$assert(strpos($loginSrc, "bakery_t('env.staging_db'") !== false && strpos($loginSrc, "'host' =>") === false, 'the signed-out Staging banner names the database but never its host');
+$smokeSrc = $src('scripts/ci_stage_deploy.py');
+$assert(strpos($smokeSrc, '"bakerysoftware"') !== false, 'the deploy smoke check still finds the Staging database name on the login page');
 $assert(strpos($src('includes/schema_inventory.php'), 'bakery_schema_inventory_cache_read($forceRefresh ? 20 : 900)') !== false, 'a public forced schema refresh builds at most every 20 seconds');
 
 // 9. Inbound text media: credentials go only to Twilio over HTTPS; ids stay file-safe.

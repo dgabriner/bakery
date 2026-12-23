@@ -9190,8 +9190,8 @@ return [
     // Work burst #266 (digest subject)
     'portal.notice_digest_subject' => 'Resumen de Sour Flour',
 
-    // Claim #285: the signed-out Staging banner names no database
-    'env.staging_plain' => 'ENTORNO DE PRUEBA (STAGING). No es producción. No usar para operaciones reales.',
+    // Claim #285: the signed-out Staging banner names the database, not its host
+    'env.staging_db' => 'ENTORNO DE PRUEBA (STAGING). Base de datos :db. No es producción. No usar para operaciones reales.',
     // Claim #285: portal ordering is for stores set up for delivery
     'portal.ordering_not_set_up' => 'Podrás hacer pedidos cuando Sour Flour configure las entregas para tu tienda. Llámanos o mándanos un mensaje para empezar.',
     'portal.quantity_too_large' => 'Eso es más de :max en una línea. Llama a Sour Flour para un pedido grande.',
