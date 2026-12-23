@@ -461,11 +461,33 @@ function daSaveOrder(driverId, assignments) {
         driver_id: driverId,
         delivery_date: CFG.selectedDate,
         assignments: assignments
+    }).then(function (data) {
+        if (data && data.warning) {
+            daToast(data.warning, { type: 'warn' });
+        }
+        return data;
     });
 }
 
-/** Put moved stops back where they were: back to each driver, then the old order. */
-function daRestoreSnapshot(snapshot) {
+/** Say which stops a move left alone, and which moved stops have no bread. */
+function daMoveNotes(data) {
+    if (!data) {
+        return;
+    }
+    if (data.skipped_text) {
+        daToast(data.skipped_text, { type: 'warn' });
+    }
+    if (data.empty_text) {
+        daToast(data.empty_text, { type: 'warn' });
+    }
+}
+
+/**
+ * Put moved stops back where they were: back to each driver, then the old
+ * order. movedTo is the driver the stops were moved to; a stop someone has
+ * moved again since is left where it is, and the reorder skips it.
+ */
+function daRestoreSnapshot(snapshot, movedTo) {
     var byDriver = {};
     Object.keys(snapshot.from).forEach(function (orderId) {
         var driverId = snapshot.from[orderId];
@@ -474,11 +496,23 @@ function daRestoreSnapshot(snapshot) {
     var chain = Promise.resolve();
     Object.keys(byDriver).forEach(function (driverId) {
         chain = chain.then(function () {
+            var expected = {};
+            if (movedTo) {
+                byDriver[driverId].forEach(function (id) { expected[id] = Number(movedTo); });
+            }
             return daPost({
                 action: 'transfer_assignments',
                 to_driver_id: driverId,
                 delivery_date: CFG.selectedDate,
-                daily_order_ids: byDriver[driverId]
+                daily_order_ids: byDriver[driverId],
+                expected_from: movedTo ? expected : null
+            }).then(function (data) {
+                daMoveNotes(data);
+                return data;
+            }).catch(function (error) {
+                // Those stops were moved again elsewhere; restore the rest.
+                daToast(error.message || String(error), { type: 'warn' });
+                return null;
             });
         }).then(function () {
             var previous = snapshot.lists[driverId] || [];
@@ -546,21 +580,29 @@ function daMoveStops(orderIds, toDriverId, options) {
         action: 'transfer_assignments',
         to_driver_id: toDriverId,
         delivery_date: CFG.selectedDate,
-        daily_order_ids: orderIds
+        daily_order_ids: orderIds,
+        expected_from: snapshot.from
     }).then(function (data) {
+        daMoveNotes(data);
         if (options.beforeStop && target) {
             return daSaveOrder(toDriverId, daReorderPayload(target)).then(function () { return data; });
         }
         return data;
     }).then(function (data) {
         var moved = (data && data.transferred_count) || orderIds.length;
+        var skippedIds = ((data && data.skipped) || []).map(function (row) { return Number(row.daily_order_id); });
+        var firstMoved = orderIds.filter(function (id) { return skippedIds.indexOf(id) === -1; })[0];
+        var movedStop = firstMoved ? document.querySelector('.da-stop[data-order-id="' + firstMoved + '"]') : null;
+        if (movedStop) {
+            firstName = movedStop.getAttribute('data-name') || firstName;
+        }
         var message = moved === 1
             ? daText('moved_one', { store: firstName, driver: name })
             : daText('moved_many', { count: moved, driver: name });
         daToast(message, {
             undo: function () {
                 daBusy(true);
-                daRestoreSnapshot(snapshot)
+                daRestoreSnapshot(snapshot, toDriverId)
                     .then(function () { daToast(daText('undone')); return daRefresh(); })
                     .catch(daFail)
                     .finally(function () { daBusy(false); });
@@ -601,6 +643,7 @@ function daAssignUnrouted(orderIds, toDriverId) {
         request = daPost({
             action: 'assign_orders',
             mode: 'append',
+            expect_unassigned: 1,
             driver_id: toDriverId,
             delivery_date: CFG.selectedDate,
             assignments: orderIds.map(function (id) {
@@ -618,7 +661,10 @@ function daAssignUnrouted(orderIds, toDriverId) {
             daToast(line, { type: 'warn' });
         }
         return daRefresh();
-    }).catch(daFail).finally(function () { daBusy(false); });
+    }).catch(function (error) {
+        daFail(error);
+        return daRefresh();
+    }).finally(function () { daBusy(false); });
 }
 
 function daSaveReorder(list) {
@@ -1692,9 +1738,12 @@ function daEditRowInner(order, routeOrder, isLocked) {
         + '</div>';
 }
 
+var daEditSeenIds = [];
+
 function editAssignments(driverId) {
     currentDriverId = driverId;
     var driverOrders = (CFG.ordersByDriver || {})[driverId] || { orders: [] };
+    daEditSeenIds = driverOrders.orders.map(function (order) { return Number(order.id); });
     var html = '<div class="edit-assignments"><h4>' + escapeRouteHtml(daDriverName(driverId)) + '</h4><div class="assignments-list">';
     driverOrders.orders.forEach(function (order) {
         var isLocked = ['delivered', 'in_transit'].indexOf(order.delivery_status || '') !== -1;
@@ -1777,7 +1826,8 @@ function saveAssignments(assignments, mode) {
         mode: saveMode,
         driver_id: driverId,
         delivery_date: CFG.selectedDate,
-        assignments: assignments
+        assignments: assignments,
+        seen_order_ids: fromModal ? daEditSeenIds : null
     }).then(function (data) {
         if (!data.success) {
             throw new Error(data.error || 'Could not save');
@@ -1786,12 +1836,23 @@ function saveAssignments(assignments, mode) {
             closeEditModal();
         }
         daToast(data.message || daText('order_saved', { driver: daDriverName(driverId) }));
+        if (data.warning) {
+            daToast(data.warning, { type: 'warn' });
+        }
         var line = daStopLimitLine(daDriverName(driverId), Number(data.stop_count) || 0);
         if (line && saveMode !== 'append') {
             daToast(line, { type: 'warn' });
         }
         return daRefresh();
-    }).catch(daFail).finally(function () { daBusy(false); });
+    }).catch(function (error) {
+        // Refused because the route changed: close the editor and show the
+        // board as it is now, so the next edit starts from the truth.
+        daFail(error);
+        if (fromModal) {
+            closeEditModal();
+        }
+        return daRefresh();
+    }).finally(function () { daBusy(false); });
 }
 
 function closeEditModal() {

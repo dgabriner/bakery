@@ -31,12 +31,33 @@ function bakery_driver_validate_delivery_date(string $deliveryDate): string
  * @param list<array{daily_order_id:int, route_order?:int, scheduled_delivery_time?:?string}> $assignments
  * @return array{stop_count:int, mode:string, driver_name:string}
  */
+/**
+ * The one dated-route writer for a driver's stops.
+ *
+ * Options:
+ * - expect_unassigned (append): refuse when an active driver already holds
+ *   one of the orders. The unrouted list uses this so a stale screen never
+ *   takes a store off someone else's route.
+ * - seen_order_ids (replace): the stops the editor loaded. Refuse when the
+ *   route now holds a stop the editor never saw, instead of deleting it.
+ *
+ * Reorder only orders stops already on this driver's route. Submitted ids on
+ * another driver's route, or on no route, are left where they are and
+ * returned in stale_order_ids.
+ *
+ * Only an order that lands on a route here for the first time gets a
+ * removed-for-the-day zero refilled. A reorder or a move between drivers
+ * never changes quantities.
+ *
+ * @param array{expect_unassigned?:bool, seen_order_ids?:list<int>} $options
+ */
 function bakery_driver_assign_orders(
     PDO $db,
     int $driverId,
     string $deliveryDate,
     array $assignments,
-    string $mode = 'replace'
+    string $mode = 'replace',
+    array $options = []
 ): array {
     bakery_require_role(['administrator', 'manager']);
     $deliveryDate = bakery_driver_validate_delivery_date($deliveryDate);
@@ -114,11 +135,25 @@ function bakery_driver_assign_orders(
         }
     }
 
+    $staleOrderIds = [];
+    // Read before the transaction (see bakery_driver_transfer_assignments):
+    // decisions are only made from reads taken after the locks.
+    $holderIds = [];
+    if ($normalized !== []) {
+        $holderPlaceholders = implode(',', array_fill(0, count($normalized), '?'));
+        $holderStmt = $db->prepare(
+            "SELECT DISTINCT driver_id FROM daily_order_assignments
+             WHERE daily_order_id IN ($holderPlaceholders) AND delivery_date = ?"
+        );
+        $holderStmt->execute(array_merge(array_column($normalized, 'daily_order_id'), [$deliveryDate]));
+        $holderIds = array_map('intval', $holderStmt->fetchAll(PDO::FETCH_COLUMN));
+    }
     $db->beginTransaction();
     try {
-        foreach ($normalized as $assignment) {
-            bakery_route_stop_restore_removed_day($db, (int)$assignment['daily_order_id']);
-        }
+        // Queue behind other writes to these routes (lowest driver first),
+        // then lock the orders, before any assignment row is locked.
+        bakery_driver_route_mutex($db, array_merge([$driverId], $holderIds));
+        bakery_driver_lock_orders($db, array_column($normalized, 'daily_order_id'));
         $insertStmt = $db->prepare('
             INSERT INTO daily_order_assignments (
                 daily_order_id, driver_id, delivery_date, route_order,
@@ -139,10 +174,36 @@ function bakery_driver_assign_orders(
             $targetExistingByOrder[(int)$row['daily_order_id']] = $row;
         }
 
+        if ($mode === 'reorder') {
+            // A reorder never moves a stop between drivers. An id that is no
+            // longer on this route came from a stale screen: leave it alone.
+            $kept = [];
+            foreach ($normalized as $assignment) {
+                if (isset($targetExistingByOrder[(int)$assignment['daily_order_id']])) {
+                    $kept[] = $assignment;
+                } else {
+                    $staleOrderIds[] = (int)$assignment['daily_order_id'];
+                }
+            }
+            $normalized = $kept;
+            if ($normalized === []) {
+                throw new RuntimeException(bakery_driver_route_changed_message());
+            }
+        }
+
         $submittedIds = array_column($normalized, 'daily_order_id');
         $submittedLookup = array_fill_keys($submittedIds, true);
         $lockedStatuses = ['delivered', 'in_transit'];
+        $seenLookup = null;
         if ($mode === 'replace') {
+            if (array_key_exists('seen_order_ids', $options) && is_array($options['seen_order_ids'])) {
+                $seenLookup = array_fill_keys(array_map('intval', $options['seen_order_ids']), true);
+                foreach ($targetExistingByOrder as $orderId => $row) {
+                    if (!isset($submittedLookup[$orderId]) && !isset($seenLookup[$orderId])) {
+                        throw new RuntimeException(bakery_driver_route_changed_message());
+                    }
+                }
+            }
             foreach ($targetExistingByOrder as $orderId => $row) {
                 if (!isset($submittedLookup[$orderId]) && in_array((string)$row['delivery_status'], $lockedStatuses, true)) {
                     throw new RuntimeException('Completed or in-transit stops cannot be removed from a route');
@@ -151,6 +212,7 @@ function bakery_driver_assign_orders(
         }
 
         $sourceDriverIds = [];
+        $otherAssignments = [];
         if ($submittedIds !== []) {
             $placeholders = implode(',', array_fill(0, count($submittedIds), '?'));
             $otherStmt = $db->prepare("
@@ -165,6 +227,19 @@ function bakery_driver_assign_orders(
                 if (in_array((string)$row['delivery_status'], $lockedStatuses, true)) {
                     throw new RuntimeException('Completed or in-transit stops must stay with their current driver');
                 }
+                // The editor added this store from its unrouted list, or the
+                // caller says it expects the store to be unrouted. A store the
+                // editor showed on this route that is now on another route was
+                // moved there since: leave it.
+                $expectUnrouted = !empty($options['expect_unassigned']) || $seenLookup !== null;
+                if ($expectUnrouted) {
+                    $holder = bakery_get_driver_by_id($db, (int)$row['driver_id']);
+                    if (is_array($holder) && (int)($holder['archived'] ?? 0) !== 1) {
+                        throw new RuntimeException(bakery_driver_route_changed_message(
+                            (string)($holder['name'] ?? '')
+                        ));
+                    }
+                }
                 $sourceDriverIds[(int)$row['driver_id']] = true;
             }
             if ($otherAssignments !== []) {
@@ -175,7 +250,21 @@ function bakery_driver_assign_orders(
             }
         }
 
-        $movedFromOther = $otherAssignments ?? [];
+        $movedFromOther = $otherAssignments;
+
+        // Refill a removed-for-the-day zero only when the order lands on a
+        // route for the first time. Moving or reordering a stop that is
+        // already routed must not change what the bakery makes.
+        $alreadyRoutedLookup = $targetExistingByOrder;
+        foreach ($otherAssignments as $row) {
+            $alreadyRoutedLookup[(int)$row['daily_order_id']] = true;
+        }
+        foreach ($normalized as $assignment) {
+            $orderId = (int)$assignment['daily_order_id'];
+            if (!isset($alreadyRoutedLookup[$orderId])) {
+                bakery_route_stop_restore_removed_day($db, $orderId);
+            }
+        }
 
         $updateLegacyDriverStmt = $db->prepare('UPDATE daily_orders SET driver_id = ? WHERE id = ?');
         $removedOrderIds = [];
@@ -185,6 +274,7 @@ function bakery_driver_assign_orders(
                 SELECT COALESCE(MAX(route_order), 0)
                 FROM daily_order_assignments
                 WHERE driver_id = ? AND delivery_date = ?
+                FOR UPDATE
             ');
             $maxStmt->execute([$driverId, $deliveryDate]);
             $nextRouteOrder = (int)$maxStmt->fetchColumn() + 1;
@@ -395,7 +485,32 @@ function bakery_driver_assign_orders(
         'stop_count' => $stopCount,
         'mode' => $mode,
         'driver_name' => $driverName,
+        'stale_order_ids' => $staleOrderIds,
     ];
+}
+
+/**
+ * Shown when a route write finds the route no longer matches what the
+ * screen showed. With a driver name, the store is already on that route.
+ */
+function bakery_driver_route_changed_message(string $holderName = ''): string
+{
+    if ($holderName !== '') {
+        $key = 'driver_assignment.ui.already_on_route';
+        $params = ['driver' => $holderName];
+        $text = 'That store is already on ' . $holderName . '\'s route. The board was refreshed; move it from there if you still want to.';
+    } else {
+        $key = 'driver_assignment.ui.route_changed';
+        $params = [];
+        $text = 'This route changed on another screen. The board was refreshed; check it and try again.';
+    }
+    if (function_exists('bakery_t')) {
+        $translated = bakery_t($key, $params);
+        if ($translated !== '' && $translated !== $key) {
+            return $translated;
+        }
+    }
+    return $text;
 }
 
 /**
@@ -1139,13 +1254,51 @@ function bakery_driver_assign_from_standing_routes(PDO $db, string $deliveryDate
  * @param int|null $fromDriverId When set, every stop must currently belong to this driver.
  * @return array{transferred_count:int, to_driver_name:string, skipped:list<array{daily_order_id:int, reason:string}>}
  */
+/**
+ * Serialize route writes per driver. Locks the drivers' rows in ascending id
+ * order, so two writers touching the same drivers always queue in the same
+ * order instead of deadlocking (opposite moves, or two moves onto an empty
+ * route, which only takes gap locks). Call inside a transaction.
+ *
+ * @param list<int> $driverIds
+ */
+function bakery_driver_route_mutex(PDO $db, array $driverIds): void
+{
+    $driverIds = array_values(array_unique(array_filter(array_map('intval', $driverIds), static fn(int $id): bool => $id > 0)));
+    if ($driverIds === []) {
+        return;
+    }
+    sort($driverIds);
+    $placeholders = implode(',', array_fill(0, count($driverIds), '?'));
+    $db->prepare("SELECT id FROM drivers WHERE id IN ($placeholders) ORDER BY id FOR UPDATE")->execute($driverIds);
+}
+
+/**
+ * Lock dated orders before their assignments, in the same order the driver's
+ * delivery confirm uses, so a confirm racing a move waits instead of
+ * deadlocking.
+ *
+ * @param list<int> $orderIds
+ */
+function bakery_driver_lock_orders(PDO $db, array $orderIds): void
+{
+    $orderIds = array_values(array_unique(array_filter(array_map('intval', $orderIds), static fn(int $id): bool => $id > 0)));
+    if ($orderIds === []) {
+        return;
+    }
+    sort($orderIds);
+    $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
+    $db->prepare("SELECT id FROM daily_orders WHERE id IN ($placeholders) ORDER BY id FOR UPDATE")->execute($orderIds);
+}
+
 function bakery_driver_transfer_assignments(
     PDO $db,
     array $dailyOrderIds,
     int $toDriverId,
     string $deliveryDate,
     ?int $fromDriverId = null,
-    bool $allowDriverCaller = false
+    bool $allowDriverCaller = false,
+    array $expectedFromByOrder = []
 ): array {
     if (!$allowDriverCaller) {
         bakery_require_role(['administrator', 'manager']);
@@ -1158,6 +1311,12 @@ function bakery_driver_transfer_assignments(
     if ($dailyOrderIds === []) {
         throw new RuntimeException('No orders selected to transfer');
     }
+    $expectedFrom = [];
+    foreach ($expectedFromByOrder as $orderId => $driverId) {
+        if ((int)$orderId > 0 && (int)$driverId > 0) {
+            $expectedFrom[(int)$orderId] = (int)$driverId;
+        }
+    }
 
     $toDriverRow = bakery_get_driver_by_id($db, $toDriverId);
     if (!$toDriverRow) {
@@ -1167,77 +1326,149 @@ function bakery_driver_transfer_assignments(
         throw new RuntimeException('Cannot transfer stops to an archived driver');
     }
 
-    $placeholders = implode(',', array_fill(0, count($dailyOrderIds), '?'));
-    $fetchStmt = $db->prepare("
-        SELECT doa.daily_order_id, doa.driver_id, doa.delivery_status, doa.scheduled_delivery_time
-        FROM daily_order_assignments doa
-        WHERE doa.daily_order_id IN ($placeholders)
-          AND doa.delivery_date = ?
-    ");
-    $fetchStmt->execute([...$dailyOrderIds, $deliveryDate]);
-    $existing = $fetchStmt->fetchAll(PDO::FETCH_ASSOC);
-
-    $existingByOrderId = [];
-    foreach ($existing as $row) {
-        $existingByOrderId[(int)$row['daily_order_id']] = $row;
-    }
-
-    $blockedStatuses = ['delivered', 'in_transit'];
-    $toTransfer = [];
-    $skipped = [];
-    foreach ($dailyOrderIds as $orderId) {
-        $assignment = $existingByOrderId[$orderId] ?? null;
-        if (!$assignment) {
-            $skipped[] = ['daily_order_id' => $orderId, 'reason' => 'not_assigned'];
-            continue;
-        }
-        $currentDriverId = (int)$assignment['driver_id'];
-        if ($fromDriverId !== null && $currentDriverId !== $fromDriverId) {
-            $skipped[] = ['daily_order_id' => $orderId, 'reason' => 'wrong_source_driver'];
-            continue;
-        }
-        if ($currentDriverId === $toDriverId) {
-            $skipped[] = ['daily_order_id' => $orderId, 'reason' => 'already_on_target_driver'];
-            continue;
-        }
-        if (in_array((string)$assignment['delivery_status'], $blockedStatuses, true)) {
-            $skipped[] = [
-                'daily_order_id' => $orderId,
-                'reason' => 'status_' . $assignment['delivery_status'],
-            ];
-            continue;
-        }
-        $toTransfer[] = $assignment;
-    }
-
-    if ($toTransfer === []) {
-        throw new RuntimeException('No eligible stops to transfer');
-    }
-
     bakery_dated_route_removal_log_ready($db);
+    $placeholders = implode(',', array_fill(0, count($dailyOrderIds), '?'));
+    // Who holds these stops, read before the transaction: under REPEATABLE
+    // READ the first plain read inside a transaction fixes its snapshot, so
+    // every read that decides the write must come after the locks below.
+    $holderStmt = $db->prepare("
+        SELECT DISTINCT driver_id FROM daily_order_assignments
+        WHERE daily_order_id IN ($placeholders) AND delivery_date = ?
+    ");
+    $holderStmt->execute([...$dailyOrderIds, $deliveryDate]);
+    $holderIds = array_map('intval', $holderStmt->fetchAll(PDO::FETCH_COLUMN));
     $db->beginTransaction();
     try {
-        $deleteStmt = $db->prepare('
-            DELETE FROM daily_order_assignments
-            WHERE daily_order_id = ? AND delivery_date = ?
+        // Queue behind any other write to the routes involved (target and
+        // every current holder, lowest driver id first), then lock the
+        // orders and their stops. Status is read under the lock: a driver
+        // can mark a stop delivered, or another manager can move it, between
+        // a plain read and the write.
+        bakery_driver_route_mutex($db, array_merge([$toDriverId], $holderIds));
+        bakery_driver_lock_orders($db, $dailyOrderIds);
+
+        $fetchStmt = $db->prepare("
+            SELECT doa.id, doa.daily_order_id, doa.driver_id, doa.delivery_status, doa.scheduled_delivery_time
+            FROM daily_order_assignments doa
+            WHERE doa.daily_order_id IN ($placeholders)
+              AND doa.delivery_date = ?
+            ORDER BY doa.id
+            FOR UPDATE
+        ");
+        $fetchStmt->execute([...$dailyOrderIds, $deliveryDate]);
+        $rowsByOrderId = [];
+        foreach ($fetchStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $rowsByOrderId[(int)$row['daily_order_id']][] = $row;
+        }
+
+        // A skipped stop stays skipped with its driver; un-skipping is a
+        // separate, explicit action. A failed stop can go to another driver
+        // for a second try and becomes pending there.
+        $blockedStatuses = ['delivered', 'in_transit', 'cancelled'];
+        $toTransfer = [];
+        $duplicateIds = [];
+        $duplicateDrivers = [];
+        $skipped = [];
+        foreach ($dailyOrderIds as $orderId) {
+            $rows = $rowsByOrderId[$orderId] ?? [];
+            if ($rows === []) {
+                $skipped[] = ['daily_order_id' => $orderId, 'reason' => 'not_assigned'];
+                continue;
+            }
+            $blockedRow = null;
+            foreach ($rows as $row) {
+                if (in_array((string)($row['delivery_status'] ?? 'pending'), $blockedStatuses, true)) {
+                    $blockedRow = $row;
+                    break;
+                }
+            }
+            if ($blockedRow !== null) {
+                $skipped[] = [
+                    'daily_order_id' => $orderId,
+                    'reason' => 'status_' . $blockedRow['delivery_status'],
+                ];
+                continue;
+            }
+            // Normally one row. If a bad write left the order on two
+            // routes, move the one the screen showed (or the first one off
+            // the target) and drop the rest.
+            $expected = $expectedFrom[$orderId] ?? $fromDriverId;
+            $assignment = null;
+            foreach ($rows as $row) {
+                if ((int)$row['driver_id'] === $toDriverId) {
+                    continue;
+                }
+                if ($expected !== null && (int)$row['driver_id'] === $expected) {
+                    $assignment = $row;
+                    break;
+                }
+                if ($assignment === null) {
+                    $assignment = $row;
+                }
+            }
+            if ($assignment === null) {
+                $skipped[] = ['daily_order_id' => $orderId, 'reason' => 'already_on_target_driver'];
+                continue;
+            }
+            $currentDriverId = (int)$assignment['driver_id'];
+            if ($expected !== null && $currentDriverId !== $expected) {
+                $skipped[] = ['daily_order_id' => $orderId, 'reason' => 'wrong_source_driver'];
+                continue;
+            }
+            foreach ($rows as $row) {
+                if ((int)$row['id'] !== (int)$assignment['id']) {
+                    $duplicateIds[] = (int)$row['id'];
+                    $duplicateDrivers[(int)$row['driver_id']] = true;
+                }
+            }
+            $toTransfer[] = $assignment;
+        }
+
+        if ($toTransfer === []) {
+            throw new RuntimeException(bakery_driver_plan_text(
+                'driver_assignment.ui.nothing_to_move',
+                [],
+                'Nothing moved: those stops are delivered, skipped, already there, or were moved on another screen. The board was refreshed.'
+            ));
+        }
+
+        if ($duplicateIds !== []) {
+            $dupPlaceholders = implode(',', array_fill(0, count($duplicateIds), '?'));
+            $db->prepare("DELETE FROM daily_order_assignments WHERE id IN ($dupPlaceholders)")
+                ->execute($duplicateIds);
+        }
+
+        // Move the existing row: its id, notes and times stay. A failed stop
+        // is the exception: its row is the failure on record (the recovery
+        // desk keys on it), so the second try gets a new pending row and the
+        // failed row's notes and time are copied over.
+        $moveStmt = $db->prepare('
+            UPDATE daily_order_assignments
+            SET driver_id = ?, route_order = ?
+            WHERE id = ?
         ');
-        $insertStmt = $db->prepare('
+        $retryInsertStmt = $db->prepare("
             INSERT INTO daily_order_assignments (
                 daily_order_id, driver_id, delivery_date, route_order,
-                scheduled_delivery_time, delivery_status
-            ) VALUES (?, ?, ?, ?, ?, \'pending\')
-        ');
+                scheduled_delivery_time, delivery_status, notes
+            )
+            SELECT daily_order_id, ?, delivery_date, ?, scheduled_delivery_time, 'pending', notes
+            FROM daily_order_assignments WHERE id = ?
+        ");
+        $retryDeleteStmt = $db->prepare('DELETE FROM daily_order_assignments WHERE id = ?');
         $updateLegacyDriverStmt = $db->prepare('UPDATE daily_orders SET driver_id = ? WHERE id = ?');
 
         $maxStmt = $db->prepare('
             SELECT COALESCE(MAX(route_order), 0)
             FROM daily_order_assignments
             WHERE driver_id = ? AND delivery_date = ?
+            FOR UPDATE
         ');
         $maxStmt->execute([$toDriverId, $deliveryDate]);
         $nextRouteOrder = (int)$maxStmt->fetchColumn() + 1;
 
         $sourceDriverIds = [];
+        $emptyOrderIds = [];
         $transferCustomers = bakery_dated_route_customers_for_orders(
             $db,
             array_map(static fn(array $assignment): int => (int)$assignment['daily_order_id'], $toTransfer)
@@ -1256,20 +1487,28 @@ function bakery_driver_transfer_assignments(
                 false
             );
 
-            $deleteStmt->execute([$orderId, $deliveryDate]);
-            bakery_route_stop_restore_removed_day($db, $orderId);
-            $insertStmt->execute([
-                $orderId,
-                $toDriverId,
-                $deliveryDate,
-                $nextRouteOrder,
-                $assignment['scheduled_delivery_time'] ?? null,
-            ]);
+            if ((string)($assignment['delivery_status'] ?? '') === 'failed') {
+                $retryInsertStmt->execute([$toDriverId, $nextRouteOrder, (int)$assignment['id']]);
+                $newAssignmentId = (int)$db->lastInsertId();
+                $retryDeleteStmt->execute([(int)$assignment['id']]);
+                $assignment['id'] = $newAssignmentId;
+            } else {
+                $moveStmt->execute([$toDriverId, $nextRouteOrder, (int)$assignment['id']]);
+            }
             $updateLegacyDriverStmt->execute([$toDriverId, $orderId]);
+            // A move never changes quantities. Report a stop with nothing
+            // on it so the manager sees it instead of a silent refill.
+            if (bakery_dated_order_has_no_positive_quantity($db, $orderId)) {
+                $emptyOrderIds[] = $orderId;
+            }
             $nextRouteOrder++;
         }
 
-        bakery_driver_renumber_route_orders($db, array_keys($sourceDriverIds), $deliveryDate);
+        bakery_driver_renumber_route_orders(
+            $db,
+            array_keys($sourceDriverIds + $duplicateDrivers),
+            $deliveryDate
+        );
 
         $db->commit();
     } catch (Throwable $e) {
@@ -1296,6 +1535,10 @@ function bakery_driver_transfer_assignments(
                     'to_driver_id' => $toDriverId,
                     'stop_count' => $transferredCount,
                     'skipped_count' => count($skipped),
+                    'moves' => array_map(static fn(array $row): array => [
+                        'daily_order_id' => (int)$row['daily_order_id'],
+                        'from_driver_id' => (int)$row['driver_id'],
+                    ], $toTransfer),
                 ],
             ]
         );
@@ -1305,6 +1548,7 @@ function bakery_driver_transfer_assignments(
         'transferred_count' => $transferredCount,
         'to_driver_name' => $toDriverName,
         'skipped' => $skipped,
+        'empty_order_ids' => $emptyOrderIds,
     ];
 }
 
@@ -1319,6 +1563,7 @@ function bakery_driver_renumber_route_orders(PDO $db, array $driverIds, string $
         SELECT id FROM daily_order_assignments
         WHERE driver_id = ? AND delivery_date = ?
         ORDER BY route_order, id
+        FOR UPDATE
     ');
     $updateStmt = $db->prepare('
         UPDATE daily_order_assignments SET route_order = ? WHERE id = ?
@@ -1387,9 +1632,7 @@ function bakery_driver_reorder_remaining_stops(
         if ($rows === []) {
             throw new RuntimeException('No stops on this route');
         }
-        foreach ($rows as $row) {
-            bakery_route_stop_restore_removed_day($db, (int)$row['daily_order_id']);
-        }
+        // Reordering is route-only: it never refills a zeroed stop.
 
         $locked = [];
         $movable = [];
@@ -1896,19 +2139,40 @@ function bakery_driver_add_customer_to_route(
             }
         }
 
+        // Lock the target route and this order's current stops before the
+        // next position is taken or anything is deleted. A delivered or
+        // on-the-van stop is history and stays where it is.
+        $holderStmt = $db->prepare(
+            'SELECT DISTINCT driver_id FROM daily_order_assignments WHERE daily_order_id = ? AND delivery_date = ?'
+        );
+        $holderStmt->execute([$dailyOrderId, $deliveryDate]);
+        bakery_driver_route_mutex($db, array_merge(
+            [$driverId],
+            array_map('intval', $holderStmt->fetchAll(PDO::FETCH_COLUMN))
+        ));
+        $priorAssignStmt = $db->prepare(
+            'SELECT driver_id, delivery_status FROM daily_order_assignments
+             WHERE daily_order_id = ? AND delivery_date = ?
+             FOR UPDATE'
+        );
+        $priorAssignStmt->execute([$dailyOrderId, $deliveryDate]);
+        $priorAssignments = $priorAssignStmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($priorAssignments as $prior) {
+            if (in_array((string)($prior['delivery_status'] ?? ''), ['delivered', 'in_transit'], true)) {
+                throw new RuntimeException('Completed or in-transit stops must stay with their current driver');
+            }
+        }
+
         $maxStmt = $db->prepare('
             SELECT COALESCE(MAX(route_order), 0)
             FROM daily_order_assignments
             WHERE driver_id = ? AND delivery_date = ?
+            FOR UPDATE
         ');
         $maxStmt->execute([$driverId, $deliveryDate]);
         $nextRouteOrder = (int)$maxStmt->fetchColumn() + 1;
 
-        $priorAssignStmt = $db->prepare(
-            'SELECT driver_id FROM daily_order_assignments WHERE daily_order_id = ? AND delivery_date = ?'
-        );
-        $priorAssignStmt->execute([$dailyOrderId, $deliveryDate]);
-        foreach ($priorAssignStmt->fetchAll(PDO::FETCH_COLUMN) as $priorDriverId) {
+        foreach (array_column($priorAssignments, 'driver_id') as $priorDriverId) {
             if ((int)$priorDriverId !== $driverId) {
                 bakery_dated_route_log_removal(
                     $db,
@@ -1934,6 +2198,13 @@ function bakery_driver_add_customer_to_route(
         ');
         bakery_route_stop_restore_removed_day($db, $dailyOrderId);
         $insertAssignment->execute([$dailyOrderId, $driverId, $deliveryDate, $nextRouteOrder]);
+        $priorDriverIds = array_values(array_filter(
+            array_unique(array_map('intval', array_column($priorAssignments, 'driver_id'))),
+            static fn(int $id): bool => $id > 0 && $id !== $driverId
+        ));
+        if ($priorDriverIds !== []) {
+            bakery_driver_renumber_route_orders($db, $priorDriverIds, $deliveryDate);
+        }
 
         $db->commit();
     } catch (Throwable $e) {
@@ -2271,7 +2542,8 @@ function bakery_driver_plan_insert_assignment(
     $maxStmt = $db->prepare(
         'SELECT COALESCE(MAX(route_order), 0)
          FROM daily_order_assignments
-         WHERE driver_id = ? AND delivery_date = ?'
+         WHERE driver_id = ? AND delivery_date = ?
+         FOR UPDATE'
     );
     $maxStmt->execute([$driverId, $deliveryDate]);
     $nextRouteOrder = (int)$maxStmt->fetchColumn() + 1;

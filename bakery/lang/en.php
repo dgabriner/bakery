@@ -8691,6 +8691,12 @@ return [
     'driver_assignment.ui.giveaway' => 'Cheapest to give away: :stores',
     'driver_assignment.ui.giveaway_detail' => 'Advice only. Cheapest to give away: :stores. Use Move to change the route.',
     'driver_assignment.ui.save_weekday_done' => 'Saved :count stops as the usual :day route. Kept :kept stores.',
+    'driver_assignment.ui.route_changed' => 'This route changed on another screen. The board was refreshed; check it and try again.',
+    'driver_assignment.ui.already_on_route' => 'That store is already on :driver\'s route. The board was refreshed; move it from there if you still want to.',
+    'driver_assignment.ui.move_kept' => 'Not moved: :stores. They are delivered, skipped, or were moved on another screen.',
+    'driver_assignment.ui.move_empty' => ':stores: nothing ordered for this day. Moving the stop did not add bread; change the order in Daily Orders if they need some.',
+    'driver_assignment.ui.save_weekday_one_offs' => 'One-time stops stayed one-time: :stores. To deliver one every :day, use Add stop and choose every week.',
+    'driver_assignment.ui.nothing_to_move' => 'Nothing moved: those stops are delivered, skipped, already there, or were moved on another screen. The board was refreshed.',
     'driver_assignment.ui.someone' => 'someone',
 
     // Work burst #272

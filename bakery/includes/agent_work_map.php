@@ -722,6 +722,7 @@ function bakery_agent_work_map_core(): array
                 'tests/run_failed_stop_recovery_tests.php',
                 'tests/run_status_alignment_tests.php',
                 'tests/run_empty_stop_guard_tests.php',
+                'tests/run_route_write_safety_tests.php',
                 'tests/run_data_integrity_guard_tests.php',
                 'tests/run_driver_i18n_tests.php',
             ],
