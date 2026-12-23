@@ -199,7 +199,6 @@ function bakery_sales_board_load(PDO $db, string $today): ?array
         return null;
     }
     $hasKind = bakery_sales_board_has_kind($db);
-    $kindSelect = $hasKind ? ', a.kind' : '';
     $monthStart = substr($today, 0, 7) . '-01';
     $activityStart = $monthStart < $monthWindow['start'] ? $monthStart : $monthWindow['start'];
 
@@ -224,7 +223,7 @@ function bakery_sales_board_load(PDO $db, string $today): ?array
          WHERE r.slug = 'sales' AND u.is_active = 1
          UNION ALL
          SELECT 'act', a.lead_id, sr.slug, a.user_id, NULL, NULL, NULL,
-                a.activity_date, a.stage_from, a.stage_to, a.note, a.note, NULL, NULL, NULL, NULL, NULL, " . ($hasKind ? 'a.kind' : 'NULL') . "
+                a.activity_date, a.stage_from, a.stage_to, a.note, a.note, NULL, NULL, NULL, NULL, (" . bakery_sales_touch_where_sql('a', $db) . "), " . ($hasKind ? 'a.kind' : 'NULL') . "
          FROM lead_activity a
          LEFT JOIN users su ON su.id = a.user_id
          LEFT JOIN roles sr ON sr.id = su.role_id
@@ -252,6 +251,7 @@ function bakery_sales_board_load(PDO $db, string $today): ?array
                 'stage_to' => $packRow['d3'],
                 'note' => $packRow['d4'],
                 'kind' => $packRow['t7'],
+                'is_touch' => !empty($packRow['t6']),
             ];
             continue;
         } elseif ($src === 'signup') {
@@ -311,7 +311,7 @@ function bakery_sales_board_load(PDO $db, string $today): ?array
         }
         $inWeek = $day >= $week['start'] && $day <= $week['end'];
         $inMonthWindow = $day >= $monthWindow['start'] && $day <= $monthWindow['end'];
-        $isTouch = bakery_sales_board_row_is_touch($row);
+        $isTouch = !empty($row['is_touch']);
         $leadIdForTouch = (int)($row['lead_id'] ?? 0);
         if ($isTouch && $leadIdForTouch > 0 && (!isset($lastTouches[$leadIdForTouch]) || $day > $lastTouches[$leadIdForTouch])) {
             $lastTouches[$leadIdForTouch] = $day;
@@ -568,7 +568,7 @@ function bakery_sales_board_kind_note(array $kinds, bool $hasKind): string
         return '';
     }
     if (!$hasKind) {
-        return ' <span class="sales-board-kinds">' . bakery_sales_leads_h(bakery_sales_board_label('sales_board.touches', 'touches', 'contactos')) . '</span>';
+        return ' <span class="sales-board-kinds">' . bakery_sales_leads_h(bakery_t('sales_board.touches')) . '</span>';
     }
     $bits = [];
     foreach ($kinds as $kind => $count) {
@@ -577,59 +577,12 @@ function bakery_sales_board_kind_note(array $kinds, bool $hasKind): string
     return ' <span class="sales-board-kinds">' . bakery_sales_leads_h(implode(', ', $bits)) . '</span>';
 }
 
-function bakery_sales_board_label(string $key, string $english, string $spanish): string
-{
-    $text = function_exists('bakery_t') ? bakery_t($key) : $key;
-    if ($text !== $key) {
-        return $text;
-    }
-    $locale = function_exists('bakery_locale') ? bakery_locale() : 'en';
-    return $locale === 'es' ? $spanish : $english;
-}
-
 function bakery_sales_board_kind_label(string $kind): string
 {
     $kind = strtolower(trim($kind));
     if ($kind === '' || $kind === 'touch') {
-        return bakery_sales_board_label('sales_board.touches', 'touches', 'contactos');
+        return bakery_t('sales_board.touches');
     }
-    $english = [
-        'visit' => 'Visit',
-        'call' => 'Call',
-        'text' => 'Text',
-        'email' => 'Email',
-        'sample' => 'Sample',
-        'no_answer' => 'No answer',
-        'not_interested' => 'Not interested',
-    ];
-    $spanish = [
-        'visit' => 'Visita',
-        'call' => 'Llamada',
-        'text' => 'Mensaje',
-        'email' => 'Correo',
-        'sample' => 'Muestra',
-        'no_answer' => 'No contestó',
-        'not_interested' => 'No le interesa',
-    ];
-    $fallbackEn = $english[$kind] ?? ucfirst(str_replace('_', ' ', $kind));
-    $fallbackEs = $spanish[$kind] ?? str_replace('_', ' ', $kind);
-    return bakery_sales_board_label('sales_touch.kind.' . $kind, $fallbackEn, $fallbackEs);
+    return bakery_t('sales_touch.kind.' . $kind);
 }
 
-/**
- * @param array<string, mixed> $row
- */
-function bakery_sales_board_row_is_touch(array $row): bool
-{
-    if ((int)($row['user_id'] ?? 0) <= 0) {
-        return false;
-    }
-    if ((string)($row['role_slug'] ?? '') !== 'sales') {
-        return false;
-    }
-    $note = $row['note'] ?? null;
-    $from = $row['stage_from'] ?? null;
-    $noteEmpty = $note === null || trim((string)$note) === '';
-    $fromEmpty = $from === null || trim((string)$from) === '';
-    return !($noteEmpty && $fromEmpty);
-}

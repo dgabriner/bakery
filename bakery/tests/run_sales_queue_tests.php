@@ -229,8 +229,7 @@ sales_queue_assert($newCount === $extraCount, 'adding a lead does not add a Sale
 sales_queue_assert($newCount <= 6, 'new Sales Home data path stays a small fixed statement count');
 sales_queue_assert(BAKERY_SALES_HOME_STATEMENTS_BEFORE === 12, 'before count recorded from the main Sales Home request is 12');
 $queueSrc = (string)file_get_contents($root . '/includes/sales_queue.php');
-sales_queue_assert(strpos($queueSrc, "function_exists('bakery_sales_touch_where_sql')") !== false, 'last touch calls the shared helper when loop 08 has landed');
-sales_queue_assert(strpos($queueSrc, 'bakery_sales_queue_touch_sql') !== false, 'last touch keeps the same contact rule until that helper exists');
+sales_queue_assert(strpos($queueSrc, "bakery_sales_touch_where_sql('a', $db)") !== false, 'last touch uses the one shared contact rule');
 
 $db->prepare('DELETE FROM lead_activity WHERE lead_id IN (SELECT id FROM leads WHERE external_id LIKE ?)')->execute([$marker . '%']);
 $db->prepare('DELETE FROM leads WHERE external_id LIKE ?')->execute([$marker . '%']);

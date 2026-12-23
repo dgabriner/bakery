@@ -1844,23 +1844,56 @@ function bakery_sales_leads_normalize_match_text(?string $value): string
 }
 
 /**
- * SQL condition for a human sales touch. Loop 07 calls this when it exists.
- * A touch is an activity row whose user has the sales role, excluding the
- * creation row (note IS NULL AND stage_from IS NULL). Import rows match that
- * creation shape. Clean-up rows are written by a manager, so they do not count.
+ * SQL condition for a human sales touch: the one rule Sales Home, the sales
+ * board and the lead list share. A touch is a call, visit, text, email or a
+ * one-tap kind, logged by any signed-in person (the owner and managers call
+ * leads too). Creation, import, snooze, sign-up and clean-up rows do not count;
+ * they are recognised by their English and Spanish note text, so keep these
+ * patterns in step with those strings.
  */
 function bakery_sales_touch_where_sql(string $alias = 'a', ?PDO $db = null): string
 {
-    $alias = preg_replace('/[^A-Za-z0-9_]/', '', $alias) ?? 'a';
-    if ($alias === '') {
-        $alias = 'a';
+    if ($alias !== '' && preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $alias) !== 1) {
+        throw new InvalidArgumentException('Invalid activity alias');
     }
-    unset($db);
-    return 'EXISTS ('
-        . 'SELECT 1 FROM users su'
-        . ' INNER JOIN roles sr ON sr.id = su.role_id'
-        . ' WHERE su.id = ' . $alias . ".user_id AND sr.slug = 'sales'"
-        . ') AND NOT (' . $alias . '.note IS NULL AND ' . $alias . '.stage_from IS NULL)';
+    $col = static function (string $name) use ($alias): string {
+        return ($alias !== '' ? $alias . '.' : '') . $name;
+    };
+    $system = [
+        $col('note') . " LIKE 'Merged lead %'",
+        $col('note') . " LIKE 'Se unió el lead %'",
+        $col('note') . " LIKE 'Converted to customer %'",
+        $col('note') . " LIKE 'Convertido al cliente %'",
+        $col('note') . " LIKE 'Sample drop order %'",
+        $col('note') . " LIKE 'Pedido de muestra %'",
+        $col('note') . " LIKE 'Sign-up link made%'",
+        $col('note') . " LIKE 'Enlace de registro creado%'",
+        $col('note') . " LIKE 'Signed up through %'",
+        $col('note') . " LIKE 'Se registró con el enlace %'",
+        $col('note') . " LIKE 'Deliveries confirmed:%'",
+        $col('note') . " LIKE 'Entregas confirmadas:%'",
+        $col('note') . " LIKE 'Snoozed %'",
+        $col('note') . " LIKE 'Pospuesto %'",
+        $col('note') . " LIKE 'sales_home.snooze_note%'",
+        $col('note') . " LIKE 'Zone set to %'",
+        $col('note') . " LIKE 'Zona puesta %'",
+        $col('note') . " LIKE 'Linked to customer %'",
+        $col('note') . " LIKE 'Ligado al cliente %'",
+        $col('note') . " LIKE 'Marked lost:%'",
+        $col('note') . " LIKE 'Marcado perdido:%'",
+        $col('note') . " LIKE 'Archived%'",
+    ];
+    $notSystem = 'NOT (' . implode(' OR ', $system) . ')';
+    $signedIn = $col('user_id') . ' IS NOT NULL';
+    $humanNote = $col('note') . " IS NOT NULL AND " . $col('note') . " <> '' AND " . $notSystem;
+    if ($db !== null && function_exists('column_exists') && column_exists($db, 'lead_activity', 'kind')) {
+        $kinds = "'visit','call','text','email','sample','no_answer','not_interested'";
+        return '(' . $signedIn . ' AND ('
+            . $col('kind') . ' IN (' . $kinds . ')'
+            . ' OR ((' . $col('kind') . " IS NULL OR " . $col('kind') . " = '') AND " . $humanNote . ')'
+            . '))';
+    }
+    return '(' . $signedIn . ' AND ' . $humanNote . ')';
 }
 
 /**

@@ -205,54 +205,12 @@ function bakery_sales_queue_activity_has_kind(PDO $db): bool
 /**
  * SQL that is true for a contact touch on lead_activity alias $alias.
  *
- * A touch is a call, visit, text, email, or a loop 06 one-tap kind, logged
- * by any signed-in person. Creation rows, import rows, snooze rows, and
- * clean-up rows do not count. This is the fallback until
- * bakery_sales_touch_where_sql() from loop 08 is on the branch.
+ * Kept for callers in this file; the rule itself lives in
+ * bakery_sales_touch_where_sql() in includes/sales_leads.php.
  */
 function bakery_sales_queue_touch_sql(PDO $db, string $alias = 'a'): string
 {
-    if ($alias !== '' && preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $alias) !== 1) {
-        throw new InvalidArgumentException('Invalid activity alias');
-    }
-    $col = static function (string $name) use ($alias): string {
-        return ($alias !== '' ? $alias . '.' : '') . $name;
-    };
-    $system = [
-        $col('note') . " LIKE 'Merged lead %'",
-        $col('note') . " LIKE 'Se unió el lead %'",
-        $col('note') . " LIKE 'Converted to customer %'",
-        $col('note') . " LIKE 'Convertido al cliente %'",
-        $col('note') . " LIKE 'Sample drop order %'",
-        $col('note') . " LIKE 'Pedido de muestra %'",
-        $col('note') . " LIKE 'Sign-up link made%'",
-        $col('note') . " LIKE 'Enlace de registro creado%'",
-        $col('note') . " LIKE 'Signed up through %'",
-        $col('note') . " LIKE 'Se registró con el enlace %'",
-        $col('note') . " LIKE 'Deliveries confirmed:%'",
-        $col('note') . " LIKE 'Entregas confirmadas:%'",
-        $col('note') . " LIKE 'Snoozed %'",
-        $col('note') . " LIKE 'Pospuesto %'",
-        $col('note') . " LIKE 'sales_home.snooze_note%'",
-        $col('note') . " LIKE 'Zone set to %'",
-        $col('note') . " LIKE 'Zona puesta %'",
-        $col('note') . " LIKE 'Linked to customer %'",
-        $col('note') . " LIKE 'Ligado al cliente %'",
-        $col('note') . " LIKE 'Marked lost:%'",
-        $col('note') . " LIKE 'Marcado perdido:%'",
-        $col('note') . " LIKE 'Archived%'",
-    ];
-    $notSystem = 'NOT (' . implode(' OR ', $system) . ')';
-    $signedIn = $col('user_id') . ' IS NOT NULL';
-    $humanNote = $col('note') . " IS NOT NULL AND " . $col('note') . " <> '' AND " . $notSystem;
-    if (bakery_sales_queue_activity_has_kind($db)) {
-        $kinds = "'visit','call','text','email','sample','no_answer','not_interested'";
-        return '(' . $signedIn . ' AND ('
-            . $col('kind') . ' IN (' . $kinds . ')'
-            . ' OR ((' . $col('kind') . " IS NULL OR " . $col('kind') . " = '') AND " . $humanNote . ')'
-            . '))';
-    }
-    return '(' . $signedIn . ' AND ' . $humanNote . ')';
+    return bakery_sales_touch_where_sql($alias, $db);
 }
 
 /**
@@ -272,11 +230,7 @@ function bakery_sales_queue_rows(PDO $db, string $today): array
     }
     $horizon = bakery_sales_queue_shift($today, BAKERY_SALES_QUEUE_NEXT_DAYS);
     $joinZone = function_exists('table_exists') && table_exists($db, 'zones');
-    // Loop 08 owns bakery_sales_touch_where_sql(). Until that lands, use the
-    // same contact rule inline. Claude removes this fallback at merge.
-    $touchSql = function_exists('bakery_sales_touch_where_sql')
-        ? bakery_sales_touch_where_sql('a')
-        : bakery_sales_queue_touch_sql($db, 'a');
+    $touchSql = bakery_sales_touch_where_sql('a', $db);
     $sql = 'SELECT l.id, l.external_id, l.customer_name, l.phone, l.contact_channel, l.address,
                    l.neighborhood, l.stage, l.next_action, l.next_action_date, l.zone_id, l.notes'
         . ($joinZone ? ', z.name AS zone_name' : ', NULL AS zone_name')

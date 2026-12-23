@@ -143,19 +143,20 @@ assert_true(bakery_sales_board_is_stale($touches[$staleLeadId] ?? null, $today),
 assert_true(!bakery_sales_board_is_stale($touches[$freshLeadId] ?? null, $today), 'Stale leaves out a lead touched six days ago');
 assert_true(!bakery_sales_board_is_stale($touches[$leadId] ?? null, $today), 'Stale leaves out the cafe touched six days ago');
 $touchSql = bakery_sales_touch_where_sql('a', $db);
-assert_true(strpos($touchSql, "sr.slug = 'sales'") !== false, 'the shared touch rule requires a sales-role user');
-assert_true(strpos($touchSql, 'note IS NULL AND a.stage_from IS NULL') !== false, 'the shared touch rule excludes the creation row');
+assert_true(strpos($touchSql, 'a.user_id IS NOT NULL') !== false, 'the shared touch rule counts any signed-in person');
+assert_true(strpos($touchSql, "Zone set to %") !== false, 'the shared touch rule leaves out clean-up rows');
+assert_true(strpos($touchSql, "sr.slug = 'sales'") === false, 'the shared touch rule does not require the sales role');
 $_SESSION['locale'] = 'en';
 if (function_exists('bakery_locale')) {
     bakery_locale(true);
 }
-assert_eq('Visit', bakery_sales_board_kind_label('visit'), 'an English kind label is readable before the lang key lands');
+assert_eq(bakery_t('sales_touch.kind.visit'), bakery_sales_board_kind_label('visit'), 'an English kind label comes from the lang file');
 assert_true(bakery_sales_board_kind_label('visit') !== 'visit', 'a kind label is not only the raw code');
 $_SESSION['locale'] = 'es';
 if (function_exists('bakery_locale')) {
     bakery_locale(true);
 }
-assert_eq('Visita', bakery_sales_board_kind_label('visit'), 'a Spanish kind label is readable before the lang key lands');
+assert_eq(bakery_t('sales_touch.kind.visit'), bakery_sales_board_kind_label('visit'), 'a Spanish kind label comes from the lang file');
 $_SESSION['locale'] = 'en';
 if (function_exists('bakery_locale')) {
     bakery_locale(true);

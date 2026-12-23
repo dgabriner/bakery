@@ -107,7 +107,7 @@ function bakery_lead_signup_set_check_followup(PDO $db, int $leadId): void
     if ($current !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $current) === 1 && $current >= $today && $current < $target) {
         return;
     }
-    $label = function_exists('bakery_t') ? bakery_t('signup.check_followup') : 'Check sign-up';
+    $label = bakery_t('signup.check_followup');
     $db->prepare('UPDATE leads SET next_action = ?, next_action_date = ? WHERE id = ?')
         ->execute([$label, $target, $leadId]);
 }
