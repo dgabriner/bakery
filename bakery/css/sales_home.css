@@ -504,6 +504,153 @@
   }
 }
 
+/* Today's plan and My stores (loop 07). Phone first, 44px taps. */
+.sales-home__banner {
+  background: #e7f6ee;
+  border-radius: 12px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin: 0 0 1rem;
+  padding: 0.75rem 0.9rem;
+}
+
+.sales-queue,
+.sales-stores {
+  margin: 0 0 1.5rem;
+}
+
+.sales-queue__group {
+  margin: 0 0 1.25rem;
+}
+
+.sales-queue__zone h3 {
+  font-size: 1.1rem;
+  margin: 0.4rem 0 0.45rem;
+}
+
+.sales-queue__route a,
+.sales-queue__name,
+.sales-stores__link {
+  align-items: center;
+  display: inline-flex;
+  min-height: var(--sf-touch-min, 44px);
+}
+
+.sales-queue__route a {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.sales-queue__list,
+.sales-stores__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sales-queue__row,
+.sales-stores__row {
+  background: #fff;
+  border: 1px solid var(--sf-border, #e8dcc5);
+  border-radius: 14px;
+  margin: 0 0 0.7rem;
+  padding: 0.85rem 0.9rem;
+}
+
+.sales-queue__name {
+  color: inherit;
+  font-size: 1.2rem;
+  text-decoration: none;
+}
+
+.sales-queue__meta,
+.sales-stores__link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.7rem;
+}
+
+.sales-queue__meta,
+.sales-queue__note,
+.sales-queue__long-count {
+  font-size: 1.02rem;
+  margin: 0.25rem 0;
+}
+
+.sales-queue__chip {
+  background: #fff4ca;
+  border-radius: 999px;
+  font-weight: 700;
+  padding: 0.15rem 0.55rem;
+}
+
+.sales-queue__actions {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: 1fr 1fr;
+  margin-top: 0.65rem;
+}
+
+.sales-queue__btn,
+.sales-queue__snooze button {
+  align-items: center;
+  border-radius: 14px;
+  display: flex;
+  font-size: 1.15rem;
+  font-weight: 700;
+  justify-content: center;
+  min-height: 52px;
+  padding: 0.55rem 0.7rem;
+  text-decoration: none;
+}
+
+.sales-queue__btn--call {
+  background: var(--sf-primary, #206e44);
+  color: #fff;
+}
+
+.sales-queue__btn--maps {
+  background: #fff;
+  border: 2px solid var(--sf-primary, #206e44);
+  color: var(--sf-primary, #206e44);
+}
+
+.sales-queue__snooze {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.sales-queue__snooze button {
+  background: #fff;
+  border: 2px solid var(--sf-border, #d8b299);
+  color: inherit;
+  cursor: pointer;
+  width: 100%;
+}
+
+.sales-stores__link {
+  color: inherit;
+  flex-direction: column;
+  align-items: flex-start;
+  text-decoration: none;
+}
+
+.sales-stores__status {
+  font-weight: 700;
+}
+
+.sales-stores__row[data-store-status="lapsed"] {
+  border-color: #b94f09;
+}
+
+.sales-stores__row[data-store-status="shrinking"] {
+  border-color: #c48a12;
+}
+
+.sales-stores__row[data-store-status="growing"] {
+  border-color: var(--sf-primary, #206e44);
+}
+
 /* Driver per delivery day on the sign-up confirm (#231). */
 .sales-signup__routes {
   border: 0;
