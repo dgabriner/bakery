@@ -695,7 +695,10 @@ bakery_pan_carry_forward_day($db, $staleDay);
 $assert($assignmentCount($staleAsked, $staleNext) === 0, 'a later carry run ignores the expired request');
 $freshDay = '2026-11-26';
 $freshAsked = $insertCustomer('Fresh Asked');
-$freshStop = $insertStop($freshAsked, $freshDay, $driver, 1, $panId, 4, 2.25, 'pending');
+// Slot 31, not 1: which days count as sell days depends on what the earlier
+// suites left in the database (they write relative to today), so an earlier
+// carry can already hold a low slot on this date. Nothing here checks slots.
+$freshStop = $insertStop($freshAsked, $freshDay, $driver, 31, $panId, 4, 2.25, 'pending');
 bakery_pan_carry_manager_request($db, (int)$freshStop['assignment_id'], 1);
 bakery_pan_carry_expire_requests($db, '2026-11-25');
 $assert((string)(bakery_pan_carry_find($db, $freshDay, $freshAsked)['outcome'] ?? '') === 'requested', 'a request whose target day is still ahead stays requested');
@@ -760,7 +763,8 @@ $creditPanId = (int)$db->lastInsertId();
 $creditDay = '2026-11-26';
 $creditNext = bakery_pan_carry_next_service_date($db, $creditDay);
 $creditStore = $insertCustomer('Credit Carry');
-$creditStop = $insertStop($creditStore, $creditDay, $driver, 8, $panId, 4, 2.25, 'failed');
+// Slot 38 for the same reason as the fresh request above.
+$creditStop = $insertStop($creditStore, $creditDay, $driver, 38, $panId, 4, 2.25, 'failed');
 $creditInsert = 'INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total';
 $creditValues = 'VALUES (?, ?, ?, ?, ?';
 $creditParams = [(int)$creditStop['order_id'], $creditPanId, 2, 2.25, 4.50];
