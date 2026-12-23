@@ -134,8 +134,9 @@ $codeDescribedBy = $error !== '' ? ' aria-invalid="true" aria-describedby="login
 <body class="login-body">
 <?php if (defined('IS_STAGING') && IS_STAGING): ?>
   <div class="local-env-banner staging-env-banner" role="alert">
-    <?php // Signed-out visitors see that this is Staging, not which database it uses. ?>
-    <?php echo htmlspecialchars(bakery_t('env.staging_plain')); ?>
+    <?php // Signed-out visitors see Staging and its database name (the deploy smoke
+          // check reads it), never the database host. ?>
+    <?php echo htmlspecialchars(bakery_t('env.staging_db', ['db' => defined('DB_NAME') ? DB_NAME : 'unknown'])); ?>
   </div>
 <?php endif; ?>
   <main class="login-shell">
