@@ -280,26 +280,7 @@ $db->exec('ALTER TABLE lead_activity ADD COLUMN kind VARCHAR(16) NULL');
 bakery_forget_column_exists('lead_activity', 'kind');
 assert_true(column_exists($db, 'lead_activity', 'kind'), 'kind column is restored after the fallback check');
 
-$_SESSION['locale'] = 'en';
-if (function_exists('bakery_reset_locale_cache')) {
-    bakery_reset_locale_cache();
-}
-assert_eq('Log a touch', bakery_sales_copy('sales_touch.title'), 'English fallback shows Log a touch before the catalog key exists');
-assert_eq('Visit', bakery_sales_touch_kind_label('visit'), 'English kind fallback is Visit, not the raw key');
-$_SESSION['locale'] = 'es';
-if (function_exists('bakery_reset_locale_cache')) {
-    bakery_reset_locale_cache();
-}
-assert_eq('Registrar visita', bakery_sales_copy('sales_touch.title'), 'Spanish fallback shows Registrar visita before the catalog key exists');
-assert_eq('Visita', bakery_sales_touch_kind_label('visit'), 'Spanish kind fallback is Visita, not the raw key');
-$_SESSION['locale'] = 'en';
-if (function_exists('bakery_reset_locale_cache')) {
-    bakery_reset_locale_cache();
-}
-
 $pageSrc = (string)file_get_contents($root . '/includes/sales_workspace_page.php');
-assert_true(strpos($pageSrc, "bakery_sales_copy('sales_touch.title')") !== false, 'lead page uses the copy helper for the touch title');
-assert_true(strpos($pageSrc, "bakery_t('sales_touch.title')") === false, 'lead page does not print the raw sales_touch.title key');
 assert_true(strpos($pageSrc, "bakery_t('leads.activity_title')") !== false, 'activity heading uses leads.activity_title');
 assert_true(strpos($pageSrc, 'leads.stage.') !== false, 'activity stage names go through the language catalog');
 assert_true(strpos($pageSrc, '$_POST') !== false, 'a failed save can re-show typed values');

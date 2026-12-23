@@ -12,134 +12,6 @@ if (!defined('ACCESS_ALLOWED')) {
 
 require_once __DIR__ . '/sales_leads.php';
 
-/**
- * Catalog text when the integrator has added the key; otherwise English or
- * Spanish fallbacks so the lead page does not print raw keys.
- *
- * @param array<string, scalar|null> $params
- */
-function bakery_sales_copy(string $key, array $params = []): string
-{
-    $locale = (function_exists('bakery_locale') && bakery_locale() === 'es') ? 'es' : 'en';
-    $text = '';
-    if (function_exists('bakery_load_lang_catalog')) {
-        $catalog = bakery_load_lang_catalog($locale);
-        $text = trim((string)($catalog[$key] ?? ''));
-        if ($text === '' && $locale !== 'en') {
-            $text = trim((string)(bakery_load_lang_catalog('en')[$key] ?? ''));
-        }
-    } elseif (function_exists('bakery_t')) {
-        $translated = bakery_t($key);
-        if ($translated !== $key) {
-            $text = $translated;
-        }
-    }
-    if ($text === '') {
-        $fallbacks = bakery_sales_copy_fallbacks();
-        $text = (string)($fallbacks[$locale][$key] ?? $fallbacks['en'][$key] ?? $key);
-    }
-    foreach ($params as $name => $value) {
-        $token = ltrim((string)$name, ':');
-        if ($token !== '') {
-            $text = str_replace(':' . $token, (string)$value, $text);
-        }
-    }
-    return $text;
-}
-
-/**
- * @return array{en:array<string,string>,es:array<string,string>}
- */
-function bakery_sales_copy_fallbacks(): array
-{
-    return [
-        'en' => [
-            'sales_detail.contact_person' => 'Contact person',
-            'sales_touch.open_duplicate' => 'Open the other lead',
-            'sales_touch.open_customer' => 'Open customer',
-            'sales_touch.reach' => 'Reach them',
-            'sales_touch.call' => 'Call',
-            'sales_touch.text' => 'Text',
-            'sales_touch.add_phone' => 'Add phone',
-            'sales_touch.add_address' => 'Add address',
-            'sales_touch.directions' => 'Directions',
-            'sales_touch.title' => 'Log a touch',
-            'sales_touch.kind.visit' => 'Visit',
-            'sales_touch.kind.call' => 'Call',
-            'sales_touch.kind.text' => 'Text',
-            'sales_touch.kind.sample' => 'Sample left',
-            'sales_touch.kind.no_answer' => 'No answer',
-            'sales_touch.kind.not_interested' => 'Not interested',
-            'sales_touch.note' => 'Note (optional)',
-            'sales_touch.when' => 'When',
-            'sales_touch.followup' => 'Next follow-up',
-            'sales_touch.follow_tomorrow' => 'Tomorrow',
-            'sales_touch.follow_plus3' => '+3 days',
-            'sales_touch.follow_next_week' => 'Next week',
-            'sales_touch.follow_plus2w' => '+2 weeks',
-            'sales_touch.follow_pick' => 'Pick a date',
-            'sales_touch.stage_optional' => 'Stage (optional)',
-            'sales_touch.stage_keep' => 'Keep current stage',
-            'sales_touch.linked_won' => 'This lead is already a customer and stays in Won.',
-            'sales_touch.save' => 'Save touch',
-            'sales_touch.saved' => 'Saved',
-            'sales_touch.error.followup_required' => 'Pick the next follow-up.',
-            'sales_touch.error.bad_kind' => 'Pick what happened.',
-            'signup.chip_sent' => 'Sent',
-            'signup.chip_opened' => 'Opened',
-            'signup.chip_signed_up' => 'Signed up',
-            'signup.chip_expired' => 'Expired',
-            'signup.link_language' => 'Language for the link and text',
-            'signup.lang_en' => 'English',
-            'signup.lang_es' => 'Español',
-            'signup.send_again' => 'Send again',
-            'signup.check_followup' => 'Check sign-up',
-        ],
-        'es' => [
-            'sales_detail.contact_person' => 'Persona de contacto',
-            'sales_touch.open_duplicate' => 'Abrir el otro prospecto',
-            'sales_touch.open_customer' => 'Abrir cliente',
-            'sales_touch.reach' => 'Contactar',
-            'sales_touch.call' => 'Llamar',
-            'sales_touch.text' => 'Mensaje',
-            'sales_touch.add_phone' => 'Agregar teléfono',
-            'sales_touch.add_address' => 'Agregar dirección',
-            'sales_touch.directions' => 'Cómo llegar',
-            'sales_touch.title' => 'Registrar visita',
-            'sales_touch.kind.visit' => 'Visita',
-            'sales_touch.kind.call' => 'Llamada',
-            'sales_touch.kind.text' => 'Mensaje',
-            'sales_touch.kind.sample' => 'Dejé muestra',
-            'sales_touch.kind.no_answer' => 'No contestó',
-            'sales_touch.kind.not_interested' => 'No le interesa',
-            'sales_touch.note' => 'Nota (opcional)',
-            'sales_touch.when' => 'Cuándo',
-            'sales_touch.followup' => 'Próximo seguimiento',
-            'sales_touch.follow_tomorrow' => 'Mañana',
-            'sales_touch.follow_plus3' => '+3 días',
-            'sales_touch.follow_next_week' => 'La próxima semana',
-            'sales_touch.follow_plus2w' => '+2 semanas',
-            'sales_touch.follow_pick' => 'Elegir fecha',
-            'sales_touch.stage_optional' => 'Etapa (opcional)',
-            'sales_touch.stage_keep' => 'Dejar la etapa actual',
-            'sales_touch.linked_won' => 'Este prospecto ya es cliente y se queda en Ganado.',
-            'sales_touch.save' => 'Guardar',
-            'sales_touch.saved' => 'Guardado',
-            'sales_touch.error.followup_required' => 'Elija el próximo seguimiento.',
-            'sales_touch.error.bad_kind' => 'Elija qué pasó.',
-            'signup.chip_sent' => 'Enviado',
-            'signup.chip_opened' => 'Abierto',
-            'signup.chip_signed_up' => 'Se registró',
-            'signup.chip_expired' => 'Venció',
-            'signup.link_language' => 'Idioma del enlace y del mensaje',
-            'signup.lang_en' => 'English',
-            'signup.lang_es' => 'Español',
-            'signup.send_again' => 'Enviar de nuevo',
-            'signup.check_followup' => 'Revisar registro',
-        ],
-    ];
-}
-
 /** @return list<string> */
 function bakery_sales_touch_kinds(): array
 {
@@ -153,7 +25,9 @@ function bakery_sales_touch_kind_ready(PDO $db): bool
 
 function bakery_sales_touch_kind_label(string $kind): string
 {
-    return bakery_sales_copy('sales_touch.kind.' . $kind);
+    $key = 'sales_touch.kind.' . $kind;
+    $text = function_exists('bakery_t') ? bakery_t($key) : $kind;
+    return $text === $key ? $kind : $text;
 }
 
 /**

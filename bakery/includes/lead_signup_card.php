@@ -118,7 +118,7 @@ function bakery_lead_signup_card_html(PDO $db, array $lead, array $options = [])
         'confirmed' => 'signup.chip_signed_up',
     ];
     if (isset($chipKey[$state])) {
-        $html .= '<p class="sales-signup__chip" data-signup-chip="' . $h($state) . '">' . $h(bakery_sales_copy($chipKey[$state])) . '</p>';
+        $html .= '<p class="sales-signup__chip" data-signup-chip="' . $h($state) . '">' . $h(bakery_t($chipKey[$state])) . '</p>';
     }
     $html .= '<p class="sales-signup__state" data-signup-state-text>' . $h(bakery_lead_signup_state_text($status)) . '</p>';
 
@@ -165,13 +165,13 @@ function bakery_lead_signup_card_html(PDO $db, array $lead, array $options = [])
         $html .= bakery_csrf_field();
         $html .= '<input type="hidden" name="action" value="signup_link">';
         $html .= '<input type="hidden" name="internal_id" value="' . $leadId . '">';
-        $html .= '<fieldset class="sales-signup__lang"><legend>' . $h(bakery_sales_copy('signup.link_language')) . '</legend>';
+        $html .= '<fieldset class="sales-signup__lang"><legend>' . $h(bakery_t('signup.link_language')) . '</legend>';
         $defaultLang = (function_exists('bakery_locale') && bakery_locale() === 'es') ? 'es' : 'en';
-        $html .= '<label><input type="radio" name="signup_lang" value="en"' . ($defaultLang === 'en' ? ' checked' : '') . '> ' . $h(bakery_sales_copy('signup.lang_en')) . '</label>';
-        $html .= '<label><input type="radio" name="signup_lang" value="es"' . ($defaultLang === 'es' ? ' checked' : '') . '> ' . $h(bakery_sales_copy('signup.lang_es')) . '</label>';
+        $html .= '<label><input type="radio" name="signup_lang" value="en"' . ($defaultLang === 'en' ? ' checked' : '') . '> ' . $h(bakery_t('signup.lang_en')) . '</label>';
+        $html .= '<label><input type="radio" name="signup_lang" value="es"' . ($defaultLang === 'es' ? ' checked' : '') . '> ' . $h(bakery_t('signup.lang_es')) . '</label>';
         $html .= '</fieldset>';
         $label = ($token !== '' || in_array($state, ['sent', 'opened', 'expired'], true))
-            ? bakery_sales_copy('signup.send_again')
+            ? bakery_t('signup.send_again')
             : bakery_t('signup.make_link');
         $html .= '<button type="submit" class="sales-signup__make-btn' . ($token !== '' ? ' is-secondary' : '') . '">' . $h($label) . '</button>';
         $html .= '</form>';

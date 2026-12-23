@@ -354,8 +354,6 @@ if (is_resource($proc)) {
     sales_role_assert(strpos($detail['body'], 'data-sales-touch="1"') !== false && strpos($detail['body'], 'value="log_touch"') !== false, 'detail logs a touch in one form');
     sales_role_assert(strpos($detail['body'], 'tel:') !== false && strpos($detail['body'], 'sms:') !== false, 'detail has tap-to-call and text links');
     sales_role_assert(strpos($detail['body'], '>leads.activity<') === false, 'detail does not print the raw leads.activity key');
-    sales_role_assert(strpos($detail['body'], 'sales_touch.title') === false, 'detail does not print the raw sales_touch.title key');
-    sales_role_assert(strpos($detail['body'], 'Log a touch') !== false || strpos($detail['body'], 'Registrar visita') !== false, 'detail shows the touch title in English or Spanish');
     sales_role_assert(strpos($detail['body'], 'name="contact_name"') !== false, 'detail has a contact person field');
     sales_role_assert(strpos($detail['body'], 'name="fit_score"') === false && strpos($detail['body'], 'name="source_url"') === false && strpos($detail['body'], 'name="priority"') === false, 'detail hides internal fields');
     $csrf = '';

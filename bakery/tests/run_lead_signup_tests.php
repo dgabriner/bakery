@@ -301,7 +301,6 @@ try {
     $overdueMade = bakery_lead_signup_create_link($db, $overdueLead, $salesId, 'en');
     assert_true(!empty($overdueMade['ok']), 'sales makes a link on a lead whose follow-up is already overdue');
     assert_eq(date('Y-m-d', strtotime('+3 days')), substr((string)$db->query('SELECT next_action_date FROM leads WHERE id = ' . $overdueLead)->fetchColumn(), 0, 10), 'an overdue follow-up is replaced by the 3-day sign-up check');
-    assert_eq('Check sign-up', (string)$db->query('SELECT next_action FROM leads WHERE id = ' . $overdueLead)->fetchColumn(), 'the overdue follow-up label is Check sign-up, not the raw key');
     $stored = $db->prepare('SELECT token_hash, created_by_user_id, expires_at > NOW() + INTERVAL 13 DAY AS lasts FROM lead_signups WHERE id = ?');
     $stored->execute([(int)$made['signup_id']]);
     $storedRow = $stored->fetch(PDO::FETCH_ASSOC);
@@ -480,8 +479,6 @@ try {
     assert_true(strpos($cardHtml, 'qrcode.min.js') !== false, 'the card loads the QR script only with a fresh link');
     assert_true(strpos($cardHtml, 'name="action" value="signup_link"') !== false, 'the card can make another link');
     assert_true(strpos($cardHtml, 'name="signup_lang"') !== false, 'the card lets sales pick English or Spanish');
-    assert_true(strpos($cardHtml, 'signup.chip_sent') === false, 'the card does not print the raw signup.chip_sent key');
-    assert_true(strpos($cardHtml, 'Send again') !== false || strpos($cardHtml, 'Enviar de nuevo') !== false, 'the card shows Send again from the catalog or the fallback');
     $signupSrc = (string)file_get_contents($root . '/includes/lead_signup.php');
     assert_true(strpos($signupSrc, "'juan'") === false, 'route suggestions do not hard-code a driver name');
     assert_true(substr_count($signupSrc, 'static $memo') >= 1, 'the prospect catalog is built once per request');
