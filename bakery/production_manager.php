@@ -11,6 +11,7 @@ require_once 'includes/production_day_crew.php';
 require_once 'includes/baker_mix.php';
 require_once 'includes/production_manager_print.php';
 require_once 'includes/production_workflow_strip.php';
+if (in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true) && function_exists('bakery_demand_review_memo_enable')) { bakery_demand_review_memo_enable(); }
 
 $selectedDate = bakery_pmd_resolve_bake_date((string)($_GET['date'] ?? ''));
 $view = bakery_pmd_resolve_view((string)($_GET['view'] ?? 'batches'));

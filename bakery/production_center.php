@@ -14,6 +14,7 @@ require_once 'includes/operational_exceptions.php';
 require_once 'includes/product_pack_yields.php';
 require_once 'includes/schema_sql.php';
 require_once 'includes/production_center_actions.php';
+if (in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true) && function_exists('bakery_demand_review_memo_enable')) { bakery_demand_review_memo_enable(); }
 
 /**
  * Status flags for a product/day row. Arithmetic helpers stay next to the row builder.

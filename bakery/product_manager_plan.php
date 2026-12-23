@@ -8,6 +8,7 @@ require_once 'includes/config.php';
 require_once 'includes/database.php';
 require_once 'includes/product_manager_plan.php';
 require_once 'includes/production_workflow_strip.php';
+if (in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true) && function_exists('bakery_demand_review_memo_enable')) { bakery_demand_review_memo_enable(); }
 
 $deliveryDate = bakery_product_manager_plan_resolve_date((string)($_GET['date'] ?? ''));
 $familyFilter = bakery_product_manager_plan_normalize_family((string)($_GET['family'] ?? 'daily'));
