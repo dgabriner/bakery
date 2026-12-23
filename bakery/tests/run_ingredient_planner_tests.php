@@ -7,15 +7,18 @@
 define('ACCESS_ALLOWED', true);
 
 $root = dirname(__DIR__);
-require_once $root . '/includes/env_loader.php';
-$envPath = $root . '/.env';
-if (is_readable($envPath)) {
-    bakery_load_env_file($envPath);
-}
+require_once $root . '/tests/isolate_test_db.php';
 require_once $root . '/includes/config.php';
 require_once $root . '/includes/database.php';
+require_once $root . '/includes/test_target_guard.php';
 require_once $root . '/includes/ingredient_units.php';
 require_once $root . '/includes/ingredient_requirements.php';
+require_once $root . '/includes/formula_structure.php';
+require_once $root . '/includes/production_cadence.php';
+
+$db = check_mysql_connection();
+bakery_assert_local_test_target($db);
+$GLOBALS['db'] = $db;
 
 $GLOBALS['TEST_PASS'] = 0;
 $GLOBALS['TEST_FAIL'] = 0;
@@ -128,8 +131,80 @@ assert_float_near(26355.5, (float)$row['shortage_grams'], 'shortage grams', 1.0)
 assert_true(strpos((string)$row['suggested_purchase'], '×') !== false, 'package-based purchase suggestion');
 
 echo "\n=== Default source ===\n";
-assert_eq('plan', bakery_ingredient_requirements_resolve_source(null), 'default source is plan');
-assert_eq('plan', bakery_ingredient_requirements_resolve_source(''), 'empty resolves to plan');
+assert_eq('bake', bakery_ingredient_requirements_resolve_source(null), 'default source is the bake list');
+assert_eq('bake', bakery_ingredient_requirements_resolve_source(''), 'empty resolves to the bake list');
+assert_eq('plan', bakery_ingredient_requirements_resolve_source('plan'), 'saved drafts stay available as a secondary source');
+
+echo "\n=== Canonical piece grams: 100 conchas ===\n";
+$conchaProducts = [[
+    'product_id' => 90,
+    'product_name' => 'Concha',
+    'quantity' => 100,
+    'weight_grams' => 60,
+    'dough_type_id' => 90,
+    'dough_type_name' => 'Concha dough',
+    'standard_batch_dough_grams' => null,
+    'demand_quantity' => 100,
+    'quantity_basis' => 'bake_list',
+    'plan_vs_demand_delta' => 0,
+]];
+$conchaFormulas = [
+    90 => [
+        ['ingredient_id' => 11, 'ingredient_name' => 'Flour', 'unit' => 'kg', 'percentage' => 50.0],
+        ['ingredient_id' => 12, 'ingredient_name' => 'Sugar', 'unit' => 'kg', 'percentage' => 20.0],
+    ],
+];
+$conchaPiece = bakery_formula_product_piece_grams($conchaFormulas[90], [], [], 60.0);
+$pieceFlour = null;
+$pieceSugar = null;
+foreach ($conchaPiece['ingredients'] as $line) {
+    if ((int)$line['ingredient_id'] === 11) {
+        $pieceFlour = (float)$line['grams'];
+    }
+    if ((int)$line['ingredient_id'] === 12) {
+        $pieceSugar = (float)$line['grams'];
+    }
+}
+assert_float_near(42.857142, $pieceFlour, 'one 60 g concha uses 42.857 g flour at 50/70', 0.001);
+assert_float_near(17.142857, $pieceSugar, 'one 60 g concha uses 17.143 g sugar at 20/70', 0.001);
+$conchaExploded = bakery_ingredient_requirements_explode($conchaProducts, $conchaFormulas);
+$conchaFlour = null;
+$conchaSugar = null;
+foreach ($conchaExploded['ingredients'] as $row) {
+    if ((int)$row['ingredient_id'] === 11) {
+        $conchaFlour = $row;
+    }
+    if ((int)$row['ingredient_id'] === 12) {
+        $conchaSugar = $row;
+    }
+}
+assert_float_near(4285.714, (float)$conchaFlour['required_grams'], '100 conchas need 4285.714 g flour', 0.01);
+assert_float_near(1714.286, (float)$conchaSugar['required_grams'], '100 conchas need 1714.286 g sugar', 0.01);
+assert_float_near($pieceFlour * 100, (float)$conchaFlour['required_grams'], 'planner flour total matches canonical piece grams × 100', 0.01);
+assert_float_near($pieceSugar * 100, (float)$conchaSugar['required_grams'], 'planner sugar total matches canonical piece grams × 100', 0.01);
+
+echo "\n=== Volume conversion ===\n";
+$milkGalGrams = 8.6 * BAKERY_GRAMS_PER_LB;
+assert_float_near($milkGalGrams, bakery_ingredient_quantity_to_grams(1, 'gal', 'Whole Milk'), '1 gallon of milk uses the 8.6 lb/gal density', 0.001);
+assert_float_near($milkGalGrams / 4.0, bakery_ingredient_quantity_to_grams(1, 'qt', 'Whole Milk'), '1 quart of milk is a quarter gallon', 0.001);
+assert_float_near($milkGalGrams / BAKERY_LITRES_PER_US_GALLON, bakery_ingredient_quantity_to_grams(1, 'L', 'Whole Milk'), '1 litre of milk uses the same density', 0.01);
+assert_true(bakery_ingredient_quantity_to_grams(1, 'gal', 'House Glaze') === null, 'a liquid with no named density does not convert');
+assert_true(!bakery_ingredient_stock_unit_comparable('gal', 'House Glaze'), 'unknown liquid gallon is not comparable');
+assert_true(bakery_ingredient_stock_unit_comparable('gal', 'Whole Milk'), 'milk gallons are comparable');
+
+echo "\n=== Demand labels ===\n";
+assert_eq(bakery_t('ingredient_planner.demand_dated'), bakery_ingredient_requirements_demand_mode_label('dated'), 'dated mode uses the dated lang key');
+assert_eq(bakery_t('ingredient_planner.demand_merged'), bakery_ingredient_requirements_demand_mode_label('merged'), 'merged mode uses the merged lang key');
+assert_eq(bakery_t('ingredient_planner.demand_standing'), bakery_ingredient_requirements_demand_mode_label('standing'), 'standing mode uses the standing lang key');
+assert_true(bakery_ingredient_requirements_demand_mode_label('dated') !== bakery_ingredient_requirements_demand_mode_label('standing'), 'dated and standing labels differ');
+$plannerPage = (string)file_get_contents($root . '/ingredient_requirements.php');
+assert_true(strpos($plannerPage, "demand_mode'] === 'daily_orders'") === false, 'planner no longer tests the unused daily_orders mode');
+assert_true(strpos($plannerPage, 'bakery_ingredient_requirements_demand_mode_label') !== false, 'planner uses the demand-mode label helper');
+
+echo "\n=== Run-out estimate ===\n";
+assert_eq(3, bakery_ingredient_run_out_day(10000.0, [4000.0, 4000.0, 4000.0, 4000.0]), '10 kg on hand and 4 kg/day runs out on day 3');
+assert_eq(null, bakery_ingredient_run_out_day(10000.0, [1000.0, 1000.0, 1000.0]), 'stock that lasts the horizon has no run-out day');
+assert_eq(null, bakery_ingredient_run_out_day(null, [4000.0, 4000.0]), 'incomparable on-hand has no run-out day');
 
 echo "\n=== Purchase notes (Mission 63A) ===\n";
 require_once $root . '/includes/ingredient_purchase_notes.php';
@@ -150,8 +225,220 @@ assert_eq(1, count($unmarked), 'only unmarked needed ingredients surface');
 assert_eq(1, (int)$unmarked[0]['ingredient_id'], 'flour remains unmarked');
 $plannerPage = (string)file_get_contents($root . '/ingredient_requirements.php');
 assert_true(strpos($plannerPage, 'save_purchase_note') !== false, 'planner can save purchase notes');
+assert_true(strpos($plannerPage, 'bakery_ui_h(') !== false, 'planner escapes with the shared UI helper');
+assert_true(strpos($plannerPage, 'bakery_ui_script_tag()') !== false, 'planner loads the shared UI script');
+assert_true(strpos((string)file_get_contents($root . '/includes/ingredient_requirements.php'), 'bakery_formula_product_piece_grams') !== false, 'planner uses the canonical piece-grams function');
+assert_true(strpos((string)file_get_contents($root . '/includes/ingredient_requirements.php'), 'bakery_production_bake_list') !== false, 'planner calls the bake list');
 $pcPage = (string)file_get_contents($root . '/production_center.php');
 assert_true(strpos($pcPage, 'ingredient_unmarked_chip') !== false, 'Production Center shows unmarked ingredient chip');
+
+echo "\n=== Bake-list plan usage fixture ===\n";
+$fixture = [
+    'dough' => 9101,
+    'product' => 9101,
+    'flour' => 9101,
+    'sugar' => 9102,
+    'customer' => 1,
+    'milk' => 9103,
+];
+$cleanup = static function () use ($db, $fixture): void {
+    $db->prepare('DELETE FROM standing_orders WHERE product_id = ?')->execute([$fixture['product']]);
+    $db->prepare('DELETE FROM formula_ingredients WHERE dough_type_id = ?')->execute([$fixture['dough']]);
+    $db->prepare('DELETE FROM products WHERE id = ?')->execute([$fixture['product']]);
+    $db->prepare('DELETE FROM dough_types WHERE id = ?')->execute([$fixture['dough']]);
+    $db->prepare('DELETE FROM ingredients WHERE id IN (?, ?, ?)')->execute([$fixture['flour'], $fixture['sugar'], $fixture['milk']]);
+    if (function_exists('bakery_production_make_ahead_forget')) {
+        bakery_production_make_ahead_forget();
+    }
+    if (function_exists('bakery_ingredient_bake_list_forget')) {
+        bakery_ingredient_bake_list_forget();
+    }
+};
+$cleanup();
+try {
+$db->prepare('INSERT INTO ingredients (id, name, description, is_active, unit, quantity_on_hand) VALUES (?, ?, ?, 1, ?, ?)')
+    ->execute([$fixture['flour'], 'Planner Flour', 'loop 15 fixture', 'kg', 10]);
+$db->prepare('INSERT INTO ingredients (id, name, description, is_active, unit, quantity_on_hand) VALUES (?, ?, ?, 1, ?, ?)')
+    ->execute([$fixture['sugar'], 'Planner Sugar', 'loop 15 fixture', 'kg', 10]);
+$db->prepare('INSERT INTO dough_types (id, name, description, product_line_id) VALUES (?, ?, ?, 2)')
+    ->execute([$fixture['dough'], 'Planner Concha Dough', 'loop 15 fixture']);
+$productSql = 'INSERT INTO products (id, name, dough_type_id, price, weight_grams, description,
+  default_quantity_monday, default_quantity_tuesday, default_quantity_wednesday,
+  default_quantity_thursday, default_quantity_friday, default_quantity_saturday, default_quantity_sunday';
+$productVals = [$fixture['product'], 'Planner Concha', $fixture['dough'], 2.25, 60, 'loop 15 fixture', 0, 0, 0, 0, 0, 0, 0];
+if (column_exists($db, 'products', 'make_ahead_days')) {
+    $productSql .= ', make_ahead_days) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+    $productVals[] = 0;
+} else {
+    $productSql .= ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+}
+$db->prepare($productSql)->execute($productVals);
+$db->prepare('INSERT INTO formula_ingredients (dough_type_id, ingredient_id, percentage) VALUES (?, ?, ?), (?, ?, ?)')
+    ->execute([$fixture['dough'], $fixture['flour'], 50.0, $fixture['dough'], $fixture['sugar'], 20.0]);
+
+$bakeDate = '2026-12-23';
+$weekday = bakery_standing_day_from_date($bakeDate);
+$db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)')
+    ->execute([$fixture['customer'], $fixture['product'], $weekday, 100]);
+bakery_ingredient_bake_list_forget();
+
+$usage = bakery_ingredient_plan_usage($db, [$bakeDate]);
+$usageFlour = $usage['ingredients'][$fixture['flour']] ?? null;
+$usageSugar = $usage['ingredients'][$fixture['sugar']] ?? null;
+assert_true($usageFlour !== null, 'plan usage includes fixture flour');
+assert_true($usageSugar !== null, 'plan usage includes fixture sugar');
+assert_float_near(4285.714, (float)$usageFlour['by_date'][$bakeDate], 'bake-list usage: 100 conchas → 4285.714 g flour', 0.05);
+assert_float_near(1714.286, (float)$usageSugar['by_date'][$bakeDate], 'bake-list usage: 100 conchas → 1714.286 g sugar', 0.05);
+$bakeList = bakery_production_bake_list($db, $bakeDate);
+$fixtureBakeQty = 0;
+foreach ($bakeList['items'] as $item) {
+    if ((int)$item['product_id'] === $fixture['product']) {
+        $fixtureBakeQty = (int)$item['bake_quantity'];
+    }
+}
+assert_eq(100, $fixtureBakeQty, 'bake list counts 100 fixture conchas');
+$bakePlan = bakery_ingredient_requirements_build($db, $bakeDate, 'bake');
+$fixtureRow = null;
+foreach ($bakePlan['production_rows'] as $row) {
+    if ((int)$row['product_id'] === $fixture['product']) {
+        $fixtureRow = $row;
+        break;
+    }
+}
+assert_true($fixtureRow !== null, 'bake planner includes the fixture concha');
+assert_eq(100, (int)$fixtureRow['planned_quantity'], 'planner bake row shows 100 conchas');
+assert_eq(100 - (int)$fixtureRow['demand_quantity'], (int)$fixtureRow['plan_vs_demand_delta'], 'bake minus demand uses the bake quantity, not the saved draft');
+
+echo "\n=== Make-ahead pooled once ===\n";
+if (!column_exists($db, 'products', 'make_ahead_days')) {
+    assert_true(false, 'make_ahead_days column is required for the pooled-bake test');
+} else {
+    $db->prepare('DELETE FROM standing_orders WHERE product_id = ?')->execute([$fixture['product']]);
+    $db->prepare('UPDATE products SET make_ahead_days = 2 WHERE id = ?')->execute([$fixture['product']]);
+    bakery_production_make_ahead_forget();
+    bakery_ingredient_bake_list_forget();
+
+    $friday = '2026-12-25';
+    $window = bakery_production_make_ahead_window(2, $friday);
+    assert_true(is_array($window), 'make-ahead window exists for the Friday fixture date');
+    $cover = $window['cover_dates'];
+    $qtyByDate = [];
+    $pooled = 0;
+    foreach ($cover as $coverDate) {
+        $qty = 10 + (int)date('N', strtotime($coverDate));
+        $qtyByDate[$coverDate] = $qty;
+        $pooled += $qty;
+        $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)')
+            ->execute([$fixture['customer'], $fixture['product'], bakery_standing_day_from_date($coverDate), $qty]);
+    }
+    bakery_ingredient_bake_list_forget();
+    $first = $cover[0];
+    $firstBake = bakery_production_bake_list($db, $first);
+    $pooledBake = 0;
+    foreach ($firstBake['items'] as $item) {
+        if ((int)$item['product_id'] === $fixture['product']) {
+            $pooledBake = (int)$item['bake_quantity'];
+        }
+    }
+    assert_true($pooledBake > 0, 'first covered day bake list carries a pooled quantity');
+    $naive = 0;
+    foreach ($cover as $coverDate) {
+        $dayBake = bakery_production_bake_list($db, $coverDate);
+        foreach ($dayBake['items'] as $item) {
+            if ((int)$item['product_id'] === $fixture['product']) {
+                $naive += (int)$item['bake_quantity'];
+            }
+        }
+    }
+    assert_eq($pooledBake, $naive, 'summing bake-list quantities across cover days equals the pooled bake once');
+    $coverUsage = bakery_ingredient_plan_usage($db, $cover);
+    $flourTotal = (float)($coverUsage['ingredients'][$fixture['flour']]['total_grams'] ?? 0);
+    $pieceFlourGrams = 42.857142;
+    $expectedOnce = $pieceFlourGrams * $pooledBake;
+    assert_float_near($expectedOnce, $flourTotal, 'pooled make-ahead flour is counted once across the cover days', 0.2);
+    assert_float_near($expectedOnce, (float)$coverUsage['ingredients'][$fixture['flour']]['by_date'][$first], 'first covered day carries the pooled flour', 0.2);
+    for ($i = 1; $i < count($cover); $i++) {
+        assert_float_near(0.0, (float)($coverUsage['ingredients'][$fixture['flour']]['by_date'][$cover[$i]] ?? 0), 'later covered day ' . $cover[$i] . ' adds no flour', 0.05);
+    }
+    unset($qtyByDate, $pooled);
+}
+
+echo "\n=== Horizon run-out from fixture stock ===\n";
+$db->prepare('DELETE FROM standing_orders WHERE product_id = ?')->execute([$fixture['product']]);
+if (column_exists($db, 'products', 'make_ahead_days')) {
+    $db->prepare('UPDATE products SET make_ahead_days = 0, weight_grams = 60 WHERE id = ?')->execute([$fixture['product']]);
+    bakery_production_make_ahead_forget();
+}
+bakery_ingredient_bake_list_forget();
+$db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)')
+    ->execute([$fixture['customer'], $fixture['product'], bakery_standing_day_from_date($bakeDate), 100]);
+$db->prepare('UPDATE ingredients SET quantity_on_hand = 10, unit = ? WHERE id = ?')->execute(['kg', $fixture['flour']]);
+$horizon = bakery_ingredient_horizon_estimate($db, $bakeDate, 7);
+$horizonFlour = null;
+foreach ($horizon['ingredients'] as $row) {
+    if ((int)$row['ingredient_id'] === $fixture['flour']) {
+        $horizonFlour = $row;
+        break;
+    }
+}
+assert_true($horizonFlour !== null, 'horizon includes fixture flour');
+assert_true(!empty($horizon['estimate']), 'horizon is labelled an estimate');
+assert_eq('delivery', (string)($horizon['date_basis'] ?? ''), 'horizon dates are delivery dates');
+assert_float_near(10000.0, (float)$horizonFlour['on_hand_grams'], '10 kg flour on hand is 10000 g', 0.01);
+assert_float_near(5714.286, (float)$horizonFlour['by_date'][$bakeDate]['remaining_grams'], 'after 100 conchas, 5714.286 g flour remains', 0.05);
+assert_eq(null, $horizonFlour['run_out_day'], '10 kg covers the 7-day horizon for this fixture');
+
+$db->prepare('UPDATE products SET weight_grams = 56 WHERE id = ?')->execute([$fixture['product']]);
+$db->prepare('DELETE FROM standing_orders WHERE product_id = ?')->execute([$fixture['product']]);
+bakery_ingredient_bake_list_forget();
+for ($day = 1; $day <= 7; $day++) {
+    $db->prepare('INSERT INTO standing_orders (customer_id, product_id, day_of_week, quantity) VALUES (?, ?, ?, ?)')
+        ->execute([$fixture['customer'], $fixture['product'], $day, 100]);
+}
+$runHorizon = bakery_ingredient_horizon_estimate($db, $bakeDate, 7);
+$runFlour = null;
+foreach ($runHorizon['ingredients'] as $row) {
+    if ((int)$row['ingredient_id'] === $fixture['flour']) {
+        $runFlour = $row;
+        break;
+    }
+}
+assert_true($runFlour !== null, 'run-out horizon includes fixture flour');
+assert_float_near(4000.0, (float)$runFlour['by_date'][$bakeDate]['needed_grams'], '100 pieces at 56 g use 4000 g flour', 0.05);
+assert_eq(3, $runFlour['run_out_day'], '10 kg on hand and 4 kg a day runs out on day 3 through the horizon');
+assert_true(is_string($runFlour['run_out_label']) && strpos((string)$runFlour['run_out_label'], '-') === false, 'run-out label is a weekday and day, not an ISO date');
+
+$db->prepare('INSERT INTO ingredients (id, name, description, is_active, unit, quantity_on_hand) VALUES (?, ?, ?, 1, ?, ?)')
+    ->execute([$fixture['milk'], 'Whole Milk', 'loop 15 fixture', 'gal', 1]);
+$db->prepare('INSERT INTO formula_ingredients (dough_type_id, ingredient_id, percentage) VALUES (?, ?, ?)')
+    ->execute([$fixture['dough'], $fixture['milk'], 10.0]);
+bakery_ingredient_bake_list_forget();
+$milkHorizon = bakery_ingredient_horizon_estimate($db, $bakeDate, 7);
+$milkRow = null;
+foreach ($milkHorizon['ingredients'] as $row) {
+    if ((int)$row['ingredient_id'] === $fixture['milk']) {
+        $milkRow = $row;
+        break;
+    }
+}
+assert_true($milkRow !== null, 'horizon includes gallon milk');
+assert_true(!empty($milkRow['comparable']), 'gallon milk is comparable');
+assert_float_near(8.6 * BAKERY_GRAMS_PER_LB, (float)$milkRow['on_hand_grams'], '1 gallon of milk on hand converts with the 8.6 lb/gal density', 0.01);
+
+} finally {
+    $cleanup();
+}
+
+echo "\n=== Planner uses lang keys ===\n";
+$plannerPage = (string)file_get_contents($root . '/ingredient_requirements.php');
+$includeSrc = (string)file_get_contents($root . '/includes/ingredient_requirements.php');
+assert_true(strpos($includeSrc, 'function bakery_ingredient_planner_fallbacks') === false, 'planner does not keep a second string catalog');
+assert_true(strpos($includeSrc, 'bakery_t(') !== false, 'include reads planner sentences through bakery_t');
+assert_true(strpos($plannerPage, 'bakery_t(') !== false, 'planner page reads sentences through bakery_t');
+assert_true(strpos($plannerPage, 'bakery_ingredient_planner_day_label') !== false, 'horizon headers use the localized day label');
+assert_true(strpos($includeSrc, "date_basis") !== false, 'plan usage documents that dates are delivery dates');
+$usageDoc = bakery_ingredient_plan_usage($db, ['2026-12-23']);
+assert_eq('delivery', (string)($usageDoc['date_basis'] ?? ''), 'plan usage date basis is delivery');
 
 echo "\n=== Summary ===\n";
 echo "Passed: {$GLOBALS['TEST_PASS']}\n";

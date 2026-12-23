@@ -14,6 +14,7 @@ define('ACCESS_ALLOWED', true);
 
 $root = dirname(__DIR__);
 require_once $root . '/includes/formula_units.php';
+require_once $root . '/includes/ingredient_units.php';
 require_once $root . '/includes/i18n.php';
 
 $pass = 0;
@@ -44,6 +45,8 @@ $waterGramsPerGal = 8.34 * 453.592;
 fu_assert_near(1.0, bakery_grams_to_gal($waterGramsPerGal, 8.34), 'water density 8.34 lb/gal → 1 gal');
 $milkGramsPerGal = 8.6 * 453.592;
 fu_assert_near(1.0, bakery_grams_to_gal($milkGramsPerGal, 8.6), 'milk density 8.6 lb/gal → 1 gal');
+fu_assert_near($milkGramsPerGal, bakery_ingredient_quantity_to_grams(1, 'gallon', 'Whole Milk'), 'planner converts 1 gallon of milk with the same density', 0.001);
+fu_assert_true(bakery_ingredient_quantity_to_grams(1, 'gal', 'House Glaze') === null, 'planner refuses a gallon conversion when the liquid has no named density');
 
 echo "\n=== Ingredient classification ===\n";
 $water = bakery_formula_classify_ingredient('Demo Water', 'g');

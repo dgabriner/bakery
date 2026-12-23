@@ -13,31 +13,103 @@ if (!defined('ACCESS_ALLOWED')) {
 require_once __DIR__ . '/ingredient_units.php';
 require_once __DIR__ . '/formula_structure.php';
 require_once __DIR__ . '/order_goods.php';
+require_once __DIR__ . '/production_plan.php';
+
+/**
+ * Planner sentence from lang keys. The integrator adds the keys at merge.
+ *
+ * @param array<string, scalar> $params
+ */
+function bakery_ingredient_planner_copy(string $key, array $params = []): string
+{
+    return function_exists('bakery_t') ? bakery_t($key, $params) : $key;
+}
+
+/**
+ * Request cache for bakery_production_bake_list. The planner page reads the
+ * selected date once, then the 7-day horizon reuses that same list.
+ *
+ * @return array<string, mixed>
+ */
+function &bakery_ingredient_bake_list_cache(): array
+{
+    static $cache = [];
+    return $cache;
+}
+
+function bakery_ingredient_bake_list_forget(): void
+{
+    $cache = &bakery_ingredient_bake_list_cache();
+    $cache = [];
+}
+
+function bakery_ingredient_cached_bake_list(PDO $db, string $date): array
+{
+    $cache = &bakery_ingredient_bake_list_cache();
+    $key = spl_object_id($db) . ':' . $date;
+    if (!isset($cache[$key])) {
+        $cache[$key] = bakery_production_bake_list($db, $date);
+    }
+    return $cache[$key];
+}
+
+/**
+ * Short weekday plus day number, for example "Wed 23" or "mié 23".
+ */
+function bakery_ingredient_planner_day_label(string $date): string
+{
+    $ts = strtotime($date . ' 12:00:00');
+    if ($ts === false) {
+        return $date;
+    }
+    $dow = (int)date('N', $ts);
+    $names = function_exists('bakery_day_names') ? bakery_day_names(true) : [];
+    $name = (string)($names[$dow] ?? date('D', $ts));
+    return $name . ' ' . date('j', $ts);
+}
 
 /**
  * Supported quantity sources for the planner. Never switch silently in the UI.
  *
- * @return array<string, array{label:string, short:string, description:string}>
+ * @return array<string, array{label_key:string, detail_key:string}>
  */
 function bakery_ingredient_requirements_sources(): array
 {
     return [
+        'bake' => [
+            'label_key' => 'ingredient_planner.source_bake',
+            'detail_key' => 'ingredient_planner.source_bake_detail',
+        ],
         'plan' => [
-            'label' => 'Saved production plan (Production Center)',
-            'short' => 'Production plan',
-            'description' => 'Uses production_plan_items.planned_quantity saved in Production Center for the delivery date. Primary committed production decision.',
+            'label_key' => 'ingredient_planner.source_plan',
+            'detail_key' => 'ingredient_planner.source_plan_detail',
         ],
         'demand' => [
-            'label' => 'Demand (Daily Production source)',
-            'short' => 'Demand',
-            'description' => 'Per customer, dated orders replace standing for that date; other customers still contribute standing. Same merge as Daily Production.',
+            'label_key' => 'ingredient_planner.source_demand',
+            'detail_key' => 'ingredient_planner.source_demand_detail',
         ],
         'to_produce' => [
-            'label' => 'Still to produce (demand − finished-goods stock)',
-            'short' => 'Still to produce',
-            'description' => 'Demand minus finished-goods available+loaded for the delivery date. Matches Product Distribution dough needs. Requires finished-goods inventory.',
+            'label_key' => 'ingredient_planner.source_to_produce',
+            'detail_key' => 'ingredient_planner.source_to_produce_detail',
         ],
     ];
+}
+
+/**
+ * Plain label for the operating-demand mix. Modes are dated, merged, standing, none.
+ */
+function bakery_ingredient_requirements_demand_mode_label(string $mode): string
+{
+    $mode = strtolower(trim($mode));
+    $keys = [
+        'dated' => 'ingredient_planner.demand_dated',
+        'merged' => 'ingredient_planner.demand_merged',
+        'standing' => 'ingredient_planner.demand_standing',
+        'none' => 'ingredient_planner.demand_none',
+        'daily_orders' => 'ingredient_planner.demand_dated',
+    ];
+    $key = $keys[$mode] ?? 'ingredient_planner.demand_standing';
+    return bakery_ingredient_planner_copy($key);
 }
 
 /**
@@ -87,13 +159,13 @@ function bakery_ingredient_requirements_resolve_date(?string $input): string
 }
 
 /**
- * Normalize quantity source key. Default is committed production plan.
+ * Normalize quantity source key. Default is what bakers will make.
  */
 function bakery_ingredient_requirements_resolve_source(?string $source): string
 {
     $sources = bakery_ingredient_requirements_sources();
     $source = strtolower(trim((string)$source));
-    return isset($sources[$source]) ? $source : 'plan';
+    return isset($sources[$source]) ? $source : 'bake';
 }
 
 /**
@@ -243,52 +315,72 @@ function bakery_ingredient_requirements_load_products(PDO $db, string $date, str
 
     $demandMode = 'standing';
     $sourceMeta = $sources[$source];
-    $sourceDetail = $sourceMeta['description'];
+    $sourceDetail = bakery_ingredient_planner_copy('ingredient_planner.source_' . $source . '_detail');
+    $bakeByProduct = [];
+    $bakeCommitted = false;
 
     require_once __DIR__ . '/demand_review.php';
     $operatingDemand = bakery_operating_demand_by_product($db, $date);
     $hasDaily = !empty($operatingDemand['has_daily']);
     $demandMode = (string)($operatingDemand['mix']['mode'] ?? ($hasDaily ? 'dated' : 'standing'));
 
+    $weekdayLabel = (string)$weekday;
+    if (function_exists('bakery_day_names')) {
+        $dayNames = bakery_day_names(false);
+        $weekdayLabel = (string)($dayNames[(int)$weekday] ?? $weekday);
+    }
+
     if ($source === 'demand') {
         if ($demandMode === 'merged') {
-            $sourceDetail = 'Per-customer merge of dated orders and standing forecast for ' . $date . '.';
+            $sourceDetail = bakery_ingredient_planner_copy('ingredient_planner.detail_demand_merged', ['date' => $date]);
         } elseif ($demandMode === 'dated') {
-            $sourceDetail = 'Dated daily orders for ' . $date . ' (every customer on this day has a dated order).';
+            $sourceDetail = bakery_ingredient_planner_copy('ingredient_planner.detail_demand_dated', ['date' => $date]);
         } else {
-            $sourceDetail = 'No daily orders for ' . $date . '. Standing_orders forecast for weekday ' . $weekday . '.';
-            $notes[] = 'Standing forecast is in use because no dated daily-order lines exist for this day.';
+            $sourceDetail = bakery_ingredient_planner_copy('ingredient_planner.detail_demand_standing', ['date' => $date, 'weekday' => $weekdayLabel]);
+            $notes[] = bakery_ingredient_planner_copy('ingredient_planner.note_standing_in_use');
         }
     } elseif ($source === 'to_produce') {
         if (!$inventoryReady) {
             return [
                 'products' => [],
                 'demand_mode' => $demandMode,
-                'source_label' => $sourceMeta['label'],
-                'source_detail' => $sourceDetail,
+                'source_label' => bakery_ingredient_planner_copy('ingredient_planner.source_' . $source),
+                'source_detail' => bakery_ingredient_planner_copy('ingredient_planner.source_' . $source . '_detail'),
                 'notes' => [],
-                'error' => 'Finished-goods inventory is not available, so “Still to produce” cannot be calculated. Choose Demand or Saved plan, or install finished-goods inventory migrations.',
+                'error' => bakery_ingredient_planner_copy('ingredient_planner.error_no_finished_goods'),
             ];
         }
-        $sourceDetail = ($demandMode === 'merged'
-                ? 'Per-customer merged demand'
-                : ($demandMode === 'dated' ? 'Demand from dated orders' : 'Demand from standing forecast'))
-            . ' minus finished-goods available+loaded on ' . $date . '.';
+        if ($demandMode === 'merged') {
+            $sourceDetail = bakery_ingredient_planner_copy('ingredient_planner.detail_to_produce_merged', ['date' => $date]);
+        } elseif ($demandMode === 'dated') {
+            $sourceDetail = bakery_ingredient_planner_copy('ingredient_planner.detail_to_produce_dated', ['date' => $date]);
+        } else {
+            $sourceDetail = bakery_ingredient_planner_copy('ingredient_planner.detail_to_produce_standing', ['date' => $date]);
+        }
         if ($demandMode === 'standing') {
-            $notes[] = 'Standing forecast is the demand base because no dated daily-order lines exist for this day.';
+            $notes[] = bakery_ingredient_planner_copy('ingredient_planner.note_standing_demand_base');
         }
     } elseif ($source === 'plan') {
         if (!$planReady) {
             return [
                 'products' => [],
                 'demand_mode' => $demandMode,
-                'source_label' => $sourceMeta['label'],
-                'source_detail' => $sourceDetail,
+                'source_label' => bakery_ingredient_planner_copy('ingredient_planner.source_' . $source),
+                'source_detail' => bakery_ingredient_planner_copy('ingredient_planner.source_' . $source . '_detail'),
                 'notes' => [],
-                'error' => 'Saved production plans are not available (production_plan_items missing). Choose Demand or Still to produce.',
+                'error' => bakery_ingredient_planner_copy('ingredient_planner.error_no_saved_plans'),
             ];
         }
-        $sourceDetail = 'Saved planned_quantity from production_plan_items for ' . $date . '.';
+        $sourceDetail = bakery_ingredient_planner_copy('ingredient_planner.detail_plan', ['date' => $date]);
+    } elseif ($source === 'bake') {
+        $bakeList = bakery_ingredient_cached_bake_list($db, $date);
+        $bakeCommitted = !empty($bakeList['committed']);
+        foreach ($bakeList['items'] as $item) {
+            $bakeByProduct[(int)$item['product_id']] = (int)($item['bake_quantity'] ?? 0);
+        }
+        $sourceDetail = $bakeCommitted
+            ? bakery_ingredient_planner_copy('ingredient_planner.detail_bake_committed', ['date' => $date])
+            : bakery_ingredient_planner_copy('ingredient_planner.detail_bake_open', ['date' => $date]);
     }
 
     $batchSelect = $batchReady
@@ -384,6 +476,12 @@ function bakery_ingredient_requirements_load_products(PDO $db, string $date, str
             if ($qty <= 0 && $demandQty <= 0 && $stock <= 0 && (int)$row['produced_quantity'] <= 0) {
                 continue;
             }
+        } elseif ($source === 'bake') {
+            $qty = (int)($bakeByProduct[$pid] ?? 0);
+            $qtyLabel = $bakeCommitted ? 'committed_plan' : 'bake_list';
+            if ($qty <= 0) {
+                continue;
+            }
         } else {
             $qty = $planned;
             $qtyLabel = 'production_plan';
@@ -426,7 +524,7 @@ function bakery_ingredient_requirements_load_products(PDO $db, string $date, str
             'has_saved_plan' => $hasSavedPlan,
             'stock_quantity' => $stock,
             'to_produce_quantity' => $toProduce,
-            'plan_vs_demand_delta' => $planned - $demandQty,
+            'plan_vs_demand_delta' => $qty - $demandQty,
             'dough_grams' => $doughGrams,
             'batches' => $batchInfo,
         ];
@@ -436,28 +534,31 @@ function bakery_ingredient_requirements_load_products(PDO $db, string $date, str
 
     if ($source === 'plan') {
         if ($demandWithoutPlan > 0) {
-            $notes[] = $demandWithoutPlan . ' product'
-                . ($demandWithoutPlan === 1 ? '' : 's')
-                . ' have demand for this day but no saved production plan. They are excluded from plan-based requirements.';
+            $notes[] = $demandWithoutPlan === 1
+                ? bakery_ingredient_planner_copy('ingredient_planner.note_demand_without_plan_one')
+                : bakery_ingredient_planner_copy('ingredient_planner.note_demand_without_plan_many', ['count' => $demandWithoutPlan]);
         }
         if (empty($products)) {
             $planWithoutRows = 1;
-            $notes[] = 'No saved production plan quantities for this date. Save targets in Production Center, or switch to Demand to preview from orders/forecast.';
+            $notes[] = bakery_ingredient_planner_copy('ingredient_planner.note_plan_empty');
         }
     }
 
     if ($source === 'to_produce' && empty($products)) {
-        $notes[] = 'Nothing left to produce for this date (demand covered by finished-goods stock, or no demand).';
+        $notes[] = bakery_ingredient_planner_copy('ingredient_planner.note_nothing_to_produce');
     }
 
     if ($source === 'plan' && $demandMode !== 'standing') {
-        $notes[] = 'Demand for this date includes dated orders. Ingredient requirements follow the saved production plan, not standing forecast alone.';
+        $notes[] = bakery_ingredient_planner_copy('ingredient_planner.note_plan_dated');
+    }
+    if ($source === 'bake' && empty($products)) {
+        $notes[] = bakery_ingredient_planner_copy('ingredient_planner.note_bake_empty');
     }
 
     return [
         'products' => $products,
         'demand_mode' => $demandMode,
-        'source_label' => $sourceMeta['label'],
+        'source_label' => bakery_ingredient_planner_copy('ingredient_planner.source_' . $source),
         'source_detail' => $sourceDetail,
         'notes' => $notes,
         'error' => $error,
@@ -550,14 +651,17 @@ function bakery_ingredient_requirements_load_inventory(PDO $db, array $ingredien
                 ? null
                 : (float)$row['quantity_on_hand'];
         }
-        $onHandGrams = ($onHand !== null) ? bakery_ingredient_unit_to_grams($onHand, $unit) : null;
+        $ingredientName = (string)$row['name'];
+        $onHandGrams = ($onHand !== null)
+            ? bakery_ingredient_quantity_to_grams($onHand, $unit, $ingredientName)
+            : null;
         $byId[$id] = [
             'ingredient_id' => $id,
-            'ingredient_name' => (string)$row['name'],
+            'ingredient_name' => $ingredientName,
             'catalogue_unit' => $unit,
             'quantity_on_hand' => $onHand,
             'on_hand_grams' => $onHandGrams,
-            'stock_unit_comparable' => bakery_ingredient_stock_unit_comparable($unit),
+            'stock_unit_comparable' => bakery_ingredient_stock_unit_comparable($unit, $ingredientName),
             'reorder_level' => $inventoryReady && isset($row['reorder_level']) && $row['reorder_level'] !== null && $row['reorder_level'] !== ''
                 ? (float)$row['reorder_level']
                 : null,
@@ -603,11 +707,21 @@ function bakery_ingredient_requirements_enrich_stock(array $ingredients, array $
         $row['quantity_on_hand'] = $inv['quantity_on_hand'] ?? null;
         $row['catalogue_unit'] = $inv['catalogue_unit'] ?? ($row['catalogue_unit'] ?? null);
         $row['on_hand_grams'] = $inv['on_hand_grams'] ?? null;
-        $row['stock_unit_comparable'] = $inv['stock_unit_comparable'] ?? false;
+        $ingredientName = (string)($row['ingredient_name'] ?? ($inv['ingredient_name'] ?? ''));
+        $row['stock_unit_comparable'] = $inv['stock_unit_comparable']
+            ?? bakery_ingredient_stock_unit_comparable($row['catalogue_unit'] ?? null, $ingredientName);
+        if (($row['on_hand_grams'] ?? null) === null && ($row['quantity_on_hand'] ?? null) !== null) {
+            $row['on_hand_grams'] = bakery_ingredient_quantity_to_grams(
+                (float)$row['quantity_on_hand'],
+                $row['catalogue_unit'] ?? null,
+                $ingredientName
+            );
+        }
         $row['stock_trustworthy'] = $inventoryReady
             && ($inv !== null)
             && ($row['stock_unit_comparable'] ?? false)
-            && ($row['quantity_on_hand'] !== null);
+            && ($row['quantity_on_hand'] !== null)
+            && ($row['on_hand_grams'] !== null);
         $row['shortage_grams'] = $row['stock_trustworthy']
             ? max(0.0, $required - (float)$row['on_hand_grams'])
             : null;
@@ -622,7 +736,11 @@ function bakery_ingredient_requirements_enrich_stock(array $ingredients, array $
         $row['suggested_purchase_note'] = null;
 
         if ($row['stock_trustworthy'] && $row['shortage_grams'] > 0) {
-            $shortageInUnit = bakery_ingredient_grams_to_unit((float)$row['shortage_grams'], $row['catalogue_unit']);
+            $shortageInUnit = bakery_ingredient_grams_to_quantity(
+                (float)$row['shortage_grams'],
+                $row['catalogue_unit'],
+                $ingredientName
+            );
             if ($shortageInUnit !== null) {
                 $row['shortage_display'] = bakery_ingredient_format_quantity($shortageInUnit, $row['catalogue_unit']);
             }
@@ -631,23 +749,22 @@ function bakery_ingredient_requirements_enrich_stock(array $ingredients, array $
                 $packages = (int)ceil($shortageInUnit / $packageSize);
                 $row['suggested_purchase'] = $packages . ' × '
                     . bakery_ingredient_format_quantity($packageSize, $row['catalogue_unit']);
-                $row['suggested_purchase_note'] = 'Recommendation only. Does not create a purchase order.';
+                $row['suggested_purchase_note'] = bakery_ingredient_planner_copy('ingredient_planner.purchase_note_only');
             } elseif ($shortageInUnit !== null) {
                 $row['suggested_purchase'] = bakery_ingredient_format_quantity($shortageInUnit, $row['catalogue_unit']);
-                $row['suggested_purchase_note'] = 'Recommendation only. Does not create a purchase order.';
+                $row['suggested_purchase_note'] = bakery_ingredient_planner_copy('ingredient_planner.purchase_note_only');
             }
         } elseif (!$row['stock_trustworthy'] && $inventoryReady && $inv !== null) {
             if (!$row['stock_unit_comparable']) {
-                $row['stock_note'] = 'Reported on hand uses unit “'
-                    . ($row['catalogue_unit'] ?? 'unknown')
-                    . '” which cannot be compared to formula grams.';
+                $unitLabel = (string)($row['catalogue_unit'] ?? bakery_ingredient_planner_copy('ingredient_planner.unit_unknown'));
+                $row['stock_note'] = bakery_ingredient_planner_copy('ingredient_planner.cant_compare_unit', ['unit' => $unitLabel]);
             } elseif ($row['quantity_on_hand'] === null) {
-                $row['stock_note'] = 'No reported on-hand quantity.';
+                $row['stock_note'] = bakery_ingredient_planner_copy('ingredient_planner.no_on_hand_period');
             }
         }
 
         if (!isset($row['stock_note']) && !$row['stock_trustworthy']) {
-            $row['stock_note'] = 'Shortage not calculated. Ingredient stock is manual and not consumption-linked.';
+            $row['stock_note'] = bakery_ingredient_planner_copy('ingredient_planner.stock_unlinked');
         }
     }
     unset($row);
@@ -708,10 +825,13 @@ function bakery_ingredient_missing_formula_text(int $pieces, string $productName
         return $text;
     }
     if ($pieces === 1) {
-        return '1 piece of ' . $productName . ' has no formula';
+        return bakery_ingredient_planner_copy('ingredient_planner.missing_formula_one', ['product' => $productName]);
     }
 
-    return $pieces . ' pieces of ' . $productName . ' have no formula';
+    return bakery_ingredient_planner_copy('ingredient_planner.missing_formula_many', [
+        'count' => $pieces,
+        'product' => $productName,
+    ]);
 }
 
 /**
@@ -786,7 +906,7 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
         if ($doughTypeId === null || $doughTypeId <= 0) {
             $exceptions[] = [
                 'code' => 'no_formula_mapping',
-                'message' => $productName . ': no dough type assigned (no formula mapping).',
+                'message' => bakery_ingredient_planner_copy('ingredient_planner.ex_no_formula_mapping', ['product' => $productName]),
                 'product_id' => $productId,
                 'product_name' => $productName,
                 'dough_type_id' => null,
@@ -805,7 +925,7 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
         if ($weight === null || $weight <= 0) {
             $exceptions[] = [
                 'code' => 'missing_yield_weight',
-                'message' => $productName . ': missing or zero weight_grams. Finished units cannot be converted to dough weight.',
+                'message' => bakery_ingredient_planner_copy('ingredient_planner.ex_missing_weight', ['product' => $productName]),
                 'product_id' => $productId,
                 'product_name' => $productName,
                 'dough_type_id' => $doughTypeId,
@@ -820,9 +940,10 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
         if ($formula === []) {
             $exceptions[] = [
                 'code' => 'no_formula',
-                'message' => $productName . ': dough type “'
-                    . ($doughTypeName ?? ('#' . $doughTypeId))
-                    . '” has no formula ingredients.',
+                'message' => bakery_ingredient_planner_copy('ingredient_planner.ex_no_formula', [
+                    'product' => $productName,
+                    'dough' => $doughTypeName ?? ('#' . $doughTypeId),
+                ]),
                 'product_id' => $productId,
                 'product_name' => $productName,
                 'dough_type_id' => $doughTypeId,
@@ -851,9 +972,10 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
         if ($badPct) {
             $exceptions[] = [
                 'code' => 'invalid_percentage',
-                'message' => $productName . ': formula for “'
-                    . ($doughTypeName ?? ('#' . $doughTypeId))
-                    . '” has an invalid ingredient percentage.',
+                'message' => bakery_ingredient_planner_copy('ingredient_planner.ex_invalid_percentage', [
+                    'product' => $productName,
+                    'dough' => $doughTypeName ?? ('#' . $doughTypeId),
+                ]),
                 'product_id' => $productId,
                 'product_name' => $productName,
                 'dough_type_id' => $doughTypeId,
@@ -867,9 +989,10 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
         if ($totalPct <= 0) {
             $exceptions[] = [
                 'code' => 'zero_yield_percentage',
-                'message' => $productName . ': formula for “'
-                    . ($doughTypeName ?? ('#' . $doughTypeId))
-                    . '” has zero total baker’s percentage (cannot invert to flour base).',
+                'message' => bakery_ingredient_planner_copy('ingredient_planner.ex_zero_percentage', [
+                    'product' => $productName,
+                    'dough' => $doughTypeName ?? ('#' . $doughTypeId),
+                ]),
                 'product_id' => $productId,
                 'product_name' => $productName,
                 'dough_type_id' => $doughTypeId,
@@ -882,20 +1005,22 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
 
         $structureRaw = (isset($product['formula_structure']) && is_array($product['formula_structure']))
             ? $product['formula_structure']
-            : null;
+            : [];
         $partsRaw = (isset($product['formula_parts']) && is_array($product['formula_parts']))
             ? $product['formula_parts']
             : [];
-        $scaled = null;
-        if ($structureRaw !== null || $partsRaw !== []) {
-            $scaled = bakery_formula_requirement_scale($formula, $structureRaw ?? [], $partsRaw, (float) $weight, $qty);
-        }
+        $scaled = bakery_formula_requirement_scale($formula, $structureRaw, $partsRaw, (float)$weight, $qty);
+        $piece = bakery_formula_product_piece_grams($formula, $structureRaw, $partsRaw, (float)$weight);
         if ($scaled !== null) {
-            $doughGrams = (float) $scaled['dough_grams'];
-            $flourBase = (float) $scaled['flour_grams'];
+            $doughGrams = (float)$scaled['dough_grams'];
+            $flourBase = (float)$scaled['flour_grams'];
+            $pieceLines = $scaled['lines'];
+            $pieceQtyFactor = 1.0;
         } else {
-            $doughGrams = $qty * $weight;
-            $flourBase = $doughGrams / ($totalPct / 100.0);
+            $doughGrams = (float)$piece['dough_grams'] * $qty;
+            $flourBase = (float)$piece['total_flour_grams'] * $qty;
+            $pieceLines = $piece['ingredients'];
+            $pieceQtyFactor = (float)$qty;
         }
         $productsIncluded++;
         $totalUnits += $qty;
@@ -906,8 +1031,9 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
             $batchWarnings[$doughTypeId] = true;
             $exceptions[] = [
                 'code' => 'no_batch_reference',
-                'message' => ($doughTypeName ?? ('Dough #' . $doughTypeId))
-                    . ': no standard_batch_dough_grams configured. Dough batches shown as continuous grams only.',
+                'message' => bakery_ingredient_planner_copy('ingredient_planner.ex_no_batch_reference', [
+                    'dough' => $doughTypeName ?? bakery_ingredient_planner_copy('ingredient_planner.dough_number', ['id' => $doughTypeId]),
+                ]),
                 'product_id' => null,
                 'product_name' => null,
                 'dough_type_id' => $doughTypeId,
@@ -919,7 +1045,7 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
         if (!isset($doughTypeTotals[$doughTypeId])) {
             $doughTypeTotals[$doughTypeId] = [
                 'dough_type_id' => $doughTypeId,
-                'dough_type_name' => $doughTypeName ?? ('Dough #' . $doughTypeId),
+                'dough_type_name' => $doughTypeName ?? bakery_ingredient_planner_copy('ingredient_planner.dough_number', ['id' => $doughTypeId]),
                 'total_percentage' => $totalPct,
                 'standard_batch_dough_grams' => $standardBatch,
                 'dough_grams' => 0.0,
@@ -942,78 +1068,22 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
         $doughTypeTotals[$doughTypeId]['units'] += $qty;
 
         $productIngredients = [];
-        if ($scaled !== null) {
-            foreach ($scaled['lines'] as $line) {
-                $need = (float) $line['grams'];
-                $ingredientId = (int) $line['ingredient_id'];
-                $unit = $line['unit'] ?? null;
-                $formulaPercentage = $line['stored_percentage'];
-                $source = (string) ($line['source'] ?? 'dough');
-                if ($unit === null || trim((string) $unit) === '') {
-                    $exceptions[] = [
-                        'code' => 'missing_ingredient_unit',
-                        'message' => $line['ingredient_name'] . ': ingredient has no catalogue unit (formula still calculated in grams).',
-                        'product_id' => $productId,
-                        'product_name' => $productName,
-                        'dough_type_id' => $doughTypeId,
-                        'dough_type_name' => $doughTypeName,
-                        'severity' => 'warn',
-                    ];
-                }
-                if (!isset($ingredientTotals[$ingredientId])) {
-                    $ingredientTotals[$ingredientId] = [
-                        'ingredient_id' => $ingredientId,
-                        'ingredient_name' => $line['ingredient_name'],
-                        'required_grams' => 0.0,
-                        'unit_note' => 'g',
-                        'catalogue_unit' => $unit,
-                        'contributors' => [],
-                    ];
-                }
-                $ingredientTotals[$ingredientId]['required_grams'] += $need;
-                $contribKey = $ingredientId . ':' . $productId . ':' . $doughTypeId . ':' . $source;
-                $contributions[$contribKey] = [
-                    'ingredient_id' => $ingredientId,
-                    'ingredient_name' => $line['ingredient_name'],
-                    'product_id' => $productId,
-                    'product_name' => $productName,
-                    'dough_type_id' => $doughTypeId,
-                    'dough_type_name' => $doughTypeName ?? ('Dough #' . $doughTypeId),
-                    'finished_units' => $qty,
-                    'weight_grams' => $weight,
-                    'dough_grams' => $doughGrams,
-                    'formula_percentage' => $formulaPercentage,
-                    'total_percentage' => $totalPct,
-                    'flour_base_grams' => $flourBase,
-                    'required_grams' => $need,
-                    'source' => $source,
-                ];
-                $ingredientTotals[$ingredientId]['contributors'][] = [
-                    'product_id' => $productId,
-                    'product_name' => $productName,
-                    'dough_type_name' => $doughTypeName ?? ('Dough #' . $doughTypeId),
-                    'finished_units' => $qty,
-                    'formula_percentage' => $formulaPercentage,
-                    'required_grams' => $need,
-                    'source' => $source,
-                ];
-                $productIngredients[] = [
-                    'ingredient_id' => $ingredientId,
-                    'ingredient_name' => $line['ingredient_name'],
-                    'required_grams' => $need,
-                    'formula_percentage' => $formulaPercentage,
-                    'source' => $source,
-                ];
+        foreach ($pieceLines as $line) {
+            if (empty($line['counts_in_totals'])) {
+                continue;
             }
-        } else {
-        foreach ($formula as $line) {
-            $need = $flourBase * ($line['percentage'] / 100.0);
-            $ingredientId = $line['ingredient_id'];
-            $unit = $line['unit'];
-            if ($unit === null || trim($unit) === '') {
+            $need = (float)$line['grams'] * $pieceQtyFactor;
+            $ingredientId = (int)$line['ingredient_id'];
+            if ($ingredientId <= 0) {
+                continue;
+            }
+            $unit = $line['unit'] ?? null;
+            $formulaPercentage = $line['stored_percentage'] ?? null;
+            $source = (string)($line['source'] ?? 'dough');
+            if ($unit === null || trim((string)$unit) === '') {
                 $exceptions[] = [
                     'code' => 'missing_ingredient_unit',
-                    'message' => $line['ingredient_name'] . ': ingredient has no catalogue unit (formula still calculated in grams).',
+                    'message' => bakery_ingredient_planner_copy('ingredient_planner.ex_missing_unit', ['ingredient' => $line['ingredient_name']]),
                     'product_id' => $productId,
                     'product_name' => $productName,
                     'dough_type_id' => $doughTypeId,
@@ -1021,7 +1091,6 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
                     'severity' => 'warn',
                 ];
             }
-
             if (!isset($ingredientTotals[$ingredientId])) {
                 $ingredientTotals[$ingredientId] = [
                     'ingredient_id' => $ingredientId,
@@ -1033,40 +1102,39 @@ function bakery_ingredient_requirements_explode(array $products, array $formulas
                 ];
             }
             $ingredientTotals[$ingredientId]['required_grams'] += $need;
-
-            $contribKey = $ingredientId . ':' . $productId . ':' . $doughTypeId;
+            $contribKey = $ingredientId . ':' . $productId . ':' . $doughTypeId . ':' . $source;
             $contributions[$contribKey] = [
                 'ingredient_id' => $ingredientId,
                 'ingredient_name' => $line['ingredient_name'],
                 'product_id' => $productId,
                 'product_name' => $productName,
                 'dough_type_id' => $doughTypeId,
-                'dough_type_name' => $doughTypeName ?? ('Dough #' . $doughTypeId),
+                'dough_type_name' => $doughTypeName ?? bakery_ingredient_planner_copy('ingredient_planner.dough_number', ['id' => $doughTypeId]),
                 'finished_units' => $qty,
                 'weight_grams' => $weight,
                 'dough_grams' => $doughGrams,
-                'formula_percentage' => $line['percentage'],
+                'formula_percentage' => $formulaPercentage,
                 'total_percentage' => $totalPct,
                 'flour_base_grams' => $flourBase,
                 'required_grams' => $need,
+                'source' => $source,
             ];
-
             $ingredientTotals[$ingredientId]['contributors'][] = [
                 'product_id' => $productId,
                 'product_name' => $productName,
-                'dough_type_name' => $doughTypeName ?? ('Dough #' . $doughTypeId),
+                'dough_type_name' => $doughTypeName ?? bakery_ingredient_planner_copy('ingredient_planner.dough_number', ['id' => $doughTypeId]),
                 'finished_units' => $qty,
-                'formula_percentage' => $line['percentage'],
+                'formula_percentage' => $formulaPercentage,
                 'required_grams' => $need,
+                'source' => $source,
             ];
-
             $productIngredients[] = [
                 'ingredient_id' => $ingredientId,
                 'ingredient_name' => $line['ingredient_name'],
                 'required_grams' => $need,
-                'formula_percentage' => $line['percentage'],
+                'formula_percentage' => $formulaPercentage,
+                'source' => $source,
             ];
-        }
         }
 
         $rowBase['dough_grams'] = $doughGrams;
@@ -1195,7 +1263,7 @@ function bakery_ingredient_requirements_demand_comparison(PDO $db, string $date,
  *
  * @return array<string, mixed>
  */
-function bakery_ingredient_requirements_build(PDO $db, string $date, string $source = 'plan'): array
+function bakery_ingredient_requirements_build(PDO $db, string $date, string $source = 'bake'): array
 {
     $date = bakery_ingredient_requirements_resolve_date($date);
     $source = bakery_ingredient_requirements_resolve_source($source);
@@ -1241,15 +1309,21 @@ function bakery_ingredient_requirements_build(PDO $db, string $date, string $sou
         'purchasing_ready' => $purchasingReady,
         'batch_reference_ready' => $batchReady,
         'on_hand_trustworthy' => false,
+        'demand_mode_label' => bakery_ingredient_requirements_demand_mode_label((string)$loaded['demand_mode']),
         'on_hand_note' => $inventoryReady
-            ? 'On Hand is shown only when the ingredient catalogue unit converts to grams (g, kg, lb, oz). Stock is manual and not updated by production.'
-            : 'Ingredient inventory columns are not installed. Requirements only, no on-hand comparison.',
-        'yield_note' => 'Yield uses finished units × products.weight_grams as total dough grams, then baker’s-% invert: flour_base = dough_grams ÷ (Σ% ÷ 100); each ingredient = flour_base × (% ÷ 100).',
+            ? bakery_ingredient_planner_copy('ingredient_planner.on_hand_note')
+            : bakery_ingredient_planner_copy('ingredient_planner.on_hand_note_missing'),
+        'yield_note' => bakery_ingredient_planner_copy('ingredient_planner.yield_note'),
         'batch_note' => $batchReady
-            ? 'When standard_batch_dough_grams is set on a dough type, theoretical batches = dough_grams ÷ batch reference. Suggested whole batches = ceil(theoretical) and do not change the production plan.'
-            : 'Batch reference column is not installed. Only continuous dough grams are shown. Run migration 023 to enable batch planning.',
-        'unit_note' => 'Formula requirements are always grams. Mass catalogue units (g, kg, lb, oz) convert for shortage; volume/count units are not mixed into totals.',
-        'stock_formula_note' => 'When comparable: shortage_grams = max(0, required_grams − on_hand_grams). Suggested purchase rounds shortage up to package_size when configured.',
+            ? bakery_ingredient_planner_copy('ingredient_planner.batch_note')
+            : bakery_ingredient_planner_copy('ingredient_planner.batch_note_missing'),
+        'unit_note' => bakery_ingredient_planner_copy('ingredient_planner.unit_note'),
+        'stock_formula_note' => bakery_ingredient_planner_copy('ingredient_planner.stock_formula_note'),
+        'horizon' => [
+            'dates' => [],
+            'ingredients' => [],
+            'estimate' => true,
+        ],
     ];
 
     if ($loaded['error'] !== null) {
@@ -1261,7 +1335,7 @@ function bakery_ingredient_requirements_build(PDO $db, string $date, string $sou
         if (!empty($product['dough_type_id'])) {
             $doughTypeIds[] = (int)$product['dough_type_id'];
         }
-        if ($source === 'plan') {
+        if ($source === 'plan' || $source === 'bake') {
             $result['comparison']['plan_units'] += (int)$product['quantity'];
             $result['comparison']['plan_dough_grams'] += (float)$product['dough_grams'];
             $result['comparison']['demand_units'] += (int)$product['demand_quantity'];
@@ -1346,6 +1420,376 @@ function bakery_ingredient_requirements_build(PDO $db, string $date, string $sou
     $result['purchase_unmarked'] = function_exists('bakery_ingredient_purchase_notes_unmarked_needed')
         ? bakery_ingredient_purchase_notes_unmarked_needed($result['ingredients'], $notesById)
         : [];
+    $result['horizon'] = bakery_ingredient_horizon_estimate($db, $date, 7);
+    $result['demand_mode_label'] = bakery_ingredient_requirements_demand_mode_label((string)$result['demand_mode']);
 
     return $result;
+}
+
+/**
+ * Ingredient grams the bake list will use on each date.
+ *
+ * Calls bakery_production_bake_list (commit, or demand plus make-ahead) and
+ * bakery_formula_product_piece_grams. A pooled make-ahead bake is counted on
+ * the first covered day only, because later covered days have bake_quantity 0.
+ * Does not write stock.
+ *
+ * Dates are delivery dates, the same dates the bake list uses. The dough for a
+ * delivery date is mixed the day before, or on the make-ahead bake date. Loop 14
+ * looks up by_date with the delivery date it passes in.
+ *
+ * Return shape:
+ *   date_basis: 'delivery'
+ *   dates: list<string> Y-m-d delivery dates, unique, sorted
+ *   ingredients: array<int, array{
+ *     ingredient_id:int,
+ *     ingredient_name:string,
+ *     catalogue_unit:?string,
+ *     by_date: array<string, float>,  // grams on that bake-list date
+ *     total_grams: float,
+ *     by_date_base: array<string, float|null>,  // catalogue unit when convertible
+ *     total_base: float|null
+ *   }>
+ *   by_date: array<string, array{
+ *     committed:bool,
+ *     units:int,
+ *     products:int,
+ *     ingredient_grams: array<int, float>
+ *   }>
+ *   exceptions: list<array{date:string, code:string, message:string, product_id:?int}>
+ *
+ * Loop 14 reads this for run-out estimates.
+ * by_date keys are the bake-list dates passed in. The planner horizon uses those
+ * same dates as column headers. Do not re-key them without telling loop 14.
+ *
+ * @param list<string> $dates
+ * @return array<string, mixed>
+ */
+function bakery_ingredient_plan_usage(PDO $db, array $dates): array
+{
+    $normalized = [];
+    foreach ($dates as $date) {
+        if (!is_string($date) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            continue;
+        }
+        $parsed = DateTime::createFromFormat('!Y-m-d', $date);
+        if (!$parsed || $parsed->format('Y-m-d') !== $date) {
+            continue;
+        }
+        $normalized[$date] = $date;
+    }
+    $normalized = array_values($normalized);
+    sort($normalized);
+
+    $empty = [
+        'date_basis' => 'delivery',
+        'dates' => $normalized,
+        'ingredients' => [],
+        'by_date' => [],
+        'exceptions' => [],
+    ];
+    if ($normalized === []) {
+        return $empty;
+    }
+
+    $bakeByDate = [];
+    $productIds = [];
+    foreach ($normalized as $date) {
+        $bakeList = bakery_ingredient_cached_bake_list($db, $date);
+        $items = [];
+        foreach ($bakeList['items'] as $item) {
+            $qty = (int)($item['bake_quantity'] ?? 0);
+            if ($qty <= 0) {
+                continue;
+            }
+            $pid = (int)$item['product_id'];
+            $items[$pid] = $qty;
+            $productIds[$pid] = $pid;
+        }
+        $bakeByDate[$date] = [
+            'committed' => !empty($bakeList['committed']),
+            'items' => $items,
+        ];
+    }
+
+    $productsById = bakery_ingredient_plan_usage_load_products($db, array_values($productIds));
+    $doughTypeIds = [];
+    foreach ($productsById as $product) {
+        if (!empty($product['dough_type_id'])) {
+            $doughTypeIds[] = (int)$product['dough_type_id'];
+        }
+    }
+    $formulas = bakery_ingredient_requirements_load_formulas($db, $doughTypeIds);
+    $pieceCache = [];
+
+    $ingredients = [];
+    $byDate = [];
+    $exceptions = [];
+
+    foreach ($normalized as $date) {
+        $dayUnits = 0;
+        $dayProducts = 0;
+        $dayGrams = [];
+        foreach ($bakeByDate[$date]['items'] as $productId => $qty) {
+            $product = $productsById[$productId] ?? null;
+            if ($product === null) {
+                $exceptions[] = [
+                    'date' => $date,
+                    'code' => 'missing_product',
+                    'message' => bakery_ingredient_planner_copy('ingredient_planner.ex_missing_product', ['id' => $productId]),
+                    'product_id' => $productId,
+                ];
+                continue;
+            }
+            $weight = $product['weight_grams'];
+            $doughTypeId = $product['dough_type_id'];
+            if ($doughTypeId === null || $doughTypeId <= 0 || $weight === null || $weight <= 0) {
+                $exceptions[] = [
+                    'date' => $date,
+                    'code' => $doughTypeId ? 'missing_yield_weight' : 'no_formula_mapping',
+                    'message' => bakery_ingredient_planner_copy('ingredient_planner.ex_cannot_explode', ['product' => $product['product_name']]),
+                    'product_id' => $productId,
+                ];
+                continue;
+            }
+            $formula = $formulas[$doughTypeId] ?? [];
+            if ($formula === []) {
+                $exceptions[] = [
+                    'date' => $date,
+                    'code' => 'no_formula',
+                    'message' => bakery_ingredient_planner_copy('ingredient_planner.ex_no_formula_ingredients', ['product' => $product['product_name']]),
+                    'product_id' => $productId,
+                ];
+                continue;
+            }
+            if (!isset($pieceCache[$productId])) {
+                $pieceCache[$productId] = bakery_formula_product_piece_grams(
+                    $formula,
+                    is_array($product['formula_structure'] ?? null) ? $product['formula_structure'] : [],
+                    is_array($product['formula_parts'] ?? null) ? $product['formula_parts'] : [],
+                    (float)$weight
+                );
+            }
+            $piece = $pieceCache[$productId];
+            $scaled = bakery_formula_requirement_scale(
+                $formula,
+                is_array($product['formula_structure'] ?? null) ? $product['formula_structure'] : [],
+                is_array($product['formula_parts'] ?? null) ? $product['formula_parts'] : [],
+                (float)$weight,
+                $qty
+            );
+            $lines = $scaled !== null ? $scaled['lines'] : $piece['ingredients'];
+            $factor = $scaled !== null ? 1.0 : (float)$qty;
+            $dayUnits += $qty;
+            $dayProducts++;
+            foreach ($lines as $line) {
+                if (empty($line['counts_in_totals'])) {
+                    continue;
+                }
+                $ingredientId = (int)$line['ingredient_id'];
+                if ($ingredientId <= 0) {
+                    $exceptions[] = [
+                        'date' => $date,
+                        'code' => 'unlinked_ingredient',
+                        'message' => bakery_ingredient_planner_copy('ingredient_planner.ex_unlinked_ingredient', ['product' => $product['product_name']]),
+                        'product_id' => $productId,
+                    ];
+                    continue;
+                }
+                $need = (float)$line['grams'] * $factor;
+                if (!isset($ingredients[$ingredientId])) {
+                    $ingredients[$ingredientId] = [
+                        'ingredient_id' => $ingredientId,
+                        'ingredient_name' => (string)$line['ingredient_name'],
+                        'catalogue_unit' => isset($line['unit']) && trim((string)$line['unit']) !== ''
+                            ? trim((string)$line['unit'])
+                            : null,
+                        'by_date' => [],
+                        'total_grams' => 0.0,
+                        'by_date_base' => [],
+                        'total_base' => null,
+                    ];
+                    foreach ($normalized as $fillDate) {
+                        $ingredients[$ingredientId]['by_date'][$fillDate] = 0.0;
+                    }
+                }
+                $ingredients[$ingredientId]['by_date'][$date] += $need;
+                $ingredients[$ingredientId]['total_grams'] += $need;
+                $dayGrams[$ingredientId] = ($dayGrams[$ingredientId] ?? 0.0) + $need;
+            }
+        }
+        $byDate[$date] = [
+            'committed' => !empty($bakeByDate[$date]['committed']),
+            'units' => $dayUnits,
+            'products' => $dayProducts,
+            'ingredient_grams' => $dayGrams,
+        ];
+    }
+
+    foreach ($ingredients as &$row) {
+        $name = $row['ingredient_name'];
+        $unit = $row['catalogue_unit'];
+        $totalBase = bakery_ingredient_grams_to_quantity((float)$row['total_grams'], $unit, $name);
+        $row['total_base'] = $totalBase;
+        foreach ($normalized as $date) {
+            $row['by_date_base'][$date] = bakery_ingredient_grams_to_quantity(
+                (float)$row['by_date'][$date],
+                $unit,
+                $name
+            );
+        }
+    }
+    unset($row);
+
+    uasort($ingredients, static function ($a, $b) {
+        return strcasecmp($a['ingredient_name'], $b['ingredient_name']);
+    });
+
+    return [
+        'date_basis' => 'delivery',
+        'dates' => $normalized,
+        'ingredients' => $ingredients,
+        'by_date' => $byDate,
+        'exceptions' => $exceptions,
+    ];
+}
+
+/**
+ * @param list<int> $productIds
+ * @return array<int, array<string, mixed>>
+ */
+function bakery_ingredient_plan_usage_load_products(PDO $db, array $productIds): array
+{
+    $productIds = array_values(array_unique(array_filter(array_map('intval', $productIds))));
+    if ($productIds === [] || !table_exists($db, 'products')) {
+        return [];
+    }
+    $placeholders = implode(',', array_fill(0, count($productIds), '?'));
+    $stmt = $db->prepare(
+        "SELECT p.id AS product_id, p.name AS product_name, p.weight_grams, p.dough_type_id
+         FROM products p
+         WHERE p.id IN ({$placeholders})"
+    );
+    $stmt->execute($productIds);
+    $products = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $products[] = [
+            'product_id' => (int)$row['product_id'],
+            'product_name' => (string)$row['product_name'],
+            'weight_grams' => $row['weight_grams'] !== null ? (int)$row['weight_grams'] : null,
+            'dough_type_id' => $row['dough_type_id'] !== null ? (int)$row['dough_type_id'] : null,
+        ];
+    }
+    $products = bakery_formula_structure_attach_products($db, $products);
+    $byId = [];
+    foreach ($products as $product) {
+        $byId[(int)$product['product_id']] = $product;
+    }
+    return $byId;
+}
+
+/**
+ * First horizon day (1-based) whose cumulative use meets or passes on-hand grams.
+ * Null when stock still covers every listed day, or when on-hand cannot be compared.
+ *
+ * @param list<float> $dailyGrams
+ */
+function bakery_ingredient_run_out_day(?float $onHandGrams, array $dailyGrams): ?int
+{
+    if ($onHandGrams === null) {
+        return null;
+    }
+    $remaining = $onHandGrams;
+    $day = 0;
+    foreach ($dailyGrams as $use) {
+        $day++;
+        $remaining -= (float)$use;
+        if ($remaining <= 0.0001) {
+            return $day;
+        }
+    }
+    return null;
+}
+
+/**
+ * Seven-day bake-list estimate: needed grams, reported on hand, remaining after
+ * each day, and the run-out day. Nothing here writes stock.
+ *
+ * @return array{
+ *   dates:list<string>,
+ *   estimate:bool,
+ *   ingredients:list<array<string,mixed>>
+ * }
+ */
+function bakery_ingredient_horizon_estimate(PDO $db, string $startDate, int $days = 7): array
+{
+    $startDate = bakery_ingredient_requirements_resolve_date($startDate);
+    $days = max(1, min(14, $days));
+    $dates = [];
+    for ($i = 0; $i < $days; $i++) {
+        $dates[] = date('Y-m-d', strtotime($startDate . ' +' . $i . ' days'));
+    }
+    $usage = bakery_ingredient_plan_usage($db, $dates);
+    $ingredientIds = array_map('intval', array_keys($usage['ingredients']));
+    $inventory = bakery_ingredient_requirements_load_inventory($db, $ingredientIds);
+
+    $rows = [];
+    foreach ($usage['ingredients'] as $ingredientId => $usageRow) {
+        $inv = $inventory[(int)$ingredientId] ?? null;
+        $name = (string)$usageRow['ingredient_name'];
+        $unit = $inv['catalogue_unit'] ?? $usageRow['catalogue_unit'];
+        $onHand = $inv['quantity_on_hand'] ?? null;
+        $onHandGrams = $inv['on_hand_grams'] ?? null;
+        $unitComparable = !empty($inv['stock_unit_comparable']);
+        $comparable = $unitComparable && $onHandGrams !== null;
+        $daily = [];
+        foreach ($dates as $date) {
+            $daily[] = (float)($usageRow['by_date'][$date] ?? 0.0);
+        }
+        $runOutDay = $comparable ? bakery_ingredient_run_out_day((float)$onHandGrams, $daily) : null;
+        $remaining = $comparable ? (float)$onHandGrams : null;
+        $after = [];
+        foreach ($dates as $index => $date) {
+            $need = (float)($usageRow['by_date'][$date] ?? 0.0);
+            if ($remaining !== null) {
+                $remaining -= $need;
+            }
+            $after[$date] = [
+                'needed_grams' => $need,
+                'needed_display' => bakery_ingredient_format_grams_in_catalogue_unit($need, $unit, $name),
+                'remaining_grams' => $remaining,
+                'remaining_display' => $remaining === null
+                    ? null
+                    : bakery_ingredient_format_grams_in_catalogue_unit($remaining, $unit, $name),
+            ];
+        }
+        $rows[] = [
+            'ingredient_id' => (int)$ingredientId,
+            'ingredient_name' => $name,
+            'catalogue_unit' => $unit,
+            'quantity_on_hand' => $onHand,
+            'on_hand_grams' => $onHandGrams,
+            'on_hand_display' => ($onHand !== null)
+                ? bakery_ingredient_format_quantity((float)$onHand, $unit)
+                : null,
+            'comparable' => $comparable,
+            'cant_compare' => !$unitComparable,
+            'missing_on_hand' => $unitComparable && $onHand === null,
+            'run_out_day' => $runOutDay,
+            'run_out_date' => ($runOutDay !== null) ? ($dates[$runOutDay - 1] ?? null) : null,
+            'run_out_label' => ($runOutDay !== null && isset($dates[$runOutDay - 1]))
+                ? bakery_ingredient_planner_day_label($dates[$runOutDay - 1])
+                : null,
+            'by_date' => $after,
+            'total_grams' => (float)$usageRow['total_grams'],
+        ];
+    }
+
+    return [
+        'date_basis' => 'delivery',
+        'dates' => $dates,
+        'estimate' => true,
+        'ingredients' => $rows,
+        'usage' => $usage,
+    ];
 }
