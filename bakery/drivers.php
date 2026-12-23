@@ -4,6 +4,8 @@ require_once 'includes/config.php';
 require_once 'includes/database.php';
 require_once 'includes/google_maps_config.php';
 require_once 'includes/drivers_board.php';
+require_once 'includes/route_load.php';
+require_once 'includes/ui.php';
 
 $page_title = bakery_t('page.drivers');
 bakery_ensure_standing_routes_order_column($db);
@@ -171,6 +173,8 @@ $stopsByDriverDay = $board['stops'];
 $routeDriverByCustomerDay = $board['route_driver'];
 $orderUnitsByCustomerDay = $board['order_units'];
 $driverStats = $board['driver_stats'];
+$standingHold = bakery_drivers_board_standing_hold($stopsByDriverDay);
+$maxStops = max(1, (int)(bakery_route_load_settings($db)['max_stops'] ?? 15));
 $customersByZone = [];
 foreach ($board['customers'] as $customer) {
     $zone = trim((string)$customer['zone']) !== '' ? (string)$customer['zone'] : $zoneNoneLabel;
@@ -476,7 +480,11 @@ require_once 'includes/nav.php';
                                         <div class="day-cell" data-driver-id="<?php echo $driverId; ?>" data-day="<?php echo $dayNum; ?>">
                                             <div class="day-cell-head">
                                                 <span class="day-name"><?php echo htmlspecialchars($dayName); ?></span>
-                                                <span class="day-count"><?php echo htmlspecialchars(bakery_t_count('drivers.stops_one', 'drivers.stops_many', count($dayStops))); ?></span>
+                                                <?php
+                                                $dayStopCount = count($dayStops);
+                                                $overLimit = $dayStopCount > $maxStops;
+                                                ?>
+                                                <span class="day-count<?php echo $overLimit ? ' is-over' : ''; ?>"<?php echo $overLimit ? ' title="' . htmlspecialchars(bakery_t('standing_routes.load_over', ['limit' => $maxStops])) . '"' : ''; ?>><?php echo htmlspecialchars(bakery_drivers_board_stop_limit_text($dayStopCount, $maxStops)); ?></span>
                                                 <span class="route-estimate" aria-live="polite"></span>
                                                 <?php if (!$laneArchived && !$viewingArchived): ?>
                                                     <button type="button" class="btn btn-primary btn-sm optimize-route-btn" data-day="<?php echo $dayNum; ?>"><?php bakery_te('drivers.optimize'); ?></button>
@@ -603,11 +611,26 @@ require_once 'includes/nav.php';
     </div>
 </div>
 
+<div id="archive-warning" class="archive-warning" data-sf-overlay hidden>
+    <div class="archive-warning-card" role="dialog" aria-modal="true" aria-labelledby="archive-warning-title">
+        <h2 id="archive-warning-title"><?php bakery_te('drivers.archive_title'); ?></h2>
+        <p id="archive-warning-body"></p>
+        <p id="archive-warning-hold" hidden></p>
+        <p><a id="archive-warning-link" href="standing_routes.php?view=board" hidden><?php echo htmlspecialchars(bakery_drivers_board_plain('drivers.archive_review', 'See these stores on Standing Routes', [], 'Ver estas tiendas en Rutas recurrentes')); ?></a></p>
+        <div class="archive-warning-actions">
+            <button type="button" class="btn btn-secondary" id="archive-warning-cancel" data-sf-overlay-close><?php bakery_te('drivers.cancel'); ?></button>
+            <button type="button" class="btn btn-primary" id="archive-warning-go"><?php echo htmlspecialchars(bakery_drivers_board_plain('drivers.archive_anyway', 'Archive anyway', [], 'Archivar de todos modos')); ?></button>
+        </div>
+    </div>
+</div>
+
 <div id="messageBar" class="message-bar" style="display: none;" role="status"><span id="messageText"></span></div>
 
 <?php
 $driversBoot = [
     'selectedDriverId' => (int)$selectedDriverId,
+    'maxStops' => (int)$maxStops,
+    'holds' => (object)$standingHold,
     'viewingArchived' => (bool)$viewingArchived,
     'viewDay' => (int)$viewDay,
     'shownDriverIds' => array_values($shownDriverIds),
@@ -620,6 +643,8 @@ $driversBoot = [
     'strings' => [
         'stopsOne' => bakery_t('drivers.stops_one'),
         'stopsMany' => bakery_t('drivers.stops_many'),
+        'stopLimit' => bakery_drivers_board_plain('drivers.stop_limit', ':stops / :limit', [], ':stops / :limit'),
+        'stopLimitOver' => bakery_t('standing_routes.load_over'),
         'estimateRoutine' => bakery_t('drivers.estimate_routine'),
         'estimateDirections' => bakery_t('drivers.estimate_directions'),
         'optimize' => bakery_t('drivers.optimize'),
@@ -663,6 +688,9 @@ $driversBoot = [
         'update' => bakery_t('drivers.update'),
         'deleteConfirm' => bakery_t('drivers.delete_confirm'),
         'archiveConfirm' => bakery_t('drivers.archive_confirm'),
+        'archiveHolds' => bakery_drivers_board_plain('drivers.archive_holds', ':name still holds :stores stores across :days weekdays. Archiving does not move them.', [], ':name todavía tiene :stores tiendas en :days días de la semana. Archivarlo no las mueve.'),
+        'archiveHoldsNone' => bakery_drivers_board_plain('drivers.archive_holds_none', ':name has no standing stores.', [], ':name no tiene tiendas en la ruta fija.'),
+        'archiveReview' => bakery_drivers_board_plain('drivers.archive_review', 'See these stores on Standing Routes', [], 'Ver estas tiendas en Rutas recurrentes'),
         'zoneCountOne' => bakery_t('drivers.zone_count_one'),
         'zoneCountMany' => bakery_t('drivers.zone_count_many'),
         'orderFillConfirm' => bakery_t('drivers.order_fill_confirm'),
@@ -674,7 +702,7 @@ $driversBoot = [
 <script>
 window.__DRIVERS__ = <?php echo bakery_json_for_html($driversBoot, '{}'); ?>;
 </script>
-<?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
+<?php echo bakery_ui_script_tag(); ?>
 <script src="<?php echo bakery_asset_href('includes/drivers.js'); ?>" defer></script>
 
 <?php if (defined('GOOGLE_MAPS_API_KEY') && GOOGLE_MAPS_API_KEY !== ''): ?>
