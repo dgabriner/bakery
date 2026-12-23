@@ -156,7 +156,7 @@ The order follows the judges' graft: the driving-manager bridge comes before the
 ### P2. One day-state per request
 - **On screen:** a faster Bakery Manager. Brief and Manager can no longer disagree. No number changes.
 - **Files:** `includes/daily_run.php`, `manager.php`, `includes/manager_phone.php`, `includes/daily_brief.php`, `tests/run_daily_run_core_tests.php`, this doc.
-- **Not in scope:** `index.php`. It only builds the command center (`index.php:67`) and would get slower if moved onto Daily Run. `bakery_dashboard_ops_snapshot` (`includes/common_functions.php:587`) is NOT dead on main: `includes/closeout_radar.php:18` calls it. Leave it.
+- **Not in scope:** `index.php`. It only builds the command center (`index.php:67`) and would get slower if moved onto Daily Run. `bakery_dashboard_ops_snapshot` and `bakery_dashboard_driver_view` were removed in claim #285 once their only caller (closeout_radar) was gone.
 - **Changes:**
   - Add the memo and the `command_center` key plus its accessor (section 3).
   - `manager.php` reads the command center through the accessor; no direct `bakery_dashboard_command_center(` call is left in it.
