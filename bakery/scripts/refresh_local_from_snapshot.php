@@ -117,6 +117,18 @@ try {
     if (!$mysql || !$mysqldump) throw new RuntimeException('Need mysql/mariadb and mysqldump/mariadb-dump on PATH.');
 
     $server = refresh_pdo($env['local'], null);
+    // One user of bakerysf_test at a time (BAKERY_TEST_DB_LOCK_NAME in
+    // includes/test_target_guard.php). A gate already holds the lock; a refresh
+    // run on its own takes it here, on this connection, until the script ends.
+    if ($target === 'bakerysf_test' && getenv('BAKERY_TEST_DB_LOCK') !== 'held') {
+        $lockStmt = $server->prepare('SELECT GET_LOCK(?, ?)');
+        $lockStmt->execute(['bakerysf_test_gate', max(0, (int)(getenv('BAKERY_TEST_DB_LOCK_WAIT') ?: 0))]);
+        if ((int)$lockStmt->fetchColumn() !== 1) {
+            throw new RuntimeException('bakerysf_test is in use by another test run (php scripts/gate_db_lock.php status says which). Wait for it to finish, or set BAKERY_TEST_DB_LOCK_WAIT=900 to queue behind it.');
+        }
+        // The migration run below is a child process; it shares this lock.
+        putenv('BAKERY_TEST_DB_LOCK=held');
+    }
     $stamp = gmdate('Ymd_His');
     // Fixed local-only staging area keeps the required REFERENCES grant narrow.
     // The workflow is serialized; any prior failed temp is dropped below.

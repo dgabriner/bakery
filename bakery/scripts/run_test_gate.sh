@@ -87,6 +87,22 @@ if [ -n "$CHANGED_SINCE" ]; then
   FILES="${FILES:+$FILES,}$changed"
 fi
 
+# One user of bakerysf_test at a time. Hold the named lock for the whole run
+# (scripts/gate_db_lock.php); child suites see BAKERY_TEST_DB_LOCK=held and
+# share it. Another gate or suite already running makes this run stop with
+# BUSY. BAKERY_TEST_DB_LOCK_WAIT=SECONDS queues behind it instead. The helper
+# lets go when this shell exits, because its standard input closes.
+if [ "${BAKERY_TEST_DB_LOCK:-}" != "held" ]; then
+  coproc TEST_DB_LOCK { exec php "$ROOT/scripts/gate_db_lock.php" hold "--wait=${BAKERY_TEST_DB_LOCK_WAIT:-0}" "--label=gate in $ROOT"; }
+  lock_line=""
+  IFS= read -r lock_line <&"${TEST_DB_LOCK[0]}" || true
+  if [ "$lock_line" != "LOCKED" ]; then
+    echo "FAIL  bakerysf_test lock: ${lock_line:-the lock helper did not answer}" >&2
+    exit 1
+  fi
+  export BAKERY_TEST_DB_LOCK=held
+fi
+
 if [ "$LINT" -eq 1 ]; then
   echo "== php -l"
   lint_fail=0
