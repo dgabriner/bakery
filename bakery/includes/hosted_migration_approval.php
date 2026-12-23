@@ -351,23 +351,37 @@ function bakery_staging_live_board(?PDO $db, bool $refreshLiveSchema = false, bo
  * Older Staging compares treated additive ENUM appends as Stop. 067 appends
  * donation/credits on kind; 071 also appends gift on kind and paid_with.
  */
+/**
+ * Column type differences that are only an ENUM gaining values in a migration
+ * Staging has and Live does not yet. Each column lists the migrations that
+ * widen it; every old Live value stays valid, so applying them is additive.
+ *
+ * @return array<string, list<string>>
+ */
+function bakery_staging_live_additive_enum_widenings(): array
+{
+    return [
+        'sfb_offerings.kind' => ['067_bread_education_offerings_v2', '071_bread_education_purchase_home'],
+        'sfb_offering_purchases.paid_with' => ['071_bread_education_purchase_home'],
+        // none, pending, sent, failed, skipped + queued, off, expired
+        'customer_notifications.email_status' => ['134_customer_notice_delivery'],
+    ];
+}
+
 function bakery_staging_live_relax_additive_enum_stop(array $mismatches, array $stagingOnly): bool
 {
-    $allowed071 = ['sfb_offerings.kind', 'sfb_offering_purchases.paid_with'];
     if ($mismatches === []) {
         return false;
     }
+    $widenings = bakery_staging_live_additive_enum_widenings();
+    $ids = array_map('strval', $stagingOnly);
     foreach ($mismatches as $name) {
-        if (!in_array((string)$name, $allowed071, true)) {
+        $name = (string)$name;
+        if (!isset($widenings[$name]) || array_intersect($widenings[$name], $ids) === []) {
             return false;
         }
     }
-    $ids = array_map('strval', $stagingOnly);
-    if (in_array('071_bread_education_purchase_home', $ids, true)) {
-        return true;
-    }
-    return $mismatches === ['sfb_offerings.kind']
-        && in_array('067_bread_education_offerings_v2', $ids, true);
+    return true;
 }
 
 /**

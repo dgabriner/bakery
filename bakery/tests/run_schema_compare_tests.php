@@ -415,6 +415,30 @@ $assert(array_column($giftStopBoard['recommended_all'] ?? [], 'id') === [
     '072_first_loaf_kit',
 ], '071 relax keeps 072 in the remainder queue');
 
+$noticeStopBoard = bakery_staging_live_relax_067_kind_stop([
+    'compare' => [
+        'state' => 'discrepancy',
+        'mismatches' => ['customer_notifications.email_status'],
+        'extra_on_live' => [],
+        'staging_only_migrations' => ['025_customer_account_preferences', '133_customer_trusted_devices', '134_customer_notice_delivery'],
+        'unexpected_database' => false,
+    ],
+    'candidates' => [
+        ['id' => '025_customer_account_preferences', 'file' => '025_customer_account_preferences.sql', 'safe' => true],
+        ['id' => '133_customer_trusted_devices', 'file' => '133_customer_trusted_devices.sql', 'safe' => true],
+        ['id' => '134_customer_notice_delivery', 'file' => '134_customer_notice_delivery.sql', 'safe' => true],
+    ],
+    'recommended' => null,
+    'stale_after_apply' => false,
+    'migration_status' => null,
+]);
+$assert(($noticeStopBoard['compare']['state'] ?? '') === 'live_behind', '134 email_status ENUM widening becomes Live-behind');
+$assert(($noticeStopBoard['next'] ?? '') === 'migrate', '134 widening opens the database button');
+$assert(in_array('134_customer_notice_delivery', array_column($noticeStopBoard['recommended_all'] ?? [], 'id'), true), '134 is queued after the relax');
+$assert(!bakery_staging_live_relax_additive_enum_stop(['customer_notifications.email_status'], ['133_customer_trusted_devices']), 'email_status difference stays Stop when 134 is not the pending migration');
+$assert(!bakery_staging_live_relax_additive_enum_stop(['sfb_offering_purchases.paid_with'], ['067_bread_education_offerings_v2']), 'paid_with still needs 071');
+$assert(bakery_staging_live_relax_additive_enum_stop(['sfb_offerings.kind'], ['067_bread_education_offerings_v2']), 'kind alone still relaxes with 067');
+
 $job067 = [
     'id' => '067_bread_education_offerings_v2',
     'file' => '067_bread_education_offerings_v2.sql',
