@@ -21,13 +21,67 @@ function today_clear_session(): void
     unset($_SERVER['HTTP_AUTHORIZATION'], $_SERVER['REDIRECT_HTTP_AUTHORIZATION']);
 }
 
+function today_ensure_role_user(PDO $db, string $role): array
+{
+    $stmt = $db->prepare(
+        'SELECT u.id, u.email, u.display_name, u.role_id, r.slug AS role_slug
+         FROM users u
+         JOIN roles r ON r.id = u.role_id
+         WHERE r.slug = ? AND u.is_active = 1
+         ORDER BY u.id
+         LIMIT 1'
+    );
+    $stmt->execute([$role]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if ($row) {
+        return $row;
+    }
+    $roleStmt = $db->prepare('SELECT id FROM roles WHERE slug = ? LIMIT 1');
+    $roleStmt->execute([$role]);
+    $roleId = (int)$roleStmt->fetchColumn();
+    if ($roleId <= 0) {
+        throw new RuntimeException('Missing role ' . $role);
+    }
+    $codeStmt = $db->prepare('SELECT 1 FROM users WHERE login_code = ? LIMIT 1');
+    $code = '4822';
+    for ($i = 0; $i < 30; $i++) {
+        $candidate = str_pad((string)random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+        $codeStmt->execute([$candidate]);
+        if (!$codeStmt->fetchColumn()) {
+            $code = $candidate;
+            break;
+        }
+    }
+    $email = 'today-list-' . $role . '@example.test';
+    $db->prepare(
+        'INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active)
+         VALUES (?, ?, ?, ?, ?, 1)'
+    )->execute([$email, password_hash($code, PASSWORD_DEFAULT), $code, 'Today List ' . $role, $roleId]);
+    $stmt->execute([$role]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$row) {
+        throw new RuntimeException('Could not create a ' . $role . ' fixture');
+    }
+    return $row;
+}
+
 function today_session(string $role): void
 {
+    global $db;
     today_clear_session();
-    $_SESSION['user_id'] = 1;
-    $_SESSION['user_email'] = 'today-list@example.test';
-    $_SESSION['user_display_name'] = 'Today List';
+    $row = today_ensure_role_user($db, $role);
+    $_SESSION['user_id'] = (int)$row['id'];
+    $_SESSION['user_email'] = (string)$row['email'];
+    $_SESSION['user_display_name'] = (string)$row['display_name'];
     $_SESSION['user_role_slug'] = $role;
+    $_SESSION['auth_login_at'] = time();
+    $_SESSION['auth_last_activity'] = time();
+    $_SESSION['auth_access_stamp'] = bakery_session_access_stamp(1, (int)$row['role_id']);
+    if (function_exists('column_exists') && column_exists($db, 'users', 'session_version')) {
+        $versionStmt = $db->prepare('SELECT session_version FROM users WHERE id = ?');
+        $versionStmt->execute([(int)$row['id']]);
+        $_SESSION['auth_session_version'] = (int)$versionStmt->fetchColumn();
+    }
 }
 
 /**
@@ -138,6 +192,11 @@ assert_eq(false, $anonymous['body']['ok'] ?? null, 'anonymous body is not ok');
 today_session('driver');
 $driver = bakery_today_dispatch($db, 'GET', '2099-06-03', $_SERVER);
 assert_eq(403, $driver['status'], 'driver JSON is 403');
+
+today_session('manager');
+$_SESSION['auth_last_activity'] = time() - BAKERY_SESSION_IDLE_SECONDS - 10;
+$timedOutToday = bakery_today_dispatch($db, 'GET', '2099-06-03', $_SERVER);
+assert_eq(401, $timedOutToday['status'], 'timed-out manager JSON is 401');
 
 today_clear_session();
 putenv('DAILY_STATUS_TOKEN=correct-token');

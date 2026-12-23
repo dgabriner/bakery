@@ -404,6 +404,11 @@ function bakery_upsert_code_user(PDO $db, array $user) {
     if (function_exists('bakery_ensure_actor_identity_schema')) {
         bakery_ensure_actor_identity_schema($db);
     }
+    $beforeStmt = $db->prepare(
+        'SELECT id, is_active, role_id, login_code FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1'
+    );
+    $beforeStmt->execute([$email]);
+    $beforeRow = $beforeStmt->fetch(PDO::FETCH_ASSOC) ?: null;
     $markBot = function_exists('column_exists') && column_exists($db, 'users', 'is_bot')
         && (array_key_exists('is_bot', $user) || in_array($name, bakery_known_bot_display_names(), true));
     if ($markBot) {
@@ -434,6 +439,20 @@ function bakery_upsert_code_user(PDO $db, array $user) {
                is_active = 1"
         );
         $stmt->execute([$email, $hash, $code, $name, (int)$roleId, $driverId]);
+    }
+    if (is_array($beforeRow)) {
+        $accessChanged = (int)$beforeRow['is_active'] !== 1
+            || (int)$beforeRow['role_id'] !== (int)$roleId
+            || (string)$beforeRow['login_code'] !== $code;
+        if ($accessChanged) {
+            $userId = (int)$beforeRow['id'];
+            if (function_exists('bakery_bump_user_session_version')) {
+                bakery_bump_user_session_version($db, $userId);
+            }
+            if (function_exists('bakery_end_staff_access')) {
+                bakery_end_staff_access($db, $userId);
+            }
+        }
     }
     return true;
 }
@@ -906,6 +925,11 @@ function bakery_populate_staff_session(array $row): void {
             (int)$row['role_id']
         );
     }
+    if (array_key_exists('session_version', $row) && $row['session_version'] !== null && $row['session_version'] !== '') {
+        $_SESSION['auth_session_version'] = (int)$row['session_version'];
+    } else {
+        unset($_SESSION['auth_session_version']);
+    }
 }
 
 /** Rebuild a missing PHP session from a valid driver-only trusted-phone cookie. */
@@ -1202,47 +1226,219 @@ function bakery_session_access_stamp(int $isActive, int $roleId): string
 }
 
 /**
- * True when this PHP session still matches the staff row.
- * A missing stamp is adopted once, unless the row is inactive or the role
- * already moved. A database miss does not sign the floor out.
+ * Whether users.session_version is installed.
+ * Cached for the request. A missing column keeps the previous session check.
  */
-function bakery_session_access_still_valid(?PDO $db): bool
+function bakery_users_session_version_ready(?PDO $db): bool
+{
+    if (!empty($GLOBALS['bakery_forget_session_version_ready'])) {
+        unset($GLOBALS['bakery_forget_session_version_ready']);
+        $GLOBALS['bakery_users_session_version_ready'] = null;
+        $GLOBALS['bakery_session_access_select_version'] = null;
+    }
+    if (array_key_exists('bakery_users_session_version_ready', $GLOBALS)
+        && $GLOBALS['bakery_users_session_version_ready'] !== null) {
+        return (bool)$GLOBALS['bakery_users_session_version_ready'];
+    }
+    if (!$db instanceof PDO || !function_exists('column_exists')) {
+        $GLOBALS['bakery_users_session_version_ready'] = false;
+        return false;
+    }
+    $GLOBALS['bakery_users_session_version_ready'] = column_exists($db, 'users', 'session_version');
+    return (bool)$GLOBALS['bakery_users_session_version_ready'];
+}
+
+/** Clear the cached session-version column check after a schema change in tests. */
+function bakery_forget_users_session_version_ready(): void
+{
+    $GLOBALS['bakery_forget_session_version_ready'] = true;
+    if (function_exists('bakery_forget_column_exists')) {
+        bakery_forget_column_exists('users', 'session_version');
+    }
+}
+
+/**
+ * Raise one staff member's session version so older sessions stop matching.
+ * No-op when the column is not installed yet.
+ */
+function bakery_bump_user_session_version(PDO $db, int $userId): void
+{
+    if ($userId <= 0 || !bakery_users_session_version_ready($db)) {
+        return;
+    }
+    $db->prepare('UPDATE users SET session_version = session_version + 1 WHERE id = ?')
+        ->execute([$userId]);
+}
+
+/**
+ * Read the staff row the gate already needs, plus session_version when present.
+ * One SELECT. A missing column falls back to the previous columns.
+ *
+ * @return array<string,mixed>|null
+ */
+function bakery_session_access_user_row(PDO $db, int $userId): ?array
+{
+    if (!empty($GLOBALS['bakery_forget_session_version_ready'])) {
+        bakery_users_session_version_ready($db);
+    }
+    $selectVersion = $GLOBALS['bakery_session_access_select_version'] ?? null;
+    $sqlWithVersion =
+        'SELECT u.is_active, u.role_id, u.session_version, r.slug AS role_slug
+         FROM users u
+         JOIN roles r ON r.id = u.role_id
+         WHERE u.id = ?
+         LIMIT 1';
+    $sqlWithoutVersion =
+        'SELECT u.is_active, u.role_id, r.slug AS role_slug
+         FROM users u
+         JOIN roles r ON r.id = u.role_id
+         WHERE u.id = ?
+         LIMIT 1';
+    if ($selectVersion === false) {
+        $stmt = $db->prepare($sqlWithoutVersion);
+        $stmt->execute([$userId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+    try {
+        $stmt = $db->prepare($sqlWithVersion);
+        $stmt->execute([$userId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        $GLOBALS['bakery_session_access_select_version'] = true;
+        return $row ?: null;
+    } catch (Throwable $e) {
+        $message = $e->getMessage();
+        $missingColumn = (strpos($message, 'session_version') !== false)
+            || (isset($e->errorInfo[1]) && (int)$e->errorInfo[1] === 1054);
+        if (!$missingColumn) {
+            throw $e;
+        }
+        $GLOBALS['bakery_session_access_select_version'] = false;
+        $stmt = $db->prepare($sqlWithoutVersion);
+        $stmt->execute([$userId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+}
+
+/**
+ * Compare this PHP session with the staff row.
+ * Returns ok, missing (no staff row), ended, or skip (no user id or no database).
+ * A missing stamp or session version is adopted once when the row still matches.
+ * A database miss does not sign the floor out.
+ */
+function bakery_session_access_inspect(?PDO $db): string
 {
     $userId = (int)($_SESSION['user_id'] ?? 0);
     if ($userId <= 0) {
-        return true;
+        return 'skip';
     }
     if (!$db instanceof PDO) {
-        return true;
+        return 'skip';
     }
     try {
-        $stmt = $db->prepare(
-            'SELECT u.is_active, u.role_id, r.slug AS role_slug
-             FROM users u
-             JOIN roles r ON r.id = u.role_id
-             WHERE u.id = ?
-             LIMIT 1'
-        );
-        $stmt->execute([$userId]);
-        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        $row = bakery_session_access_user_row($db, $userId);
     } catch (Throwable $e) {
         error_log('session access check: ' . $e->getMessage());
-        return true;
+        return 'skip';
     }
-    if (!$row || (int)$row['is_active'] !== 1) {
-        return false;
+    if (!$row) {
+        return 'missing';
+    }
+    if ((int)$row['is_active'] !== 1) {
+        return 'ended';
     }
     $stamp = bakery_session_access_stamp(1, (int)$row['role_id']);
     $role = (string)$row['role_slug'];
+    $stampOk = false;
     if (!isset($_SESSION['auth_access_stamp'])) {
         if ((string)($_SESSION['user_role_slug'] ?? '') !== $role) {
-            return false;
+            return 'ended';
         }
         $_SESSION['auth_access_stamp'] = $stamp;
-        return true;
+        $stampOk = true;
+    } else {
+        $stampOk = (string)$_SESSION['auth_access_stamp'] === $stamp
+            && (string)($_SESSION['user_role_slug'] ?? '') === $role;
     }
-    return (string)$_SESSION['auth_access_stamp'] === $stamp
-        && (string)($_SESSION['user_role_slug'] ?? '') === $role;
+    if (!$stampOk) {
+        return 'ended';
+    }
+    if (!array_key_exists('session_version', $row)) {
+        return 'ok';
+    }
+    $currentVersion = (int)$row['session_version'];
+    if (!isset($_SESSION['auth_session_version'])) {
+        $_SESSION['auth_session_version'] = $currentVersion;
+        return 'ok';
+    }
+    return (int)$_SESSION['auth_session_version'] === $currentVersion ? 'ok' : 'ended';
+}
+
+/**
+ * True when this PHP session still matches the staff row.
+ * A missing stamp is adopted once, unless the row is inactive or the role
+ * already moved. A missing session version is adopted once after the column
+ * ships. A database miss does not sign the floor out.
+ */
+function bakery_session_access_still_valid(?PDO $db): bool
+{
+    $status = bakery_session_access_inspect($db);
+    return $status === 'ok' || $status === 'skip';
+}
+
+/**
+ * Same idle timeout and staff-row checks as the request gate.
+ * Returns true when a staff session is still signed in afterwards.
+ */
+function bakery_staff_session_passes_gate(?PDO $db): bool
+{
+    bakery_touch_session();
+    if (!bakery_current_user()) {
+        return false;
+    }
+    if (!bakery_session_access_still_valid($db)) {
+        bakery_logout(true);
+        return false;
+    }
+    return bakery_current_user() !== null;
+}
+
+/**
+ * JSON endpoints that skip the HTML gate.
+ * Returns 200 or 403 when a staff session is present. Returns null when
+ * nobody is signed in, so the caller can still accept a bearer token.
+ *
+ * A timed-out, deactivated, deleted, or stale-version session is ended.
+ *
+ * @param list<string> $roles
+ */
+function bakery_staff_json_session_role_status(?PDO $db, array $roles): ?int
+{
+    bakery_touch_session();
+    $user = bakery_current_user();
+    if (!is_array($user) || (int)($user['id'] ?? 0) <= 0) {
+        return null;
+    }
+    if ($db instanceof PDO) {
+        $status = bakery_session_access_inspect($db);
+        switch ($status) {
+            case 'ok':
+            case 'skip':
+                break;
+            case 'missing':
+            case 'ended':
+                bakery_logout(true);
+                return null;
+            default:
+                bakery_logout(true);
+                return null;
+        }
+    }
+    if (!bakery_current_user()) {
+        return null;
+    }
+    return bakery_user_has_role($roles) ? 200 : 403;
 }
 
 /**
@@ -1253,15 +1449,16 @@ function bakery_session_access_still_valid(?PDO $db): bool
  */
 function bakery_staff_access_revoked(array $before, array $after): bool
 {
-    $wasActive = (int)($before['is_active'] ?? 0) === 1;
-    $nowActive = (int)($after['is_active'] ?? 0) === 1;
-    if ($wasActive && !$nowActive) {
+    if ((int)($before['is_active'] ?? 0) !== (int)($after['is_active'] ?? 0)) {
         return true;
     }
-    return (int)($before['role_id'] ?? 0) !== (int)($after['role_id'] ?? 0);
+    if ((int)($before['role_id'] ?? 0) !== (int)($after['role_id'] ?? 0)) {
+        return true;
+    }
+    return (string)($before['login_code'] ?? '') !== (string)($after['login_code'] ?? '');
 }
 
-/** End trusted-phone sign-ins for one staff member. Open PHP sessions fail the stamp check. */
+/** End trusted-phone sign-ins for one staff member. Open PHP sessions fail the stamp or version check. */
 function bakery_end_staff_access(PDO $db, int $userId): void
 {
     if ($userId <= 0 || !bakery_driver_trusted_devices_ready($db)) {
@@ -1274,13 +1471,20 @@ function bakery_end_staff_access(PDO $db, int $userId): void
     )->execute([$userId]);
 }
 
+/**
+ * End every open session for one staff member, including trusted phones.
+ * Other staff stay signed in.
+ */
+function bakery_sign_out_staff_everywhere(PDO $db, int $userId): void
+{
+    bakery_bump_user_session_version($db, $userId);
+    bakery_end_staff_access($db, $userId);
+}
+
 function bakery_require_login() {
-    bakery_touch_session();
     global $db;
     $gateDb = ($db instanceof PDO) ? $db : null;
-    if (bakery_current_user() && !bakery_session_access_still_valid($gateDb)) {
-        bakery_logout(true);
-    }
+    bakery_staff_session_passes_gate($gateDb);
     $user = bakery_current_user();
     if (!$user && isset($GLOBALS['db']) && $GLOBALS['db'] instanceof PDO
         && bakery_restore_driver_trusted_device($GLOBALS['db'])) {

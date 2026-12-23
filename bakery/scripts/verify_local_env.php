@@ -5,6 +5,10 @@
  *
  * Usage: C:\php\php.exe bakery/scripts/verify_local_env.php
  */
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit;
+}
 define('ACCESS_ALLOWED', true);
 
 $root = dirname(__DIR__);

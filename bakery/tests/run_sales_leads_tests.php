@@ -30,8 +30,40 @@ function sales_leads_clear_session(): void
 
 function sales_leads_session(string $role): void
 {
+    global $db;
     sales_leads_clear_session();
-    $_SESSION['user_id'] = 50;
+    $userId = 50;
+    if ($db instanceof PDO && $role !== 'guest') {
+        $stmt = $db->prepare(
+            'SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
+             WHERE r.slug = ? AND u.is_active = 1 ORDER BY u.id LIMIT 1'
+        );
+        $stmt->execute([$role]);
+        $found = (int)$stmt->fetchColumn();
+        if ($found > 0) {
+            $userId = $found;
+        } else {
+            $roleId = (int)$db->query('SELECT id FROM roles WHERE slug = ' . $db->quote($role) . ' LIMIT 1')->fetchColumn();
+            if ($roleId > 0) {
+                $codeStmt = $db->prepare('SELECT 1 FROM users WHERE login_code = ? LIMIT 1');
+                $code = '4831';
+                for ($i = 0; $i < 20; $i++) {
+                    $candidate = str_pad((string)random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+                    $codeStmt->execute([$candidate]);
+                    if (!$codeStmt->fetchColumn()) {
+                        $code = $candidate;
+                        break;
+                    }
+                }
+                $db->prepare(
+                    'INSERT INTO users (email, password_hash, login_code, display_name, role_id, is_active)
+                     VALUES (?, ?, ?, ?, ?, 1)'
+                )->execute(['sales-leads-' . $role . '@example.test', password_hash($code, PASSWORD_DEFAULT), $code, 'Sales Leads ' . $role, $roleId]);
+                $userId = (int)$db->lastInsertId();
+            }
+        }
+    }
+    $_SESSION['user_id'] = $userId;
     $_SESSION['user_email'] = 'sales-leads@example.test';
     $_SESSION['user_display_name'] = 'Sales Leads';
     $_SESSION['user_role_slug'] = $role;

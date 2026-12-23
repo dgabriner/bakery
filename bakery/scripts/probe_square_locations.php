@@ -1,5 +1,9 @@
 <?php
 /** Read-only sandbox credential probe: GET /v2/locations. Prints locations, never tokens. */
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit;
+}
 define('ACCESS_ALLOWED', true);
 require __DIR__ . '/../includes/env_loader.php';
 bakery_load_env_file(__DIR__ . '/../.env.staging.dreamhost', true);
