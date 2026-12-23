@@ -51,6 +51,9 @@ $portalCustomerName = $customer['name'];
                 <?php echo htmlspecialchars(bakery_t('portal.item_count', ['count' => (int)$card['total_units']])); ?>
               </p>
               <p class="delivery-card-summary"><?php echo htmlspecialchars($card['schedule_note']); ?></p>
+              <?php if (!empty($card['cutoff_label'])): ?>
+                <p class="delivery-card-summary"><?php echo htmlspecialchars($card['cutoff_label']); ?></p>
+              <?php endif; ?>
               <?php if (!empty($card['can_edit'])): ?>
                 <p class="delivery-card-summary"><?php bakery_te('portal.changes_allowed'); ?></p>
               <?php else: ?>
@@ -75,9 +78,7 @@ $portalCustomerName = $customer['name'];
             </ul>
           <?php endif; ?>
           <div class="delivery-card-actions">
-            <a class="btn btn-secondary btn-block" href="<?php echo !empty($card['can_edit'])
-                ? 'customer_upcoming_edit.php?date=' . urlencode($card['date'])
-                : 'customer_portal_delivery.php?date=' . urlencode($card['date']); ?>">
+            <a class="btn btn-secondary btn-block" href="customer_portal_delivery.php?date=<?php echo urlencode($card['date']); ?>">
               <?php echo htmlspecialchars(!empty($card['can_edit']) ? bakery_t('portal.review_change_delivery') : bakery_t('portal.view_delivery')); ?>
             </a>
           </div>

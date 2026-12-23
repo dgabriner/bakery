@@ -44,6 +44,24 @@ try {
 
 $card = $context ? bakery_portal_cmd_build_delivery_card($db, $customerId, $date, $context) : null;
 $canEdit = $card ? !empty($card['can_edit']) : false;
+$canSkip = $card ? !empty($card['can_skip']) : false;
+$canRestore = $card ? !empty($card['can_restore']) : false;
+$canRequest = $card ? !empty($card['can_request_change']) : false;
+$addableProducts = [];
+if ($canEdit) {
+    $orderableIds = bakery_portal_orderable_product_ids($db, $customerId);
+    $onCard = [];
+    foreach ($card['lines'] as $line) {
+        $onCard[(int)$line['product_id']] = true;
+    }
+    $productStmt = $db->query('SELECT p.id, p.name FROM products p ORDER BY p.name');
+    foreach ($productStmt->fetchAll(PDO::FETCH_ASSOC) as $productRow) {
+        $pid = (int)$productRow['id'];
+        if (isset($orderableIds[$pid]) && empty($onCard[$pid])) {
+            $addableProducts[] = $productRow;
+        }
+    }
+}
 $photos = ($card && !empty($card['daily_order_id']))
     ? bakery_portal_cmd_delivery_photos($db, $customerId, (int)$card['daily_order_id'])
     : [];
@@ -152,8 +170,21 @@ $portalCustomerName = $customer['name'];
               <span><?php bakery_te('portal.changes_locked'); ?></span>
             <?php endif; ?>
           </div>
+          <?php if (!empty($card['cutoff_label'])): ?>
+            <p class="delivery-card-summary"><?php echo htmlspecialchars($card['cutoff_label']); ?></p>
+          <?php endif; ?>
+          <?php if (!empty($card['customer_skipped'])): ?>
+            <div class="notice notice--warn"><?php bakery_te('portal.delivery_skipped_notice'); ?></div>
+          <?php elseif (!empty($card['paused'])): ?>
+            <div class="notice notice--warn"><?php bakery_te('portal.delivery_paused_notice'); ?></div>
+          <?php elseif (!$canEdit && $canRequest): ?>
+            <div class="notice notice--locked"><?php bakery_te('portal.delivery_locked_notice'); ?></div>
+          <?php endif; ?>
           <?php if (!empty($card['status_message'])): ?>
             <p class="delivery-card-summary"><?php echo htmlspecialchars($card['status_message']); ?></p>
+          <?php endif; ?>
+          <?php if (($card['status']['key'] ?? '') === 'failed' && function_exists('bakery_portal_contact_links_html')): ?>
+            <?php echo bakery_portal_contact_links_html(true); ?>
           <?php endif; ?>
           <?php if (!empty($card['progress'])): ?>
             <p class="delivery-progress"><?php echo htmlspecialchars($card['progress']); ?></p>
@@ -211,7 +242,9 @@ $portalCustomerName = $customer['name'];
               <?php if ($canEdit): ?>
                 <div class="qty-controls">
                   <button type="button" class="qty-btn" data-delta="-1" aria-label="<?php bakery_te('portal.decrease'); ?>">−</button>
-                  <span class="qty-value"><?php echo (int)$line['quantity']; ?></span>
+                  <input type="number" class="qty-input" min="0" step="1" inputmode="numeric"
+                         value="<?php echo (int)$line['quantity']; ?>"
+                         aria-label="<?php bakery_te('portal.quantity'); ?>">
                   <button type="button" class="qty-btn" data-delta="1" aria-label="<?php bakery_te('portal.increase'); ?>">+</button>
                 </div>
               <?php else: ?>
@@ -225,8 +258,44 @@ $portalCustomerName = $customer['name'];
               <?php endif; ?>
             </div>
           <?php endforeach; ?>
+          <?php if ($canEdit && $addableProducts): ?>
+            <div class="add-row">
+              <label class="muted" for="add-daily-product"><?php bakery_te('portal.add_one_time'); ?></label>
+              <select id="add-daily-product" class="add-product-select" aria-label="<?php bakery_te('portal.add_product'); ?>">
+                <option value=""><?php bakery_te('portal.add_product'); ?></option>
+                <?php foreach ($addableProducts as $productRow): ?>
+                  <option value="<?php echo (int)$productRow['id']; ?>"><?php echo htmlspecialchars($productRow['name']); ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+          <?php endif; ?>
         <?php endif; ?>
       </section>
+
+      <?php if ($canSkip || $canRestore): ?>
+        <div class="btn-row">
+          <?php if ($canRestore): ?>
+            <button type="button" class="btn btn-secondary btn-block" id="btn-unskip"><?php bakery_te('portal.restore_delivery'); ?></button>
+          <?php elseif ($canSkip): ?>
+            <button type="button" class="btn btn-secondary btn-block" id="btn-skip"><?php bakery_te('portal.skip_this_delivery'); ?></button>
+          <?php endif; ?>
+        </div>
+      <?php endif; ?>
+
+      <?php if ($canRequest): ?>
+        <section class="card">
+          <div class="card-header"><h2><?php echo htmlspecialchars(bakery_portal_text('portal.ask_change', [], 'Ask for a change', 'Pedir un cambio')); ?></h2></div>
+          <div class="card-body">
+            <form id="request-change-form" class="request-form">
+              <label>
+                <span class="muted"><?php bakery_te('portal.request_change_label'); ?></span>
+                <textarea name="message" required maxlength="2000" rows="3" class="form-input" style="width:100%;margin:8px 0 12px;padding:8px;font-size:16px" placeholder="<?php echo htmlspecialchars(bakery_t('portal.request_change_placeholder')); ?>"></textarea>
+              </label>
+              <button type="submit" class="btn btn-block"><?php bakery_te('portal.request_change_submit'); ?></button>
+            </form>
+          </div>
+        </section>
+      <?php endif; ?>
 
       <?php if ($proofDetail && ($card['status']['key'] ?? '') === 'delivered'): ?>
         <section class="card" id="proof">
@@ -244,8 +313,9 @@ $portalCustomerName = $customer['name'];
             <?php if ($photos): ?>
               <div class="photo-grid" style="display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));margin-top:12px">
                 <?php foreach ($photos as $photo): ?>
+                  <?php $thumbUrl = (string)($photo['thumb_url'] ?? $photo['url']); ?>
                   <a href="<?php echo htmlspecialchars($photo['url']); ?>" target="_blank" rel="noopener">
-                    <img src="<?php echo htmlspecialchars($photo['url']); ?>" alt="<?php echo htmlspecialchars($photo['photo_type']); ?>" style="width:100%;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--border)">
+                    <img src="<?php echo htmlspecialchars($thumbUrl); ?>" alt="<?php echo htmlspecialchars($photo['photo_type']); ?>" style="width:100%;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--border)">
                   </a>
                 <?php endforeach; ?>
               </div>
@@ -334,165 +404,38 @@ $portalCustomerName = $customer['name'];
     <?php endif; ?>
   </main>
 
+  <div class="confirm-panel" id="confirm-panel" hidden>
+    <div class="confirm-panel__inner">
+      <h3 id="confirm-title"></h3>
+      <ul id="confirm-lines"></ul>
+      <p class="muted" id="confirm-unchanged"></p>
+      <button type="button" class="btn" id="confirm-dismiss"><?php bakery_te('portal.got_it'); ?></button>
+    </div>
+  </div>
   <div class="toast" id="toast" role="status"></div>
 
   <script>
+    window.__BAKERY_DELIVERY__ = {
+      date: <?php echo json_encode($date); ?>,
+      editable: <?php echo $canEdit ? 'true' : 'false'; ?>,
+      locked: <?php echo $canRequest ? 'true' : 'false'; ?>,
+      dailyOrderId: <?php echo (int)($card['daily_order_id'] ?? 0); ?>
+    };
     window.__BAKERY_I18N__ = <?php echo json_encode([
         'saved' => bakery_t('portal.saved'),
+        'saving' => bakery_portal_text('portal.saving', [], 'Saving…', 'Guardando…'),
         'network_error' => bakery_t('portal.network_error'),
         'save_failed' => bakery_t('portal.save_failed'),
         'reorder_applied' => bakery_t('portal.reorder_applied'),
         'reorder_failed' => bakery_t('portal.reorder_failed'),
         'issue_submitted' => bakery_t('issue.confirm_submitted_title'),
         'issue_failed' => bakery_t('issue.submit_failed'),
+        'skip_confirm' => bakery_portal_text('portal.skip_confirm', [], 'Skip this delivery? Your regular order will not change.', '¿Omitir esta entrega? Su pedido regular no cambia.'),
+        'issue_qty_facts' => bakery_portal_text('issue.qty_facts', [], 'Ordered: :ordered · Driver recorded: :delivered', 'Pedido: :ordered · El repartidor registró: :delivered'),
     ], JSON_UNESCAPED_UNICODE); ?>;
   </script>
   <?php echo bakery_ui_script_tag(); ?>
-  <script>
-    (function () {
-      var i18n = window.__BAKERY_I18N__ || {};
-      var toast = document.getElementById('toast');
-      var toastTimer;
-      var deliveryDate = <?php echo json_encode($date); ?>;
-
-      function showToast(msg, isError) {
-        if (!toast) return;
-        toast.textContent = msg;
-        toast.className = 'toast' + (isError ? ' error' : '');
-        if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
-          window.BakeryUI.enhanceToast(toast);
-        }
-        toast.style.display = 'block';
-        clearTimeout(toastTimer);
-        toastTimer = setTimeout(function () { toast.style.display = 'none'; }, 2400);
-      }
-
-      function csrfToken() {
-        var meta = document.querySelector('meta[name="csrf-token"]');
-        return meta ? meta.getAttribute('content') : '';
-      }
-
-      function postAction(action, extra) {
-        var body = new URLSearchParams({ action: action, csrf_token: csrfToken() });
-        if (extra) {
-          Object.keys(extra).forEach(function (k) { body.append(k, extra[k]); });
-        }
-        return fetch('customer_portal_api.php', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
-          body: body.toString()
-        }).then(function (r) { return r.json(); });
-      }
-
-      document.querySelectorAll('.order-row[data-editable="1"]').forEach(function (row) {
-        var productId = row.getAttribute('data-product-id');
-        var valueEl = row.querySelector('.qty-value');
-        row.querySelectorAll('.qty-btn').forEach(function (btn) {
-          btn.addEventListener('click', function () {
-            var delta = parseInt(btn.getAttribute('data-delta'), 10);
-            var qty = Math.max(0, parseInt(valueEl.textContent, 10) + delta);
-            valueEl.textContent = qty;
-            postAction('save_daily_item', {
-              date: deliveryDate,
-              product_id: productId,
-              quantity: qty
-            }).then(function (res) {
-              if (res.success) showToast(i18n.saved);
-              else { showToast(res.error || i18n.save_failed, true); location.reload(); }
-            }).catch(function () {
-              showToast(i18n.network_error, true);
-              location.reload();
-            });
-          });
-        });
-      });
-
-      var reorderBtn = document.getElementById('applyReorderBtn');
-      if (reorderBtn) {
-        reorderBtn.addEventListener('click', function () {
-          reorderBtn.disabled = true;
-          postAction('apply_reorder', {
-            source_order_id: reorderBtn.getAttribute('data-source'),
-            target_date: reorderBtn.getAttribute('data-date')
-          }).then(function (res) {
-            if (res.success) {
-              showToast(i18n.reorder_applied);
-              window.location.href = 'customer_portal_delivery.php?date=' + encodeURIComponent(deliveryDate);
-            } else {
-              showToast(res.error || i18n.reorder_failed, true);
-              reorderBtn.disabled = false;
-            }
-          }).catch(function () {
-            showToast(i18n.network_error, true);
-            reorderBtn.disabled = false;
-          });
-        });
-      }
-
-      var issueForm = document.getElementById('issueForm');
-      if (issueForm) {
-        var categoryEl = document.getElementById('issueCategory');
-        var productFields = document.getElementById('issueProductFields');
-        var productEl = document.getElementById('issueProduct');
-        var qtyFacts = document.getElementById('issueQtyFacts');
-        var needsProduct = { missing_quantity:1, wrong_product:1, damaged:1, quality:1 };
-
-        function syncIssueProductFields() {
-          var cat = categoryEl.value;
-          var show = !!needsProduct[cat];
-          productFields.style.display = show ? 'block' : 'none';
-          productEl.required = show;
-        }
-
-        function syncQtyFacts() {
-          var opt = productEl.options[productEl.selectedIndex];
-          if (!opt || !opt.value) {
-            qtyFacts.style.display = 'none';
-            return;
-          }
-          var ordered = opt.getAttribute('data-ordered');
-          var delivered = opt.getAttribute('data-delivered');
- qtyFacts.textContent = 'Ordered: ' + ordered + ' · Driver recorded: ' + (delivered !== '' ? delivered : '-');
-          qtyFacts.style.display = 'block';
-        }
-
-        categoryEl.addEventListener('change', syncIssueProductFields);
-        productEl.addEventListener('change', syncQtyFacts);
-        syncIssueProductFields();
-
-        issueForm.addEventListener('submit', function (e) {
-          e.preventDefault();
-          var btn = document.getElementById('issueSubmitBtn');
-          btn.disabled = true;
-          var payload = {
-            daily_order_id: <?php echo (int)($card['daily_order_id'] ?? 0); ?>,
-            category: categoryEl.value,
-            description: document.getElementById('issueDescription').value,
-          };
-          if (productFields.style.display !== 'none' && productEl.value) {
-            payload.product_id = productEl.value;
-            var rq = document.getElementById('issueReportedQty').value;
-            if (rq !== '') payload.customer_reported_quantity = rq;
-          }
-          if (document.getElementById('issueCreditRequested').checked) {
-            payload.credit_requested = '1';
-          }
-          postAction('submit_issue', payload).then(function (res) {
-            if (res.success) {
-              showToast(i18n.issue_submitted);
-              window.location.reload();
-            } else {
-              showToast(res.error || i18n.issue_failed, true);
-              btn.disabled = false;
-            }
-          }).catch(function () {
-            showToast(i18n.network_error, true);
-            btn.disabled = false;
-          });
-        });
-      }
-    })();
-  </script>
+  <script src="<?php echo bakery_asset_href('includes/portal_delivery.js'); ?>"></script>
   <?php require __DIR__ . '/includes/portal_nav.php'; ?>
 </body>
 </html>

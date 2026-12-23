@@ -963,12 +963,78 @@ function bakery_portal_upcoming_deliveries(PDO $db, $customerId, array $customer
         return [];
     }
 
+    if (!function_exists('bakery_portal_order_is_open')) {
+        require_once __DIR__ . '/portal_command_center.php';
+    }
+
     $dayLabels = bakery_standing_day_labels();
     $deliveries = [];
     $today = date('Y-m-d');
+    $endDate = date('Y-m-d', strtotime($today . ' +' . (int)$daysAhead . ' days'));
+
+    $ordersByDate = [];
     $orderStmt = $db->prepare(
-        'SELECT id, status FROM daily_orders WHERE customer_id = ? AND order_date = ? LIMIT 1'
+        'SELECT id, order_date, status FROM daily_orders
+         WHERE customer_id = ? AND order_date BETWEEN ? AND ?'
     );
+    $orderStmt->execute([$customerId, $today, $endDate]);
+    foreach ($orderStmt->fetchAll(PDO::FETCH_ASSOC) as $order) {
+        $ordersByDate[(string)$order['order_date']] = $order;
+    }
+
+    $qtyByDate = [];
+    $orderIds = [];
+    foreach ($ordersByDate as $order) {
+        $orderIds[] = (int)$order['id'];
+    }
+    if ($orderIds !== []) {
+        $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
+        $goodsSql = bakery_order_goods_only_sql($db, 'doi');
+        $qtyStmt = $db->prepare(
+            "SELECT do.order_date, doi.product_id, doi.quantity
+             FROM daily_order_items doi
+             JOIN daily_orders do ON do.id = doi.daily_order_id
+             WHERE doi.daily_order_id IN ({$placeholders}){$goodsSql}"
+        );
+        $qtyStmt->execute($orderIds);
+        foreach ($qtyStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $qtyByDate[(string)$row['order_date']][(int)$row['product_id']] = (int)$row['quantity'];
+        }
+    }
+
+    $standingByDay = [];
+    foreach (bakery_customer_standing_lines($db, $customerId) as $line) {
+        $standingByDay[(int)$line['day_of_week']][(int)$line['product_id']] = (int)$line['quantity'];
+    }
+
+    $skipDates = [];
+    if (table_exists($db, 'customer_delivery_skips')) {
+        $skipStmt = $db->prepare(
+            'SELECT skip_date FROM customer_delivery_skips
+             WHERE customer_id = ? AND skip_date BETWEEN ? AND ?'
+        );
+        $skipStmt->execute([$customerId, $today, $endDate]);
+        foreach ($skipStmt->fetchAll(PDO::FETCH_COLUMN) as $skipDate) {
+            $skipDates[(string)$skipDate] = true;
+        }
+    }
+
+    $rangeDates = [];
+    if (table_exists($db, 'customer_delivery_pauses')) {
+        $pauseStmt = $db->prepare(
+            'SELECT pause_start, pause_end FROM customer_delivery_pauses
+             WHERE customer_id = ? AND pause_end >= ? AND pause_start <= ?'
+        );
+        $pauseStmt->execute([$customerId, $today, $endDate]);
+        foreach ($pauseStmt->fetchAll(PDO::FETCH_ASSOC) as $pause) {
+            $cursor = max($today, (string)$pause['pause_start']);
+            $last = min($endDate, (string)$pause['pause_end']);
+            while ($cursor <= $last) {
+                $rangeDates[$cursor] = true;
+                $cursor = date('Y-m-d', strtotime($cursor . ' +1 day'));
+            }
+        }
+    }
 
     for ($offset = 1; $offset <= (int)$daysAhead; $offset++) {
         $date = date('Y-m-d', strtotime($today . ' +' . $offset . ' days'));
@@ -981,20 +1047,30 @@ function bakery_portal_upcoming_deliveries(PDO $db, $customerId, array $customer
         if (bakery_customer_week_is_paused($db, $customerId, $weekStart)) {
             continue;
         }
+        if (!empty($skipDates[$date]) || !empty($rangeDates[$date])) {
+            continue;
+        }
+        if (!bakery_portal_order_is_open($date)) {
+            continue;
+        }
 
-        $orderStmt->execute([$customerId, $date]);
-        $order = $orderStmt->fetch(PDO::FETCH_ASSOC);
+        $order = $ordersByDate[$date] ?? null;
         if ($order && !bakery_portal_daily_order_is_editable($order['status'])) {
             continue;
         }
 
+        $quantities = $order ? ($qtyByDate[$date] ?? []) : ($standingByDay[$dow] ?? []);
+        $dateLabel = function_exists('bakery_localized_date_label')
+            ? bakery_localized_date_label(new DateTimeImmutable($date . ' 12:00:00'), false, true)
+            : date('l, M j', strtotime($date));
         $deliveries[] = [
             'date' => $date,
-            'label' => date('l, M j', strtotime($date)),
+            'label' => $dateLabel,
             'day_of_week' => $dow,
             'day_label' => $dayLabels[$dow] ?? '',
             'daily_order_id' => $order ? (int)$order['id'] : null,
             'has_daily_order' => (bool)$order,
+            'quantities' => $quantities,
         ];
     }
 

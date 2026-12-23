@@ -9,6 +9,8 @@ require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/database.php';
 
 require_once __DIR__ . '/includes/customer_order_mutations.php';
+require_once __DIR__ . '/includes/customer_record.php';
+require_once __DIR__ . '/includes/portal_command_center.php';
 
 
 
@@ -24,7 +26,13 @@ $isPausedThisWeek = bakery_customer_week_is_paused($db, $customerId, $weekStart)
 
 $isPausedNextWeek = bakery_customer_week_is_paused($db, $customerId, $nextWeekStart);
 
-$dayLabels = bakery_standing_day_full_labels();
+$dayLabels = function_exists('bakery_day_names')
+    ? bakery_day_names(false)
+    : bakery_standing_day_full_labels();
+$routeDays = [];
+foreach (bakery_customer_record_standing_routes($db, $customerId) as $routeDay => $routeRow) {
+    $routeDays[(int)$routeDay] = true;
+}
 
 $activePauses = bakery_customer_active_pause_ranges($db, $customerId);
 
@@ -105,6 +113,28 @@ $portalCustomerName = $customer['name'];
 
 
     <?php foreach ($dayLabels as $dow => $label): ?>
+
+      <?php if (empty($routeDays[(int)$dow])): ?>
+      <section class="day-section" data-day="<?php echo $dow; ?>">
+        <div class="day-header"><?php echo htmlspecialchars($label); ?></div>
+        <div class="card-body" style="padding:12px 16px">
+          <p class="muted"><?php echo htmlspecialchars(bakery_portal_text('portal.no_route_day', ['day' => $label], 'No delivery route on :day.', 'No hay ruta de entrega el :day.')); ?></p>
+          <?php
+            $askDate = date('Y-m-d');
+            while ((int)date('N', strtotime($askDate)) !== (int)$dow) {
+                $askDate = date('Y-m-d', strtotime($askDate . ' +1 day'));
+            }
+          ?>
+          <form class="request-day-form" data-day-label="<?php echo htmlspecialchars($label, ENT_QUOTES, 'UTF-8'); ?>" data-date="<?php echo htmlspecialchars($askDate, ENT_QUOTES, 'UTF-8'); ?>">
+            <label>
+              <span class="muted"><?php echo htmlspecialchars(bakery_portal_text('portal.ask_new_day', [], 'Ask for a new delivery day', 'Pedir un nuevo día de entrega')); ?></span>
+              <textarea name="message" required maxlength="2000" rows="2" class="form-input" style="width:100%;margin:8px 0 12px;padding:8px;font-size:16px" placeholder="<?php echo htmlspecialchars(bakery_t('portal.request_change_placeholder')); ?>"></textarea>
+            </label>
+            <button type="submit" class="btn btn-secondary btn-block"><?php echo htmlspecialchars(bakery_portal_text('portal.ask_new_day', [], 'Ask for a new delivery day', 'Pedir un nuevo día de entrega')); ?></button>
+          </form>
+        </div>
+      </section>
+      <?php continue; endif; ?>
 
       <section class="day-section" data-day="<?php echo $dow; ?>" data-empty-text="<?php echo htmlspecialchars(bakery_t('portal.no_orders_day', ['day' => $label]), ENT_QUOTES, 'UTF-8'); ?>">
 

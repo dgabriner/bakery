@@ -148,36 +148,13 @@ try {
         case 'pause_week':
             $weekStart = bakery_week_start_monday($_POST['week_start'] ?? null);
             $note = trim((string)($_POST['note'] ?? ''));
-            $stmt = $db->prepare(
-                'INSERT INTO standing_order_pauses (customer_id, week_start, note)
-                 VALUES (?, ?, ?)
-                 ON DUPLICATE KEY UPDATE note = VALUES(note)'
-            );
-            $stmt->execute([$customerId, $weekStart, $note !== '' ? $note : null]);
-            bakery_customer_paused_week_starts_forget();
-            bakery_portal_record_event($db, BAKERY_OP_PORTAL_PAUSE_CREATED,
-                $customer['name'] . ' paused week starting ' . $weekStart,
-                $customerId,
-                ['metadata' => ['week_start' => $weekStart, 'type' => 'week']]
-            );
-            require_once __DIR__ . '/includes/customer_notifications.php';
-            $weekEnd = date('Y-m-d', strtotime($weekStart . ' +6 days'));
-            bakery_customer_notify_pause_scheduled($db, $customer, $weekStart, $weekEnd);
-            echo json_encode(['success' => true, 'week_start' => $weekStart]);
+            $result = bakery_customer_pause_week($db, $customer, $weekStart, $note);
+            echo json_encode(['success' => true, 'week_start' => $result['week_start']]);
             break;
 
         case 'unpause_week':
             $weekStart = bakery_week_start_monday($_POST['week_start'] ?? null);
-            $stmt = $db->prepare(
-                'DELETE FROM standing_order_pauses WHERE customer_id = ? AND week_start = ?'
-            );
-            $stmt->execute([$customerId, $weekStart]);
-            bakery_customer_paused_week_starts_forget();
-            bakery_portal_record_event($db, BAKERY_OP_PORTAL_PAUSE_REMOVED,
-                $customer['name'] . ' resumed week starting ' . $weekStart,
-                $customerId,
-                ['metadata' => ['week_start' => $weekStart, 'type' => 'week']]
-            );
+            bakery_customer_unpause_week($db, $customer, $weekStart);
             echo json_encode(['success' => true]);
             break;
 
@@ -335,6 +312,20 @@ try {
             echo json_encode(['success' => false, 'error' => 'Unknown action']);
     }
 } catch (Throwable $e) {
+    $code = 'portal_api_' . substr(sha1($action . '|' . get_class($e)), 0, 8);
+    error_log($code . ' ' . $e->getMessage());
     http_response_code(422);
-    echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+    $safe = ($e instanceof RuntimeException
+        || $e instanceof InvalidArgumentException
+        || $e instanceof DomainException);
+    echo json_encode([
+        'success' => false,
+        'error' => $safe ? $e->getMessage() : bakery_portal_text(
+            'portal.error_generic',
+            [],
+            'Something went wrong. Please try again.',
+            'Algo salió mal. Intente de nuevo.'
+        ),
+        'code' => $code,
+    ]);
 }
