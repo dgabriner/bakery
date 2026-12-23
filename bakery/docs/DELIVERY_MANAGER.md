@@ -18,14 +18,14 @@ Administrators and managers open it. It is the home of the administrator's Drive
 | Nightly refresh | `scripts/delivery_manager_suggestions.php` |
 | Tables | `database/schema/130_delivery_manager_routes.sql` |
 | Tests | `tests/run_delivery_manager_tests.php` |
-| Strings | `delivery_manager.*`, `page.delivery_manager`, `nav.item(_desc).delivery_manager`, `mode.bar.delivery_manager`, `manager_phone.delivery_manager` |
+| Strings | `delivery_manager.*`, `page.delivery_manager`, `nav.item(_desc).delivery_manager`, `mode.bar.delivery_manager`, `manager_phone.delivery_manager`, `manager_phone.open_dispatch`. Dispatch keys stay listed for Integration; until those catalog rows land, Today and the Routes card use English and Spanish fallbacks. |
 | Agent mission | `delivery-manager` in `includes/agent_work_map.php` |
 
 ## Tabs
 
 | Tab | `view=` | What it shows | What it changes |
 |---|---|---|---|
-| Today | `today` (default), `date=` | The Daily Run strip for the date, the day in numbers, then one card per driver: first and last stop, real time, planned time from the same start, how closely the driver followed the planned order, a small map (planned path dashed, real path solid), each stop's planned and real position, arrival, time window and flags (not in the plan, plan says another driver, photo by another driver, late, out of order), and regular stops that are on no route. For today or a later built route, a better order for the remaining stops. Links to every other delivery screen for the date. | Reorder a built route's remaining stops (`bakery_driver_reorder_remaining_stops`). |
+| Today | `today` (default), `date=`, `tab=today` | A cheap Assign / Deliver / Close strip, the 5–7 AM dispatch check (orders with goods and no driver, routes over the stop limit, routes still on archived drivers, drivers who have not started, drivers gone silent), the day in numbers, then one card per driver: first and last stop, real time, planned time, ETA and late risk on each open stop, a copyable late note in Spanish and English, how closely the driver followed the planned order, a small map, each stop's planned and real position, arrival, time window and flags, and regular stops that are on no route. For today or a later built route, a better order for the remaining stops. Links to every other delivery screen for the date. The page polls `delivery_manager.php?tab=today&format=json` every 60 seconds while the tab is visible, and asks before reloading if a count changed. | Assign an unassigned order (`bakery_driver_assign_orders` then `bakery_driver_reorder_remaining_stops`). Reorder a built route's remaining stops (`bakery_driver_reorder_remaining_stops`). |
 | Suggestions | `suggestions`, `kind=order|driver|store` | Open suggestions, highest first, each with before and after, the minutes, the evidence and how sure the drive times are. | Apply, Not now (two weeks), Don't suggest again (with a reason), Mark reviewed for advice. |
 | Set routes | `routes`, `day=1..7`, `optimize=driver` | Each driver's regular route for one weekday with the projected arrival, drive and stop minutes, windows and lateness, plus stores that have a regular order that day but no route. "Find the best order" previews the optimizer's order. | Reorder (drag or arrows, then save), move a store to another driver, take a store off the day, add a store where it fits best. Each can also change routes already built for later dates. |
 | History | `history`, `weeks=4|8|12` | Per driver and weekday: routes, average stops, delivered share, real against planned time, on-time share, how often the plan was followed. Then route by route, and the change log with the real time before and after each change. | Nothing. |
@@ -77,9 +77,11 @@ All thresholds live in `bakery_dm_thresholds()`.
 
 Suggestions refresh in three ways, and each refresh is logged in `delivery_route_refreshes`:
 
-1. Opening Today or Suggestions refreshes when the last refresh is over 6 hours old or a standing route, rule, time setting or customer changed (`bakery_dm_signature`).
+1. Opening Today or Suggestions does **not** run the engine. If the last refresh is over 6 hours old or a standing route, rule, time setting or customer changed (`bakery_dm_signature`), the page shows "refreshing…" and a background POST runs the engine under a lock so two refreshes cannot overlap.
 2. The Refresh suggestions button.
-3. Nightly: `scripts/delivery_manager_suggestions.php` (see `docs/CRON_KIT.md`). Live file promotion does not copy `scripts/`, so on Live the page refresh is the path until the script is on the host.
+3. Nightly: `scripts/delivery_manager_suggestions.php` (see `docs/CRON_KIT.md`). Live file promotion does not copy `scripts/`, so on Live the background refresh is the path until the script is on the host.
+
+`bakery_dm_signature` hashes every standing-route and rule row in PHP. It does not use `GROUP_CONCAT`, which MySQL cuts off at 1024 bytes by default.
 
 ## Writes
 
@@ -91,6 +93,7 @@ Every route change goes through the existing writers:
 | Regular driver for a store and day | `bakery_standing_route_save` |
 | Built route order | `bakery_driver_reorder_remaining_stops` |
 | Built stop to another driver | `bakery_driver_transfer_assignments` |
+| Unassigned dated order onto a driver | `bakery_driver_assign_orders` (append), then `bakery_driver_reorder_remaining_stops` |
 
 Dated beats standing. A regular change reaches routes that are already built only when "Also change routes already built" is ticked, only for later dates within 8 days, and never moves a delivered, skipped or at-the-door stop. One-off and carried stops keep their places. A suggestion whose route changed since it was made is refused ("The route changed…"), never half-applied. Every change is logged in `delivery_route_changes` with the order before and after and the planned minutes.
 
@@ -107,6 +110,18 @@ Dated beats standing. A regular change reaches routes that are already built onl
 | Lock a driver's order | No order suggestions for that driver. |
 | Note | Shown with the rules; for what the team should know. |
 | Where routes start | The start point for the first drive. Only one is active. |
+
+## Today dispatch defaults
+
+These stay easy to change in `bakery_dm_thresholds()`:
+
+- A route over 15 stops is a warning (`stop_limit_warning`; the live limit still comes from Route load `max_stops`).
+- A driver with no clock-in and no app activity is "not started" 20 minutes after their usual start (median of the last 4 same weekdays).
+- A driver with open stops and no close, photo or ping for 45 minutes is silent.
+- Assign never runs without a tap. Late notes are copy-only; the server sends nothing.
+- Today shows a cheap Assign / Deliver / Close strip from the dispatch counts. It does not call `bakery_daily_run_build`.
+- The 60-second poll does not reload the page. If a count changes, Today shows “New changes. Tap to update.”
+- After a background suggestion refresh, “Refreshing suggestions…” hides. The new suggestion count appears on the next view.
 
 ## Known limits
 
