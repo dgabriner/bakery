@@ -27,7 +27,8 @@ try {
         $action = 'upload';
     }
 
-    $db = check_mysql_connection();
+    // Reuse the connection includes/database.php opened for this request.
+    $db = (isset($db) && $db instanceof PDO) ? $db : check_mysql_connection();
     $photoHandler = new PhotoHandler();
 
     switch ($action) {
