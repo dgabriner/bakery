@@ -435,8 +435,11 @@ if (PHP_SAPI !== 'cli') {
         $_SESSION['last_regeneration'] = time();
     } elseif (time() - $_SESSION['last_regeneration'] > 300 && empty($_SESSION['bakery_replaced_at'])) {
         // A driver can return from the phone camera into several concurrent API
-        // requests, so the previous session record stays readable for a grace
-        // window (bakery_session_replaced_grace) and no longer: it is stamped
+        // requests. Keep the previous session record so a
+        // sibling request using the prior cookie does not lose authentication or
+        // the CSRF token mid-workflow, but only for a grace window
+        // (bakery_session_replaced_grace)
+        // and no longer: it is stamped
         // with the moment it was replaced before the new id takes over. A copy
         // of an older cookie therefore stops working soon after the next
         // rotation, and logging out ends every earlier copy.
