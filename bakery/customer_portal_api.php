@@ -24,6 +24,16 @@ $customerId = (int)$customer['id'];
 $action = $_POST['action'] ?? '';
 
 try {
+    // Ordering is for stores the bakery set up for delivery, one line at a
+    // sane size (bakery_portal_customer_may_order in includes/customer_portal.php).
+    if (in_array($action, ['save_order', 'save_standing', 'save_daily_item', 'apply_reorder'], true)) {
+        if (!bakery_portal_customer_may_order($db, $customerId)) {
+            throw new InvalidArgumentException(bakery_t('portal.ordering_not_set_up'));
+        }
+        if ((int)($_POST['quantity'] ?? 0) > bakery_portal_max_line_quantity()) {
+            throw new InvalidArgumentException(bakery_t('portal.quantity_too_large', ['max' => bakery_portal_max_line_quantity()]));
+        }
+    }
     // Adding needs a product the portal offers (no store credit or shelf
     // items). Lowering or removing a line is always allowed.
     if (in_array($action, ['save_order', 'save_standing', 'save_daily_item'], true)
@@ -56,6 +66,9 @@ try {
             $date = trim((string)($_POST['date'] ?? ''));
             $productId = (int)($_POST['product_id'] ?? 0);
             $quantity = (int)($_POST['quantity'] ?? 0);
+            // The date must already be a delivery day for this store, checked
+            // before the write so an off-schedule date never becomes an order.
+            bakery_portal_cmd_assert_delivery_date($db, $customerId, $date);
             $result = bakery_customer_save_daily_line($db, $customer, $date, $productId, $quantity);
             $result['date'] = $date;
             $context = bakery_portal_cmd_assert_delivery_date($db, $customerId, $date);
@@ -315,9 +328,12 @@ try {
     $code = 'portal_api_' . substr(sha1($action . '|' . get_class($e)), 0, 8);
     error_log($code . ' ' . $e->getMessage());
     http_response_code(422);
+    // A PDOException is a RuntimeException too: database text never goes out.
     $safe = ($e instanceof RuntimeException
         || $e instanceof InvalidArgumentException
-        || $e instanceof DomainException);
+        || $e instanceof DomainException)
+        && !($e instanceof PDOException)
+        && !bakery_error_message_looks_technical($e->getMessage());
     echo json_encode([
         'success' => false,
         'error' => $safe ? $e->getMessage() : bakery_portal_text(

@@ -46,11 +46,33 @@ try {
     phone_pin_test((int)$successCount->fetchColumn() === 1, 'successful creation starts exactly one audited session');
 
     bakery_portal_logout();
-    $returning = bakery_portal_login_by_code($db, $pin);
-    phone_pin_test($returning && bakery_portal_customer_id() === $createdId, 'returning customer signs in with only the 4-digit code');
+    $returning = bakery_portal_login($db, $phone, $pin);
+    phone_pin_test($returning && bakery_portal_customer_id() === $createdId, 'returning customer signs in with phone and 4-digit code');
     bakery_portal_logout();
-    $wrong = bakery_portal_login_by_code($db, '0000');
-    phone_pin_test(empty($wrong['success']), 'wrong PIN is refused');
+    $wrong = bakery_portal_login($db, $phone, '0000');
+    phone_pin_test($wrong === false, 'wrong PIN is refused');
+    $otherPhone = bakery_portal_login($db, '415-000-0000', $pin);
+    phone_pin_test($otherPhone === false && bakery_portal_customer_id() !== $createdId, 'the right PIN with another phone is refused (a code alone opens nothing)');
+    phone_pin_test(!function_exists('bakery_portal_login_by_code'), 'there is no code-only portal sign-in');
+
+    // Repeated wrong codes for one phone lock that account for the hour, even
+    // against the right code; the failures are recorded against that account.
+    $lockIp = $_SERVER['REMOTE_ADDR'] ?? null;
+    for ($attempt = 0; $attempt < bakery_portal_account_lock_limit(); $attempt++) {
+        $_SERVER['REMOTE_ADDR'] = '198.51.100.' . (10 + $attempt);   // spread over IPs: the per-IP limit alone would not stop this
+        bakery_login_audit_record_failure($db, 'customer', 'Customer portal login', '0000', bakery_portal_attempted_customer_id($db, $phone));
+    }
+    $_SERVER['REMOTE_ADDR'] = '198.51.100.99';
+    phone_pin_test(bakery_portal_recent_failures($db, $createdId) >= bakery_portal_account_lock_limit(), 'failures aimed at a phone count against its account');
+    phone_pin_test(bakery_portal_login($db, $phone, $pin) === false, 'a locked account refuses even the right code from a fresh IP');
+    $db->prepare("DELETE FROM login_audit WHERE auth_type = 'customer' AND outcome = 'failure' AND customer_id = ?")->execute([$createdId]);
+    phone_pin_test(bakery_portal_login($db, $phone, $pin) === true, 'the account opens again once its failures age out');
+    bakery_portal_logout();
+    if ($lockIp === null) {
+        unset($_SERVER['REMOTE_ADDR']);
+    } else {
+        $_SERVER['REMOTE_ADDR'] = $lockIp;
+    }
     $duplicate = bakery_portal_sign_in_or_register($db, '555-555-5555', $pin);
     phone_pin_test(empty($duplicate['success']), 'a second account cannot reuse an existing 4-digit code');
 
@@ -154,7 +176,7 @@ try {
         $noRow->execute([$throttledPhone]);
         phone_pin_test((int)$noRow->fetchColumn() === 0, 'throttled signup creates no customer record');
         bakery_portal_logout();
-        phone_pin_test(bakery_portal_login_by_code($db, $pin) === false, 'throttled source also cannot sign in with a valid code');
+        phone_pin_test(bakery_portal_login($db, $phone, $pin) === false, 'throttled source also cannot sign in with a valid code');
     }
 } finally {
     bakery_portal_logout();

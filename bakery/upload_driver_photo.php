@@ -52,7 +52,7 @@ try {
     }
     echo json_encode([
         'success' => false,
-        'error' => $e->getMessage(),
+        'error' => bakery_error_message_for_display($e, 'upload_driver_photo'),
     ], JSON_INVALID_UTF8_SUBSTITUTE);
 }
 
@@ -426,7 +426,7 @@ function bakery_upload_driver_photo(PDO $db, PhotoHandler $photoHandler) {
     try {
         $saveResult = $photoHandler->saveToDatabase($db, $driverId, $customerId, $photoData);
     } catch (Throwable $e) {
-        $saveResult = ['success' => false, 'error' => $e->getMessage()];
+        $saveResult = ['success' => false, 'error' => bakery_error_message_for_display($e, 'upload_driver_photo save')];
     }
     if (empty($saveResult['success'])) {
         if ($clientRequestId !== '' && bakery_driver_photos_client_request_id_ready($db)) {

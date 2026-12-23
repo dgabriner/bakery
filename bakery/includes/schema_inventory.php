@@ -291,11 +291,11 @@ function bakery_schema_inventory_from_pdo_cached(PDO $db, bool $force = false): 
 
 function bakery_schema_inventory_for_live_publish(PDO $db, bool $forceRefresh = false): array
 {
-    if (!$forceRefresh) {
-        $cached = bakery_schema_inventory_cache_read(900);
-        if ($cached !== null) {
-            return $cached;
-        }
+    // schema_status.php is public, so a forced refresh may come from anyone.
+    // Build at most once every 20 seconds; a repeat gets the fresh copy.
+    $cached = bakery_schema_inventory_cache_read($forceRefresh ? 20 : 900);
+    if ($cached !== null) {
+        return $cached;
     }
     $inventory = bakery_schema_inventory_public(bakery_schema_inventory_from_pdo($db));
     bakery_schema_inventory_cache_write($inventory);

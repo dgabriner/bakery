@@ -16,7 +16,18 @@ Options -Indexes
     Require all denied
 </FilesMatch>
 
-<FilesMatch "^(health_prod|health_driver|health_deploy|driver_pages_probe|trace_driver_list|ping)\.php$">
+<FilesMatch "^(health_prod|health_driver|health_deploy|health_local|driver_pages_probe|trace_driver_list|ping)\.php$">
+    Require all denied
+</FilesMatch>
+
+# Dotfiles (.env.sftp.live, .env.production.pull, .git...) are never served.
+# Let's Encrypt still works: its files under .well-known/ do not start with a dot.
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+
+# The Gmail OAuth token file must never be downloadable, whatever its mode bits.
+<FilesMatch "^oauth_tokens\.json$">
     Require all denied
 </FilesMatch>
 
@@ -70,6 +81,10 @@ Options -Indexes
     # Session files, logs, dumps, deploy state, and stored text media live in
     # these folders under the app root. PHP reads them; the web never should.
     RewriteRule ^(tmp|storage|logs)(/|$) - [F,L]
+    # Source, tests, docs and tooling are never pages. Host workers read these
+    # folders from disk (rsync over SSH), not over HTTP.
+    RewriteRule ^(scripts|tests|docs|database|tools)(/|$) - [F,L]
+    RewriteRule ^vendor/phpmailer/get_oauth_token\.php$ - [F,L]
     # Upload folders hold photos only. Never run or render anything else there,
     # even if a file with a script or page extension slips in.
     RewriteRule ^uploads/.*\.(php[0-9]?|phtml|phar|pht|shtml|html?|xhtml|svgz?|js|mjs|cgi|pl|py|sh|htaccess)$ - [F,L,NC]

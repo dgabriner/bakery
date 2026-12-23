@@ -12,7 +12,7 @@ Your job is architecture, Wave 0, the identity contract other tracks consume, in
 
 - Stack stays **flat PHP + MariaDB**. No framework rewrite. One domain layer in `includes/sf_baker.php`; GUI and agent both call those functions. No second write path.
 - Identity: `customers.sfb_origin ENUM('human','synthetic') NOT NULL DEFAULT 'human'`. Helpers: `bakery_sfb_is_synthetic()`, `bakery_sfb_ops_origin_clause('c')` (ops queries exclude synthetics), community SELECTs include origin for badges.
-- Live today: **65 Fairmount** = human; **Customer1 (171)** and **Customer2 (172)** = retag synthetic; **SFAdmin (user 91, code 9099)** = staff, not a baker. Synthetics never get standing orders, zones, routes, or invoices.
+- Live today: **65 Fairmount** = human; **Customer1 (171)** and **Customer2 (172)** = retag synthetic; **SFAdmin (user 91)** = staff, not a baker. Synthetics never get standing orders, zones, routes, or invoices.
 - Ops firewall must hit generation in `includes/daily_order_generation.php` (`JOIN customers c ... is_active = 1` today has no origin filter), plus Daily Run, standing orders, dashboard, driver lists, billing.
 - Community already exists: `database/schema/035_sfb_community.sql`, `sfb_community.php`, `sfb_community_topic.php`, `sfb_shared_batch.php`. Categories today: `starter`, `formula`, `fermentation`, `shaping_baking`, `general`.
 - Agent today: `includes/sfb_agent.php` + `scripts/sfb_agent.php` (`ensure`, `create-customer`, `login-as`, `start-batch`, `demo`, `status`). Domain already has `bakery_sfb_start_batch`, `bakery_sfb_create_community_topic`, replies insert, batch messages.

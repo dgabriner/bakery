@@ -157,8 +157,9 @@ if ($saved === 'failed') {
 $purchasedId = (int)($_GET['purchased'] ?? 0);
 $issuedGift = null;
 if ($purchasedId > 0 && $purchaseHomeReady) {
-    $giftStmt = $db->prepare('SELECT * FROM sfb_gift_certificates WHERE purchase_id = ? LIMIT 1');
-    $giftStmt->execute([$purchasedId]);
+    // Only the buyer sees the code: purchase ids are sequential.
+    $giftStmt = $db->prepare('SELECT * FROM sfb_gift_certificates WHERE purchase_id = ? AND buyer_customer_id = ? LIMIT 1');
+    $giftStmt->execute([$purchasedId, $customerId]);
     $issuedGift = $giftStmt->fetch() ?: null;
 }
 

@@ -25,10 +25,9 @@ $currentUser = function_exists('bakery_current_user') ? bakery_current_user() : 
 $isDriverOnly = $currentUser && bakery_is_driver_route_role($currentUser['role_slug'] ?? '');
 $driverScopedId = 0;
 if ($isDriverOnly) {
+    // Only the account's own route identity. The remembered-driver cookie is a
+    // UI preference the browser sets, so it never names whose load this is.
     $driverScopedId = bakery_route_worker_driver_id($db, $currentUser, $selectedDate);
-    if ($driverScopedId <= 0 && function_exists('bakery_get_selected_driver_id')) {
-        $driverScopedId = (int)bakery_get_selected_driver_id();
-    }
     if ($driverScopedId > 0) {
         $focusDriverId = $driverScopedId;
     }
@@ -138,7 +137,8 @@ $board = ($inventoryReady && $closeoutReady)
     ? bakery_inventory_closeout_board($db, $selectedDate)
     : [];
 
-if ($isDriverOnly && $driverScopedId > 0) {
+if ($isDriverOnly) {
+    // A driver sees only their own route; with no linked driver, none.
     $board = array_values(array_filter($board, static function ($row) use ($driverScopedId) {
         return (int)$row['driver_id'] === $driverScopedId;
     }));
