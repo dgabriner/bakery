@@ -3,8 +3,10 @@
  * Empty routed stops must not disappear.
  *
  * A dated order zeroed as "removed for this day only" stays classified as
- * changed until a route path touches it. Landing it on a route restores
- * that customer's standing lines. A plain empty order still asks first.
+ * changed until a route path puts it on a route. Landing it on a route for
+ * the first time restores that customer's standing lines. Moving or
+ * reordering a stop that is already routed never changes quantities: the
+ * move reports the empty stop instead. A plain empty order still asks first.
  * A driver cannot close an empty stop as Delivered $0, and the morning
  * board names routed zeros. Deliberate no-charge lines still confirm at $0.
  *
@@ -319,7 +321,8 @@ if ($otherDriverId > 0) {
     $moveOrder = $insertOrder($db, $moveCustomer, $date, 0, 0.0, true, true, $driverId);
     $moved = bakery_driver_transfer_assignments($db, [$moveOrder], $otherDriverId, $date, $driverId);
     $assert_eq(1, (int)($moved['transferred_count'] ?? 0), 'move to transfers the removed-day stop');
-    $assert_eq($standingQty, $itemQty($db, $moveOrder), 'move to restores standing quantity');
+    $assert_eq(0, $itemQty($db, $moveOrder), 'move to keeps the manager zero (a route move never changes demand)');
+    $assert(in_array($moveOrder, $moved['empty_order_ids'] ?? [], true), 'move to reports the empty stop to the manager');
 } else {
     $assert(false, 'bakerysf_test has a second driver for the move-to restore');
 }
@@ -366,7 +369,13 @@ $reorder = (string)file_get_contents($root . '/includes/driver_assignments.php')
 $specialSource = (string)file_get_contents($root . '/includes/special_orders.php');
 $assert(substr_count($generation, 'bakery_route_stop_restore_removed_day') === 4, 'route generation restores before both assignment inserts');
 $assert(strpos($surveyOrder, 'bakery_route_stop_restore_removed_day') !== false, 'survey route order restores a removed-day skip');
-$assert(substr_count($reorder, 'bakery_route_stop_restore_removed_day') >= 6, 'assignment, transfer, add, prep, and reorder call the shared helper');
+$assert(substr_count($reorder, 'bakery_route_stop_restore_removed_day') >= 5, 'assignment, add, prep, and rebuild call the shared helper');
+$transferSource = substr($reorder, (int)strpos($reorder, 'function bakery_driver_transfer_assignments('));
+$transferSource = substr($transferSource, 0, (int)strpos($transferSource, "\nfunction ", 10));
+$assert(strpos($transferSource, 'bakery_route_stop_restore_removed_day') === false, 'transfer never refills a zeroed stop');
+$reorderSource = substr($reorder, (int)strpos($reorder, 'function bakery_driver_reorder_remaining_stops('));
+$reorderSource = substr($reorderSource, 0, (int)strpos($reorderSource, "\nfunction ", 10));
+$assert(strpos($reorderSource, 'bakery_route_stop_restore_removed_day') === false, 'reorder never refills a zeroed stop');
 $assert(strpos($specialSource, 'bakery_route_stop_restore_removed_day') === false, 'special-order attach does not call the restore helper');
 
 echo "\n=== Driver cannot close an empty stop as Delivered $0 ===\n";

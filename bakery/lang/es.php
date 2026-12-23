@@ -8692,6 +8692,11 @@ return [
     'driver_assignment.ui.giveaway' => 'Más fáciles de pasar a otro: :stores',
     'driver_assignment.ui.giveaway_detail' => 'Solo es un consejo. Más fáciles de pasar a otro: :stores. Usa Mover para cambiar la ruta.',
     'driver_assignment.ui.save_weekday_done' => 'Se guardaron :count paradas como la ruta habitual del :day. Se conservaron :kept tiendas.',
+    'driver_assignment.ui.route_changed' => 'Esta ruta cambió en otra pantalla. Se actualizó el tablero; revísalo e inténtalo de nuevo.',
+    'driver_assignment.ui.already_on_route' => 'Esa tienda ya está en la ruta de :driver. Se actualizó el tablero; muévela desde allí si todavía quieres.',
+    'driver_assignment.ui.move_kept' => 'No se movieron: :stores. Ya se entregaron, se saltaron o se movieron en otra pantalla.',
+    'driver_assignment.ui.move_empty' => ':stores: no hay pedido para este día. Mover la parada no agregó pan; cambia el pedido en Pedidos del día si lo necesitan.',
+    'driver_assignment.ui.save_weekday_one_offs' => 'Las paradas de una sola vez siguieron así: :stores. Para entregar a una cada :day, usa Agregar parada y elige cada semana.',
     'driver_assignment.ui.someone' => 'alguien',
 
     // Work burst #272

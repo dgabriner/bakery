@@ -461,11 +461,33 @@ function daSaveOrder(driverId, assignments) {
         driver_id: driverId,
         delivery_date: CFG.selectedDate,
         assignments: assignments
+    }).then(function (data) {
+        if (data && data.warning) {
+            daToast(data.warning, { type: 'warn' });
+        }
+        return data;
     });
 }
 
-/** Put moved stops back where they were: back to each driver, then the old order. */
-function daRestoreSnapshot(snapshot) {
+/** Say which stops a move left alone, and which moved stops have no bread. */
+function daMoveNotes(data) {
+    if (!data) {
+        return;
+    }
+    if (data.skipped_text) {
+        daToast(data.skipped_text, { type: 'warn' });
+    }
+    if (data.empty_text) {
+        daToast(data.empty_text, { type: 'warn' });
+    }
+}
+
+/**
+ * Put moved stops back where they were: back to each driver, then the old
+ * order. movedTo is the driver the stops were moved to; a stop someone has
+ * moved again since is left where it is, and the reorder skips it.
+ */
+function daRestoreSnapshot(snapshot, movedTo) {
     var byDriver = {};
     Object.keys(snapshot.from).forEach(function (orderId) {
         var driverId = snapshot.from[orderId];
@@ -474,11 +496,19 @@ function daRestoreSnapshot(snapshot) {
     var chain = Promise.resolve();
     Object.keys(byDriver).forEach(function (driverId) {
         chain = chain.then(function () {
+            var expected = {};
+            if (movedTo) {
+                byDriver[driverId].forEach(function (id) { expected[id] = Number(movedTo); });
+            }
             return daPost({
                 action: 'transfer_assignments',
                 to_driver_id: driverId,
                 delivery_date: CFG.selectedDate,
-                daily_order_ids: byDriver[driverId]
+                daily_order_ids: byDriver[driverId],
+                expected_from: movedTo ? expected : null
+            }).then(function (data) {
+                daMoveNotes(data);
+                return data;
             });
         }).then(function () {
             var previous = snapshot.lists[driverId] || [];
@@ -546,8 +576,10 @@ function daMoveStops(orderIds, toDriverId, options) {
         action: 'transfer_assignments',
         to_driver_id: toDriverId,
         delivery_date: CFG.selectedDate,
-        daily_order_ids: orderIds
+        daily_order_ids: orderIds,
+        expected_from: snapshot.from
     }).then(function (data) {
+        daMoveNotes(data);
         if (options.beforeStop && target) {
             return daSaveOrder(toDriverId, daReorderPayload(target)).then(function () { return data; });
         }
@@ -560,7 +592,7 @@ function daMoveStops(orderIds, toDriverId, options) {
         daToast(message, {
             undo: function () {
                 daBusy(true);
-                daRestoreSnapshot(snapshot)
+                daRestoreSnapshot(snapshot, toDriverId)
                     .then(function () { daToast(daText('undone')); return daRefresh(); })
                     .catch(daFail)
                     .finally(function () { daBusy(false); });
@@ -601,6 +633,7 @@ function daAssignUnrouted(orderIds, toDriverId) {
         request = daPost({
             action: 'assign_orders',
             mode: 'append',
+            expect_unassigned: 1,
             driver_id: toDriverId,
             delivery_date: CFG.selectedDate,
             assignments: orderIds.map(function (id) {
@@ -1692,9 +1725,12 @@ function daEditRowInner(order, routeOrder, isLocked) {
         + '</div>';
 }
 
+var daEditSeenIds = [];
+
 function editAssignments(driverId) {
     currentDriverId = driverId;
     var driverOrders = (CFG.ordersByDriver || {})[driverId] || { orders: [] };
+    daEditSeenIds = driverOrders.orders.map(function (order) { return Number(order.id); });
     var html = '<div class="edit-assignments"><h4>' + escapeRouteHtml(daDriverName(driverId)) + '</h4><div class="assignments-list">';
     driverOrders.orders.forEach(function (order) {
         var isLocked = ['delivered', 'in_transit'].indexOf(order.delivery_status || '') !== -1;
@@ -1777,7 +1813,8 @@ function saveAssignments(assignments, mode) {
         mode: saveMode,
         driver_id: driverId,
         delivery_date: CFG.selectedDate,
-        assignments: assignments
+        assignments: assignments,
+        seen_order_ids: fromModal ? daEditSeenIds : null
     }).then(function (data) {
         if (!data.success) {
             throw new Error(data.error || 'Could not save');
