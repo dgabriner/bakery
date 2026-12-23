@@ -862,7 +862,9 @@ function bakery_sales_leads_import(PDO $db, string $csv, array $options = []): a
                 continue;
             }
             $record = $normalized['record'];
-            $record['zone_id'] = bakery_sales_leads_match_zone_id($zones, (string)($record['route_fit'] ?? ''));
+            // Zone stays empty on import. The manager clean-up view suggests a
+            // zone from the free text and writes it only when Apply is tapped.
+            $record['zone_id'] = null;
             $externalKey = strtolower((string)($record['external_id'] ?? ''));
             $nameKey = strtolower((string)$record['customer_name']);
 
@@ -936,6 +938,10 @@ function bakery_sales_leads_import(PDO $db, string $csv, array $options = []): a
                 }
                 if ($record['external_id'] === null) {
                     $record['external_id'] = $current['external_id'];
+                }
+                // A later import must not wipe a zone the manager already applied.
+                if (!empty($current['zone_id'])) {
+                    $record['zone_id'] = (int)$current['zone_id'];
                 }
             }
 
@@ -1820,10 +1826,41 @@ function bakery_sales_leads_workspace_input(PDO $db, array $input): array
 
 function bakery_sales_leads_normalize_match_text(?string $value): string
 {
-    $value = strtolower(trim((string)$value));
+    $value = mb_strtolower(trim((string)$value), 'UTF-8');
+    // Fold Spanish accents before punctuation is stripped, so Panadería and
+    // Panaderia become the same key. Without this, í is dropped and the names
+    // no longer match.
+    $value = strtr($value, [
+        'á' => 'a', 'à' => 'a', 'ä' => 'a', 'â' => 'a', 'ã' => 'a',
+        'é' => 'e', 'è' => 'e', 'ë' => 'e', 'ê' => 'e',
+        'í' => 'i', 'ì' => 'i', 'ï' => 'i', 'î' => 'i',
+        'ó' => 'o', 'ò' => 'o', 'ö' => 'o', 'ô' => 'o', 'õ' => 'o',
+        'ú' => 'u', 'ù' => 'u', 'ü' => 'u', 'û' => 'u',
+        'ñ' => 'n', 'ç' => 'c',
+    ]);
     $value = preg_replace('/[^a-z0-9]+/', ' ', $value) ?? '';
     $value = preg_replace('/\s+/', ' ', $value) ?? '';
     return trim($value);
+}
+
+/**
+ * SQL condition for a human sales touch. Loop 07 calls this when it exists.
+ * A touch is an activity row whose user has the sales role, excluding the
+ * creation row (note IS NULL AND stage_from IS NULL). Import rows match that
+ * creation shape. Clean-up rows are written by a manager, so they do not count.
+ */
+function bakery_sales_touch_where_sql(string $alias = 'a', ?PDO $db = null): string
+{
+    $alias = preg_replace('/[^A-Za-z0-9_]/', '', $alias) ?? 'a';
+    if ($alias === '') {
+        $alias = 'a';
+    }
+    unset($db);
+    return 'EXISTS ('
+        . 'SELECT 1 FROM users su'
+        . ' INNER JOIN roles sr ON sr.id = su.role_id'
+        . ' WHERE su.id = ' . $alias . ".user_id AND sr.slug = 'sales'"
+        . ') AND NOT (' . $alias . '.note IS NULL AND ' . $alias . '.stage_from IS NULL)';
 }
 
 /**
