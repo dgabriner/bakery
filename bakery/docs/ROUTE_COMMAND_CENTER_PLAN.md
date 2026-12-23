@@ -2,16 +2,26 @@
 
 Claim: GitHub issue #289. Branches `claude/route-*`. Worktree on the owner's laptop: `..\bakery-claude-command`. Started 2026-12-23. Update this file at each milestone.
 
-## Where things stand
+## Where things stand (2026-12-23, evening)
 
 | PR | Branch | State |
 |---|---|---|
-| 1. Route writes keep their promises | `claude/route-command-center` | Built and tested; see "PR 1" below |
-| 2. Driver out today (split a route, preview, server Undo) | `claude/route-callout` | Not started. Schema `138_route_stop_changes` claimed on #289 |
-| 3. Build route plan keeps manual dated moves | `claude/route-rebuild-keeps-moves` | Not started |
-| 4. Manager visibility on `manager.php` | to be named | Not started |
+| 1. Route writes keep their promises | `claude/route-command-center` | **#295**. CI green; reviewed; ready to integrate; not merged |
+| 2. Driver out today (split, preview, server Undo) | `claude/route-callout` | **#296**, stacked on #295. Schema `138_route_stop_changes`; reviewed and fixed; browser-checked |
+| 3. Build route plan keeps hand moves | `claude/route-rebuild-keeps-moves` | Stacked on #296; opened after #296 |
+| 4. Manager visibility on `manager.php` | not started | #285 confirmed there is no overlap in `manager.php`, `manager_phone.php` or `morning_brief.php`. The bell's double build is unclaimed |
+| 5. Loaded/packed stage propagation | not started | |
 
-Golden Week baseline on `main` 6e50c4b: 8,924 passed, 0 failed, 0 known failures (GW-2 and GW-3 were fixed by #268).
+Golden Week: 8,924 passed, 0 failed, 0 known failures on `main` and on every branch tip.
+
+Merge order: #295, then #296 (retarget it to `main` first), then PR 3. Schema 138 must be applied on Staging and Live before Driver out's history and Undo work. The code runs without it.
+
+Reviews: each PR had an adversarial review (reviewers plus verifiers), and every confirmed issue is fixed. The deepest lesson:
+- MySQL runs REPEATABLE READ, so the first plain read in a transaction fixes its snapshot.
+- Route writers read "who holds this" before the transaction, take the driver lock first, then use locking reads for anything that decides a write.
+- `bakery_driver_route_mutex()` (lowest driver id first) plus `bakery_driver_lock_orders()` give one lock order everywhere.
+
+Known: `run_demand_self_heal_tests` fails 1 header check on Windows only (backslash paths in `get_included_files`). Linux CI passes it, and #285 has a test-only fix open.
 
 ## Ownership (2026-12-23)
 
@@ -60,18 +70,23 @@ Decisions taken (safe defaults, listed on the PR):
 
 ## Next steps, in order
 
-1. **PR 2, Driver out today.**
-   - Add a "Driver out" action on the Driver Assignment card.
-   - Show a preview: per receiving driver, stops before → after, pieces before → after, finish time from `bakery_route_load_report`, and 15-stop warnings. "No change to standing routes" and "no change to demand" are stated, not assumed.
-   - Place stops with `bakery_route_load_cheapest_insert` across the active drivers that day.
-   - Apply in one transaction with one change-set id.
-   - Use table `138_route_stop_changes` (change_set, assignment_id, daily_order_id, from/to driver, from/to position, user, created_at, undone_at) for server Undo: undo only rows unchanged since.
-   - Show pieces per driver on cards with `bakery_driver_assignment_goods_pieces`.
-2. **PR 3.** The rebuild keeps stops with a manual change row for the date, plus stops whose driver differs from standing, and lists what it will reset before a destructive rebuild. Stop refilling routed zeros in the rebuild.
-3. **PR 4.**
-   - On `manager.php` Routes: show archived-driver stops with "Move these stops", N/15 per driver, and "changes since yesterday 6 PM" from `operational_events`.
-   - In the morning brief: yesterday's cash gap per driver from `money_day.php`.
-4. **PR 5.** A per-stop stage read helper (packed vs quantity, loaded by the driver's load row, delivered, invoiced). The move toast says "move N pieces from Van A to Van B" when the source driver is loaded.
+1. **Merge.** Once the owner OKs it, merge #295 then #296, and open PR 3 against `main`.
+2. **PR 4: manager visibility** in `manager.php` (admin desktop Routes board, about line 347):
+   - list drivers holding stops on the date even if archived, with a badge and "Move these stops" (link to `driver_assignment.php?date=` with the Driver out panel);
+   - N/15 per driver from `bakery_route_load_settings()['max_stops']`;
+   - a "Changes since 6 PM yesterday" card from `operational_events`;
+   - yesterday's cash recorded vs turned in per driver on the morning brief, via `money_day.php`.
+3. **Bell speed (optional).** `staff_alerts_api.php` builds the command center twice per manager page.
+4. **PR 5: loaded/packed stage.**
+   - `in_transit` is never written.
+   - Derive a per-stop stage from `driver_loads` and `pack_progress`.
+   - When a moved stop's source van is loaded, the move toast should say which pieces go from van A to van B.
+
+Owner decisions still open:
+- Save as usual skips one-time stops. Is that the right default?
+- Should Driver Assignment open on today before the D-1 cut-off?
+- Which of the four route boards to retire (`driver_assignment.php` is the strongest base)?
+- Are an archived driver's stops "no driver"?
 
 ## How to resume
 
