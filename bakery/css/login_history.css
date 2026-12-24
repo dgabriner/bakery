@@ -232,3 +232,14 @@
 .login-history-label {
   color: #6b5d54;
 }
+
+/* Screen use (schema 139) */
+.ui-log-summary { margin-top: .75rem; }
+.ui-log-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--sf-border); border-radius: 12px; background: #fff; }
+.ui-log-table { width: 100%; border-collapse: collapse; font-size: .9rem; min-width: 640px; }
+.ui-log-table th, .ui-log-table td { padding: .55rem .65rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--sf-border); }
+.ui-log-table th { font-size: .78rem; text-transform: uppercase; letter-spacing: .03em; color: var(--sf-muted, #5b6470); background: #faf8f4; position: sticky; top: 0; }
+.ui-log-table td small { display: block; color: var(--sf-muted, #5b6470); font-size: .78rem; }
+.ui-log-table tbody tr:last-child td { border-bottom: 0; }
+.ui-log-table td:first-child { min-width: 9rem; }
+.login-history-rank article.is-warning strong { color: #9a3412; }

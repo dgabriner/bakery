@@ -24,6 +24,8 @@ const BAKERY_LOG_RETENTION_BATCH = 2000;
 const BAKERY_LOG_RETENTION_CLIENT_ERRORS_DAYS = 180;
 const BAKERY_LOG_RETENTION_LOGIN_AUDIT_ACTIVITY_DAYS = 400;
 const BAKERY_LOG_RETENTION_LOGIN_AUDIT_DAYS = 400;
+/** Screen use: ui_page_views and ui_events (schema 139). */
+const BAKERY_LOG_RETENTION_UI_ACTIVITY_DAYS = 180;
 /** 0 = off until the owner decides. */
 const BAKERY_LOG_RETENTION_FIELD_AUDIT_DAYS = 0;
 /** 0 = off until the owner decides. */
@@ -118,6 +120,8 @@ try {
     // Activity before login_audit: login_audit_activity has a foreign key to login_audit.
     $tables = [
         bakery_log_retention_table($db, 'client_errors', 'created_at', BAKERY_LOG_RETENTION_CLIENT_ERRORS_DAYS, $apply),
+        bakery_log_retention_table($db, 'ui_events', 'occurred_at', BAKERY_LOG_RETENTION_UI_ACTIVITY_DAYS, $apply),
+        bakery_log_retention_table($db, 'ui_page_views', 'opened_at', BAKERY_LOG_RETENTION_UI_ACTIVITY_DAYS, $apply),
         bakery_log_retention_table($db, 'login_audit_activity', 'occurred_at', BAKERY_LOG_RETENTION_LOGIN_AUDIT_ACTIVITY_DAYS, $apply),
         bakery_log_retention_table($db, 'login_audit', 'login_at', BAKERY_LOG_RETENTION_LOGIN_AUDIT_DAYS, $apply),
         bakery_log_retention_table($db, 'field_audit', 'created_at', BAKERY_LOG_RETENTION_FIELD_AUDIT_DAYS, $apply),

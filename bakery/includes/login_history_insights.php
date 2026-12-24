@@ -17,7 +17,7 @@ function bakery_login_history_live_seconds(): int
 
 function bakery_login_history_views(): array
 {
-    return ['overview', 'time', 'usage', 'live', 'records', 'client_errors'];
+    return ['overview', 'time', 'usage', 'screens', 'live', 'records', 'client_errors'];
 }
 
 /**

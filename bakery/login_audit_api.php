@@ -8,6 +8,8 @@
  *   location     the once-per-session location answer
  *   usage_batch  queued in-page steps (see bakery_login_usage_record_batch)
  *   usage_action one in-page step (older cached script)
+ *   ui_batch     one page view's running totals and its queued taps
+ *                (see includes/ui_activity_log.php, schema 139)
  */
 define('ACCESS_ALLOWED', true);
 define('BAKERY_SKIP_REQUEST_SECURITY', true);
@@ -37,6 +39,18 @@ if (!empty($_POST['payload'])) {
     }
 }
 $eventType = (string)($payload['event_type'] ?? '');
+if ($eventType === 'ui_batch') {
+    require_once __DIR__ . '/includes/ui_activity_log.php';
+    // The page is still open (or just hidden): keep the session's last-seen
+    // moving, as a heartbeat would.
+    bakery_login_audit_touch($db, ['event_type' => 'heartbeat']);
+    if (!isset($_SESSION) || !is_array($_SESSION)) {
+        $_SESSION = [];
+    }
+    $written = bakery_ui_log_record_batch($db, bakery_login_audit_current_id(), $_SESSION, $payload);
+    echo json_encode(['success' => $written['ok']]);
+    exit;
+}
 if ($eventType === 'usage_batch') {
     bakery_login_usage_record_batch($db, $payload);
     echo json_encode(['success' => true]);

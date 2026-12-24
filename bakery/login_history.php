@@ -387,6 +387,7 @@ function bakery_login_history_render_person_card(array $personRow, bool $compact
     bakery_login_history_tab($filters, 'overview', bakery_t('login_history.view_overview'));
     bakery_login_history_tab($filters, 'time', bakery_t('login_history.view_time'));
     bakery_login_history_tab($filters, 'usage', bakery_t('login_history.view_usage'));
+    bakery_login_history_tab($filters, 'screens', bakery_t('login_history.view_screens'));
     bakery_login_history_tab($filters, 'live', bakery_t('login_history.view_live'));
     bakery_login_history_tab($filters, 'records', bakery_t('login_history.view_records'));
     bakery_login_history_tab($filters, 'client_errors', bakery_t('login_history.view_client_errors'));
@@ -968,6 +969,21 @@ function bakery_login_history_render_person_card(array $personRow, bool $compact
         <div class="login-history-empty"><?php bakery_te('login_history.no_paths'); ?></div>
       <?php endif; ?>
     </section>
+
+  <?php elseif ($view === 'screens'):
+    require_once __DIR__ . '/includes/ui_activity_report.php';
+    $screenReport = bakery_ui_report($db, [
+        'from' => (string)$filters['from'],
+        'until' => (string)$filters['until'],
+        'user_id' => (int)$filters['user_id'],
+        'role' => (string)$filters['role'],
+        'page' => (string)$filters['module'],
+        'people_only' => true,
+    ]);
+    bakery_ui_report_render($screenReport, static function (array $replace): string {
+        return bakery_login_history_url($replace);
+    });
+    ?>
 
   <?php elseif ($view === 'live'): ?>
     <?php if (!empty($data['roles'])): ?>

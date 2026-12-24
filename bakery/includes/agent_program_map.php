@@ -100,8 +100,8 @@ function bakery_agent_program_work_map(): array
         'error-boundary' => $m(
             'One error boundary; no raw exception text reaches a browser',
             ['34-error-boundary', 'prompt-34', 'exception-handler', 'safe-execute'],
-            ['includes/error_boundary.php', 'includes/config.php', 'includes/production_errors.php', 'includes/database.php', 'includes/common_functions.php', 'customers.php', 'daily_orders.php', 'production_center.php', 'complete_delivery.php', 'includes/request_log.php', 'database/schema/120_request_log.sql'],
-            ['tests/run_error_boundary_tests.php', 'tests/run_i18n_tests.php', 'tests/run_integrity_tests.php', 'tests/run_request_log_tests.php'],
+            ['includes/error_boundary.php', 'includes/config.php', 'includes/production_errors.php', 'includes/database.php', 'includes/common_functions.php', 'customers.php', 'daily_orders.php', 'production_center.php', 'complete_delivery.php', 'includes/request_log.php', 'database/schema/120_request_log.sql', 'includes/ui_activity_log.php', 'includes/ui_activity_report.php', 'database/schema/139_ui_activity_log.sql', 'login_audit_api.php', 'includes/login_audit.js', 'scripts/usage_report.php', 'scripts/log_retention.php'],
+            ['tests/run_error_boundary_tests.php', 'tests/run_i18n_tests.php', 'tests/run_integrity_tests.php', 'tests/run_request_log_tests.php', 'tests/run_ui_activity_log_tests.php'],
             ['PDO messages are logged with an error_id, never shown', 'safe_execute cannot return false on a failed write', 'BAKERY_SHOW_ERRORS only when IS_LOCAL'],
             'docs/prompts/34-error-boundary.md',
             'shipped'
@@ -121,7 +121,7 @@ function bakery_agent_program_work_map(): array
             'Global browser error reporting and visible fetch failures',
             ['36-js-safety-net', 'prompt-36', 'unhandledrejection', 'client-errors'],
             ['includes/shell.js', 'client_error_api.php', 'includes/client_errors.php', 'includes/driver_delivery.js', 'includes/driver_route_prep.js', 'login_history.php', 'database/schema/077_client_errors.sql', 'lang/en.php', 'lang/es.php'],
-            ['tests/run_driver_photo_ui_tests.php', 'tests/run_driver_workflow_tests.php', 'tests/run_login_history_tests.php', 'tests/run_client_error_api_tests.php', 'tests/run_i18n_tests.php'],
+            ['tests/run_driver_photo_ui_tests.php', 'tests/run_driver_workflow_tests.php', 'tests/run_login_history_tests.php', 'tests/run_client_error_api_tests.php', 'tests/run_i18n_tests.php', 'tests/run_ui_activity_log_tests.php'],
             ['Every await fetch has a catch and a visible status', 'Beacon endpoint is login-gated and rate-limited'],
             'docs/prompts/36-js-safety-net.md',
             'shipped'
