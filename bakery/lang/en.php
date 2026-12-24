@@ -9241,6 +9241,11 @@ return [
     'portal.ordering_not_set_up' => 'Ordering opens once Sour Flour has set up deliveries for your store. Call or text us to get started.',
     'portal.quantity_too_large' => 'That is more than :max on one line. Call Sour Flour for a large order.',
 
+    // Claim #300: barras and bolillos counted with − / + steppers, never blank
+    'driver.separate_heading_apart' => 'Barras and bolillos: count them here, not in the pieces above',
+    'driver.separate_less' => 'One less :product',
+    'driver.separate_more' => 'One more :product',
+
     'ux.stage.demand' => 'Demand',
     'ux.stage.production' => 'Production',
     'ux.stage.pack' => 'Pack',

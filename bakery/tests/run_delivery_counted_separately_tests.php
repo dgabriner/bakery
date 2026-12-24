@@ -305,12 +305,30 @@ $script = (string)file_get_contents($root . '/includes/driver_delivery.js');
 $assert(strpos($script, 'separate_delivered[') !== false, 'the sheet posts barras and bolillos counts');
 $assert(strpos($script, 'function estimateProductCounts') !== false, 'the sheet previews the same split the server books');
 
+// #300: drivers could not get past a blank bolillo box. Each row is a − / +
+// stepper that starts at the ordered count or 0, never blank, right under the pieces.
+$separatePos = strpos($driverPage, 'id="deliverySeparateCounts"');
+$splitPos = strpos($driverPage, 'id="deliveryProductCountsToggle"');
+$piecesPos = strpos($driverPage, 'id="deliveryPiecesInput"');
+$assert($separatePos !== false && $piecesPos !== false && $splitPos !== false
+    && $piecesPos < $separatePos && $separatePos < $splitPos, 'barras and bolillos sit right under the pieces count');
+$assert(strpos($driverPage, "bakery_te('driver.separate_heading_apart')") !== false, 'the box says they are not in the pieces');
+$assert(strpos($driverPage, "'separate_less' => bakery_t('driver.separate_less')") !== false
+    && strpos($driverPage, "'separate_more' => bakery_t('driver.separate_more')") !== false, 'the sheet gets the stepper labels');
+$assert(preg_match("/function separateRowValue\\(item\\) \\{.*?return '0';\\s*\\}/s", $script) === 1, 'a barras or bolillos row starts at 0, not blank');
+$assert(strpos($script, 'data-separate-step="-1"') !== false && strpos($script, 'data-separate-step="1"') !== false, 'each row has − and +');
+$assert(strpos($script, 'function stepSeparateCount') !== false, 'the − and + change the row count');
+$assert(preg_match("/function readSeparateCounts\\(\\) \\{.*?parsed\\.state === 'empty'.*?value: 0/s", $script) === 1, 'an emptied box saves as 0 instead of stopping Save');
+$assert(strpos($script, "field.value = '1'") !== false, 'one tap on + Bolillo adds one');
+$assert(strpos($script, 'separateTotalsSuffix()') !== false, 'the top line names the barras and bolillos counts');
+
 $en = require $root . '/lang/en.php';
 $es = require $root . '/lang/es.php';
 foreach ([
     'driver.split_toggle_estimate', 'driver.split_toggle_typed', 'driver.split_estimate_hint',
     'driver.split_typed_hint', 'driver.split_use_estimate', 'driver.separate_heading',
     'driver.separate_question', 'driver.separate_each', 'driver.separate_add', 'driver.separate_required',
+    'driver.separate_heading_apart', 'driver.separate_less', 'driver.separate_more',
 ] as $key) {
     $assert(isset($en[$key], $es[$key]) && $en[$key] !== $es[$key], 'English and Spanish copy: ' . $key);
 }
