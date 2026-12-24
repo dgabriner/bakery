@@ -2460,6 +2460,9 @@
   }
 
   // Barras and bolillos. Asked at a store that takes them; one tap adds one anywhere else.
+  // Each row is a − / + stepper that starts at the ordered count, else 0. It is
+  // never blank, so a store with a bolillo price but no bolillos today needs no
+  // typing: Save books 0 and adds no line.
   function separateShownItems() {
     return (state.separateItems || []).filter(function (item) {
       return item.ask === true || state.separateAdded[String(item.product_id)] === true;
@@ -2469,7 +2472,15 @@
   function separateRowValue(item) {
     if ((state.isSaved || state.editingAmounts) && item.delivered_quantity != null) return String(item.delivered_quantity);
     if (Number(item.quantity) > 0) return String(Number(item.quantity));
-    return '';
+    return '0';
+  }
+
+  function separateItemById(id) {
+    return (state.separateItems || []).find(function (row) { return String(row.product_id) === String(id); }) || null;
+  }
+
+  function separateInput(id) {
+    return document.querySelector('#deliverySeparateCountList input[data-separate-id="' + String(id) + '"]');
   }
 
   function renderSeparateCounts() {
@@ -2491,13 +2502,21 @@
       var value = Object.prototype.hasOwnProperty.call(typed, id) ? typed[id] : separateRowValue(item);
       var note = i18n('separate_each').replace(':price', '$' + price.toFixed(2));
       if (ordered > 0) note += ' · ' + i18n('product_count_ordered').replace(':count', String(ordered));
-      html += '<label class="delivery-product-count delivery-separate-count">'
-        + '<span><strong>' + escapeHtml(i18n('separate_question').replace(':product', name)) + '</strong>'
-        + '<small>' + escapeHtml(note) + '</small></span>'
-        + '<input type="number" min="0" step="1" inputmode="numeric" pattern="[0-9]*" data-separate-id="' + escapeHtml(id) + '"'
-        + (value !== '' ? ' value="' + escapeHtml(String(value)) + '"' : '')
+      var inputId = 'deliverySeparateInput' + id.replace(/[^0-9A-Za-z_-]/g, '');
+      html += '<div class="delivery-separate-count">'
+        + '<label for="' + escapeHtml(inputId) + '"><strong>' + escapeHtml(name) + '</strong>'
+        + '<small>' + escapeHtml(note) + '</small></label>'
+        + '<div class="quantity-stepper quantity-stepper--large">'
+        + '<button type="button" class="quantity-stepper-btn" data-quantity-target="' + escapeHtml(inputId) + '"'
+        + ' data-separate-step="-1" data-separate-target="' + escapeHtml(id) + '"'
+        + ' aria-label="' + escapeHtml(i18n('separate_less').replace(':product', name)) + '">−</button>'
+        + '<input type="number" id="' + escapeHtml(inputId) + '" min="0" step="1" inputmode="numeric" pattern="[0-9]*" data-separate-id="' + escapeHtml(id) + '"'
+        + ' value="' + escapeHtml(String(value === '' ? '0' : value)) + '"'
         + ' aria-label="' + escapeHtml(i18n('separate_question').replace(':product', name)) + '">'
-        + '</label>';
+        + '<button type="button" class="quantity-stepper-btn" data-quantity-target="' + escapeHtml(inputId) + '"'
+        + ' data-separate-step="1" data-separate-target="' + escapeHtml(id) + '"'
+        + ' aria-label="' + escapeHtml(i18n('separate_more').replace(':product', name)) + '">+</button>'
+        + '</div></div>';
     });
     list.innerHTML = html;
     var offer = (state.separateItems || []).filter(function (item) { return shown.indexOf(item) === -1; });
@@ -2512,6 +2531,36 @@
     var locked = state.photoMode === 'review' && state.isSaved && !state.editingAmounts;
     panel.hidden = !(state.separateItems || []).length || (locked && !shown.length);
     if (add) add.hidden = locked || !offer.length;
+    // New rows take the same lock as the other counts.
+    syncCountLock();
+  }
+
+  // − / + on a barras or bolillos row, and "+ Bolillo" at a store that does
+  // not usually take them (adds the row at 1).
+  function stepSeparateCount(id, step) {
+    var input = separateInput(id);
+    if (!input || input.disabled || input.readOnly) return;
+    var current = bakeryParseDeliveryCount(input.value);
+    var base = current.state === 'ok' ? current.value : 0;
+    input.value = String(Math.max(0, base + step));
+    onSeparateCountChange();
+  }
+
+  function onSeparateCountChange() {
+    updateDeliveryPreview();
+    if (state.invoiceReady) populateInvoicePreview();
+  }
+
+  // "Barras: 12 · Bolillo: 5" for the line at the top of the sheet.
+  function separateTotalsSuffix() {
+    var parts = [];
+    document.querySelectorAll('#deliverySeparateCountList input[data-separate-id]').forEach(function (input) {
+      var parsed = bakeryParseDeliveryCount(input.value);
+      if (parsed.state !== 'ok' || parsed.value <= 0) return;
+      var item = separateItemById(input.getAttribute('data-separate-id'));
+      parts.push(String(parsed.value) + ' ' + ((item && item.product_name) || i18n('product')));
+    });
+    return parts.length ? ' · ' + parts.join(' · ') : '';
   }
 
   function separateChargeTotal() {
@@ -2536,12 +2585,17 @@
     return count;
   }
 
-  // Every barras or bolillos question shown needs an answer. 0 is an answer.
+  // Every barras or bolillos row shown is sent. A box the driver emptied counts
+  // as 0, the same as the stepper shows when it starts; only a non-number stops Save.
   function readSeparateCounts() {
     var body = '';
     var missing = null;
     document.querySelectorAll('#deliverySeparateCountList input[data-separate-id]').forEach(function (input) {
       var parsed = bakeryParseDeliveryCount(input.value);
+      if (parsed.state === 'empty') {
+        input.value = '0';
+        parsed = { state: 'ok', value: 0 };
+      }
       if (parsed.state !== 'ok') {
         if (!missing) missing = input;
         return;
@@ -3070,7 +3124,8 @@
     }
     var count = parsed.value;
     var key = state.orderedPieces > 0 && count === state.orderedPieces ? 'totals_as_ordered' : 'totals_delivering';
-    line.textContent = String(i18n(key, ':count pieces')).split(':count').join(String(count || 0));
+    line.textContent = String(i18n(key, ':count pieces')).split(':count').join(String(count || 0))
+      + separateTotalsSuffix();
   }
 
   function populateInvoicePreview() {
@@ -4284,19 +4339,33 @@
     }
     var separatePanel = $('deliverySeparateCounts');
     if (separatePanel) {
-      separatePanel.addEventListener('input', function () {
-        updateDeliveryPreview();
-        if (state.invoiceReady) populateInvoicePreview();
+      separatePanel.addEventListener('input', onSeparateCountChange);
+      // A box left empty goes back to 0, so what the driver sees is what Save books.
+      separatePanel.addEventListener('focusout', function (event) {
+        var input = event.target;
+        if (!input || !input.hasAttribute || !input.hasAttribute('data-separate-id')) return;
+        if (String(input.value || '').trim() !== '') return;
+        input.value = '0';
+        onSeparateCountChange();
       });
       separatePanel.addEventListener('click', function (event) {
-        var chip = event.target && event.target.closest ? event.target.closest('[data-separate-add]') : null;
-        if (!chip || state.submitting) return;
-        var productId = chip.getAttribute('data-separate-add');
-        state.separateAdded[String(productId)] = true;
+        var target = event.target && event.target.closest ? event.target : null;
+        if (!target || state.submitting) return;
+        var stepper = target.closest('[data-separate-step]');
+        if (stepper) {
+          if (stepper.disabled) return;
+          stepSeparateCount(stepper.getAttribute('data-separate-target'), parseInt(stepper.getAttribute('data-separate-step'), 10) || 0);
+          return;
+        }
+        var chip = target.closest('[data-separate-add]');
+        if (!chip) return;
+        // One tap adds one. The keyboard stays closed; − / + fix the count.
+        var productId = String(chip.getAttribute('data-separate-add'));
+        state.separateAdded[productId] = true;
         renderSeparateCounts();
-        var field = document.querySelector('#deliverySeparateCountList input[data-separate-id="' + productId + '"]');
-        if (field && typeof field.focus === 'function') field.focus();
-        updateDeliveryPreview();
+        var field = separateInput(productId);
+        if (field && bakeryParseDeliveryCount(field.value).value === 0) field.value = '1';
+        onSeparateCountChange();
       });
     }
     var specialCountsPanel = $('deliverySpecialCounts');

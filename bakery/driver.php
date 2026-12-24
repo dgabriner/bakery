@@ -2365,18 +2365,19 @@ window.__DRIVER_CONTROL__ = <?php echo json_encode([
                                 <button type="button" class="quantity-stepper-btn" data-quantity-target="deliveryPiecesInput" data-quantity-step="1" aria-label="<?php echo htmlspecialchars(bakery_t('driver.increase_pieces')); ?>">+</button>
                             </div>
                         </label>
+                        <?php /* Barras and bolillos: counted and billed apart from the pan dulce total.
+                           Right under the pieces, so the driver sees them without scrolling. Each row has its own − / +. */ ?>
+                        <div id="deliverySeparateCounts" class="delivery-separate-counts" hidden>
+                            <p class="delivery-separate-counts__label"><?php bakery_te('driver.separate_heading_apart'); ?></p>
+                            <div id="deliverySeparateCountList"></div>
+                            <div id="deliverySeparateAdd" class="delivery-separate-add"></div>
+                        </div>
                         <?php /* The pan dulce total split by product: the order's mix as an estimate, or the driver's own counts. Closed until asked for. */ ?>
                         <button type="button" class="delivery-split-toggle" id="deliveryProductCountsToggle" aria-controls="deliveryProductCounts" aria-expanded="false" hidden></button>
                         <div id="deliveryProductCounts" class="delivery-product-counts" hidden>
                             <p id="deliveryProductCountsPrompt"></p>
                             <button type="button" class="delivery-split-reset" id="deliveryProductCountsReset" hidden><?php bakery_te('driver.split_use_estimate'); ?></button>
                             <div id="deliveryProductCountList"></div>
-                        </div>
-                        <?php /* Barras and bolillos: counted and billed apart from the pan dulce total. */ ?>
-                        <div id="deliverySeparateCounts" class="delivery-separate-counts" hidden>
-                            <p class="delivery-separate-counts__label"><?php bakery_te('driver.separate_heading'); ?></p>
-                            <div id="deliverySeparateCountList"></div>
-                            <div id="deliverySeparateAdd" class="delivery-separate-add"></div>
                         </div>
                         <div id="deliverySpecialCounts" class="delivery-special-counts" hidden>
                             <p id="deliverySpecialCountsLabel" class="delivery-special-counts__label"></p>
@@ -2784,6 +2785,8 @@ window.__DRIVER_PAGE_I18N__ = <?php echo json_encode([
     'separate_each' => bakery_t('driver.separate_each'),
     'separate_add' => bakery_t('driver.separate_add'),
     'separate_required' => bakery_t('driver.separate_required'),
+    'separate_less' => bakery_t('driver.separate_less'),
+    'separate_more' => bakery_t('driver.separate_more'),
     'enter_cod_details' => bakery_t('driver.enter_cod_details'),
     'enter_delivery_details' => bakery_t('driver.enter_delivery_details'),
     'billable_pieces' => bakery_t('driver.billable_pieces'),

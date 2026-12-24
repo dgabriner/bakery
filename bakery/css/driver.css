@@ -6759,6 +6759,41 @@ body.route-prep-saving .route-prep-move-btn {
     color: #3f5a24;
 }
 
+/* One row per product: name and price on the left, − count + on the right. */
+#deliveryPhotoModal .delivery-separate-count {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+}
+
+#deliveryPhotoModal .delivery-separate-count label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    font-size: 1.05rem;
+    color: #2f4419;
+}
+
+#deliveryPhotoModal .delivery-separate-count small {
+    color: #6b7d58;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+#deliveryPhotoModal .delivery-separate-count .quantity-stepper {
+    margin-top: 0;
+}
+
+#deliveryPhotoModal .delivery-separate-count .quantity-stepper input {
+    width: 64px;
+    min-width: 0;
+    min-height: 56px;
+    font-size: 1.35rem;
+    font-weight: 800;
+}
+
 .delivery-separate-add {
     display: flex;
     flex-wrap: wrap;

@@ -9242,6 +9242,11 @@ return [
     'portal.ordering_not_set_up' => 'Podrás hacer pedidos cuando Sour Flour configure las entregas para tu tienda. Llámanos o mándanos un mensaje para empezar.',
     'portal.quantity_too_large' => 'Eso es más de :max en una línea. Llama a Sour Flour para un pedido grande.',
 
+    // Claim #300: barras and bolillos counted with − / + steppers, never blank
+    'driver.separate_heading_apart' => 'Barras y bolillos: cuéntalos aquí, no en las piezas de arriba',
+    'driver.separate_less' => 'Un :product menos',
+    'driver.separate_more' => 'Un :product más',
+
     'ux.stage.demand' => 'Demanda',
     'ux.stage.production' => 'Producción',
     'ux.stage.pack' => 'Empaque',
