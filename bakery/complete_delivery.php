@@ -2018,6 +2018,7 @@ try {
             }
             $dailyOrderId = (int)$_POST['daily_order_id'];
             bakery_delivery_assert_driver_access($db, $dailyOrderId);
+            bakery_delivery_assert_not_future_for_driver($db, $dailyOrderId);
             $deliveredPieces = bakery_delivery_parse_whole_count($_POST['delivered_pieces'] ?? '');
             $creditsTakenBack = bakery_delivery_parse_whole_count($_POST['credits_taken_back'] ?? '');
             if ($deliveredPieces === null || $creditsTakenBack === null) {
@@ -2211,6 +2212,13 @@ try {
                 );
                 $find->execute([$dailyOrderId]);
                 $assignmentId = (int)$find->fetchColumn();
+            }
+            // The stop that gets failed is the assignment, so the future-day
+            // guard reads its order from the assignment row, not the post.
+            if ($assignmentId > 0) {
+                bakery_delivery_assert_assignment_not_future_for_driver($db, $assignmentId);
+            } else {
+                bakery_delivery_assert_not_future_for_driver($db, $dailyOrderId);
             }
             $case = bakery_delivery_recovery_report_failure($db, $assignmentId, $_POST);
             echo json_encode([

@@ -27,6 +27,9 @@ $query = [
     'sort' => bakery_account_health_normalize_sort((string)($_GET['sort'] ?? 'status')),
     'dir' => bakery_account_health_normalize_dir((string)($_GET['dir'] ?? 'asc')),
 ];
+if ((string)($_GET['cleanup'] ?? '') === 'all') {
+    $query['cleanup'] = 'all';
+}
 
 $allRows = bakery_account_health_rows($db, $asOf);
 $rows = bakery_account_health_sort(

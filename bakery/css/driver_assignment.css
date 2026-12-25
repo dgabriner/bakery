@@ -171,7 +171,11 @@
 }
 
 .da-menu-panel > a:hover,
-.da-menu-panel > button:hover,
+.da-menu-panel > button:hover {
+    background: var(--sf-surface-muted);
+    outline: none;
+}
+
 .da-menu-panel > a:focus-visible,
 .da-menu-panel > button:focus-visible {
     background: var(--sf-surface-muted);
@@ -673,6 +677,26 @@
 .da-app-note {
     color: var(--sf-warning);
     font-size: 0.88rem;
+}
+
+/* The stale app note is a sentence: let it wrap inside the card. */
+.da-fact.da-app-note {
+    white-space: normal;
+    min-width: 0;
+    max-width: 100%;
+}
+
+/* Phones and large system fonts: long Spanish button labels wrap instead of
+   pushing the page sideways. */
+@media (max-width: 720px) {
+    .da-btn,
+    .da-fact {
+        max-width: 100%;
+        white-space: normal;
+    }
+    .da-btn {
+        text-align: center;
+    }
 }
 
 .da-limit {
@@ -1324,7 +1348,10 @@
     cursor: pointer;
 }
 
-.da-picker-option:hover:not([disabled]),
+.da-picker-option:hover:not([disabled]) {
+    background: var(--sf-surface-muted);
+}
+
 .da-picker-option:focus-visible {
     background: var(--sf-surface-muted);
 }
@@ -1606,6 +1633,55 @@
 
     .da-top-actions > .da-menu {
         flex: 0 0 auto;
+    }
+
+    /* On a phone every menu opens as a sheet across the bottom, so a menu
+       anchored to a button near the left edge can't open off screen. */
+    .da-menu-panel,
+    .da-menu-right .da-menu-panel,
+    .da-stop-actions .da-menu-panel,
+    .da-menu-wide {
+        position: fixed;
+        z-index: 1150;
+        top: auto;
+        left: 8px;
+        right: 8px;
+        bottom: 4.6rem;
+        min-width: 0;
+        max-width: none;
+        max-height: 70vh;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .da-menu-panel > a,
+    .da-menu-panel > button {
+        min-height: 44px;
+    }
+
+    /* Week strip: number on one line, the word under it, never over the next day. */
+    .da-week-day {
+        padding-left: 0.1rem;
+        padding-right: 0.1rem;
+        min-width: 0;
+        overflow: hidden;
+    }
+
+    .da-week-stops {
+        max-width: 100%;
+        overflow: hidden;
+        white-space: normal;
+        text-align: center;
+        line-height: 1.1;
+        font-size: 0.62rem;
+    }
+}
+
+/* When the page prints the count and the word apart, a narrow phone shows
+   only the count (the full label stays in aria-label/title). */
+@media (max-width: 420px) {
+    .da-week-stops-word {
+        display: none;
     }
 }
 
@@ -2376,5 +2452,106 @@
     .da-split-modal .modal-footer .btn {
         flex: 1;
         min-height: 48px;
+    }
+}
+
+/* Phones: every control is a full finger target, and stop addresses wrap
+   instead of being cut off. Desktop keeps the compact sizes above. */
+@media (max-width: 720px) {
+    .da-btn-small {
+        min-height: 44px;
+        min-height: var(--sf-touch-min, 44px);
+    }
+
+    .da-help > summary {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        min-height: var(--sf-touch-min, 44px);
+    }
+
+    /* One inner span holds the number and label, so the space between
+       them survives inside the flex box ("1 not on a route"). */
+    .da-total-warn {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        min-height: var(--sf-touch-min, 44px);
+    }
+
+    .da-btn-move,
+    .da-stop-actions .da-btn-icon {
+        min-height: 44px;
+        min-height: var(--sf-touch-min, 44px);
+    }
+
+    .da-stop-actions .da-btn-icon {
+        min-width: 44px;
+        min-width: var(--sf-touch-min, 44px);
+    }
+
+    /* Taller tap area on the store name without making the row taller. */
+    .da-stop-name > .customer-hub-link {
+        padding-top: 12px;
+        padding-bottom: 12px;
+        margin-top: -12px;
+        margin-bottom: -12px;
+    }
+
+    .da-collapse {
+        width: 44px;
+        height: 44px;
+        margin-top: 0;
+    }
+
+    /* The tick box keeps its narrow 24px column; the label reaches 10px past
+       it on each side so the tap area is 44x44. */
+    .da-check {
+        width: 44px;
+        height: 44px;
+        margin: -10px;
+    }
+
+    .da-unrouted-item .da-check {
+        margin: -8px -10px -10px;
+    }
+
+    .da-check input,
+    .da-select-all input {
+        width: 22px;
+        height: 22px;
+    }
+
+    .da-select-all {
+        min-height: 44px;
+        min-height: var(--sf-touch-min, 44px);
+    }
+
+    .da-stop-address {
+        overflow: visible;
+        text-overflow: clip;
+        white-space: normal;
+        word-wrap: break-word;
+        overflow-wrap: break-word;
+    }
+}
+
+/* Narrow phones: the arrival time and amount drop under the store name, so
+   the name and address get the full row width instead of ~100px. */
+@media (max-width: 480px) {
+    .da-stop {
+        grid-template-columns: 24px 30px minmax(0, 1fr);
+        grid-template-areas:
+            "check num main"
+            "check num time"
+            "check num actions";
+    }
+
+    .da-stop > .da-stop-time {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0 0.6rem;
+        text-align: left;
     }
 }

@@ -7,6 +7,7 @@ if (!defined('ACCESS_ALLOWED')) {
 }
 
 require_once __DIR__ . '/sales_touch.php';
+require_once __DIR__ . '/sales_queue.php';
 require_once __DIR__ . '/ui.php';
 
 $salesToday = date('Y-m-d');
@@ -18,6 +19,9 @@ $salesText = static function (string $value): string {
     return bakery_sales_leads_h($value);
 };
 $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
+// Where Back goes (Sales Home or the filtered pipeline); kept on form posts.
+$salesBackParams = bakery_sales_leads_back_params($_GET);
+$salesBackSuffix = bakery_sales_leads_back_suffix($salesBackParams);
 ?>
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/sales_touch.css'); ?>">
 <?php echo bakery_ui_script_tag(); ?>
@@ -52,6 +56,10 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
     }
     $detailNext = trim((string)($detail['next_action'] ?? ''));
     $detailNextDate = substr((string)($detail['next_action_date'] ?? ''), 0, 10);
+    if (!is_array($lead)) {
+        // A new lead starts with a follow-up tomorrow so it shows in Today's plan; it can be cleared.
+        $detailNextDate = bakery_sales_queue_shift($salesToday, 1);
+    }
     $detailNotes = (string)($detail['notes'] ?? '');
     $detailCuisine = trim((string)($detail['cuisine'] ?? ''));
     $detailWebsite = trim((string)($detail['website'] ?? ''));
@@ -91,8 +99,9 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
         $touchKind = 'visit';
     }
     $phoneDigits = is_array($lead) ? bakery_sales_touch_phone_digits(array_merge($lead, ['phone' => $phoneValue])) : '';
-    $mapsQuery = $detailAddress;
-    $backHref = BASE_URL . 'leads.php?view=pipeline';
+    // Import placeholders like "unverified" must not become a Maps destination.
+    $mapsQuery = bakery_sales_queue_address_usable($detailAddress) ? $detailAddress : '';
+    $backHref = bakery_sales_leads_back_href($salesBackParams);
     $oldestTouch = date('Y-m-d', strtotime($salesToday . ' -7 days'));
     ?>
     <div data-sales-detail="1">
@@ -148,7 +157,7 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
                     <?php endif; ?>
                 </div>
             </section>
-            <form class="sales-home__form sales-touch" method="post" action="<?php echo $salesText(BASE_URL . 'leads.php?lead=' . rawurlencode($leadKey)); ?>" data-sales-touch="1">
+            <form class="sales-home__form sales-touch" method="post" action="<?php echo $salesText(BASE_URL . 'leads.php?lead=' . rawurlencode($leadKey) . $salesBackSuffix); ?>" data-sales-touch="1">
                 <?php echo bakery_csrf_field(); ?>
                 <input type="hidden" name="action" value="log_touch">
                 <input type="hidden" name="internal_id" value="<?php echo (int)$lead['id']; ?>">
@@ -162,7 +171,7 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
                         </label>
                     <?php endforeach; ?>
                 </div>
-                <label><?php echo $salesText(bakery_t('sales_touch.note')); ?>
+                <label><span data-note-label data-optional="<?php echo $salesText(bakery_t('sales_touch.note')); ?>" data-required="<?php echo $salesText(bakery_t('sales_touch.note_required')); ?>"><?php echo $salesText(bakery_t($touchKind === 'not_interested' ? 'sales_touch.note_required' : 'sales_touch.note')); ?></span>
                     <textarea name="note" rows="3"><?php echo $salesText($touchNote); ?></textarea>
                 </label>
                 <label><?php echo $salesText(bakery_t('sales_touch.when')); ?>
@@ -205,8 +214,10 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
             </form>
             <?php echo $signupCard; ?>
         <?php endif; ?>
-        <a class="sales-home__add" data-sales-add="1" href="<?php echo $salesText(BASE_URL . 'leads.php?lead=new'); ?>"><?php echo $salesText(bakery_t('sales_home.add')); ?></a>
-        <form class="sales-home__form" method="post" action="<?php echo $salesText(BASE_URL . 'leads.php?lead=' . rawurlencode($leadKey !== '' ? $leadKey : 'new')); ?>" data-sales-save="1">
+        <?php if (is_array($lead)): ?>
+            <h2 class="sales-home__form-title"><?php echo $salesText(bakery_t('sales_detail.edit_heading')); ?></h2>
+        <?php endif; ?>
+        <form class="sales-home__form" method="post" action="<?php echo $salesText(BASE_URL . 'leads.php?lead=' . rawurlencode($leadKey !== '' ? $leadKey : 'new') . $salesBackSuffix); ?>" data-sales-save="1">
             <?php echo bakery_csrf_field(); ?>
             <input type="hidden" name="action" value="save">
             <input type="hidden" name="internal_id" value="<?php echo (int)($detail['id'] ?? 0); ?>">
@@ -226,7 +237,7 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
                 <input type="text" name="contact_channel" maxlength="255" value="<?php echo $salesText($detailChannel); ?>">
             </label>
             <label><?php echo $salesText(bakery_t('leads.field_address')); ?>
-                <input type="text" name="address" value="<?php echo $salesText($detailAddress); ?>">
+                <input type="text" name="address" value="<?php echo $salesText($detailAddress); ?>" placeholder="<?php echo $salesText(bakery_t('leads.field_empty_hint')); ?>">
             </label>
             <label><?php echo $salesText(bakery_t('leads.field_neighborhood')); ?>
                 <input type="text" name="neighborhood" maxlength="120" value="<?php echo $salesText($detailNeighborhood); ?>">
@@ -256,7 +267,7 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
                 <input type="date" name="next_action_date" value="<?php echo $salesText($detailNextDate); ?>">
             </label>
             <label><?php echo $salesText(bakery_t('leads.field_notes')); ?>
-                <textarea name="notes" rows="4"><?php echo $salesText($detailNotes); ?></textarea>
+                <textarea name="notes" rows="4" placeholder="<?php echo $salesText(bakery_t('leads.field_empty_hint')); ?>"><?php echo $salesText($detailNotes); ?></textarea>
             </label>
             <?php if ($detailCuisine !== ''): ?>
                 <p class="sales-home__meta"><?php echo $salesText(bakery_t('leads.field_cuisine')); ?>: <?php echo $salesText($detailCuisine); ?></p>
@@ -322,7 +333,10 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
         var notInterested = function () {
           var chosen = touch.querySelector('input[name="kind"]:checked');
           var note = touch.querySelector('textarea[name="note"]');
-          if (note) note.required = !!(chosen && chosen.value === 'not_interested');
+          var label = touch.querySelector('[data-note-label]');
+          var needed = !!(chosen && chosen.value === 'not_interested');
+          if (note) note.required = needed;
+          if (label) label.textContent = label.getAttribute(needed ? 'data-required' : 'data-optional') || label.textContent;
         };
         touch.addEventListener('change', notInterested);
         notInterested();
@@ -347,6 +361,11 @@ $salesPosted = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $error !== '');
     $activeFocus = (string)($_GET['focus'] ?? '');
     $activeZone = (string)($pipelineFilters['zone'] ?? '');
     $queryText = trim((string)($_GET['q'] ?? ''));
+    ?>
+    <?php if ($error !== ''): ?>
+        <p class="sales-home__empty" role="alert"><?php echo $salesText($error); ?></p>
+    <?php endif; ?>
+    <?php
     require __DIR__ . '/sales_pipeline_board.php';
     ?>
 <?php endif; ?>

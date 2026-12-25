@@ -433,7 +433,13 @@
         headers: { 'X-CSRF-Token': currentCsrfToken() },
         body: form
       });
-      var data = await response.json();
+      var data = null;
+      try {
+        data = await response.json();
+      } catch (parseErr) {
+        // A sign-in page or a redirect came back instead of JSON.
+        data = null;
+      }
       if (!response.ok || !data || !data.success) {
         throw new Error((data && data.error) || t('upload_failed'));
       }
@@ -673,14 +679,256 @@
     });
   }
 
-  window.BakeryQuickStorePhoto = {
-    open: openQuickPhoto,
-    close: closeQuickPhoto
+  // ---- Floating button placement -------------------------------------------
+  // On a phone the CSS puts the button at the bottom right (it sets
+  // --sf-photo-fab-place: bottom). Here it is lifted above any bar fixed to the
+  // bottom of the screen, hidden while a full-screen sheet or the keyboard is
+  // up, and the page gets a little room at its end. No scroll listener.
+  var fab = {
+    el: null,
+    spacer: null,
+    home: null,
+    pageLift: 0,
+    timer: 0,
+    lateTimer: 0
   };
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bind);
-  } else {
+  function fabIsBottom() {
+    if (!fab.el || !window.getComputedStyle) return false;
+    var place = '';
+    try {
+      place = String(window.getComputedStyle(fab.el).getPropertyValue('--sf-photo-fab-place') || '');
+    } catch (ignore) {}
+    return place.replace(/^\s+|\s+$/g, '') === 'bottom';
+  }
+
+  function fabFixedLayer(node) {
+    var depth = 0;
+    while (node && node.nodeType === 1 && node !== document.body && node !== document.documentElement && depth < 14) {
+      if (node === fab.el || node === fab.spacer || node.id === 'sfQuickPhotoModal') return null;
+      var cs = window.getComputedStyle(node);
+      if (cs.position === 'fixed') return node;
+      // A sticky bar counts only when it sticks to the bottom (bottom set),
+      // not a sticky header that happens to scroll past the bottom edge.
+      if (cs.position === 'sticky' && cs.bottom && cs.bottom !== 'auto') return node;
+      node = node.parentElement;
+      depth++;
+    }
+    return null;
+  }
+
+  // Returns { lift: px to keep clear at the bottom, covered: true when a sheet
+  // or backdrop fills the spot }. It looks where the button would sit (and
+  // just below it) and moves it above whatever fixed thing is there: the staff
+  // bar, the alerts bell riding on it, a save bar, a toast. Up to six steps.
+  function fabMeasure() {
+    var out = { lift: 0, covered: false };
+    if (typeof document.elementsFromPoint !== 'function') return out;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    if (!vh || !vw) return out;
+    var w = fab.el.offsetWidth || 94;
+    var h = fab.el.offsetHeight || 44;
+    var right = vw - 12;
+    var xs = [right - 8, right - Math.round(w / 2), right - w + 8];
+    var lift = 0;
+    for (var pass = 0; pass < 6; pass++) {
+      var fabBottom = vh - (lift > 0 ? lift + 12 : 16);
+      var fabTop = fabBottom - h;
+      if (fabTop < vh * 0.35) break;
+      var ys = [Math.min(vh - 2, fabBottom + 8), fabBottom - 4, fabTop + Math.round(h / 2), fabTop + 4];
+      var topEdge = null;
+      for (var yi = 0; yi < ys.length; yi++) {
+        for (var xi = 0; xi < xs.length; xi++) {
+          var els = document.elementsFromPoint(Math.max(1, xs[xi]), ys[yi]) || [];
+          for (var i = 0; i < els.length; i++) {
+            var layer = fabFixedLayer(els[i]);
+            if (!layer) continue;
+            var lr = layer.getBoundingClientRect();
+            if (lr.height > vh * 0.5 && window.getComputedStyle(layer).position === 'fixed') {
+              // A sheet, dialog or backdrop: step aside, do not sit on its buttons.
+              out.covered = true;
+              return out;
+            }
+            // The part actually under the spot (the bell is drawn above its bar).
+            var r = els[i].getBoundingClientRect();
+            if (r.height <= 0 || r.height > vh * 0.5) continue;
+            if (topEdge === null || r.top < topEdge) topEdge = r.top;
+          }
+        }
+      }
+      if (topEdge === null) break;
+      var next = Math.round(vh - topEdge);
+      if (next <= lift) break;
+      lift = next;
+    }
+    out.lift = lift;
+    return out;
+  }
+
+  function fabTyping() {
+    var a = document.activeElement;
+    if (!a || a === document.body) return false;
+    if (a.isContentEditable) return true;
+    var tag = String(a.tagName || '').toLowerCase();
+    if (tag === 'textarea' || tag === 'select') return true;
+    if (tag !== 'input') return false;
+    var type = String(a.type || 'text').toLowerCase();
+    return ['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'range', 'color', 'hidden'].indexOf(type) === -1;
+  }
+
+  // Write a body class only when it changes: classList.remove/add rewrite the
+  // attribute even when nothing changes, and the body observer below would
+  // then schedule fabPlace again, forever.
+  function fabSetClass(el, name, on) {
+    if (el.classList.contains(name) !== !!on) {
+      if (on) el.classList.add(name); else el.classList.remove(name);
+    }
+  }
+
+  function fabSetBottom(value) {
+    if (fab.el.style.bottom !== value) fab.el.style.bottom = value;
+  }
+
+  // An admin phone (ops bar, 768px or less) has no Store photo in its Menu, so
+  // the button is its only way in, and floating it covered row links. There it
+  // sits in the room at the end of the page instead, after the last row.
+  function fabInlineWanted() {
+    if (!document.body.classList.contains('workspace-ops')) return false;
+    if (fab.el.classList.contains('sf-quick-photo-fab--page-off')) return false;
+    if (window.matchMedia) return window.matchMedia('(max-width: 768px)').matches;
+    return (window.innerWidth || 0) <= 768;
+  }
+
+  function fabSetInline(on) {
+    var body = document.body;
+    if (on) {
+      if (fab.el.parentNode !== fab.spacer) fab.spacer.appendChild(fab.el);
+      if (fab.spacer.getAttribute('aria-hidden') !== null) fab.spacer.removeAttribute('aria-hidden');
+    } else if (fab.el.parentNode === fab.spacer) {
+      var parent = fab.home && fab.home.parentNode ? fab.home.parentNode : body;
+      var next = fab.home && fab.home.nextSibling && fab.home.nextSibling.parentNode === parent ? fab.home.nextSibling : null;
+      parent.insertBefore(fab.el, next);
+      fab.spacer.setAttribute('aria-hidden', 'true');
+    }
+    fabSetClass(body, 'sf-photo-fab-inline', on);
+  }
+
+  // A focused admin mode that refused a screen shows a notice fixed to the
+  // bottom of the screen (admin_workspace_mode.php, [data-mode-blocked]). In
+  // inline mode the button is the last thing on the page, so the room after
+  // it grows by the notice's height and the button can scroll above it.
+  // Closing the notice is a click, which places the button again.
+  function fabNoticeRoom(inline) {
+    var room = '';
+    var note = inline ? document.querySelector('[data-mode-blocked]') : null;
+    if (note) {
+      var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+      var nr = note.getBoundingClientRect();
+      if (vh && nr.height > 0 && nr.height < vh * 0.6 && nr.top < vh) {
+        room = (Math.round(vh - nr.top) + 16) + 'px';
+      }
+    }
+    if (fab.spacer.style.paddingBottom !== room) fab.spacer.style.paddingBottom = room;
+  }
+
+  function fabPlace() {
+    fab.timer = 0;
+    if (!fab.el || !document.body) return;
+    var body = document.body;
+    var inline = fabInlineWanted();
+    fabSetInline(inline);
+    fabNoticeRoom(inline);
+    if (inline) {
+      fabSetBottom('');
+      fabSetClass(body, 'sf-photo-fab-bottom', false);
+      fabSetClass(body, 'sf-photo-fab-covered', false);
+      fabSetClass(body, 'sf-photo-fab-typing', false);
+      return;
+    }
+    var bottom = fabIsBottom() && !fab.el.classList.contains('sf-quick-photo-fab--page-off');
+    if (!bottom) {
+      fabSetBottom('');
+      fabSetClass(body, 'sf-photo-fab-bottom', false);
+      fabSetClass(body, 'sf-photo-fab-covered', false);
+      fabSetClass(body, 'sf-photo-fab-typing', false);
+      return;
+    }
+    fabSetClass(body, 'sf-photo-fab-typing', fabTyping());
+    var m = fabMeasure();
+    fabSetClass(body, 'sf-photo-fab-covered', m.covered);
+    var lift = (m.covered ? 0 : m.lift) + (fab.pageLift > 0 ? fab.pageLift : 0);
+    // No bar below: the CSS keeps 16px plus the iPhone home-bar inset.
+    fabSetBottom(lift > 0 ? (lift + 12) + 'px' : '');
+    var visible = window.getComputedStyle(fab.el).display !== 'none';
+    fabSetClass(body, 'sf-photo-fab-bottom', visible || m.covered || body.classList.contains('sf-photo-fab-typing'));
+  }
+
+  function fabSchedule(delay) {
+    if (!fab.el) return;
+    if (fab.timer) window.clearTimeout(fab.timer);
+    fab.timer = window.setTimeout(fabPlace, typeof delay === 'number' ? delay : 120);
+  }
+
+  function setupFab() {
+    fab.el = $('sfQuickPhotoFab');
+    if (!fab.el || !document.body) return;
+    // Where the button lives in the page, to put it back after inline mode.
+    fab.home = { parentNode: fab.el.parentNode, nextSibling: fab.el.nextSibling };
+    fab.spacer = document.createElement('div');
+    fab.spacer.className = 'sf-quick-photo-fab-spacer';
+    fab.spacer.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(fab.spacer);
+
+    window.addEventListener('resize', function () { fabSchedule(150); });
+    window.addEventListener('orientationchange', function () { fabSchedule(300); });
+    window.addEventListener('load', function () { fabSchedule(200); });
+    // A tap can open a sheet, show a save bar or a toast: look again just
+    // after it, and once more when a toast would have gone.
+    document.addEventListener('click', function () {
+      fabSchedule(400);
+      if (fab.lateTimer) window.clearTimeout(fab.lateTimer);
+      fab.lateTimer = window.setTimeout(function () { fabSchedule(0); }, 4500);
+    }, true);
+    document.addEventListener('focusin', function () { fabSchedule(60); });
+    document.addEventListener('focusout', function () { fabSchedule(160); });
+    document.addEventListener('toggle', function () { fabSchedule(120); }, true);
+    if (window.MutationObserver) {
+      // Body only (its class and its direct children): bars and sheets that
+      // pages add or switch on. Not the whole tree.
+      new MutationObserver(function () { fabSchedule(250); })
+        .observe(document.body, { attributes: true, attributeFilter: ['class'], childList: true });
+    }
+    fabSchedule(0);
+    window.setTimeout(function () { fabSchedule(0); }, 1500);
+  }
+
+  window.BakeryQuickStorePhoto = {
+    open: openQuickPhoto,
+    close: closeQuickPhoto,
+    // For a page with its own bottom bar the measuring cannot see: lift the
+    // floating button by this many pixels (0 to undo).
+    setFabLift: function (px) {
+      fab.pageLift = Math.max(0, parseInt(px, 10) || 0);
+      fabSchedule(0);
+    },
+    // Hide the floating button on this page (the sheet still opens from
+    // [data-open-store-photo] buttons and More > Store photo).
+    setFabHidden: function (hide) {
+      if (document.body) document.body.classList.toggle('sf-photo-fab-hidden', !!hide);
+      fabSchedule(0);
+    },
+    refreshFab: function () { fabSchedule(0); }
+  };
+
+  function start() {
     bind();
+    setupFab();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start);
+  } else {
+    start();
   }
 })();

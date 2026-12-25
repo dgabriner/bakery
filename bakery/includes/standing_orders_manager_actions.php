@@ -266,7 +266,7 @@ function bakery_standing_orders_manager_grid_html(
     array $productsByProductLine,
     array $existingOrders
 ): string {
-    $days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat', 7 => 'Sun'];
+    $days = array_map(static function ($d) { return htmlspecialchars((string)$d, ENT_QUOTES, 'UTF-8'); }, bakery_day_names(true));
     $noRoute = $routeDays === [];
     $customerId = (int)$customer['id'];
     $customerName = htmlspecialchars((string)$customer['name']);
@@ -286,7 +286,7 @@ function bakery_standing_orders_manager_grid_html(
     ob_start();
     ?>
 <div class="days-header">
-    <div class="product-column">Product</div>
+    <div class="product-column"><?php echo htmlspecialchars(bakery_t('som.product'), ENT_QUOTES, 'UTF-8'); ?></div>
     <?php foreach ($activeDays as $dayNum):
         $isRouteDay = !$noRoute && in_array($dayNum, $routeDays, true);
     ?>
@@ -294,7 +294,7 @@ function bakery_standing_orders_manager_grid_html(
     <div class="day-column is-non-route-day" data-day="<?php echo $dayNum; ?>" data-is-route-day="0">
         <?php echo $days[$dayNum]; ?>
     <?php else: ?>
-    <div class="day-column <?php echo $isRouteDay ? 'is-route-day' : 'is-non-route-day'; ?>" data-day="<?php echo $dayNum; ?>" data-is-route-day="<?php echo $isRouteDay ? '1' : '0'; ?>" title="<?php echo $isRouteDay ? 'Route day' : 'No standing route on this day'; ?>">
+    <div class="day-column <?php echo $isRouteDay ? 'is-route-day' : 'is-non-route-day'; ?>" data-day="<?php echo $dayNum; ?>" data-is-route-day="<?php echo $isRouteDay ? '1' : '0'; ?>" title="<?php echo htmlspecialchars($isRouteDay ? bakery_t('som.route_day_title') : bakery_t('som.no_route_day_title'), ENT_QUOTES, 'UTF-8'); ?>">
         <?php echo $days[$dayNum]; ?><?php echo $isRouteDay ? '' : ' *'; ?>
     <?php endif; ?>
         <button class="day-copy-btn" tabindex="-1"
@@ -302,7 +302,7 @@ function bakery_standing_orders_manager_grid_html(
                 data-target-day="<?php echo $dayNum; ?>"
                 data-customer-name="<?php echo $customerName; ?>"
                 data-day-name="<?php echo $days[$dayNum]; ?>"
-                title="Copy orders from another customer for <?php echo $days[$dayNum]; ?>">
+                title="<?php echo htmlspecialchars(bakery_t('som.copy_from_title', ['day' => html_entity_decode($days[$dayNum], ENT_QUOTES, 'UTF-8')]), ENT_QUOTES, 'UTF-8'); ?>">
             📋
         </button>
     </div>

@@ -112,7 +112,7 @@ if (!$survey && $token === '') {
             echo '<style>'
                 . '.survey-hub{max-width:40rem}'
                 . 'a.survey-hub-card{display:block;color:inherit;text-decoration:none}'
-                . '.survey-hub-card .sf-card__title{margin-bottom:var(--sf-space-1)}'
+                . '.survey-hub-card .sf-card__title{display:block;margin-bottom:var(--sf-space-1)}'
                 . '.survey-hub-actions{margin-top:var(--sf-space-3)}'
                 . '.survey-hub-date{display:flex;gap:8px;align-items:end;margin:0 0 14px;flex-wrap:wrap}'
                 . '.survey-hub-date label{font-size:12px;font-weight:700;display:grid;gap:4px}'
@@ -125,7 +125,13 @@ if (!$survey && $token === '') {
             echo '<header class="sf-page-header"><div>';
             echo '<h1>' . $esc($pageTitle) . '</h1>';
             $hubSubKey = ($inDriverWorkspace || $hubForDriverRole) ? 'survey.hub_sub_driver' : 'survey.hub_sub';
-            echo '<p class="sf-meta">' . $esc(bakery_t($hubSubKey, ['date' => $hub['delivery_date']])) . '</p>';
+            // Show the day in words ("jueves 24 de diciembre"), not 2026-12-24.
+            $hubDateLabel = (string)$hub['delivery_date'];
+            $hubDateObject = DateTimeImmutable::createFromFormat('!Y-m-d', $hubDateLabel);
+            if ($hubDateObject && function_exists('bakery_driver_chrome_date')) {
+                $hubDateLabel = bakery_driver_chrome_date($hubDateObject, 'weekday');
+            }
+            echo '<p class="sf-meta">' . $esc(bakery_t($hubSubKey, ['date' => $hubDateLabel])) . '</p>';
             echo '</div></header>';
             $hubToday = date('Y-m-d');
             $hubTomorrow = (new DateTimeImmutable('today'))->modify('+1 day')->format('Y-m-d');

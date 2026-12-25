@@ -49,6 +49,30 @@ function bakery_login_safe_next(string $candidate, string $fallback): string
     return $candidate;
 }
 
+/**
+ * True when a focused role may land on the page it asked for after signing in
+ * (a shared route_summary link, a baker's counter orders). Anything the role
+ * cannot open, the bare site root, and sign-in pages fall back to its home.
+ */
+function bakery_login_next_allowed_for_role(string $dest, string $role): bool
+{
+    if ($role === '') {
+        return false;
+    }
+    $path = parse_url($dest, PHP_URL_PATH);
+    $script = basename(is_string($path) ? $path : '');
+    if ($script === '' || substr($script, -4) !== '.php'
+        || in_array($script, ['index.php', 'login.php', 'logout.php'], true)
+        || in_array($script, bakery_diagnostic_scripts(), true)
+    ) {
+        return false;
+    }
+    if ($role === 'sales' && !in_array($script, bakery_sales_page_scripts(), true)) {
+        return false;
+    }
+    return in_array($role, bakery_navigation_roles_for_script($script), true);
+}
+
 $error = '';
 $nextInput = $_GET['next'] ?? (BASE_URL . 'index.php');
 $next = bakery_login_safe_next(is_string($nextInput) ? $nextInput : '', BASE_URL . 'index.php');
@@ -72,10 +96,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (function_exists('bakery_served_at_app_root') && bakery_served_at_app_root() && strpos($dest, '/bakery/') === 0) {
                     $dest = substr($dest, 7) ?: '/';
                 }
-                // Focused workspaces land on their dedicated home, not the ops dashboard.
+                // Focused workspaces land on their dedicated home, not the ops
+                // dashboard, unless they asked for a page their role may open.
                 $user = bakery_current_user();
-                $role = $user['role_slug'] ?? '';
-                if ($user && bakery_role_uses_dedicated_home($role)) {
+                $role = (string)($user['role_slug'] ?? '');
+                if ($user && bakery_role_uses_dedicated_home($role)
+                    && ($wantsDefaultHome || !bakery_login_next_allowed_for_role($dest, $role))
+                ) {
                     $dest = BASE_URL . bakery_staff_login_home($db, $user);
                 } elseif ($user && $role === 'administrator' && $wantsDefaultHome && function_exists('bakery_admin_workspace_mode_home')) {
                     // No page asked for: Full Admin's home, which is the Planning

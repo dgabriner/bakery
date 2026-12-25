@@ -226,10 +226,12 @@ if (is_file(bakery_baker_classic_nav_file())) {
 }
 $bakerNav = navigation_test_render_nav('baker', 'baker_day');
 navigation_test_assert(strpos($bakerNav, 'baker_day.php') !== false, 'baker navigation opens the new baker day');
-navigation_test_assert(strpos($bakerNav, bakery_t('baker_day.stage_mix')) !== false, 'baker navigation includes Mix');
-navigation_test_assert(strpos($bakerNav, bakery_t('baker_day.stage_shape')) !== false, 'baker navigation includes Shape');
-navigation_test_assert(strpos($bakerNav, bakery_t('baker_day.stage_pack')) !== false, 'baker navigation includes Pack');
-navigation_test_assert(preg_match_all('/class="bakery-nav__direct(?:\s|")/', $bakerNav) === 4, 'baker navigation has Mix, Shape, Pack, and Orders');
+// F21: the stage tabs (Mix, Shape, Pack) live at the top of Baker Day, not in the bar.
+navigation_test_assert(strpos($bakerNav, 'baker_day.php?date=') !== false, 'baker bar links My day for today');
+navigation_test_assert(strpos($bakerNav, bakery_t('nav.baker_bar_day')) !== false, 'baker bar shows My day');
+navigation_test_assert(preg_match('/<details class="bakery-nav__more[^"]*">.*bakery-lang-switch.*bakery-nav__logout.*<\/details>/s', $bakerNav) === 1, 'baker More holds the language switch and Log out');
+navigation_test_assert(preg_match_all('/class="bakery-nav__direct(?:\s|")/', $bakerNav) === 3, 'baker bar: My day, Orders, More');
+navigation_test_assert(strpos($bakerNav, 'stage=') === false, 'stage tabs live on Baker Day, not in the bar');
 navigation_test_assert(strpos($bakerNav, 'counter_orders.php?view=pending') !== false, 'baker navigation links counter orders');
 navigation_test_assert(strpos($bakerNav, 'Production Center') === false, 'baker navigation omits Production Center');
 navigation_test_assert(strpos($bakerNav, 'bakery-nav--craft-baker') !== false, 'baker navigation uses the new baker bar');
@@ -396,6 +398,17 @@ navigation_test_assert(!bakery_admin_workspace_mode_allows('production', 'billin
 navigation_test_assert(bakery_admin_workspace_mode_home('driver') === 'delivery_manager.php', 'driver manager mode opens on the Delivery Manager');
 navigation_test_assert(bakery_admin_workspace_mode_allows('driver', 'route_manager.php'), 'driver manager mode still keeps the route board');
 navigation_test_assert(bakery_admin_workspace_mode_home('production') === 'standing_orders_manager.php', 'production manager mode opens on standing orders');
+// F04/F35/F79: focused modes keep the steps their own screens link to.
+navigation_test_assert(bakery_admin_workspace_mode_allows('production', 'daily_run.php'), 'production manager mode can confirm demand on the Daily Run');
+navigation_test_assert(bakery_admin_workspace_mode_allows('driver', 'daily_orders.php'), 'driver manager mode can open the dated order from Driver Assignment');
+navigation_test_assert(bakery_admin_workspace_mode_allows('production', 'upload_shop_photo.php'), 'production manager mode can save a store photo from the Photo button');
+navigation_test_assert(in_array('driver.php', array_column(bakery_admin_workspace_mode_shortcuts('driver'), 'href'), true), 'driver manager shortcut opens My Route without the driver picker');
+navigation_test_assert(!in_array('driver.php?change_driver=1', array_column(bakery_admin_workspace_mode_shortcuts('driver'), 'href'), true), 'driver manager shortcut no longer forces Change driver');
+// F06: bakers who open the ops dashboard land on their own home.
+$bakerBypass = (string)bakery_ops_index_bypass_home('baker');
+navigation_test_assert(strpos($bakerBypass, 'baker_day.php') === 0 || strpos($bakerBypass, 'production.php') === 0, 'bakers hitting the ops dashboard land on their home');
+navigation_test_assert(bakery_ops_index_bypass_home('manager') === null, 'managers keep the ops dashboard');
+navigation_test_assert(bakery_ops_index_bypass_home('driver') === null, 'drivers are not bounced off the ops dashboard by this helper');
 
 $driverModeNav = navigation_test_render_nav('administrator', 'route_manager', 'driver');
 navigation_test_assert(strpos($driverModeNav, 'name="bakery_admin_mode"') !== false, 'administrator navigation can switch workspace mode');
@@ -441,7 +454,11 @@ navigation_test_assert(strpos($fullModeNav, 'includes/nav_menus.js') !== false &
 navigation_test_assert(strpos($fullModeNav, 'bakery-nav__panel--wide') !== false, 'admin groups with more than eight pages open wide');
 navigation_test_assert(preg_match('/class="bakery-nav__panel[^"]*" data-nav-popover/', $fullModeNav) === 1, 'admin dropdown panels are fitted to the screen');
 navigation_test_assert(strpos($managerNav, 'bakery-nav__more-sheet bakery-nav__more-sheet--manager" data-nav-popover') !== false, 'manager More is fitted to the screen');
-navigation_test_assert(substr_count($managerNav, 'class="bakery-nav__more-column"') === 3, 'manager More shows one column per tool group');
+navigation_test_assert(substr_count($managerNav, 'class="bakery-nav__more-column"') === 4, 'manager More shows one column per tool group (Orders and customers added, F31)');
+foreach (['sales_home.php', 'leads.php?view=pipeline', 'customers.php', 'customer_pricing.php', 'standing_orders_manager.php'] as $managerMoreHref) {
+    navigation_test_assert(strpos($managerNav, $managerMoreHref) !== false, 'manager More links ' . $managerMoreHref);
+}
+navigation_test_assert(strpos($managerNav, 'billing_center.php') === false, 'manager More still leaves out the Billing Center');
 navigation_test_assert(strpos($menusJs, '--nav-pop-max') !== false && strpos($menusJs, '--sf-nav-bottom') !== false, 'nav_menus.js measures the room left on screen');
 navigation_test_assert(preg_match('/\.bakery-nav--ops \.bakery-nav__panel \{[^}]*max-height:\s*var\(--nav-pop-max[^}]*overflow-y:\s*auto/s', $navCssAll) === 1, 'admin dropdown panels scroll inside the screen');
 navigation_test_assert(preg_match('/\.bakery-nav--manager \.bakery-nav__more-sheet \{[^}]*max-height:\s*var\(--nav-pop-max/s', $navCssAll) === 1, 'manager More scrolls inside the screen');

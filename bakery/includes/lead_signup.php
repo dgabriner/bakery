@@ -705,13 +705,17 @@ function bakery_lead_signup_waiting(PDO $db): array
     if (!function_exists('table_exists') || !table_exists($db, 'lead_signups')) {
         return [];
     }
+    // An archived store is closed: its sign-up no longer waits for a confirm.
+    $notArchived = (function_exists('column_exists') && column_exists($db, 'customers', 'archived_at'))
+        ? ' AND (c.id IS NULL OR c.archived_at IS NULL)'
+        : '';
     return $db->query(
         'SELECT s.id, s.lead_id, s.customer_id, s.completed_at, l.external_id,
                 COALESCE(c.name, l.customer_name) AS name
          FROM lead_signups s
          JOIN leads l ON l.id = s.lead_id
          LEFT JOIN customers c ON c.id = s.customer_id
-         WHERE s.completed_at IS NOT NULL AND s.confirmed_at IS NULL
+         WHERE s.completed_at IS NOT NULL AND s.confirmed_at IS NULL' . $notArchived . '
          ORDER BY s.completed_at, s.id'
     )->fetchAll(PDO::FETCH_ASSOC);
 }

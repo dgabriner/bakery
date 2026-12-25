@@ -1104,7 +1104,13 @@
     border-color: #0081ea;
 }
 
-.day-checkbox input:checked + span,
+/* Separate rules: a browser without :has() drops the whole selector list. */
+.day-checkbox input:checked + span {
+    background: #e3f1fd;
+    border-color: #0081ea;
+    color: #0081ea;
+}
+
 .day-checkbox:has(input:checked) {
     background: #e3f1fd;
     border-color: #0081ea;
@@ -1473,4 +1479,74 @@
     .som-grid-retry {
         min-height: 44px;
     }
+}
+
+/* Phones (F39): the whole week fits the card, so Sunday is never hidden behind
+   a sideways scroll. Each input shows its day letter (set by
+   standing_orders_manager.js as data-day-short). This file loads after the
+   editor styles that standing_orders_editor.js injects, so these win. */
+@media (max-width: 600px) {
+    .som-container { padding: 8px; }
+    .som-header { flex-direction: column; align-items: stretch; gap: 10px; }
+    .som-header h1 { font-size: 1.4rem; }
+    .som-actions { justify-content: flex-start; gap: 8px; }
+    .som-actions .btn,
+    .som-actions .auto-save-status { min-height: 44px; }
+    .customer-summary-card { margin-left: 0; }
+    .som-container .customer-orders,
+    .som-container .customer-full-details { padding: 4px; }
+    .som-container .dough-products-container,
+    .som-container .product-line-container { padding-left: 0; padding-right: 0; }
+    .som-container .days-header,
+    .som-container .product-row,
+    .som-container .som-day-totals {
+        width: 100%;
+        min-width: 0;
+        gap: 4px;
+        padding-left: 2px;
+        padding-right: 2px;
+        grid-template-columns: repeat(var(--som-days, 7), minmax(0, 1fr)) minmax(2.4rem, 2.6rem);
+    }
+    .som-container .days-header .product-column,
+    .som-container .product-info,
+    .som-container .som-day-totals-label {
+        grid-column: 1 / -1;
+        position: static;
+        text-align: left;
+        background: transparent;
+    }
+    .som-container .day-column { padding: 2px 0; gap: 4px; }
+    .som-container .day-copy-btn {
+        width: 100%;
+        min-width: 0;
+        min-height: 36px;
+        padding: 0;
+        font-size: 1rem;
+        opacity: 1;
+        touch-action: manipulation;
+    }
+    .som-container .total-column { font-size: 0.8rem; min-width: 0; }
+    .som-container .copy-all-btn { min-height: 36px; padding: 2px; white-space: normal; font-size: 0.7rem; }
+    .som-container .quantity-cell { flex-direction: column; align-items: stretch; }
+    .som-container .quantity-cell[data-day-short]::before {
+        content: attr(data-day-short);
+        display: block;
+        font-size: 12px;
+        line-height: 1;
+        margin-bottom: 2px;
+        color: #6e5f52;
+        text-align: center;
+    }
+    .som-container .quantity-input {
+        width: 100%;
+        max-width: none;
+        min-height: 2.75rem;
+        height: 2.75rem;
+        font-size: 1.05rem;
+        padding: 0;
+        border-width: 1px;
+    }
+    .som-container .total-cell { flex-direction: column; justify-content: center; gap: 2px; }
+    .som-container .total-qty { font-size: 1rem; }
+    .som-container .product-name { font-size: 1rem; }
 }

@@ -120,7 +120,17 @@ function bakery_lead_signup_card_html(PDO $db, array $lead, array $options = [])
     if (isset($chipKey[$state])) {
         $html .= '<p class="sales-signup__chip" data-signup-chip="' . $h($state) . '">' . $h(bakery_t($chipKey[$state])) . '</p>';
     }
-    $html .= '<p class="sales-signup__state" data-signup-state-text>' . $h(bakery_lead_signup_state_text($status)) . '</p>';
+    // F81: a signed-up store that was archived or set inactive can never be confirmed.
+    // Sales and managers both get the archived notice instead of "waiting for a manager".
+    $signupRow = is_array($status['signup'] ?? null) ? $status['signup'] : [];
+    $signupCustomerId = (int)($signupRow['customer_id'] ?? 0);
+    $signupClosed = $state === 'signed_up' && $signupCustomerId > 0
+        && !bakery_lead_signup_customer_open($db, $signupCustomerId);
+    if ($signupClosed) {
+        $html .= '<p class="sales-signup__state" data-signup-state-text role="status">' . $h(bakery_t('signup.customer_archived')) . '</p>';
+    } else {
+        $html .= '<p class="sales-signup__state" data-signup-state-text>' . $h(bakery_lead_signup_state_text($status)) . '</p>';
+    }
 
     $token = $isCustomer ? '' : bakery_lead_signup_flash_token($leadId);
     if ($token !== '') {
@@ -185,7 +195,11 @@ function bakery_lead_signup_card_html(PDO $db, array $lead, array $options = [])
                 . $h(bakery_t('signup.view_customer', ['id' => (string)$customerId])) . '</a></p>';
         }
         $request = (array)($signup['request'] ?? []);
-        if ($state === 'signed_up' && $canConfirm) {
+        if ($signupClosed) {
+            // F81: confirming an archived or inactive store can only fail (customer_inactive).
+            // The notice is drawn above; the customer link is drawn just before this.
+            $html .= bakery_lead_signup_request_summary_html($request);
+        } elseif ($state === 'signed_up' && $canConfirm) {
             $html .= bakery_lead_signup_confirm_form_html($db, $signup, $request, $zones, $action, $lead);
         } elseif ($state === 'signed_up') {
             $html .= bakery_lead_signup_request_summary_html($request);
@@ -194,6 +208,26 @@ function bakery_lead_signup_card_html(PDO $db, array $lead, array $options = [])
 
     $html .= '</section>';
     return $html;
+}
+
+/** True while the store can still be confirmed: active and not archived. */
+function bakery_lead_signup_customer_open(PDO $db, int $customerId): bool
+{
+    if ($customerId <= 0) {
+        return false;
+    }
+    try {
+        $hasArchived = function_exists('column_exists') && column_exists($db, 'customers', 'archived_at');
+        $stmt = $db->prepare('SELECT is_active' . ($hasArchived ? ', archived_at' : '') . ' FROM customers WHERE id = ? LIMIT 1');
+        $stmt->execute([$customerId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return true;
+    }
+    if (!is_array($row)) {
+        return false;
+    }
+    return (int)($row['is_active'] ?? 0) === 1 && empty($row['archived_at']);
 }
 
 /** What the prospect asked for, read only (sales view). */

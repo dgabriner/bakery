@@ -706,6 +706,10 @@ try {
         $insertOrder->execute([(int)$pulseCustomerId, $pulseDate]);
         $pulseOrderIds[] = (int)$db->lastInsertId();
     }
+    // F30: an order is a stop only when it has goods. Give the unassigned one a line.
+    $pulseProductId = (int)$db->query('SELECT id FROM products ORDER BY id LIMIT 1')->fetchColumn();
+    $db->prepare('INSERT INTO daily_order_items (daily_order_id, product_id, quantity, unit_price, line_total) VALUES (?, ?, 4, 1.50, 6.00)')
+        ->execute([$pulseOrderIds[2], $pulseProductId]);
     $pulseAssign = $db->prepare(
         'INSERT INTO daily_order_assignments (daily_order_id, driver_id, delivery_date, route_order, delivery_status)
          VALUES (?, 1, ?, ?, ?)'
@@ -716,6 +720,7 @@ try {
     $pulseMissed = bakery_manager_phone_missed($db, $pulseDate, bakery_manager_route_plan($db, $pulseDate));
     assert_true(is_array($pulse), 'pulse reads the date');
     assert_eq(count($pulseMissed['failed']), (int)($pulse['failed'] ?? -1), 'pulse failed count equals the Missed tab');
+    assert_eq((int)bakery_operating_load_unassigned($db, $pulseDate, bakery_sfb_ops_origin_clause('c', $db))['count'], (int)($pulse['unassigned'] ?? -1), 'pulse unassigned count equals the manager home rule');
     assert_eq(count($pulseMissed['unassigned']), (int)($pulse['unassigned'] ?? -1), 'pulse unassigned count equals the Missed tab');
     assert_true((int)($pulse['failed'] ?? 0) >= 1 && (int)($pulse['unassigned'] ?? 0) >= 1, 'pulse sees the failed and the unassigned stop');
     assert_eq('missed', (string)($pulse['view'] ?? ''), 'a failed stop sends the pulse to Missed');
@@ -731,6 +736,7 @@ try {
     if ($pulseOrderIds) {
         $pulseIn = implode(',', array_map('intval', $pulseOrderIds));
         $db->exec("DELETE FROM daily_order_assignments WHERE daily_order_id IN ({$pulseIn})");
+        $db->exec("DELETE FROM daily_order_items WHERE daily_order_id IN ({$pulseIn})");
         $db->exec("DELETE FROM daily_orders WHERE id IN ({$pulseIn})");
     }
 }

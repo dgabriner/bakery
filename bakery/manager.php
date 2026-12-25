@@ -300,6 +300,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($managerNotice !== null) {
             $redirectView = bakery_manager_phone_view((string)($_POST['view'] ?? $_GET['view'] ?? 'today'));
             $queuedQs = $liveQueuedKind !== '' ? '&live_queued=' . rawurlencode($liveQueuedKind) : '';
+            // Stop close-out on an older day: come back to that day, not yesterday.
+            $closeoutBack = (int)($_POST['closeout_back'] ?? 0);
+            if ($closeoutBack > 1 && $closeoutBack <= 31) {
+                $queuedQs .= '&closeout_back=' . $closeoutBack . '#closeout-back-' . $closeoutBack;
+            }
             header('Location: ' . BASE_URL . 'manager.php?date=' . rawurlencode($selectedDate) . '&view=' . rawurlencode($redirectView) . '&notice=' . rawurlencode($managerNotice) . $queuedQs);
             exit;
         }
@@ -543,6 +548,17 @@ $alarmSplit = bakery_operating_split_alarms($db, $exceptions, $operatingToday);
 $exceptions = $alarmSplit['red'];
 $operatingQuiet = $alarmSplit['quiet'];
 
+// F04: an administrator's focused mode (Production, Delivery) does not draw a
+// link to a screen it would refuse. Every other role, and Full mode, is unchanged.
+$managerLinkOk = static function (string $href): bool {
+    return !function_exists('bakery_manager_phone_link_ok') || bakery_manager_phone_link_ok($href);
+};
+foreach ($exceptions as $exceptionIndex => $exceptionRow) {
+    if (is_array($exceptionRow) && (string)($exceptionRow['href'] ?? '') !== '' && !$managerLinkOk((string)$exceptionRow['href'])) {
+        $exceptions[$exceptionIndex]['href'] = '';
+    }
+}
+
 // Both roles render the same registry-driven cards (bakery_manager_card_registry).
 // bakery_manager_is_phone_workspace() decides only the nav shell; viewers without
 // the manager nav get the four tabs in the page.
@@ -608,13 +624,32 @@ if (!bakery_manager_is_phone_workspace()) {
         <p class="manager-eyebrow">Act next</p>
         <h2 id="manager-attention-title">Manager attention queue</h2>
       </div>
+      <?php if ($managerLinkOk(BASE_URL . 'daily_run.php?date=' . rawurlencode($selectedDate))): ?>
       <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>daily_run.php?date=<?php echo urlencode($selectedDate); ?>#blockers">All run blockers</a>
+      <?php endif; ?>
     </div>
     <div class="manager-workshop-host">
       <?php
       // Prompt 12 — desktop exception workshop (min-width: 900px).
       if (function_exists('bakery_exception_workshop_render')) {
+          // F04: the workshop draws its own links (service issues, the day
+          // timeline). In a focused mode, drop the ones the mode refuses; a
+          // service-issue list item keeps its label as plain text.
+          ob_start();
           bakery_exception_workshop_render($db, $selectedDate, $exceptions);
+          $workshopHtml = (string)ob_get_clean();
+          $workshopHtml = (string)preg_replace_callback(
+              '#(<li>)?<a\b([^>]*)\bhref="([^"]*)"([^>]*)>(.*?)</a>#is',
+              static function (array $m) use ($managerLinkOk): string {
+                  $href = html_entity_decode($m[3], ENT_QUOTES, 'UTF-8');
+                  if ($href === '' || $href[0] === '#' || $managerLinkOk($href)) {
+                      return $m[0];
+                  }
+                  return $m[1] !== '' ? $m[1] . '<span>' . $m[5] . '</span>' : '';
+              },
+              $workshopHtml
+          );
+          echo $workshopHtml;
       }
       ?>
     </div>
@@ -670,7 +705,7 @@ if (!bakery_manager_is_phone_workspace()) {
 <?php if (bakery_manager_card_shown($phoneCtx, 'recovery')): ?>
 <?php echo bakery_manager_card_open($phoneCtx, 'recovery'); ?>
   <section class="manager-section manager-recovery manager-desktop-only" id="failed-stop-recovery" aria-labelledby="recovery-title">
-    <div class="manager-section__header"><div><p class="manager-eyebrow">Recover deliberately</p><h2 id="recovery-title">Failed-stop recovery</h2></div><a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(bakery_ops_link_billing($selectedDate, ['attention' => 'needs_attention'], 'manager')); ?>">Billing & credit handoff</a></div>
+    <div class="manager-section__header"><div><p class="manager-eyebrow">Recover deliberately</p><h2 id="recovery-title">Failed-stop recovery</h2></div><?php $billingHandoffHref = bakery_ops_link_billing($selectedDate, ['attention' => 'needs_attention'], 'manager'); if ($managerLinkOk($billingHandoffHref)): ?><a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars($billingHandoffHref); ?>">Billing & credit handoff</a><?php endif; ?></div>
     <p class="manager-section__intro">Each decision is logged. Customer communication and billing are handoffs only; invoice and credit changes stay in their canonical modules.</p>
     <?php foreach ($untriagedFailedStops as $stop): ?>
       <form method="post" class="manager-recovery-report"><strong><?php echo htmlspecialchars((string)$stop['customer_name']); ?></strong><span><?php echo htmlspecialchars((string)($stop['driver_name'] ?? 'Unassigned driver')); ?></span><?php echo bakery_csrf_field(); ?><input type="hidden" name="manager_mutation" value="recovery_report"><input type="hidden" name="assignment_id" value="<?php echo (int)$stop['assignment_id']; ?>"><select name="reason_code" required><?php foreach (bakery_delivery_recovery_reason_codes() as $code => $label): ?><option value="<?php echo htmlspecialchars($code); ?>"><?php echo htmlspecialchars($label); ?></option><?php endforeach; ?></select><input name="manager_note" maxlength="2000" placeholder="Manager assessment" required><button class="sf-btn sf-btn--primary sf-btn--sm" type="submit">Open recovery</button></form>
@@ -697,7 +732,10 @@ if (!bakery_manager_is_phone_workspace()) {
   <section class="manager-section manager-route-plan" aria-labelledby="route-plan-title">
     <div class="manager-section__header">
       <div><p class="manager-eyebrow">Plan safely</p><h2 id="route-plan-title">Route planning</h2></div>
-      <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(bakery_ops_link_driver_assignment($selectedDate, [], 'manager')); ?>">Open Driver Assignment</a>
+      <?php $routePlanAssignHref = bakery_ops_link_driver_assignment($selectedDate, [], 'manager'); ?>
+      <?php if ($managerLinkOk($routePlanAssignHref)): ?>
+      <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars($routePlanAssignHref); ?>">Open Driver Assignment</a>
+      <?php endif; ?>
     </div>
     <p class="manager-section__intro">This panel is read-only: route changes stay in Driver Assignment, which preserves its assignment safety checks.</p>
     <div class="manager-route-plan-grid">
@@ -727,9 +765,9 @@ if (!bakery_manager_is_phone_workspace()) {
                   continue;
               }
             ?>
-            <article class="manager-zone-group"><h4><?php echo htmlspecialchars((string)$zone); ?> <span><?php echo count($stops); ?> stop(s)</span></h4><ul>
+            <article class="manager-zone-group"><h4><?php echo htmlspecialchars(bakery_operating_zone_label((string)$zone)); ?> <span><?php echo htmlspecialchars(bakery_t_count('drivers.stops_one', 'drivers.stops_many', count($stops))); ?></span></h4><ul>
               <?php foreach ($stops as $stop): ?>
-                <li><strong><?php echo htmlspecialchars((string)$stop['customer_name']); ?></strong><span class="sf-badge sf-badge--<?php echo $stop['window_pressure'] === 'tight' ? 'danger' : ($stop['window_pressure'] === 'deadline' ? 'warning' : 'neutral'); ?>"><?php echo htmlspecialchars((string)$stop['window_label']); ?></span><a href="<?php echo htmlspecialchars(bakery_ops_link_driver_assignment($selectedDate, ['focus_order' => (int)$stop['daily_order_id']], 'manager')); ?>">Assign safely</a></li>
+                <li><strong><?php echo htmlspecialchars((string)$stop['customer_name']); ?></strong><span class="sf-badge sf-badge--<?php echo $stop['window_pressure'] === 'tight' ? 'danger' : ($stop['window_pressure'] === 'deadline' ? 'warning' : 'neutral'); ?>"><?php echo htmlspecialchars((string)$stop['window_label']); ?></span><?php $assignSafelyHref = bakery_ops_link_driver_assignment($selectedDate, ['focus_order' => (int)$stop['daily_order_id']], 'manager'); if ($managerLinkOk($assignSafelyHref)): ?><a href="<?php echo htmlspecialchars($assignSafelyHref); ?>">Assign safely</a><?php endif; ?></li>
               <?php endforeach; ?>
             </ul></article>
           <?php endforeach; ?>
@@ -765,26 +803,32 @@ if (!bakery_manager_is_phone_workspace()) {
               $deliveryManagerOpen = 0;
           }
         ?>
+        <?php if ($managerLinkOk(BASE_URL . 'delivery_manager.php')): ?>
         <a class="sf-btn sf-btn--primary sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>delivery_manager.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars($deliveryManagerOpen > 0 ? bakery_t_count('delivery_manager.manager_link_count_one', 'delivery_manager.manager_link_count', $deliveryManagerOpen) : bakery_t('nav.item.delivery_manager')); ?></a>
-        <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_manager.php?date=<?php echo urlencode($selectedDate); ?>">Route manager</a>
-        <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_summary.php?date=<?php echo urlencode($selectedDate); ?>">Route summary</a>
-        <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_health.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('page.route_health')); ?></a>
-        <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>delivery_manager_review.php"><?php echo htmlspecialchars(bakery_t('page.delivery_manager_review')); ?></a>
-        <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_photo_journey.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('page.route_photo_journey')); ?></a>
-        <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>driver_reports.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('page.driver_reports')); ?></a>
-        <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('nav.item.driver_assignment')); ?></a>
+        <?php endif; ?>
+        <?php if ($managerLinkOk(BASE_URL . 'route_manager.php')): ?><a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_manager.php?date=<?php echo urlencode($selectedDate); ?>">Route manager</a><?php endif; ?>
+        <?php if ($managerLinkOk(BASE_URL . 'route_summary.php')): ?><a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_summary.php?date=<?php echo urlencode($selectedDate); ?>">Route summary</a><?php endif; ?>
+        <?php if ($managerLinkOk(BASE_URL . 'route_health.php')): ?><a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_health.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('page.route_health')); ?></a><?php endif; ?>
+        <?php if ($managerLinkOk(BASE_URL . 'delivery_manager_review.php')): ?><a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>delivery_manager_review.php"><?php echo htmlspecialchars(bakery_t('page.delivery_manager_review')); ?></a><?php endif; ?>
+        <?php if ($managerLinkOk(BASE_URL . 'route_photo_journey.php')): ?><a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>route_photo_journey.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('page.route_photo_journey')); ?></a><?php endif; ?>
+        <?php if ($managerLinkOk(BASE_URL . 'driver_reports.php')): ?><a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>driver_reports.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('page.driver_reports')); ?></a><?php endif; ?>
+        <?php if ($managerLinkOk(BASE_URL . 'driver_assignment.php')): ?><a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('nav.item.driver_assignment')); ?></a><?php endif; ?>
       </div>
     </div>
     <div class="manager-recent-changes">
       <p class="manager-recent-changes__head">
         <strong><?php echo htmlspecialchars(bakery_t('manager.recent_changes', ['count' => $recentChangeCount])); ?></strong>
-        <a href="<?php echo htmlspecialchars(BASE_URL); ?>operational_timeline.php?context=day&amp;date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('manager.recent_changes_all')); ?></a>
+        <?php if ($managerLinkOk(BASE_URL . 'operational_timeline.php')): ?><a href="<?php echo htmlspecialchars(BASE_URL); ?>operational_timeline.php?context=day&amp;date=<?php echo urlencode($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('manager.recent_changes_all')); ?></a><?php endif; ?>
       </p>
       <?php if ($recentChanges): ?>
         <ul class="manager-recent-changes__list">
           <?php foreach ($recentChanges as $change): ?>
             <li>
-              <time datetime="<?php echo htmlspecialchars((string)$change['occurred_at']); ?>"><?php echo htmlspecialchars(date('D g:i A', strtotime((string)$change['occurred_at']))); ?></time>
+              <time datetime="<?php echo htmlspecialchars((string)$change['occurred_at']); ?>"><?php
+                $changeTs = strtotime((string)$change['occurred_at']);
+                $changeDays = bakery_day_names(true);
+                echo htmlspecialchars($changeTs ? ((string)($changeDays[(int)date('N', $changeTs)] ?? '') . ' ' . date('g:i A', $changeTs)) : '');
+              ?></time>
               <span><?php echo htmlspecialchars((string)($change['summary'] ?? '')); ?></span>
               <?php if (!empty($change['actor_name'])): ?><small><?php echo htmlspecialchars((string)$change['actor_name']); ?></small><?php endif; ?>
             </li>
@@ -805,9 +849,11 @@ if (!bakery_manager_is_phone_workspace()) {
                 <td class="num" data-label="Stops"><?php echo number_format($driver['stops']); ?><?php if ($routeStopLimit > 0): ?><small class="manager-stop-limit<?php echo $overLimit ? ' is-over' : ''; ?>"> / <?php echo (int)$routeStopLimit; ?></small><?php endif; ?><?php if ($overLimit): ?> <span class="sf-badge sf-badge--warning"><?php echo htmlspecialchars(bakery_t('manager.routes_over_limit', ['limit' => $routeStopLimit])); ?></span><?php endif; ?></td>
                 <td class="num" data-label="Open"><?php echo number_format($open); ?></td>
                 <td class="num" data-label="Delivered"><?php echo number_format($driver['delivered']); ?></td>
-                <td data-label="Issue"><?php if (!empty($driver['archived']) && $open > 0): ?><a class="sf-badge sf-badge--danger" href="<?php echo htmlspecialchars(BASE_URL); ?>driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>#unassigned-orders"><?php echo htmlspecialchars(bakery_t('manager.routes_archived_driver', ['count' => $open])); ?></a><?php elseif ($driver['failed'] > 0): ?><span class="sf-badge sf-badge--danger"><?php echo number_format($driver['failed']); ?> failed</span><?php elseif ($driver['stops'] === 0): ?><span class="sf-badge sf-badge--neutral">No route</span><?php else: ?><span class="sf-badge sf-badge--success">On route</span><?php endif; ?></td>
+                <td data-label="Issue"><?php if (!empty($driver['archived']) && $open > 0): ?><?php if ($managerLinkOk(BASE_URL . 'driver_assignment.php')): ?><a class="sf-badge sf-badge--danger" href="<?php echo htmlspecialchars(BASE_URL); ?>driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>#unassigned-orders"><?php echo htmlspecialchars(bakery_t('manager.routes_archived_driver', ['count' => $open])); ?></a><?php else: ?><span class="sf-badge sf-badge--danger"><?php echo htmlspecialchars(bakery_t('manager.routes_archived_driver', ['count' => $open])); ?></span><?php endif; ?><?php elseif ($driver['failed'] > 0): ?><span class="sf-badge sf-badge--danger"><?php echo number_format($driver['failed']); ?> failed</span><?php elseif ($driver['stops'] === 0): ?><span class="sf-badge sf-badge--neutral">No route</span><?php else: ?><span class="sf-badge sf-badge--success">On route</span><?php endif; ?></td>
                 <td data-label="Route">
+                  <?php if ($managerLinkOk(BASE_URL . 'driver.php')): ?>
                   <a href="<?php echo htmlspecialchars(BASE_URL); ?>driver.php?driver_id=<?php echo (int)$driver['id']; ?>&amp;date=<?php echo urlencode($selectedDate); ?>">Open route</a>
+                  <?php endif; ?>
                   <?php
                   $restoreGroup = $routeRestoreByDriver[(int)$driver['id']] ?? null;
                   if ($restoreGroup) {
@@ -823,7 +869,7 @@ if (!bakery_manager_is_phone_workspace()) {
         </table>
       </div>
     <?php else: ?>
-      <div class="sf-empty"><p class="sf-empty__title">No active drivers are available.</p><p class="sf-empty__detail">Add or restore a driver before building routes for this day.</p><a class="sf-btn sf-btn--outline" href="<?php echo htmlspecialchars(BASE_URL); ?>drivers.php">Driver management</a></div>
+      <div class="sf-empty"><p class="sf-empty__title">No active drivers are available.</p><p class="sf-empty__detail">Add or restore a driver before building routes for this day.</p><?php if ($managerLinkOk(BASE_URL . 'drivers.php')): ?><a class="sf-btn sf-btn--outline" href="<?php echo htmlspecialchars(BASE_URL); ?>drivers.php">Driver management</a><?php endif; ?></div>
     <?php endif; ?>
   </section>
 <?php echo bakery_manager_card_close($phoneCtx, 'driver_board'); ?>
@@ -865,7 +911,9 @@ if (!bakery_manager_is_phone_workspace()) {
         <p class="manager-eyebrow">Operating record</p>
         <h2 id="workflow-audit-title">Recent workflow audit</h2>
       </div>
+      <?php if ($managerLinkOk(BASE_URL . 'operational_timeline.php')): ?>
       <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo htmlspecialchars(BASE_URL); ?>operational_timeline.php?context=day&amp;date=<?php echo urlencode($selectedDate); ?>">Open full audit trail</a>
+      <?php endif; ?>
     </div>
     <?php if ($workflowEvents): ?>
       <ol class="manager-workflow-events">

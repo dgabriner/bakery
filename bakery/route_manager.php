@@ -301,10 +301,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 $page_title = bakery_t('page.route_manager');
 require_once 'includes/header.php';
 require_once 'includes/nav.php';
+// The Today → Routes pointer is for managers and Full Admin. Driver Manager
+// mode sends route work here on purpose, so it does not get the pointer.
+$showManagerHint = (function_exists('bakery_user_has_role') && bakery_user_has_role(['manager']))
+    || (function_exists('bakery_admin_workspace_mode') && bakery_admin_workspace_mode_is_admin() && bakery_admin_workspace_mode() === 'full');
 ?>
+<?php if ($showManagerHint): ?>
 <p class="manager-desktop-only-hint"><?php bakery_te('manager_phone.desktop_use_manager'); ?>
   <a href="<?php echo htmlspecialchars((defined('BASE_URL') ? BASE_URL : '') . 'manager.php?date=' . rawurlencode((string)($_GET['date'] ?? date('Y-m-d'))) . '&view=routes', ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('nav.manager_today'); ?></a>
 </p>
+<?php endif; ?>
 <link rel="stylesheet" href="<?php echo bakery_asset_href('assets/photo_styles.css'); ?>">
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/route_manager.css'); ?>">
 <?php
@@ -321,32 +327,34 @@ if (!$parsedSelected || $parsedSelected->format('Y-m-d') !== $selectedDate) {
 }
 ?>
 
-<div class="container manager-desktop-only">
+<div class="container manager-desktop-only route-manager-page">
     <div class="route-manager-header">
         <div>
-            <h1>Route Manager</h1>
- <p class="subtitle">Assigned deliveries for the selected day. Drag stops to reorder each driver’s route. <strong>Each driver header shows the pickup manifest from Driver Pickup Loads, plus COD cash totals.</strong></p>
+            <h1><?php bakery_te('page.route_manager'); ?></h1>
+            <p class="subtitle"><?php bakery_te('route_manager.subtitle'); ?> <strong><?php bakery_te('route_manager.subtitle_strong'); ?></strong></p>
         </div>
         <div class="route-manager-actions">
             <a class="btn btn-secondary" href="driver_load.php?date=<?php echo htmlspecialchars($selectedDate); ?>"><?php echo htmlspecialchars(bakery_t('page.driver_load')); ?></a>
             <a class="btn btn-secondary" href="route_summary.php?date=<?php echo htmlspecialchars($selectedDate); ?>"><?php echo htmlspecialchars(function_exists('bakery_t') ? bakery_t('page.route_summary') : 'Route Summary'); ?></a>
-            <a class="btn btn-secondary" href="billing_center.php?panel=invoices&amp;range=custom&amp;start_date=<?php echo htmlspecialchars($selectedDate); ?>&amp;end_date=<?php echo htmlspecialchars($selectedDate); ?>">Invoice reconciliation</a>
+            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('billing_center.php')): ?>
+            <a class="btn btn-secondary" href="billing_center.php?panel=invoices&amp;range=custom&amp;start_date=<?php echo htmlspecialchars($selectedDate); ?>&amp;end_date=<?php echo htmlspecialchars($selectedDate); ?>"><?php bakery_te('route_manager.invoice_reconciliation'); ?></a>
+            <?php endif; ?>
         </div>
     </div>
 
     <!-- Controls Panel -->
     <div class="controls-panel">
         <div class="control-group">
-            <label for="tracking-date">Date:</label>
+            <label for="tracking-date"><?php bakery_te('common.date'); ?></label>
             <input type="date" id="tracking-date" value="<?php echo htmlspecialchars($selectedDate); ?>">
         </div>
 
         <div class="control-group">
-            <label>Drivers:</label>
+            <label><?php bakery_te('route_manager.drivers_label'); ?></label>
             <div class="driver-checkboxes">
                 <label class="driver-checkbox">
                     <input type="checkbox" id="select-all-drivers" checked>
-                    <span class="checkbox-label">All Drivers</span>
+                    <span class="checkbox-label"><?php bakery_te('route_manager.all_drivers'); ?></span>
                 </label>
                 <?php foreach ($drivers as $index => $driver): ?>
                     <label class="driver-checkbox">
@@ -358,10 +366,10 @@ if (!$parsedSelected || $parsedSelected->format('Y-m-d') !== $selectedDate) {
         </div>
 
         <div class="control-group">
-            <button type="button" id="refresh-data" class="btn btn-primary">Refresh</button>
-            <label class="driver-checkbox" title="Show GPS breadcrumb trails on the map">
+            <button type="button" id="refresh-data" class="btn btn-primary"><?php bakery_te('route_manager.refresh'); ?></button>
+            <label class="driver-checkbox" title="<?php bakery_te('route_manager.gps_trail_title'); ?>">
                 <input type="checkbox" id="show-tracking">
-                <span class="checkbox-label">Show GPS trail on map</span>
+                <span class="checkbox-label"><?php bakery_te('route_manager.gps_trail'); ?></span>
             </label>
         </div>
     </div>
@@ -449,46 +457,48 @@ if (!$parsedSelected || $parsedSelected->format('Y-m-d') !== $selectedDate) {
     <!-- Status Panel -->
     <div class="status-panel">
         <div class="status-item">
-            <span class="status-label">Drivers with stops</span>
+            <span class="status-label"><?php bakery_te('route_manager.stat_drivers'); ?></span>
             <span id="active-drivers-count" class="status-value">0</span>
         </div>
         <div class="status-item">
-            <span class="status-label">Total deliveries</span>
+            <span class="status-label"><?php bakery_te('route_manager.stat_total'); ?></span>
             <span id="total-deliveries-count" class="status-value">0</span>
         </div>
         <div class="status-item">
-            <span class="status-label">Pending</span>
+            <span class="status-label"><?php bakery_te('route_manager.stat_pending'); ?></span>
             <span id="pending-count" class="status-value">0</span>
         </div>
         <div class="status-item">
-            <span class="status-label">Delivered</span>
+            <span class="status-label"><?php bakery_te('route_manager.stat_delivered'); ?></span>
             <span id="delivered-count" class="status-value">0</span>
         </div>
-        <div class="status-item status-item--cash" title="Cash from delivered COD and Pan Dulce stops">
-            <span class="status-label">Cash on hand</span>
+        <div class="status-item status-item--cash" title="<?php bakery_te('route_manager.stat_cash_title'); ?>">
+            <span class="status-label"><?php bakery_te('route_manager.stat_cash'); ?></span>
             <span id="cod-cash-on-hand" class="status-value">$0.00</span>
         </div>
-        <div class="status-item status-item--cash" title="Cash on hand plus estimated amounts from remaining COD and Pan Dulce stops">
-            <span class="status-label">Cash turn-in total</span>
+        <div class="status-item status-item--cash" title="<?php bakery_te('route_manager.stat_turnin_title'); ?>">
+            <span class="status-label"><?php bakery_te('route_manager.stat_turnin'); ?></span>
             <span id="cod-turn-in-total" class="status-value">$0.00</span>
         </div>
-        <div class="status-item status-item--cash" title="Sum of order amounts for all active stops on the selected routes (COD and signature)">
-            <span class="status-label">Total sold</span>
+        <div class="status-item status-item--cash" title="<?php bakery_te('route_manager.stat_sold_title'); ?>">
+            <span class="status-label"><?php bakery_te('route_manager.stat_sold'); ?></span>
             <span id="route-total-sold" class="status-value">$0.00</span>
         </div>
         <div class="status-item">
-            <span class="status-label">Last update</span>
-            <span id="last-update-time" class="status-value">Never</span>
+            <span class="status-label"><?php bakery_te('route_manager.stat_updated'); ?></span>
+            <span id="last-update-time" class="status-value"><?php bakery_te('route_manager.never'); ?></span>
         </div>
     </div>
 
     <p class="cash-help-banner" role="note">
-        <strong>Driver cash totals live here.</strong>
-        Per-driver amounts also appear above each route in the delivery list and in the driver legend.
-        <em>Cash on hand</em> = cash from delivered COD and Pan Dulce stops (using the delivery total when an older stop has no recorded cash amount).
-        <em>Turn-in total</em> = on hand + estimated from undelivered COD and Pan Dulce stops.
-        <em>Total sold</em> = order amounts for all active stops on the selected routes (COD and signature).
-        For billable invoice amounts, use <a href="billing_center.php?panel=invoices&amp;range=custom&amp;start_date=<?php echo htmlspecialchars($selectedDate); ?>&amp;end_date=<?php echo htmlspecialchars($selectedDate); ?>">Billing Center</a>.
+        <strong><?php bakery_te('route_manager.cash_help_title'); ?></strong>
+        <?php bakery_te('route_manager.cash_help_where'); ?>
+        <em><?php bakery_te('route_manager.stat_cash'); ?></em> = <?php bakery_te('route_manager.cash_help_on_hand'); ?>
+        <em><?php bakery_te('route_manager.stat_turnin'); ?></em> = <?php bakery_te('route_manager.cash_help_turnin'); ?>
+        <em><?php bakery_te('route_manager.stat_sold'); ?></em> = <?php bakery_te('route_manager.cash_help_sold'); ?>
+        <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('billing_center.php')): ?>
+        <?php bakery_te('route_manager.cash_help_billing'); ?> <a href="billing_center.php?panel=invoices&amp;range=custom&amp;start_date=<?php echo htmlspecialchars($selectedDate); ?>&amp;end_date=<?php echo htmlspecialchars($selectedDate); ?>"><?php bakery_te('page.billing_center'); ?></a>.
+        <?php endif; ?>
     </p>
 
     <div class="route-layout">
@@ -498,19 +508,19 @@ if (!$parsedSelected || $parsedSelected->format('Y-m-d') !== $selectedDate) {
         <!-- Delivery List -->
         <div class="delivery-list-panel">
             <div class="delivery-list-header">
-                <h3>Delivery list</h3>
+                <h3><?php bakery_te('route_manager.delivery_list'); ?></h3>
                 <span id="reorder-status" class="reorder-status" aria-live="polite"></span>
             </div>
             <p class="delivery-list-hint">
-                <span class="hint-desktop">Drag the ⋮⋮ handle, or use ↑ ↓, to change stop order.</span>
-                <span class="hint-mobile">Tap ↑ or ↓ to move a stop. Changes save automatically.</span>
+                <span class="hint-desktop"><?php bakery_te('route_manager.hint_desktop'); ?></span>
+                <span class="hint-mobile"><?php bakery_te('route_manager.hint_mobile'); ?></span>
             </p>
             <div id="delivery-list" class="delivery-list"
                  data-pickup-title="<?php echo htmlspecialchars(bakery_t('route_manager.pickup_manifest'), ENT_QUOTES, 'UTF-8'); ?>"
                  data-pickup-empty="<?php echo htmlspecialchars(bakery_t('route_manager.no_pickup'), ENT_QUOTES, 'UTF-8'); ?>"
                  data-pickup-edit="<?php echo htmlspecialchars(bakery_t('route_manager.edit_pickup_loads'), ENT_QUOTES, 'UTF-8'); ?>"
                  data-pickup-summary="<?php echo htmlspecialchars(bakery_t('route_manager.pickup_summary'), ENT_QUOTES, 'UTF-8'); ?>">
-                <p class="text-muted">Select a date and drivers to load deliveries.</p>
+                <p class="text-muted"><?php bakery_te('route_manager.list_empty'); ?></p>
             </div>
         </div>
     </div>
@@ -518,20 +528,20 @@ if (!$parsedSelected || $parsedSelected->format('Y-m-d') !== $selectedDate) {
     <section class="gps-activity-panel" aria-labelledby="gpsActivityTitle">
         <div class="gps-activity-heading">
             <div>
-                <p class="gps-activity-kicker">Driver activity</p>
-                <h3 id="gpsActivityTitle">GPS history</h3>
+                <p class="gps-activity-kicker"><?php bakery_te('route_manager.gps_kicker'); ?></p>
+                <h3 id="gpsActivityTitle"><?php bakery_te('route_manager.gps_title'); ?></h3>
             </div>
-            <span id="gps-activity-status" class="gps-activity-status" aria-live="polite">Loading activity…</span>
+            <span id="gps-activity-status" class="gps-activity-status" aria-live="polite"><?php bakery_te('route_manager.gps_loading'); ?></span>
         </div>
-        <p class="gps-activity-help">Location pings recorded while drivers use My Route. Select an update to view it on the map.</p>
+        <p class="gps-activity-help"><?php bakery_te('route_manager.gps_help'); ?></p>
         <div id="gps-activity-list" class="gps-activity-list" aria-live="polite"></div>
     </section>
 
     <!-- Driver Legend -->
     <div class="driver-legend">
-        <h3>Driver legend</h3>
+        <h3><?php bakery_te('route_manager.legend_title'); ?></h3>
         <div id="legend-content" class="legend-content">
-            <p class="text-muted">Select drivers to see legend</p>
+            <p class="text-muted"><?php bakery_te('route_manager.legend_empty'); ?></p>
         </div>
     </div>
 </div>
@@ -540,12 +550,12 @@ if (!$parsedSelected || $parsedSelected->format('Y-m-d') !== $selectedDate) {
 <div id="deliveryPhotosModal" class="photo-modal" style="display:none;" aria-hidden="true" role="dialog" aria-labelledby="deliveryPhotosModalTitle">
     <div class="photo-modal-content">
         <div class="photo-modal-header">
-            <h3 id="deliveryPhotosModalTitle">Delivery photos</h3>
-            <span class="photo-modal-close" id="deliveryPhotosModalClose" role="button" tabindex="0" aria-label="Close">&times;</span>
+            <h3 id="deliveryPhotosModalTitle"><?php bakery_te('route_manager.photos_title'); ?></h3>
+            <span class="photo-modal-close" id="deliveryPhotosModalClose" role="button" tabindex="0" aria-label="<?php bakery_te('common.close'); ?>">&times;</span>
         </div>
         <div class="photo-modal-body">
             <div id="deliveryPhotosMeta" class="photo-assignment-confirm"></div>
-            <div id="deliveryPhotosStatus" class="text-muted">Loading photos…</div>
+            <div id="deliveryPhotosStatus" class="text-muted"><?php bakery_te('route_manager.photos_loading'); ?></div>
             <div id="deliveryPhotosGrid" class="photo-grid"></div>
         </div>
     </div>
@@ -553,8 +563,8 @@ if (!$parsedSelected || $parsedSelected->format('Y-m-d') !== $selectedDate) {
 
 <!-- Full-size photo lightbox -->
 <div id="photoLightbox" class="photo-lightbox" style="display:none;" aria-hidden="true" role="dialog">
-    <button type="button" class="photo-lightbox-close" id="photoLightboxClose" aria-label="Close">&times;</button>
-    <img id="photoLightboxImage" alt="Delivery photo">
+    <button type="button" class="photo-lightbox-close" id="photoLightboxClose" aria-label="<?php bakery_te('common.close'); ?>">&times;</button>
+    <img id="photoLightboxImage" alt="<?php bakery_te('route_manager.photo_alt'); ?>">
 </div>
 
 <!-- Stop detail sheet -->
@@ -563,29 +573,29 @@ if (!$parsedSelected || $parsedSelected->format('Y-m-d') !== $selectedDate) {
     <div class="stop-detail-sheet">
         <div class="stop-detail-header">
             <div class="stop-detail-header-text">
-                <p class="stop-detail-kicker" id="stopDetailKicker">Stop details</p>
-                <h3 id="stopDetailModalTitle">Stop</h3>
+                <p class="stop-detail-kicker" id="stopDetailKicker"><?php bakery_te('route_manager.stop_kicker'); ?></p>
+                <h3 id="stopDetailModalTitle"><?php bakery_te('route_manager.stop_title'); ?></h3>
             </div>
-            <button type="button" class="stop-detail-close" id="stopDetailModalClose" aria-label="Close">&times;</button>
+            <button type="button" class="stop-detail-close" id="stopDetailModalClose" aria-label="<?php bakery_te('common.close'); ?>">&times;</button>
         </div>
         <div class="stop-detail-actions" id="stopDetailActions"></div>
         <div class="stop-detail-body" id="stopDetailBody">
             <div class="stop-detail-section">
-                <h4>Timing</h4>
+                <h4><?php bakery_te('route_manager.stop_timing'); ?></h4>
                 <dl class="stop-detail-grid" id="stopDetailTiming"></dl>
             </div>
             <div class="stop-detail-section">
-                <h4>Status &amp; payment</h4>
+                <h4><?php bakery_te('route_manager.stop_status'); ?></h4>
                 <dl class="stop-detail-grid" id="stopDetailStatus"></dl>
             </div>
             <div class="stop-detail-section">
-                <h4>Order &amp; invoice</h4>
-                <div id="stopDetailInvoiceStatus" class="text-muted">Loading order details…</div>
+                <h4><?php bakery_te('route_manager.stop_order'); ?></h4>
+                <div id="stopDetailInvoiceStatus" class="text-muted"><?php bakery_te('route_manager.stop_order_loading'); ?></div>
                 <div id="stopDetailInvoice"></div>
             </div>
             <div class="stop-detail-section">
-                <h4>Photos</h4>
-                <div id="stopDetailPhotosStatus" class="text-muted">Loading photos…</div>
+                <h4><?php bakery_te('route_manager.stop_photos'); ?></h4>
+                <div id="stopDetailPhotosStatus" class="text-muted"><?php bakery_te('route_manager.photos_loading'); ?></div>
                 <div id="stopDetailPhotos" class="photo-grid"></div>
             </div>
         </div>
@@ -593,18 +603,44 @@ if (!$parsedSelected || $parsedSelected->format('Y-m-d') !== $selectedDate) {
 </div>
 
 
-<script>
-window.__ROUTE_MANAGER__ = {
-    apiKey: <?php echo bakery_json_for_html(GOOGLE_MAPS_API_KEY, '""'); ?>,
-    drivers: <?php echo bakery_json_for_html($drivers, '[]'); ?>,
-    copy: <?php echo bakery_json_for_html([
+<?php
+// Strings route_manager.js prints, built here so the inline script stays a small bootstrap.
+$routeManagerCopy = [
         'prepaid' => bakery_t('route.prepaid'),
         'prepaid_square' => bakery_t('route.prepaid_square'),
         'cod_override' => bakery_t('route.cod_override'),
         'cod_override_reason' => bakery_t('route.cod_override_reason'),
         'cod_override_save' => bakery_t('route.cod_override_save'),
         'cod_override_saved' => bakery_t('route.cod_override_saved'),
-    ], '{}'); ?>
+        // F48: strings route_manager.js builds itself.
+        'status_pending' => bakery_t('manager_phone.status_pending'),
+        'status_in_transit' => bakery_t('manager_phone.status_in_transit'),
+        'status_delivered' => bakery_t('manager_phone.status_delivered'),
+        'status_failed' => bakery_t('manager_phone.status_failed'),
+        'status_cancelled' => bakery_t('route_manager.js_status_cancelled'),
+        'load_failed' => bakery_t('route_manager.js_load_failed'),
+        'load_network' => bakery_t('route_manager.js_load_network'),
+        'order_saved' => bakery_t('route_manager.js_order_saved'),
+        'order_save_failed' => bakery_t('route_manager.js_order_save_failed'),
+        'order_save_error' => bakery_t('route_manager.js_order_save_error'),
+        'order_save_network' => bakery_t('route_manager.js_order_save_network'),
+        'no_address' => bakery_t('route_manager.js_no_address'),
+        'no_deliveries' => bakery_t('route_manager.js_no_deliveries'),
+        'delivery_not_found' => bakery_t('route_manager.js_delivery_not_found'),
+        'cod_turnin_failed' => bakery_t('route_manager.js_cod_turnin_failed'),
+        'cod_override_failed' => bakery_t('route_manager.js_cod_override_failed'),
+        'gps_none' => bakery_t('route_manager.js_gps_none'),
+        'gps_none_day' => bakery_t('route_manager.js_gps_none_day'),
+        'time_unavailable' => bakery_t('route_manager.js_time_unavailable'),
+        'stop_locked' => bakery_t('route_manager.js_stop_locked'),
+        'stop_move_hint' => bakery_t('route_manager.js_stop_move_hint'),
+];
+?>
+<script>
+window.__ROUTE_MANAGER__ = {
+    apiKey: <?php echo bakery_json_for_html(GOOGLE_MAPS_API_KEY, '""'); ?>,
+    drivers: <?php echo bakery_json_for_html($drivers, '[]'); ?>,
+    copy: <?php echo bakery_json_for_html($routeManagerCopy, '{}'); ?>
 };
 </script>
 <?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
@@ -616,7 +652,11 @@ window.__ROUTE_MANAGER__ = {
 document.addEventListener('DOMContentLoaded', function() {
     const mapEl = document.getElementById('route-map');
     if (!mapEl || mapEl.dataset.mapReady === '1' || mapEl.querySelector('.gm-style')) return;
-    mapEl.innerHTML = '<div class="map-fallback">Map unavailable. Cash and delivery totals still load from the selected routes. Enable maps (MAPS_ENABLED + API key) to show the map.</div>';
+    var fallback = document.createElement('div');
+    fallback.className = 'map-fallback';
+    fallback.textContent = <?php echo bakery_json_for_html(bakery_t('route_manager.map_unavailable'), '""'); ?>;
+    mapEl.innerHTML = '';
+    mapEl.appendChild(fallback);
 });
 </script>
 

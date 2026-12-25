@@ -108,11 +108,11 @@ function bakery_daily_brief_build(PDO $db, string $date, array $options = []): a
         'date' => $date,
         'weekday' => $weekday,
         'day_label' => $dayLabel,
-        'date_display' => date('l, F j, Y', strtotime($date)),
+        'date_display' => bakery_daily_brief_date_display($date),
         'current_time' => $now,
         'date_relation' => $dateRelation,
         'mode' => $mode,
-        'mode_label' => $mode === 'handoff' ? 'Handoff / current state' : 'Start-of-day / upcoming',
+        'mode_label' => bakery_t($mode === 'handoff' ? 'brief.mode_shift_change' : 'brief.mode_upcoming'),
         'run_status' => $runStatus,
         'scale' => $scale,
         'important_changes' => $importantChanges,
@@ -203,6 +203,19 @@ function bakery_daily_brief_resolve_mode(array $commandCenter, string $date, str
     return 'upcoming';
 }
 
+/** Long date for the brief header. Spanish: "viernes 25 de diciembre de 2026"; English keeps "Friday, December 25, 2026". */
+function bakery_daily_brief_date_display(string $date): string
+{
+    $ts = strtotime($date);
+    if ($ts === false) {
+        return $date;
+    }
+    if (function_exists('bakery_locale') && bakery_locale() === 'es') {
+        return bakery_localized_date_label(new DateTimeImmutable(date('Y-m-d', $ts)), true, true);
+    }
+    return date('l, F j, Y', $ts);
+}
+
 function bakery_daily_brief_run_status(array $commandCenter, ?array $dailyRun = null): array
 {
     if ($dailyRun !== null) {
@@ -214,7 +227,7 @@ function bakery_daily_brief_run_status(array $commandCenter, ?array $dailyRun = 
         }
         if (!empty($dailyRun['is_closed'])) {
             return [
-                'label' => 'Day closed',
+                'label' => bakery_t('brief.status_closed'),
                 'tone' => 'ok',
                 'critical_count' => $critical,
                 'completed_stages' => [],
@@ -223,7 +236,7 @@ function bakery_daily_brief_run_status(array $commandCenter, ?array $dailyRun = 
         }
         if ($critical > 0) {
             return [
-                'label' => 'Blocked.' . $critical . ' blocker' . ($critical === 1 ? '' : 's'),
+                'label' => bakery_t_count('brief.status_blockers_one', 'brief.status_blockers_many', $critical),
                 'tone' => 'critical',
                 'critical_count' => $critical,
                 'completed_stages' => [],
@@ -232,7 +245,7 @@ function bakery_daily_brief_run_status(array $commandCenter, ?array $dailyRun = 
         }
         if (!empty($dailyRun['operational_complete'])) {
             return [
-                'label' => 'Ready to close',
+                'label' => bakery_t('brief.status_ready_close'),
                 'tone' => 'ok',
                 'critical_count' => 0,
                 'completed_stages' => [],
@@ -242,7 +255,7 @@ function bakery_daily_brief_run_status(array $commandCenter, ?array $dailyRun = 
         $next = $dailyRun['next_action']['label'] ?? null;
         if ($next) {
             return [
-                'label' => 'Next: ' . $next,
+                'label' => bakery_t('brief.status_next', ['label' => $next]),
                 'tone' => 'warning',
                 'critical_count' => 0,
                 'completed_stages' => [],
@@ -282,16 +295,16 @@ function bakery_daily_brief_run_status(array $commandCenter, ?array $dailyRun = 
     }
 
     if ($allEmpty) {
-        $label = 'Not started';
+        $label = bakery_t('brief.status_not_started');
         $tone = 'muted';
     } elseif ($critical > 0) {
-        $label = 'Blocked.' . $critical . ' urgent item' . ($critical === 1 ? '' : 's');
+        $label = bakery_t_count('brief.status_urgent_one', 'brief.status_urgent_many', $critical);
         $tone = 'critical';
     } elseif (!$allOk) {
-        $label = 'In progress. Needs attention';
+        $label = bakery_t('brief.status_attention');
         $tone = 'warning';
     } else {
-        $label = 'On track';
+        $label = bakery_t('brief.status_on_track');
         $tone = 'ok';
     }
 
@@ -391,19 +404,19 @@ function bakery_daily_brief_format_qty_change(string $productName, ?int $standin
     if ($standing !== null && $daily !== null) {
         $delta = $daily - $standing;
         if ($delta > 0) {
-            return $productName . ': +' . number_format($delta) . ' (standing ' . number_format($standing) . ' → daily ' . number_format($daily) . ')';
+            return bakery_t('brief.qty_up', ['product' => $productName, 'delta' => number_format($delta), 'standing' => number_format($standing), 'daily' => number_format($daily)]);
         }
         if ($delta < 0) {
-            return $productName . ': ' . number_format($delta) . ' (standing ' . number_format($standing) . ' → daily ' . number_format($daily) . ')';
+            return bakery_t('brief.qty_down', ['product' => $productName, 'delta' => number_format($delta), 'standing' => number_format($standing), 'daily' => number_format($daily)]);
         }
     }
     if ($standing === null && $daily !== null && $daily > 0) {
-        return $productName . ': ' . number_format($daily) . ' added (not on standing for this weekday)';
+        return bakery_t('brief.qty_added_units', ['product' => $productName, 'count' => number_format($daily)]);
     }
     if ($standing !== null && $daily === null && $standing > 0) {
-        return $productName . ': standing ' . number_format($standing) . '. Not on dated order';
+        return bakery_t('brief.qty_dropped', ['product' => $productName, 'count' => number_format($standing)]);
     }
-    return $productName . ': changed';
+    return bakery_t('brief.qty_changed', ['product' => $productName]);
 }
 
 /**
@@ -417,8 +430,11 @@ function bakery_daily_brief_important_changes(PDO $db, string $date, ?array $dem
 
     $base = defined('BASE_URL') ? BASE_URL : '';
     $changes = [];
-    $dayLabel = $demandReview['day_name'] ?? date('l', strtotime($date));
     $weekday = bakery_standing_day_from_date($date);
+    $dayLabel = (string)(bakery_day_names()[$weekday] ?? ($demandReview['day_name'] ?? date('l', strtotime($date))));
+    if (bakery_locale() === 'es') {
+        $dayLabel = function_exists('mb_strtolower') ? mb_strtolower($dayLabel, 'UTF-8') : strtolower($dayLabel);
+    }
     $dayClause = bakery_standing_day_in_clause($weekday);
     $standingRouteDrivers = [];
     if (table_exists($db, 'standing_routes') && table_exists($db, 'drivers')) {
@@ -439,7 +455,7 @@ function bakery_daily_brief_important_changes(PDO $db, string $date, ?array $dem
     }
 
     foreach ($demandReview['customers'] as $customer) {
-        $name = (string)($customer['customer_name'] ?? 'Customer');
+        $name = (string)($customer['customer_name'] ?? bakery_t('brief.customer_fallback'));
         $state = (string)($customer['state'] ?? '');
         $customerHref = $base . 'customer_record.php?customer_id=' . (int)$customer['customer_id']
             . '&date=' . rawurlencode($date);
@@ -449,10 +465,10 @@ function bakery_daily_brief_important_changes(PDO $db, string $date, ?array $dem
             $changes[] = [
                 'severity' => 'critical',
                 'category' => 'demand',
-                'title' => $name . '. No dated order',
-                'detail' => 'Standing forecast expects '
-                    . ($units > 0 ? number_format($units) . ' units' : 'delivery')
-                    . ' on ' . $dayLabel . ', but no daily order exists yet.',
+                'title' => bakery_t('brief.chg_no_dated_title', ['name' => $name]),
+                'detail' => $units > 0
+                    ? bakery_t($units === 1 ? 'brief.chg_no_dated_units_one' : 'brief.chg_no_dated_units_many', ['count' => number_format($units), 'day' => $dayLabel])
+                    : bakery_t('brief.chg_no_dated_delivery', ['day' => $dayLabel]),
                 'href' => $base . 'daily_orders.php?date=' . rawurlencode($date),
             ];
             continue;
@@ -462,8 +478,8 @@ function bakery_daily_brief_important_changes(PDO $db, string $date, ?array $dem
             $changes[] = [
                 'severity' => 'critical',
                 'category' => 'demand',
-                'title' => $name . '. Empty dated order',
-                'detail' => 'A daily order row exists but has no line items; standing forecast may be unfulfilled.',
+                'title' => bakery_t('brief.chg_empty_title', ['name' => $name]),
+                'detail' => bakery_t('brief.chg_empty_detail'),
                 'href' => $customerHref,
             ];
             continue;
@@ -475,8 +491,8 @@ function bakery_daily_brief_important_changes(PDO $db, string $date, ?array $dem
                 $changes[] = [
                     'severity' => 'warning',
                     'category' => 'demand',
-                    'title' => $name . '. One-off order',
-                    'detail' => number_format($units) . ' units with no standing forecast for this weekday.',
+                    'title' => bakery_t('brief.chg_one_off_title', ['name' => $name]),
+                    'detail' => bakery_t($units === 1 ? 'brief.chg_one_off_one' : 'brief.chg_one_off_many', ['count' => number_format($units)]),
                     'href' => $customerHref,
                 ];
             }
@@ -487,7 +503,7 @@ function bakery_daily_brief_important_changes(PDO $db, string $date, ?array $dem
             $changes[] = [
                 'severity' => 'critical',
                 'category' => 'demand',
-                'title' => $name . '. Empty dated order',
+                'title' => bakery_t('brief.chg_empty_title', ['name' => $name]),
                 'detail' => bakery_t('daily_brief.routed_empty_detail'),
                 'href' => $customerHref,
             ];
@@ -512,9 +528,9 @@ function bakery_daily_brief_important_changes(PDO $db, string $date, ?array $dem
                 $changes[] = [
                     'severity' => 'warning',
                     'category' => 'demand',
-                    'title' => $name . '. Order changed from standing',
+                    'title' => bakery_t('brief.chg_changed_title', ['name' => $name]),
                     'detail' => implode('; ', array_slice($meaningful, 0, 4))
-                        . (count($meaningful) > 4 ? ' (+' . (count($meaningful) - 4) . ' more)' : ''),
+                        . (count($meaningful) > 4 ? ' ' . bakery_t('brief.chg_more', ['count' => count($meaningful) - 4]) : ''),
                     'href' => $customerHref,
                 ];
             }
@@ -526,8 +542,8 @@ function bakery_daily_brief_important_changes(PDO $db, string $date, ?array $dem
             $changes[] = [
                 'severity' => 'info',
                 'category' => 'route',
-                'title' => $name . '. Route reassignment',
-                'detail' => 'Standing route: ' . $standingDriver . ' → assigned: ' . $routeDriver . '.',
+                'title' => bakery_t('brief.chg_route_title', ['name' => $name]),
+                'detail' => bakery_t('brief.chg_route_detail', ['standing' => $standingDriver, 'assigned' => $routeDriver]),
                 'href' => $base . 'driver_assignment.php?date=' . rawurlencode($date),
             ];
         }
@@ -547,8 +563,8 @@ function bakery_daily_brief_important_changes(PDO $db, string $date, ?array $dem
                 $changes[] = [
                     'severity' => 'warning',
                     'category' => 'delivery',
-                    'title' => $cancelled . ' cancelled stop' . ($cancelled === 1 ? '' : 's'),
-                    'detail' => 'Delivery assignment' . ($cancelled === 1 ? ' was' : 's were') . ' marked cancelled for this date.',
+                    'title' => bakery_t_count('brief.chg_cancelled_one', 'brief.chg_cancelled_many', $cancelled),
+                    'detail' => bakery_t($cancelled === 1 ? 'brief.chg_cancelled_detail_one' : 'brief.chg_cancelled_detail_many'),
                     'href' => $base . 'driver_assignment.php?date=' . rawurlencode($date),
                 ];
             }
@@ -598,7 +614,7 @@ function bakery_daily_brief_production(PDO $db, string $date, array $commandCent
             foreach ($operatingDemand['by_product'] as $pid => $qty) {
                 $requiredByProduct[(int)$pid] = [
                     'product_id' => (int)$pid,
-                    'product_name' => $names[(int)$pid] ?? ('Product #' . $pid),
+                    'product_name' => $names[(int)$pid] ?? bakery_t('brief.product_fallback', ['id' => (int)$pid]),
                     'required' => (int)$qty,
                     'produced' => 0,
                     'remaining' => (int)$qty,
@@ -648,8 +664,7 @@ function bakery_daily_brief_production(PDO $db, string $date, array $commandCent
 
     foreach ($requiredByProduct as $row) {
         if ($row['short']) {
-            $shortages[] = $row['product_name'] . '. Need ' . number_format($row['required'])
-                . ', stock short';
+            $shortages[] = bakery_t('brief.prod_shortage', ['name' => $row['product_name'], 'count' => number_format($row['required'])]);
         }
         if ($row['remaining'] > 0 && ($commandCenter['inventory_ready'] ?? false)) {
             $highlights[] = $row;
@@ -671,23 +686,26 @@ function bakery_daily_brief_production(PDO $db, string $date, array $commandCent
 
     $summaryParts = [];
     if ($totalRequired > 0) {
-        $summaryParts[] = number_format($totalRequired) . ' units across ' . count($requiredByProduct) . ' products';
+        $summaryParts[] = bakery_t('brief.prod_units_across', [
+            'units' => bakery_t($totalRequired === 1 ? 'brief.prod_units_one' : 'brief.prod_units_many', ['count' => number_format($totalRequired)]),
+            'products' => bakery_t_count('brief.prod_products_one', 'brief.prod_products_many', count($requiredByProduct)),
+        ]);
     }
     if ($shortages !== []) {
-        $summaryParts[] = count($shortages) . ' stock shortfall' . (count($shortages) === 1 ? '' : 's');
+        $summaryParts[] = bakery_t_count('brief.prod_shortfall_one', 'brief.prod_shortfall_many', count($shortages));
     }
     if ($planShort !== null && $planShort > 0) {
-        $summaryParts[] = $planShort . ' under-planned in Production Center';
+        $summaryParts[] = bakery_t('brief.prod_under_planned', ['count' => $planShort]);
     }
 
     return [
-        'summary' => $summaryParts !== [] ? implode(' · ', $summaryParts) : 'No production demand on file',
+        'summary' => $summaryParts !== [] ? implode(' · ', $summaryParts) : bakery_t('brief.prod_none'),
         'top_products' => array_slice(array_values($requiredByProduct), 0, 10),
         'highlights' => $highlights,
         'shortages' => $shortages,
         'total_required' => $totalRequired,
         'product_count' => count($requiredByProduct),
-        'source' => $hasDailyItems ? 'daily orders' : 'standing forecast',
+        'source' => bakery_t($hasDailyItems ? 'brief.source_daily' : 'brief.source_standing'),
         'href_production' => $links['production'] ?? $base . 'production.php?date=' . rawurlencode($date),
         'href_production_center' => $links['production_center'] ?? '',
         'href_inventory' => $links['inventory'] ?? '',
@@ -724,7 +742,7 @@ function bakery_daily_brief_customer_notes(PDO $db, string $date): array
             $notes[] = [
                 'customer_name' => (string)$row['customer_name'],
                 'note' => trim((string)$row['order_notes']),
-                'source' => 'Order note',
+                'source' => bakery_t('brief.note_order'),
                 'href' => $base . 'customer_record.php?customer_id=' . (int)$row['customer_id']
                     . '&date=' . rawurlencode($date),
             ];
@@ -749,7 +767,7 @@ function bakery_daily_brief_customer_notes(PDO $db, string $date): array
                 $notes[] = [
                     'customer_name' => (string)$row['customer_name'],
                     'note' => $note,
-                    'source' => 'Delivery note',
+                    'source' => bakery_t('brief.note_delivery'),
                     'href' => $base . 'customer_record.php?customer_id=' . (int)$row['customer_id']
                         . '&date=' . rawurlencode($date),
                 ];
@@ -781,7 +799,7 @@ function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter,
         return [
             'routes' => [],
             'unassigned' => $unassigned,
-            'summary' => 'Driver data unavailable',
+            'summary' => bakery_t('brief.drivers_unavailable'),
             'href_assignment' => $links['driver_assignment'] ?? '',
             'href_route' => $links['daily_route'] ?? '',
             'href_load' => $links['driver_load'] ?? '',
@@ -854,7 +872,7 @@ function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter,
             $openStops = $opDriver ? (int)$opDriver['open'] : (int)$row['open_stops'];
             $failedStops = $opDriver ? (int)$opDriver['failed'] : (int)$row['failed_stops'];
             if ($failedStops > 0) {
-                $issues[] = $failedStops . ' failed';
+                $issues[] = bakery_t_count('brief.drv_failed_one', 'brief.drv_failed_many', $failedStops);
             }
 
             $drivers[] = [
@@ -872,7 +890,7 @@ function bakery_daily_brief_drivers(PDO $db, string $date, array $commandCenter,
         error_log('daily brief drivers: ' . $e->getMessage());
     }
 
-    $summary = count($drivers) . ' driver' . (count($drivers) === 1 ? '' : 's');
+    $summary = bakery_t_count('brief.drivers_one', 'brief.drivers_many', count($drivers));
 
     return [
         'routes' => $drivers,
@@ -939,7 +957,7 @@ function bakery_daily_brief_handoff(
         } elseif ($state === 'attention') {
             $outstanding[] = $label . ': ' . $summary;
         } elseif ($state === 'unknown') {
-            $outstanding[] = $label . ': data unavailable';
+            $outstanding[] = bakery_t('brief.ho_data_unavailable', ['label' => $label]);
         }
     }
 
@@ -947,7 +965,7 @@ function bakery_daily_brief_handoff(
         if (($ex['severity'] ?? '') === 'info') {
             continue;
         }
-        $outstanding[] = (string)($ex['title'] ?? 'Exception');
+        $outstanding[] = (string)($ex['title'] ?? bakery_t('brief.ho_exception'));
     }
 
     if ($dailyRun !== null) {
@@ -961,7 +979,7 @@ function bakery_daily_brief_handoff(
             }
         }
         if (!empty($dailyRun['is_closed'])) {
-            $completed[] = 'Manager closeout recorded';
+            $completed[] = bakery_t('brief.ho_closeout');
         }
     }
 
@@ -972,7 +990,7 @@ function bakery_daily_brief_handoff(
         }
     }
     if ($remainingUnits > 0) {
-        $outstanding[] = 'Production: ~' . number_format($remainingUnits) . ' units still to produce or stock';
+        $outstanding[] = bakery_t('brief.ho_remaining', ['count' => number_format($remainingUnits)]);
     }
 
     $recent = [];
@@ -980,19 +998,19 @@ function bakery_daily_brief_handoff(
     $delivered = bakery_daily_brief_metric_value($delivery ?? [], 'delivered');
     $failed = bakery_daily_brief_metric_value($delivery ?? [], 'failed');
     if ($delivered !== null && $delivered > 0) {
-        $recent[] = $delivered . ' stop' . ($delivered === 1 ? '' : 's') . ' marked delivered';
+        $recent[] = bakery_t_count('brief.ho_delivered_one', 'brief.ho_delivered_many', $delivered);
     }
     if ($failed !== null && $failed > 0) {
-        $recent[] = $failed . ' failed deliver' . ($failed === 1 ? 'y' : 'ies');
+        $recent[] = bakery_t_count('brief.ho_failed_one', 'brief.ho_failed_many', $failed);
     }
     $invoice = bakery_daily_brief_stage_by_key($commandCenter, 'invoice');
     $invoiced = bakery_daily_brief_metric_value($invoice ?? [], 'invoiced');
     if ($invoiced !== null && $invoiced > 0) {
-        $recent[] = $invoiced . ' order' . ($invoiced === 1 ? '' : 's') . ' invoiced';
+        $recent[] = bakery_t_count('brief.ho_invoiced_one', 'brief.ho_invoiced_many', $invoiced);
     }
     foreach ($drivers['routes'] ?? [] as $route) {
         if (($route['load_status'] ?? '') === 'loaded' && ($route['open_stops'] ?? 0) === 0 && ($route['delivered_stops'] ?? 0) > 0) {
-            $recent[] = $route['driver_name'] . ' route complete (' . $route['delivered_stops'] . ' stops)';
+            $recent[] = bakery_t_count('brief.ho_route_done_one', 'brief.ho_route_done_many', (int)$route['delivered_stops'], ['name' => $route['driver_name']]);
         }
     }
 

@@ -43,12 +43,32 @@ $h = static function (string $value): string {
 $yesNo = static function (?bool $value, bool $ready) use ($h): string {
     return $h(bakery_route_health_yes_no($value, $ready));
 };
+// Long lists show their first rows; the rest wait behind a tap so a phone
+// does not scroll through every row to reach the next section.
+$listLimit = 10;
+$dayRows = $report['days'];
+$dayFirstCount = 0;
+if ($dayRows !== []) {
+    $newestDay = (string)$dayRows[0]['date'];
+    foreach ($dayRows as $dayRow) {
+        if ((string)$dayRow['date'] !== $newestDay) {
+            break;
+        }
+        $dayFirstCount++;
+    }
+}
+$dayShown = array_slice($dayRows, 0, $dayFirstCount);
+$dayOlder = array_slice($dayRows, $dayFirstCount);
+$repeatShown = array_slice($report['repeat_skips'], 0, $listLimit);
+$repeatMore = array_slice($report['repeat_skips'], $listLimit);
+$missingShown = array_slice($report['missing_after'], 0, $listLimit);
+$missingMore = array_slice($report['missing_after'], $listLimit);
 ?>
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/route_health.css'); ?>">
 <main class="route-health">
   <header class="route-health__header">
     <h1><?php bakery_te('page.route_health'); ?></h1>
-    <p><?php bakery_te('route_health.subtitle'); ?></p>
+    <p><?php bakery_te('route_health.subtitle_proof'); ?></p>
   </header>
 
   <form class="route-health__range" method="get" action="route_health.php">
@@ -117,6 +137,7 @@ $yesNo = static function (?bool $value, bool $ready) use ($h): string {
     <?php if ($report['days'] === []): ?>
       <p class="route-health__empty"><?php bakery_te('route_health.day_empty'); ?></p>
     <?php else: ?>
+      <?php $renderDays = static function (array $dayRows) use ($h, $yesNo, $report): void { ?>
       <div class="sf-table-wrap">
         <table class="sf-table sf-table--stack-sm route-health__table">
           <thead>
@@ -126,20 +147,20 @@ $yesNo = static function (?bool $value, bool $ready) use ($h): string {
               <th><?php bakery_te('route_health.col_stops'); ?></th>
               <th><?php bakery_te('route_health.col_delivered'); ?></th>
               <th><?php bakery_te('route_health.col_open'); ?></th>
-              <th><?php bakery_te('route_health.col_after'); ?></th>
+              <th><?php bakery_te('route_health.col_after_proof'); ?></th>
               <th><?php bakery_te('route_health.col_closed'); ?></th>
               <th><?php bakery_te('route_health.col_clock'); ?></th>
             </tr>
           </thead>
           <tbody>
-            <?php foreach ($report['days'] as $day): ?>
+            <?php foreach ($dayRows as $day): ?>
               <tr>
                 <td data-label="<?php echo $h(bakery_t('route_health.col_date')); ?>"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'route_photo_journey.php?date=' . rawurlencode((string)$day['date'])); ?>"><?php echo $h(bakery_route_health_display_date((string)$day['date'])); ?></a></td>
                 <td data-label="<?php echo $h(bakery_t('route_health.col_driver')); ?>"><?php echo $h((string)$day['driver_name']); ?></td>
                 <td data-label="<?php echo $h(bakery_t('route_health.col_stops')); ?>"><?php echo (int)$day['stops']; ?></td>
                 <td data-label="<?php echo $h(bakery_t('route_health.col_delivered')); ?>"><?php echo (int)$day['delivered']; ?></td>
                 <td data-label="<?php echo $h(bakery_t('route_health.col_open')); ?>"><?php echo (int)$day['open']; ?></td>
-                <td data-label="<?php echo $h(bakery_t('route_health.col_after')); ?>"><?php echo (int)$day['delivered_with_after']; ?></td>
+                <td data-label="<?php echo $h(bakery_t('route_health.col_after_proof')); ?>"><?php echo (int)$day['delivered_with_after']; ?></td>
                 <td data-label="<?php echo $h(bakery_t('route_health.col_closed')); ?>"><?php echo $yesNo(isset($day['route_closed']) ? (bool)$day['route_closed'] : null, !empty($report['close_ready'])); ?></td>
                 <td data-label="<?php echo $h(bakery_t('route_health.col_clock')); ?>"><?php echo $yesNo(isset($day['clocked_in']) ? (bool)$day['clocked_in'] : null, !empty($report['clock_ready'])); ?></td>
               </tr>
@@ -147,6 +168,14 @@ $yesNo = static function (?bool $value, bool $ready) use ($h): string {
           </tbody>
         </table>
       </div>
+      <?php }; ?>
+      <?php $renderDays($dayShown); ?>
+      <?php if ($dayOlder !== []): ?>
+        <details class="route-health__more">
+          <summary class="sf-btn sf-btn--outline sf-btn--sm"><?php echo $h(bakery_t('route_health.show_older', ['count' => count($dayOlder)])); ?></summary>
+          <?php $renderDays($dayOlder); ?>
+        </details>
+      <?php endif; ?>
     <?php endif; ?>
   </section>
 
@@ -156,6 +185,7 @@ $yesNo = static function (?bool $value, bool $ready) use ($h): string {
     <?php if ($report['repeat_skips'] === []): ?>
       <p class="route-health__empty"><?php bakery_te('route_health.repeat_empty'); ?></p>
     <?php else: ?>
+      <?php $renderSkips = static function (array $skipRows) use ($h): void { ?>
       <div class="sf-table-wrap">
         <table class="sf-table sf-table--stack-sm route-health__table">
           <thead>
@@ -167,7 +197,7 @@ $yesNo = static function (?bool $value, bool $ready) use ($h): string {
             </tr>
           </thead>
           <tbody>
-            <?php foreach ($report['repeat_skips'] as $skip): ?>
+            <?php foreach ($skipRows as $skip): ?>
               <tr class="is-short">
                 <td data-label="<?php echo $h(bakery_t('route_health.col_store')); ?>"><?php echo $h((string)$skip['customer_name']); ?></td>
                 <td data-label="<?php echo $h(bakery_t('route_health.col_drivers')); ?>"><?php echo $h(implode(', ', $skip['drivers'])); ?></td>
@@ -178,15 +208,24 @@ $yesNo = static function (?bool $value, bool $ready) use ($h): string {
           </tbody>
         </table>
       </div>
+      <?php }; ?>
+      <?php $renderSkips($repeatShown); ?>
+      <?php if ($repeatMore !== []): ?>
+        <details class="route-health__more">
+          <summary class="sf-btn sf-btn--outline sf-btn--sm"><?php echo $h(bakery_t('route_health.show_more', ['count' => count($repeatMore)])); ?></summary>
+          <?php $renderSkips($repeatMore); ?>
+        </details>
+      <?php endif; ?>
     <?php endif; ?>
   </section>
 
   <section class="route-health__section" aria-labelledby="route-health-proof">
     <h2 id="route-health-proof"><?php bakery_te('route_health.proof_title'); ?></h2>
-    <h3><?php bakery_te('route_health.no_after_title'); ?></h3>
+    <h3><?php bakery_te('route_health.no_after_title_proof'); ?></h3>
     <?php if ($report['missing_after'] === []): ?>
-      <p class="route-health__empty"><?php bakery_te('route_health.no_after_empty'); ?></p>
+      <p class="route-health__empty"><?php bakery_te('route_health.no_after_empty_proof'); ?></p>
     <?php else: ?>
+      <?php $renderMissing = static function (array $missingRows) use ($h): void { ?>
       <div class="sf-table-wrap">
         <table class="sf-table sf-table--stack-sm route-health__table">
           <thead>
@@ -198,7 +237,7 @@ $yesNo = static function (?bool $value, bool $ready) use ($h): string {
             </tr>
           </thead>
           <tbody>
-            <?php foreach ($report['missing_after'] as $row): ?>
+            <?php foreach ($missingRows as $row): ?>
               <tr>
                 <td data-label="<?php echo $h(bakery_t('route_health.col_date')); ?>"><?php echo $h(bakery_route_health_display_date((string)$row['date'])); ?></td>
                 <td data-label="<?php echo $h(bakery_t('route_health.col_driver')); ?>"><?php echo $h((string)$row['driver_name']); ?></td>
@@ -215,6 +254,14 @@ $yesNo = static function (?bool $value, bool $ready) use ($h): string {
           </tbody>
         </table>
       </div>
+      <?php }; ?>
+      <?php $renderMissing($missingShown); ?>
+      <?php if ($missingMore !== []): ?>
+        <details class="route-health__more">
+          <summary class="sf-btn sf-btn--outline sf-btn--sm"><?php echo $h(bakery_t('route_health.show_more', ['count' => count($missingMore)])); ?></summary>
+          <?php $renderMissing($missingMore); ?>
+        </details>
+      <?php endif; ?>
     <?php endif; ?>
 
     <h3><?php bakery_te('route_health.bulk_title'); ?></h3>

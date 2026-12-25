@@ -201,7 +201,7 @@ $relationLabel = static function (string $relation): string {
                                 <span><?php echo htmlspecialchars($ex['detail']); ?></span>
                                 <?php if (!empty($ex['href'])): ?>
                                     <a class="dbrief-resolve-link" href="<?php echo htmlspecialchars($ex['href']); ?>">
-                                        <?php echo htmlspecialchars($ex['action'] ?? 'Resolve'); ?> →
+                                        <?php echo htmlspecialchars($ex['action'] ?? bakery_t('brief.resolve')); ?> →
                                     </a>
                                 <?php endif; ?>
                             </li>
@@ -229,6 +229,7 @@ $relationLabel = static function (string $relation): string {
                     </ul>
                 <?php endif; ?>
                 <?php if (!empty($brief['production']['highlights'])): ?>
+                    <div class="dbrief-table-scroll">
                     <table class="dbrief-table">
                         <thead>
                             <tr>
@@ -253,6 +254,7 @@ $relationLabel = static function (string $relation): string {
                             <?php endforeach; ?>
                         </tbody>
                     </table>
+                    </div>
                 <?php endif; ?>
             </section>
 
@@ -297,7 +299,6 @@ $relationLabel = static function (string $relation): string {
                     <h3><?php bakery_te('brief.drivers_heading'); ?></h3>
                     <span class="dbrief-section-links no-print">
                         <a class="dbrief-section-link" href="<?php echo htmlspecialchars($brief['drivers']['href_assignment']); ?>"><?php bakery_te('nav.item.driver_assignment'); ?></a>
-                        <a class="dbrief-section-link" href="<?php echo htmlspecialchars($brief['drivers']['href_route']); ?>"><?php bakery_te('nav.item.driver_assignment'); ?></a>
                         <a class="dbrief-section-link" href="<?php echo htmlspecialchars($brief['drivers']['href_load']); ?>"><?php bakery_te('nav.item.driver_load'); ?></a>
                     </span>
                 </div>
@@ -308,6 +309,7 @@ $relationLabel = static function (string $relation): string {
                 }
                 ?>
                 <?php if ($brief['drivers']['routes'] !== []): ?>
+                    <div class="dbrief-table-scroll">
                     <table class="dbrief-table">
                         <thead>
                             <tr>
@@ -322,17 +324,17 @@ $relationLabel = static function (string $relation): string {
                                 <?php
                                 $statusParts = [];
                                 if ($route['delivered_stops'] > 0) {
-                                    $statusParts[] = $route['delivered_stops'] . ' delivered';
+                                    $statusParts[] = bakery_t_count('brief.drv_delivered_one', 'brief.drv_delivered_many', (int)$route['delivered_stops']);
                                 }
                                 if ($route['open_stops'] > 0) {
-                                    $statusParts[] = $route['open_stops'] . ' open';
+                                    $statusParts[] = bakery_t_count('brief.drv_open_one', 'brief.drv_open_many', (int)$route['open_stops']);
                                 }
                                 if ($route['load_status'] === 'loaded') {
-                                    $statusParts[] = 'loaded';
+                                    $statusParts[] = bakery_t('brief.drv_loaded');
                                 } elseif ($route['load_status'] === 'partial') {
-                                    $statusParts[] = 'partial load';
+                                    $statusParts[] = bakery_t('brief.drv_partial');
                                 } elseif ($route['load_status'] === 'not_loaded') {
-                                    $statusParts[] = 'not loaded';
+                                    $statusParts[] = bakery_t('brief.drv_not_loaded');
                                 }
                                 if ($route['issues'] !== []) {
                                     $statusParts = array_merge($statusParts, $route['issues']);
@@ -347,6 +349,7 @@ $relationLabel = static function (string $relation): string {
                             <?php endforeach; ?>
                         </tbody>
                     </table>
+                    </div>
                 <?php else: ?>
                     <p class="dbrief-empty"><?php bakery_te('brief.no_routes'); ?></p>
                 <?php endif; ?>
@@ -393,7 +396,7 @@ $relationLabel = static function (string $relation): string {
             <footer class="dbrief-doc-footer">
                 <p class="dbrief-muted">
                     <?php echo htmlspecialchars(bakery_t('brief.footer', [
-                        'date' => $selectedDate,
+                        'date' => bakery_localized_date_label(new DateTimeImmutable($selectedDate), true),
                         'mode' => $brief['mode_label'],
                     ])); ?>
                 </p>

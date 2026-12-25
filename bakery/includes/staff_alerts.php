@@ -516,13 +516,17 @@ function bakery_staff_alerts_signups_waiting(PDO $db, string $today): array
         return [];
     }
     try {
+        // An archived store's sign-up cannot be confirmed, so it stops ringing (F81).
+        $archivedFilter = (function_exists('column_exists') && column_exists($db, 'customers', 'archived_at'))
+            ? ' AND (c.id IS NULL OR c.archived_at IS NULL)'
+            : '';
         $rows = $db->query(
             'SELECT s.id, s.lead_id, s.completed_at, l.external_id,
                     COALESCE(c.name, l.customer_name) AS name
              FROM lead_signups s
              JOIN leads l ON l.id = s.lead_id
              LEFT JOIN customers c ON c.id = s.customer_id
-             WHERE s.completed_at IS NOT NULL AND s.confirmed_at IS NULL
+             WHERE s.completed_at IS NOT NULL AND s.confirmed_at IS NULL' . $archivedFilter . '
              ORDER BY s.completed_at, s.id
              LIMIT 20'
         )->fetchAll(PDO::FETCH_ASSOC);

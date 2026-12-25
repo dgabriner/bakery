@@ -194,6 +194,14 @@ function bakery_route_health_overnight(PDO $db, ?DateTimeImmutable $now = null):
     $status = bakery_demand_scheduler_board_status($db, $now);
     $missed = !empty($status['missed']);
     $when = trim((string)($status['last_run_pt'] ?? ''));
+    // The sentence shows the run time in the screen's language; last_run_pt stays as stored.
+    $whenShown = $when;
+    if ($when !== '' && function_exists('bakery_cron_format_pt_display') && !empty($status['last_run_at'])) {
+        $localized = bakery_cron_format_pt_display((string)$status['last_run_at']);
+        if ($localized !== '') {
+            $whenShown = $localized;
+        }
+    }
     if (!$missed) {
         $key = 'route_health.overnight_ran';
     } elseif ($when !== '') {
@@ -206,7 +214,7 @@ function bakery_route_health_overnight(PDO $db, ?DateTimeImmutable $now = null):
         'missed' => $missed,
         'last_run_pt' => $when,
         'message_key' => $key,
-        'message_params' => ['when' => $when],
+        'message_params' => ['when' => $whenShown],
     ];
 }
 
@@ -470,7 +478,8 @@ function bakery_route_health_load(PDO $db, string $from, string $to, ?DateTimeIm
 
     $dayRows = array_values($days);
     usort($dayRows, static function (array $a, array $b): int {
-        $date = strcmp((string)$a['date'], (string)$b['date']);
+        // Newest day first, so today is at the top of each list.
+        $date = strcmp((string)$b['date'], (string)$a['date']);
         if ($date !== 0) {
             return $date;
         }
@@ -517,7 +526,8 @@ function bakery_route_health_load(PDO $db, string $from, string $to, ?DateTimeIm
         ];
     }
     usort($bulk, static function (array $a, array $b): int {
-        $date = strcmp((string)$a['date'], (string)$b['date']);
+        // Newest day first, so today is at the top of each list.
+        $date = strcmp((string)$b['date'], (string)$a['date']);
         if ($date !== 0) {
             return $date;
         }
@@ -525,7 +535,8 @@ function bakery_route_health_load(PDO $db, string $from, string $to, ?DateTimeIm
     });
 
     usort($missingAfter, static function (array $a, array $b): int {
-        $date = strcmp((string)$a['date'], (string)$b['date']);
+        // Newest day first, so today is at the top of each list.
+        $date = strcmp((string)$b['date'], (string)$a['date']);
         if ($date !== 0) {
             return $date;
         }
@@ -600,5 +611,8 @@ function bakery_route_health_display_date(string $date): string
     if (!$parsed) {
         return $date;
     }
-    return $parsed->format('M j');
+    // "Dec 24" in English, "24 dic" in Spanish.
+    return function_exists('bakery_localized_compact_date')
+        ? bakery_localized_compact_date($parsed)
+        : $parsed->format('M j');
 }

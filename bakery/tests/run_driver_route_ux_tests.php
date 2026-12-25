@@ -257,7 +257,8 @@ driver_ux_assert(
         && isset($english['nav.call_hq_short'], $spanish['nav.call_hq_short'])
         && $english['nav.call_hq_short'] !== ''
         && $spanish['nav.call_hq_short'] !== ''
-        && strpos($navCss, 'overflow-wrap: anywhere;') !== false
+        // F65: labels wrap between words only, so "Problema" never splits mid-word.
+        && strpos($navCss, 'overflow-wrap: normal;') !== false
 );
 
 driver_ux_assert(
@@ -1221,10 +1222,10 @@ driver_ux_assert(
         && preg_match('/\\.route-prep-edit-link \\{[^}]*min-height:\\s*44px;/s', $styles) === 1
 );
 driver_ux_assert(
-    'the driver photo button no longer covers Move stop',
-    strpos($styles, '.driver-route[data-route-view] #stopList .stop-item') !== false
-        && strpos($styles, 'padding-right: 5.5rem;') !== false
+    'the floating photo button is hidden on My Route so Move stop needs no gutter',
+    strpos($styles, 'padding-right: 5.5rem;') === false
         && strpos($styles, 'padding-right: 4.75rem;') === false
+        && preg_match('/body\\.driver-workflow-page \\.sf-quick-photo-fab \\{[^}]*display:\\s*none/s', $styles) === 1
 );
 driver_ux_assert(
     'suggest order hides unknown minutes and can sort a deadline-only route without Directions',

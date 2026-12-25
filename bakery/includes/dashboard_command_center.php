@@ -774,17 +774,11 @@ function bakery_dashboard_command_center(PDO $db, string $date): array
             $sectionErrors['delivery'] = 'Daily orders are not available in this database.';
         } else {
             if (table_exists($db, 'daily_order_assignments')) {
-                $stmt = $db->prepare("
-                    SELECT COUNT(*)
-                    FROM daily_orders do
-                    WHERE do.order_date = ?
-                      AND NOT EXISTS (
-                          SELECT 1 FROM daily_order_assignments doa
-                          WHERE doa.daily_order_id = do.id AND doa.delivery_date = ?
-                      )
-                ");
-                $stmt->execute([$date, $date]);
-                $unassigned = (int)$stmt->fetchColumn();
+                // One count for every screen: orders with goods, SFB origin,
+                // no live (non-cancelled) assignment. See operating_today.php.
+                require_once __DIR__ . '/operating_today.php';
+                $unassignedOrigin = function_exists('bakery_sfb_ops_origin_clause') ? bakery_sfb_ops_origin_clause('c', $db) : '';
+                $unassigned = (int)bakery_operating_load_unassigned($db, $date, $unassignedOrigin)['count'];
 
                 $stmt = $db->prepare("
                     SELECT

@@ -1406,10 +1406,10 @@ function showDoughTypeModal(id = null, productLineId = null, data = null) {
         form.elements.name.value = data.name || '';
         form.elements.description.value = data.description || '';
         if (form.elements.standard_batch_dough_grams) {
-            form.elements.standard_batch_dough_grams.value = data.standard_batch_dough_grams ?? '';
+            form.elements.standard_batch_dough_grams.value = data.standard_batch_dough_grams == null ? '' : data.standard_batch_dough_grams;
         }
         if (form.elements.pieces_per_batch) {
-            form.elements.pieces_per_batch.value = data.pieces_per_batch ?? '';
+            form.elements.pieces_per_batch.value = data.pieces_per_batch == null ? '' : data.pieces_per_batch;
         }
     }
     if (productLineId) {
@@ -1437,7 +1437,7 @@ function showProductLineModal(id = null, data = null) {
         form.elements.name.value = data.name || '';
         form.elements.description.value = data.description || '';
         form.elements.color_code.value = data.color_code || '#3498db';
-        form.elements.sort_order.value = data.sort_order ?? 0;
+        form.elements.sort_order.value = data.sort_order == null ? 0 : data.sort_order;
     }
     modal.style.display = 'block';
     form.elements.name.focus();
@@ -1506,7 +1506,8 @@ async function assignDoughTypeToLine(doughTypeId, productLineId) {
 }
 
 async function updateProductWeight(productId, weightGrams) {
-    const card = document.querySelector(`[data-product-id="${productId}"]`)?.closest('.product-item, .unclassified-product');
+    const cardTarget = document.querySelector(`[data-product-id="${productId}"]`);
+    const card = cardTarget ? cardTarget.closest('.product-item, .unclassified-product') : null;
     if (card) {
         card.classList.add('loading');
     }
@@ -1529,7 +1530,7 @@ let draggedProductId = null;
 document.querySelectorAll('[draggable="true"][data-product-id]').forEach(el => {
     el.addEventListener('dragstart', event => {
         draggedProductId = event.currentTarget.dataset.productId;
-        event.dataTransfer?.setData('text/plain', draggedProductId);
+        if (event.dataTransfer) event.dataTransfer.setData('text/plain', draggedProductId);
     });
 });
 
@@ -1542,7 +1543,7 @@ document.querySelectorAll('.drop-target').forEach(target => {
     target.addEventListener('drop', async event => {
         event.preventDefault();
         target.classList.remove('drop-target-active');
-        const productId = draggedProductId || event.dataTransfer?.getData('text/plain');
+        const productId = draggedProductId || (event.dataTransfer ? event.dataTransfer.getData('text/plain') : '');
         const doughTypeId = target.dataset.doughTypeId;
         if (productId && doughTypeId) {
             await assignProductToDoughType(productId, doughTypeId);

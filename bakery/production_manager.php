@@ -1190,8 +1190,10 @@ if (!$isPrint) {
             </table>
         </div>
         <p class="pmd-muted">
+            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href($links['route_manager'])): ?>
             <a href="<?php echo htmlspecialchars($links['route_manager']); ?>"><?php bakery_te('production_manager.link_route_manager'); ?></a>
             ·
+            <?php endif; ?>
             <a href="<?php echo htmlspecialchars($links['standing_routes']); ?>"><?php bakery_te('production_manager.link_standing_routes'); ?></a>
         </p>
 

@@ -234,6 +234,7 @@ require_once 'includes/nav.php';
     <form method="post" novalidate>
         <?php echo bakery_csrf_field(); ?>
         <input type="hidden" name="form_action" value="dough_yields">
+        <div class="pdq-table-wrap">
         <table class="items-table">
             <thead><tr>
                 <th><?= htmlspecialchars(bakery_t('pan_dulce.col_dough')) ?></th>
@@ -261,6 +262,7 @@ require_once 'includes/nav.php';
             <?php endforeach; ?>
             </tbody>
         </table>
+        </div>
         <button class="btn btn-primary" type="submit"><?= htmlspecialchars(bakery_t('pan_dulce.btn_save_dough_yields')) ?></button>
     </form>
 
@@ -269,17 +271,18 @@ require_once 'includes/nav.php';
     <form method="post" novalidate>
         <?php echo bakery_csrf_field(); ?>
         <input type="hidden" name="form_action" value="yields">
+        <div class="pdq-table-wrap">
         <table class="items-table pack-yield-table">
             <thead><tr>
-                <th><?= htmlspecialchars(bakery_t('pan_dulce.col_dough')) ?></th>
-                <th><?= htmlspecialchars(bakery_t('pan_dulce.col_product')) ?></th>
+                <th class="pdq-col-dough"><?= htmlspecialchars(bakery_t('pan_dulce.col_dough')) ?></th>
+                <th class="pdq-col-product"><?= htmlspecialchars(bakery_t('pan_dulce.col_product')) ?></th>
                 <th><?= htmlspecialchars(bakery_t('pan_dulce.col_input_unit')) ?></th>
                 <th><?= htmlspecialchars(bakery_t('pan_dulce.col_pcs_per_input')) ?></th>
                 <th><?= htmlspecialchars(bakery_t('pan_dulce.col_trays_per_gal')) ?></th>
                 <th><?= htmlspecialchars(bakery_t('pan_dulce.col_pcs_per_tray')) ?></th>
                 <th><?= htmlspecialchars(bakery_t('pan_dulce.col_cut_ratio')) ?></th>
                 <th><?= htmlspecialchars(bakery_t('pan_dulce.col_gal_pieces')) ?></th>
-                <th><?= htmlspecialchars(bakery_t('pan_dulce.col_notes')) ?></th>
+                <th class="pdq-col-notes"><?= htmlspecialchars(bakery_t('pan_dulce.col_notes')) ?></th>
             </tr></thead>
             <tbody>
             <?php $lastDoughType = null; foreach ($types as $type): ?>
@@ -291,11 +294,11 @@ require_once 'includes/nav.php';
                 if ($lastDoughType !== $type['dough_type_name']):
                     $lastDoughType = $type['dough_type_name'];
                 ?>
-                    <tr class="dough-group-row"><th colspan="9"><?= htmlspecialchars($lastDoughType) ?></th></tr>
+                    <tr class="dough-group-row"><th colspan="9"><span class="pdq-sticky-label"><?= htmlspecialchars($lastDoughType) ?></span></th></tr>
                 <?php endif; ?>
                 <tr>
-                    <td class="dough-type-repeat"><?= htmlspecialchars($type['dough_type_name']) ?></td>
-                    <td><strong><?= htmlspecialchars($type['product_name']) ?></strong></td>
+                    <td class="dough-type-repeat pdq-col-dough"><?= htmlspecialchars($type['dough_type_name']) ?></td>
+                    <td class="pdq-col-product"><strong><?= htmlspecialchars($type['product_name']) ?></strong></td>
                     <td>
                         <select name="input_unit[<?= $pid ?>]">
                             <?php foreach ($allowedUnits as $u): ?>
@@ -308,11 +311,12 @@ require_once 'includes/nav.php';
                     <td><input type="number" step="1" min="0" name="pieces_per_tray[<?= $pid ?>]" value="<?= $y && $y['pieces_per_tray'] !== null ? (int)$y['pieces_per_tray'] : '' ?>"></td>
                     <td><input type="number" step="0.0001" min="0" name="cut_ratio[<?= $pid ?>]" value="<?= $y && $y['cut_ratio'] !== null ? htmlspecialchars((string)$y['cut_ratio']) : '' ?>"></td>
                     <td><?= $galPieces !== null ? (int)$galPieces : '-' ?></td>
-                    <td><input type="text" name="yield_notes[<?= $pid ?>]" value="<?= htmlspecialchars((string)($y['notes'] ?? '')) ?>" style="min-width:10rem;"></td>
+                    <td class="pdq-col-notes"><input type="text" name="yield_notes[<?= $pid ?>]" value="<?= htmlspecialchars((string)($y['notes'] ?? '')) ?>" style="min-width:10rem;"></td>
                 </tr>
             <?php endforeach; ?>
             </tbody>
         </table>
+        </div>
         <button class="btn btn-primary" type="submit"><?= htmlspecialchars(bakery_t('pan_dulce.btn_save_yields')) ?></button>
     </form>
 
@@ -368,6 +372,10 @@ require_once 'includes/nav.php';
 .dough-group-row th{padding:9px 10px;background:#f5eae4;color:#5a3c2d;text-align:left;font-size:.95rem}
 .dough-type-repeat{color:#807265;font-size:.9rem}
 .pack-yield-table input[type=number],.pack-yield-table select{max-width:7.5rem}
+.pdq-table-wrap{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:1rem}
+.pack-yield-table select{min-width:6.5rem}
+.pack-yield-table input[type=number]{min-width:4.5rem}
+@media(max-width:600px){.pdq-table-wrap .pdq-col-dough{display:none}.pdq-table-wrap td.pdq-col-product,.pdq-table-wrap th.pdq-col-product{position:-webkit-sticky;position:sticky;left:0;z-index:1;background:#fff;min-width:6.5rem;max-width:8.5rem;box-shadow:1px 0 0 #eddbce}.pdq-sticky-label{display:inline-block;position:-webkit-sticky;position:sticky;left:8px}}
 @media(max-width:600px){.items-table th,.items-table td{padding:9px 7px;vertical-align:top}.standard-quantity-input{width:90px;min-height:42px;font-size:16px}}
 </style>
 <?php require_once 'includes/footer.php'; ?>

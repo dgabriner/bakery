@@ -104,6 +104,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     }
     $returnTo = bakery_time_clock_safe_return((string)($_POST['return'] ?? ''));
     if (($notice === 'in' || $notice === 'out') && $returnTo !== '') {
+        // ?clock=in|out lets the page under the bar say the punch was saved.
+        $returnTo = (string)preg_replace('/([?&])clock=(?:in|out)(?:&|$)/', '$1', $returnTo);
+        $returnTo = rtrim($returnTo, '?&');
+        $returnTo .= (strpos($returnTo, '?') === false ? '?' : '&') . 'clock=' . $notice;
         header('Location: ' . $returnTo);
         exit;
     }
@@ -142,6 +146,15 @@ $noticeKeys = [
     'leave_saved' => 'time_clock.leave_saved',
 ];
 $noticeKey = $noticeKeys[$notice] ?? '';
+// The page's own punch button lands here with notice=in|out: say it worked.
+$noticeText = $noticeKey !== '' ? bakery_t($noticeKey) : '';
+if (($notice === 'in' || $notice === 'out') && $ready) {
+    $noticePunch = $notice === 'in' ? bakery_time_clock_open_punch($db, $userId) : null;
+    $noticeStamp = is_array($noticePunch) ? (string)($noticePunch['clock_in_at'] ?? '') : '';
+    $noticeText = bakery_t($notice === 'in' ? 'time_clock.notice_in_at' : 'time_clock.notice_out_at', [
+        'time' => bakery_time_clock_format_time($noticeStamp !== '' ? $noticeStamp : date('Y-m-d H:i:s')),
+    ]);
+}
 
 $weekMonday = bakery_time_clock_week_monday((string)($_GET['week'] ?? ''));
 $overridesReady = $ready && bakery_time_clock_overrides_ready($db);
@@ -271,8 +284,8 @@ $renderFix = static function (array $punch, string $anchor = 'week') use ($h, $w
     <p class="time-clock__lead"><?php echo $h((string)($user['display_name'] ?? '')); ?></p>
   </header>
 
-  <?php if ($noticeKey !== ''): ?>
-    <p class="time-clock__notice" role="status"><?php echo $h(bakery_t($noticeKey)); ?></p>
+  <?php if ($noticeText !== ''): ?>
+    <p class="time-clock__notice" role="status"><?php echo $h($noticeText); ?></p>
   <?php endif; ?>
 
   <?php if (!$ready): ?>

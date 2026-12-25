@@ -66,7 +66,7 @@ $error = null;
 if ($customerId > 0) {
     try {
         $record = bakery_customer_record_build($db, $customerId, $selectedDate);
-        $page_title = 'Customer Record.' . $record['customer']['name'];
+        $page_title = bakery_t('page.customer_record') . ' · ' . $record['customer']['name'];
     } catch (Throwable $e) {
         $error = $e->getMessage();
     }
@@ -89,8 +89,50 @@ if ($archiveReady) {
     )->fetchAll(PDO::FETCH_ASSOC);
 }
 
-$dayShort = bakery_customer_record_day_short_labels();
-$dayLong = bakery_customer_record_day_labels();
+$dayShort = function_exists('bakery_day_names') ? bakery_day_names(true) : bakery_customer_record_day_short_labels();
+$dayLong = function_exists('bakery_day_names') ? bakery_day_names(false) : bakery_customer_record_day_labels();
+
+/** Escaped translation for this page. */
+$crT = static function (string $key, array $params = []): string {
+    return htmlspecialchars(bakery_t($key, $params), ENT_QUOTES, 'UTF-8');
+};
+
+/**
+ * Locale-aware date for this page.
+ * long: "Wednesday, Dec 30, 2026" / "miércoles 30 de diciembre de 2026"
+ * medium: "Dec 30, 2026" / "30 dic 2026"
+ * short: "Dec 30" / "30 dic"
+ */
+$crDate = static function ($when, string $style = 'medium'): string {
+    $ts = is_int($when) ? $when : strtotime((string)$when);
+    if ($ts === false) {
+        return (string)$when;
+    }
+    $d = (new DateTimeImmutable('@' . $ts))->setTimezone(new DateTimeZone(date_default_timezone_get()));
+    $isEs = function_exists('bakery_locale') && bakery_locale() === 'es';
+    if ($style === 'long') {
+        return $isEs && function_exists('bakery_localized_date_label')
+            ? bakery_localized_date_label($d, true, true)
+            : $d->format('l, M j, Y');
+    }
+    $short = function_exists('bakery_localized_compact_date') ? bakery_localized_compact_date($d) : $d->format('M j');
+    if ($style === 'short') {
+        return $short;
+    }
+    return $isEs ? $short . ' ' . $d->format('Y') : $d->format('M j, Y');
+};
+
+/** Translated status slug, falling back to the prettified slug. */
+$crStatus = static function (string $prefix, $slug): string {
+    $slug = (string)$slug;
+    $key = $prefix . $slug;
+    $text = bakery_t($key);
+    return $text !== $key ? $text : ucwords(str_replace('_', ' ', $slug));
+};
+
+$crUnits = static function (int $count): string {
+    return bakery_t_count('customer_record.units_one', 'customer_record.units_many', $count);
+};
 
 require_once __DIR__ . '/includes/header.php';
 require_once __DIR__ . '/includes/nav.php';
@@ -113,6 +155,7 @@ require_once __DIR__ . '/includes/nav.php';
 .cr-header h1 {
     margin: 0 0 6px;
     font-size: 1.8rem;
+    color: #fff;
 }
 .cr-header .cr-subtitle {
     opacity: 0.92;
@@ -311,6 +354,9 @@ require_once __DIR__ . '/includes/nav.php';
     border: 1px solid #eee6d7;
     border-radius: 10px;
     overflow: hidden;
+    /* A wide table (large system font) scrolls inside the panel, not cut off. */
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
 }
 .cr-compare-panel header {
     padding: 10px 14px;
@@ -334,6 +380,10 @@ require_once __DIR__ . '/includes/nav.php';
 }
 .cr-compare-panel th { background: #f7fafc; font-size: 0.75rem; color: #8d7c6e; }
 .cr-compare-panel .num { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 480px) {
+    .cr-compare-panel th,
+    .cr-compare-panel td { padding: 8px; }
+}
 .cr-state-badge {
     display: inline-block;
     padding: 4px 12px;
@@ -387,6 +437,21 @@ require_once __DIR__ . '/includes/nav.php';
     background: #f7fafc;
 }
 .cr-history-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.cr-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+@media (max-width: 480px) {
+    .cr-container { padding: 12px; }
+    .cr-header { padding: 18px 16px; }
+    .cr-header h1 { font-size: 1.45rem; }
+    .cr-card { padding: 14px 12px; }
+    .cr-btn { min-height: 44px; }
+    .cr-history-table th,
+    .cr-history-table td { padding: 6px; }
+    .cr-history-table td .cr-btn { margin: 2px 0; }
+}
 .cr-variance-pos { color: #2f8657; }
 .cr-variance-neg { color: #be3a2e; }
 .cr-estimated { display: block; font-size: 0.75rem; font-weight: 700; color: #a55018; }
@@ -456,22 +521,33 @@ require_once __DIR__ . '/includes/nav.php';
 }
 </style>
 
+<?php
+// Delivery and Production modes refuse some pages: their buttons are left out
+// and inline links show as plain text. Full Admin and other roles are unchanged.
+$crModeFilter = function_exists('bakery_admin_workspace_mode_allows_href') && function_exists('bakery_admin_workspace_mode')
+    && bakery_admin_workspace_mode() !== 'full';
+if ($crModeFilter) {
+    ob_start();
+}
+?>
 <div class="cr-container">
     <?php echo bakery_ops_render_return_banner($returnTarget, ''); ?>
     <div class="cr-back">
-        <a class="cr-btn cr-btn-ghost" href="customers.php<?php echo $customerId > 0 ? '?highlight=' . (int)$customerId : ''; ?>">← Customers list</a>
+        <a class="cr-btn cr-btn-ghost" href="customers.php<?php echo $customerId > 0 ? '?highlight=' . (int)$customerId : ''; ?>"><?php echo $crT('customer_record.back_to_list'); ?></a>
+        <?php if (!$salesLookup): ?>
         <a class="cr-btn cr-btn-ghost" href="account_health.php"><?php echo htmlspecialchars(bakery_t('account_health.link'), ENT_QUOTES, 'UTF-8'); ?></a>
+        <?php endif; ?>
         <?php if ($customerId > 0 && $record && !$salesLookup): ?>
         <button type="button" class="cr-btn cr-btn-primary" data-open-store-photo data-customer-id="<?php echo (int)$customerId; ?>" data-customer-name="<?php echo htmlspecialchars($record['customer']['name'], ENT_QUOTES, 'UTF-8'); ?>" data-date="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>">&#128247; <?php bakery_te('store_photo.menu_cta'); ?></button>
         <?php endif; ?>
     </div>
     <div class="cr-header">
-        <h1><?php echo $customerId > 0 && $record ? htmlspecialchars($record['customer']['name']) : 'Customer Hub'; ?></h1>
-        <p class="cr-subtitle">Who they are, what they normally get, what’s scheduled, and where to jump next.</p>
+        <h1><?php echo $customerId > 0 && $record ? htmlspecialchars($record['customer']['name']) : $crT('page.customer_record'); ?></h1>
+        <p class="cr-subtitle"><?php echo $crT('customer_record.subtitle'); ?></p>
     </div>
 
     <?php if (!empty($_GET['created']) && !$salesLookup): ?>
-    <div class="cr-success">Customer created. Review the record below, then use the jump links for standing orders, pricing, or schedule.</div>
+    <div class="cr-success"><?php echo $crT('customer_record.created'); ?></div>
     <?php endif; ?>
     <?php
     $archiveResult = (string)($_GET['archive_result'] ?? '');
@@ -490,24 +566,24 @@ require_once __DIR__ . '/includes/nav.php';
 
     <form class="cr-toolbar" method="get" action="customer_record.php" id="crToolbar">
         <div class="cr-picker">
-            <label for="customer_filter">Find customer</label>
-            <input type="search" id="customer_filter" placeholder="Type a name or zone…" autocomplete="off" aria-controls="customer_id">
-            <label for="customer_id" class="cr-visually-hidden" style="position:absolute;left:-9999px;">Customer</label>
+            <label for="customer_filter"><?php echo $crT('customer_record.find'); ?></label>
+            <input type="search" id="customer_filter" placeholder="<?php echo $crT('customer_record.find_placeholder'); ?>" autocomplete="off" aria-controls="customer_id">
+            <label for="customer_id" class="cr-visually-hidden" style="position:absolute;left:-9999px;"><?php echo $crT('customer_record.customer'); ?></label>
             <select name="customer_id" id="customer_id" required>
-                <option value="">Select a customer…</option>
+                <option value=""><?php echo $crT('customer_record.select_customer'); ?></option>
                 <?php foreach ($customerList as $c): ?>
                 <option value="<?php echo (int)$c['id']; ?>"
                     data-search="<?php echo htmlspecialchars(strtolower(trim($c['name'] . ' ' . ($c['zone'] ?? '') . (!(bool)$c['is_active'] ? ' inactive' : ''))), ENT_QUOTES, 'UTF-8'); ?>"
                     <?php echo (int)$c['id'] === $customerId ? 'selected' : ''; ?>>
                     <?php echo htmlspecialchars($c['name']); ?>
-                    <?php if (!empty($c['archived_at'])): ?> <?php echo htmlspecialchars(bakery_t('customer_archive.picker_suffix')); ?><?php elseif (!(bool)$c['is_active']): ?> (inactive)<?php endif; ?>
+                    <?php if (!empty($c['archived_at'])): ?> <?php echo htmlspecialchars(bakery_t('customer_archive.picker_suffix')); ?><?php elseif (!(bool)$c['is_active']): ?> <?php echo $crT('customer_record.inactive_suffix'); ?><?php endif; ?>
                     <?php if (!empty($c['zone'])): ?> - <?php echo htmlspecialchars($c['zone']); ?><?php endif; ?>
                 </option>
                 <?php endforeach; ?>
             </select>
         </div>
         <div>
-            <label for="date">Delivery date</label>
+            <label for="date"><?php echo $crT('customer_record.delivery_date'); ?></label>
             <input type="date" name="date" id="date" value="<?php echo htmlspecialchars($selectedDate); ?>"
                    onchange="if (document.getElementById('customer_id').value) this.form.submit();">
             <?php
@@ -538,7 +614,7 @@ require_once __DIR__ . '/includes/nav.php';
             </p>
         </div>
         <?php if ($customerId > 0): ?>
-        <button type="submit" class="cr-btn cr-btn-primary">Refresh</button>
+        <button type="submit" class="cr-btn cr-btn-primary"><?php echo $crT('customer_record.refresh'); ?></button>
         <?php endif; ?>
     </form>
 
@@ -546,23 +622,35 @@ require_once __DIR__ . '/includes/nav.php';
     <div class="cr-error"><?php echo htmlspecialchars($error); ?></div>
     <?php elseif ($customerId <= 0): ?>
     <div class="cr-card">
-        <p class="cr-empty">Select a customer above to view their operational record.</p>
+        <p class="cr-empty"><?php echo $crT('customer_record.pick_prompt'); ?></p>
     </div>
     <?php elseif ($record): ?>
     <?php
         $cust = $record['customer'];
         $ctx = $record['date_context'];
         $zoneLabel = $record['zone_label'];
+        if ($zoneLabel === 'No Zone') {
+            $zoneLabel = bakery_t('customers.no_zone');
+        }
+        $crDeliveryDays = [];
+        foreach ($record['standing_by_day'] as $crDayNum => $crDayInfo) {
+            if (($crDayInfo['total_units'] ?? 0) > 0 || !empty($crDayInfo['driver_name'])) {
+                $crDeliveryDays[] = $dayLong[$crDayNum] ?? (string)$crDayNum;
+            }
+        }
+        if ($crDeliveryDays === [] && $record['delivery_days']) {
+            $crDeliveryDays = $record['delivery_days'];
+        }
         $isActive = (bool)($cust['is_active'] ?? 1);
         $isArchived = $archiveReady && !empty($cust['archived_at']);
         $deliverWindow = '';
         if (!empty($cust['deliver_by']) || !empty($cust['deliver_after'])) {
             $parts = [];
             if (!empty($cust['deliver_after'])) {
-                $parts[] = 'after ' . bakery_locale_time(strtotime($cust['deliver_after']));
+                $parts[] = bakery_t('customer_record.window_after', ['time' => bakery_locale_time(strtotime($cust['deliver_after']))]);
             }
             if (!empty($cust['deliver_by'])) {
-                $parts[] = 'by ' . bakery_locale_time(strtotime($cust['deliver_by']));
+                $parts[] = bakery_t('customer_record.window_by', ['time' => bakery_locale_time(strtotime($cust['deliver_by']))]);
             }
             $deliverWindow = implode(', ', $parts);
         }
@@ -584,31 +672,31 @@ require_once __DIR__ . '/includes/nav.php';
             <h2><?php echo htmlspecialchars($cust['name']); ?></h2>
             <div class="cr-meta-grid">
                 <div class="cr-meta-item">
-                    <span class="label">Status</span>
+                    <span class="label"><?php echo $crT('common.status'); ?></span>
                     <span class="value">
                         <?php if ($isArchived): ?>
                         <span class="cr-status-badge cr-status-archived" data-archived="1"><?php echo htmlspecialchars(bakery_t('customer_archive.badge')); ?></span>
                         <?php else: ?>
                         <span class="cr-status-badge <?php echo $isActive ? 'cr-status-active' : 'cr-status-inactive'; ?>">
-                            <?php echo $isActive ? 'Active' : 'Inactive'; ?>
+                            <?php echo $crT($isActive ? 'customers_list.active' : 'customers_list.inactive'); ?>
                         </span>
                         <?php endif; ?>
                     </span>
                 </div>
                 <div class="cr-meta-item">
-                    <span class="label">Zone</span>
+                    <span class="label"><?php echo $crT('customers_list.zone'); ?></span>
                     <span class="value"><?php echo htmlspecialchars($zoneLabel); ?></span>
                 </div>
                 <div class="cr-meta-item">
-                    <span class="label">Phone</span>
+                    <span class="label"><?php echo $crT('customers_list.phone'); ?></span>
                     <span class="value"><?php echo $cust['phone'] ? htmlspecialchars($cust['phone']) : '-'; ?></span>
                 </div>
                 <div class="cr-meta-item">
-                    <span class="label">Email</span>
+                    <span class="label"><?php echo $crT('customers_list.email'); ?></span>
                     <span class="value"><?php echo $cust['email'] ? htmlspecialchars($cust['email']) : '-'; ?></span>
                 </div>
                 <div class="cr-meta-item" style="grid-column: span 2;">
-                    <span class="label">Address</span>
+                    <span class="label"><?php echo $crT('customers_list.address'); ?></span>
                     <span class="value"><?php echo $cust['address'] ? htmlspecialchars($cust['address']) : '-'; ?></span>
                 </div>
                 <?php if (trim((string)($cust['neighborhood'] ?? '')) !== ''): ?>
@@ -618,23 +706,23 @@ require_once __DIR__ . '/includes/nav.php';
                 </div>
                 <?php endif; ?>
                 <div class="cr-meta-item">
-                    <span class="label">Delivery pattern</span>
+                    <span class="label"><?php echo $crT('customer_record.delivery_pattern'); ?></span>
                     <span class="value">
                         <?php if ($record['delivery_days']): ?>
-                            <?php echo htmlspecialchars(implode(', ', $record['delivery_days'])); ?>
+                            <?php echo htmlspecialchars(implode(', ', $crDeliveryDays)); ?>
                         <?php else: ?>
-                            No standing schedule
+                            <?php echo $crT('customer_record.no_standing'); ?>
                         <?php endif; ?>
                     </span>
                 </div>
                 <div class="cr-meta-item">
-                    <span class="label">Delivery window</span>
+                    <span class="label"><?php echo $crT('customer_record.delivery_window'); ?></span>
                     <span class="value"><?php echo $deliverWindow !== '' ? htmlspecialchars($deliverWindow) : '-'; ?></span>
                 </div>
                 <?php if (!$salesLookup): ?>
                 <div class="cr-meta-item">
-                    <span class="label">Pricing tier</span>
-                    <span class="value"><?php echo htmlspecialchars(ucfirst($cust['pricing_tier'] ?? 'retail')); ?></span>
+                    <span class="label"><?php echo $crT('customer_record.pricing_tier'); ?></span>
+                    <span class="value"><?php echo htmlspecialchars($crStatus('customer_record.tier_', $cust['pricing_tier'] ?? 'retail')); ?></span>
                 </div>
                 <div class="cr-meta-item">
                     <span class="label"><?php echo htmlspecialchars(bakery_t('hub.balance_label')); ?></span>
@@ -665,21 +753,21 @@ require_once __DIR__ . '/includes/nav.php';
             </div>
             <?php if (!$salesLookup): ?>
             <div class="cr-actions">
-                <a class="cr-btn cr-btn-secondary" href="customers.php?q=<?php echo $customerNameEnc; ?>&amp;highlight=<?php echo $customerId; ?>">Edit contact details</a>
-                <a class="cr-btn cr-btn-secondary" href="standing_orders_manager.php?customer_id=<?php echo $customerId; ?>">Standing orders</a>
+                <a class="cr-btn cr-btn-secondary" href="customers.php?q=<?php echo $customerNameEnc; ?>&amp;highlight=<?php echo $customerId; ?>"><?php echo $crT('customer_record.edit_contact'); ?></a>
+                <a class="cr-btn cr-btn-secondary" href="standing_orders_manager.php?customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.standing_orders'); ?></a>
                 <a class="cr-btn cr-btn-secondary" href="special_orders.php?customer_id=<?php echo $customerId; ?>&amp;date=<?php echo htmlspecialchars(rawurlencode($selectedDate)); ?>"><?php echo htmlspecialchars(bakery_t('special_order.open_page')); ?></a>
-                <a class="cr-btn cr-btn-secondary" href="customer_schedule.php?customer_id=<?php echo $customerId; ?>">Delivery schedule</a>
-                <a class="cr-btn cr-btn-secondary" href="customer_pricing.php?customer_id=<?php echo $customerId; ?>">Custom pricing</a>
-                <a class="cr-btn cr-btn-secondary" href="billing_center.php?panel=customer&amp;customer_id=<?php echo $customerId; ?>">Billing &amp; statements</a>
-                <a class="cr-btn cr-btn-secondary" href="service_issues.php?status=all&amp;customer_id=<?php echo $customerId; ?>">Service issues</a>
-                <a class="cr-btn cr-btn-ghost" href="customer_overview.php">Zone overview</a>
-                <a class="cr-btn cr-btn-ghost" href="map.php">Map / coordinates</a>
+                <a class="cr-btn cr-btn-secondary" href="customer_schedule.php?customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.delivery_schedule'); ?></a>
+                <a class="cr-btn cr-btn-secondary" href="customer_pricing.php?customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.custom_pricing'); ?></a>
+                <a class="cr-btn cr-btn-secondary" href="billing_center.php?panel=customer&amp;customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.billing'); ?></a>
+                <a class="cr-btn cr-btn-secondary" href="service_issues.php?status=all&amp;customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.service_issues'); ?></a>
+                <a class="cr-btn cr-btn-ghost" href="customer_overview.php"><?php echo $crT('customer_record.zone_overview'); ?></a>
+                <a class="cr-btn cr-btn-ghost" href="map.php"><?php echo $crT('customer_record.map'); ?></a>
             </div>
             <?php if ($archiveReady): ?>
             <div class="cr-archive" data-customer-archive="1">
                 <?php if ($isArchived): ?>
                 <span><?php echo htmlspecialchars(bakery_t('customer_archive.notice', [
-                    'date' => date('M j, Y', strtotime((string)$cust['archived_at'])),
+                    'date' => $crDate((string)$cust['archived_at'], 'medium'),
                 ])); ?>
                 <?php if (trim((string)($cust['inactive_reason'] ?? '')) !== ''): ?>
                     <?php echo htmlspecialchars(bakery_t('customer_archive.reason', ['reason' => (string)$cust['inactive_reason']])); ?>
@@ -785,7 +873,7 @@ require_once __DIR__ . '/includes/nav.php';
         ?>
         <?php if ($recordHints): ?>
         <div class="cr-card" style="margin-bottom:0;">
-            <h2>Operational notes</h2>
+            <h2><?php echo $crT('customer_record.notes_title'); ?></h2>
             <ul class="cr-hints">
                 <?php foreach ($recordHints as $hint): ?>
                 <li class="cr-hint-<?php echo htmlspecialchars($hint['level']); ?>">
@@ -798,24 +886,23 @@ require_once __DIR__ . '/includes/nav.php';
     </div>
 
     <?php if (!$salesLookup): ?>
-    <nav class="cr-jump" aria-label="Customer workflows">
-        <div class="cr-jump-label">Jump to workflow</div>
-        <a class="cr-btn cr-btn-primary" href="daily_orders.php?date=<?php echo htmlspecialchars($selectedDate); ?>&amp;customer=<?php echo $customerNameEnc; ?>&amp;view=edit">Today’s / selected orders</a>
-        <a class="cr-btn cr-btn-secondary" href="standing_orders_manager.php?customer_id=<?php echo $customerId; ?>">Standing pattern</a>
-        <a class="cr-btn cr-btn-secondary" href="customer_schedule.php?customer_id=<?php echo $customerId; ?>">Route schedule</a>
-        <a class="cr-btn cr-btn-secondary" href="customer_pricing.php?customer_id=<?php echo $customerId; ?>">Pricing</a>
-        <a class="cr-btn cr-btn-secondary" href="billing_center.php?panel=invoices&amp;customer_id=<?php echo $customerId; ?>&amp;range=month">Invoices</a>
-        <a class="cr-btn cr-btn-secondary" href="billing_center.php?panel=customer&amp;customer_id=<?php echo $customerId; ?>">Account / statement</a>
-        <a class="cr-btn cr-btn-secondary" href="service_issues.php?status=all&amp;customer_id=<?php echo $customerId; ?>">Service issues</a>
-        <a class="cr-btn cr-btn-ghost" href="operational_timeline.php?context=customer&amp;customer_id=<?php echo $customerId; ?>">Timeline</a>
+    <nav class="cr-jump" aria-label="<?php echo $crT('customer_record.jump_aria'); ?>">
+        <div class="cr-jump-label"><?php echo $crT('customer_record.jump_label'); ?></div>
+        <a class="cr-btn cr-btn-primary" href="daily_orders.php?date=<?php echo htmlspecialchars($selectedDate); ?>&amp;customer=<?php echo $customerNameEnc; ?>&amp;view=edit"><?php echo $crT('customer_record.jump_orders'); ?></a>
+        <a class="cr-btn cr-btn-secondary" href="standing_orders_manager.php?customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.jump_standing'); ?></a>
+        <a class="cr-btn cr-btn-secondary" href="customer_schedule.php?customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.jump_route'); ?></a>
+        <a class="cr-btn cr-btn-secondary" href="customer_pricing.php?customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.jump_pricing'); ?></a>
+        <a class="cr-btn cr-btn-secondary" href="billing_center.php?panel=invoices&amp;customer_id=<?php echo $customerId; ?>&amp;range=month"><?php echo $crT('customer_record.jump_invoices'); ?></a>
+        <a class="cr-btn cr-btn-secondary" href="billing_center.php?panel=customer&amp;customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.jump_account'); ?></a>
+        <a class="cr-btn cr-btn-secondary" href="service_issues.php?status=all&amp;customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.service_issues'); ?></a>
+        <a class="cr-btn cr-btn-ghost" href="operational_timeline.php?context=customer&amp;customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.jump_timeline'); ?></a>
     </nav>
     <?php endif; ?>
 
     <div class="cr-card">
- <h2>Normal schedule. Standing orders by weekday</h2>
+        <h2><?php echo $crT('customer_record.schedule_title'); ?></h2>
         <p style="margin:0 0 14px;color:#8d7c6e;font-size:0.88rem;">
-            Recurring expectation from <code>standing_orders</code> and recurring route from <code>standing_routes</code>.
-            This is not the dated delivery for <?php echo date('M j, Y', strtotime($selectedDate)); ?>.
+            <?php echo $crT('customer_record.schedule_help', ['date' => $crDate($selectedDate, 'medium')]); ?>
         </p>
         <div class="cr-week-grid">
             <?php foreach ($dayShort as $dayNum => $dayLabel): ?>
@@ -834,29 +921,29 @@ require_once __DIR__ . '/includes/nav.php';
             <div class="<?php echo $colClass; ?>">
                 <div class="day-name"><?php echo htmlspecialchars($dayLabel); ?></div>
                 <?php if ($hasStanding): ?>
-                    <div class="day-units"><?php echo (int)$dayInfo['total_units']; ?> units</div>
+                    <div class="day-units"><?php echo htmlspecialchars($crUnits((int)$dayInfo['total_units'])); ?></div>
                     <div class="day-driver">
                         <?php if (!empty($dayInfo['driver_name'])): ?>
                             🚚 <?php echo htmlspecialchars($dayInfo['driver_name']); ?>
                             <?php if (!empty($dayInfo['route_order'])): ?>
-                                · stop #<?php echo (int)$dayInfo['route_order']; ?>
+                                · <?php echo $crT('customer_record.stop', ['num' => (int)$dayInfo['route_order']]); ?>
                             <?php endif; ?>
                         <?php else: ?>
-                            No recurring driver
+                            <?php echo $crT('customer_record.no_recurring_driver'); ?>
                         <?php endif; ?>
                     </div>
                 <?php else: ?>
-                    <div class="day-empty">No standing order</div>
+                    <div class="day-empty"><?php echo $crT('customer_record.no_standing_order'); ?></div>
                 <?php endif; ?>
             </div>
             <?php endforeach; ?>
         </div>
         <?php if (!$salesLookup): ?>
         <div class="cr-actions">
-            <a class="cr-btn cr-btn-ghost" href="standing_orders_manager.php?customer_id=<?php echo $customerId; ?>">Open standing orders editor</a>
-            <a class="cr-btn cr-btn-ghost" href="customer_routes.php">View customer routes</a>
-            <a class="cr-btn cr-btn-ghost" href="standing_routes.php">Edit standing routes</a>
-            <a class="cr-btn cr-btn-ghost" href="customer_schedule.php?customer_id=<?php echo $customerId; ?>">Delivery schedule</a>
+            <a class="cr-btn cr-btn-ghost" href="standing_orders_manager.php?customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.open_standing_editor'); ?></a>
+            <a class="cr-btn cr-btn-ghost" href="customer_routes.php"><?php echo $crT('customer_record.view_routes'); ?></a>
+            <a class="cr-btn cr-btn-ghost" href="standing_routes.php"><?php echo $crT('customer_record.edit_routes'); ?></a>
+            <a class="cr-btn cr-btn-ghost" href="customer_schedule.php?customer_id=<?php echo $customerId; ?>"><?php echo $crT('customer_record.delivery_schedule'); ?></a>
         </div>
         <?php endif; ?>
     </div>
@@ -876,20 +963,24 @@ require_once __DIR__ . '/includes/nav.php';
     ?>
 
     <div class="cr-card">
-        <h2>Selected date. <?php echo date('l, M j, Y', strtotime($selectedDate)); ?></h2>
+        <h2><?php echo $crT('customer_record.selected_date', ['date' => $crDate($selectedDate, 'long')]); ?></h2>
         <span class="cr-state-badge <?php echo bakery_customer_record_state_class($ctx['state']); ?>">
-            <?php echo htmlspecialchars(bakery_customer_record_state_label($ctx['state'])); ?>
+            <?php
+            $crStateKey = 'customer_record.state_' . (string)$ctx['state'];
+            $crStateText = bakery_t($crStateKey);
+            echo htmlspecialchars($crStateText !== $crStateKey ? $crStateText : bakery_customer_record_state_label($ctx['state']));
+            ?>
         </span>
         <?php if (!empty($ctx['paused'])): ?>
-        <span class="cr-state-badge state-muted">Paused this week</span>
+        <span class="cr-state-badge state-muted"><?php echo $crT('customer_record.paused'); ?></span>
         <?php endif; ?>
 
         <div class="cr-compare">
             <div class="cr-compare-panel cr-panel-standing">
-                <header>Normal for <?php echo htmlspecialchars($record['day_name']); ?> (standing)</header>
+                <header><?php echo $crT('customer_record.standing_for', ['day' => $crDayName]); ?></header>
                 <?php if ($ctx['standing_lines']): ?>
                 <table>
-                    <thead><tr><th>Product</th><th class="num">Qty</th></tr></thead>
+                    <thead><tr><th><?php echo $crT('customer_record.product'); ?></th><th class="num"><?php echo $crT('customer_record.qty'); ?></th></tr></thead>
                     <tbody>
                     <?php foreach ($ctx['standing_lines'] as $line): ?>
                         <tr>
@@ -899,23 +990,23 @@ require_once __DIR__ . '/includes/nav.php';
                     <?php endforeach; ?>
                     </tbody>
                     <tfoot>
-                        <tr><th>Total units</th><th class="num"><?php echo (int)$ctx['standing_units']; ?></th></tr>
+                        <tr><th><?php echo $crT('customer_record.total_units'); ?></th><th class="num"><?php echo (int)$ctx['standing_units']; ?></th></tr>
                     </tfoot>
                 </table>
                 <?php else: ?>
-                <p class="cr-empty" style="padding:12px;">No standing demand for this weekday.</p>
+                <p class="cr-empty" style="padding:12px;"><?php echo $crT('customer_record.no_standing_day'); ?></p>
                 <?php endif; ?>
             </div>
 
             <div class="cr-compare-panel cr-panel-daily">
-                <header>Dated daily order</header>
+                <header><?php echo $crT('customer_record.daily_order'); ?></header>
                 <?php if ($ctx['daily_order_id']): ?>
                 <table>
                     <thead>
                         <tr>
-                            <th>Product</th>
-                            <th class="num">Ordered</th>
-                            <th class="num">Delivered</th>
+                            <th><?php echo $crT('customer_record.product'); ?></th>
+                            <th class="num"><?php echo $crT('customer_record.ordered'); ?></th>
+                            <th class="num"><?php echo $crT('customer_record.delivered'); ?></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -947,30 +1038,31 @@ require_once __DIR__ . '/includes/nav.php';
                     </tbody>
                     <tfoot>
                         <tr>
-                            <th>Total / status</th>
+                            <th><?php echo $crT('customer_record.total_status'); ?></th>
                             <td class="num" colspan="2">
-                                <?php echo (int)$ctx['daily_units']; ?> units
-                                · <?php echo htmlspecialchars(ucwords(str_replace('_', ' ', (string)$ctx['status']))); ?>
+                                <?php echo htmlspecialchars($crUnits((int)$ctx['daily_units'])); ?>
+                                · <?php echo htmlspecialchars($crStatus('customer_record.order_status_', $ctx['status'])); ?>
                             </td>
                         </tr>
                     </tfoot>
                 </table>
                 <?php if (!empty($ctx['order_notes'])): ?>
                 <p style="padding:8px 12px;margin:0;font-size:0.85rem;color:#5d5349;">
-                    <strong>Order notes:</strong> <?php echo htmlspecialchars($ctx['order_notes']); ?>
+                    <strong><?php echo $crT('customer_record.order_notes'); ?></strong> <?php echo htmlspecialchars($ctx['order_notes']); ?>
                 </p>
                 <?php endif; ?>
                 <?php else: ?>
-                <p class="cr-empty" style="padding:12px;">No daily order for this date.</p>
+                <p class="cr-empty" style="padding:12px;"><?php echo $crT('customer_record.no_daily_order'); ?></p>
                 <?php endif; ?>
             </div>
         </div>
 
         <?php if ($ctx['diff_lines']): ?>
-        <h3 style="margin:16px 0 8px;font-size:0.92rem;color:#5d5349;">Differences from normal</h3>
+        <h3 style="margin:16px 0 8px;font-size:0.92rem;color:#5d5349;"><?php echo $crT('customer_record.diff_title'); ?></h3>
+        <div class="cr-table-scroll">
         <table class="cr-history-table cr-diff-table">
             <thead>
-                <tr><th>Product</th><th class="num">Standing</th><th class="num">Daily</th><th>Change</th></tr>
+                <tr><th><?php echo $crT('customer_record.product'); ?></th><th class="num"><?php echo $crT('customer_record.col_standing'); ?></th><th class="num"><?php echo $crT('customer_record.col_daily'); ?></th><th><?php echo $crT('customer_record.col_change'); ?></th></tr>
             </thead>
             <tbody>
             <?php foreach ($ctx['diff_lines'] as $diff): ?>
@@ -981,11 +1073,11 @@ require_once __DIR__ . '/includes/nav.php';
                     <td class="diff">
                         <?php
                         if ($diff['kind'] === 'missing_on_daily') {
-                            echo 'Expected on standing, missing on daily';
+                            echo $crT('customer_record.diff_missing_today');
                         } elseif ($diff['kind'] === 'daily_only') {
-                            echo 'Daily only (not on standing)';
+                            echo $crT('customer_record.diff_daily_only');
                         } else {
-                            echo 'Quantity changed';
+                            echo $crT('customer_record.diff_qty');
                         }
                         ?>
                     </td>
@@ -993,39 +1085,40 @@ require_once __DIR__ . '/includes/nav.php';
             <?php endforeach; ?>
             </tbody>
         </table>
+        </div>
         <?php endif; ?>
 
         <div class="cr-route-row" style="margin-top:16px;">
             <div class="cr-route-box">
-                <h3>Recurring route (standing)</h3>
+                <h3><?php echo $crT('customer_record.route_standing'); ?></h3>
                 <?php if (!empty($ctx['standing_route']['driver_name'])): ?>
                     <div><strong><?php echo htmlspecialchars($ctx['standing_route']['driver_name']); ?></strong></div>
                     <?php if (!empty($ctx['standing_route']['route_order'])): ?>
-                    <div style="font-size:0.85rem;color:#5d5349;">Stop #<?php echo (int)$ctx['standing_route']['route_order']; ?> on <?php echo htmlspecialchars($record['day_name']); ?></div>
+                    <div style="font-size:0.85rem;color:#5d5349;"><?php echo $crT('customer_record.stop_on', ['num' => (int)$ctx['standing_route']['route_order'], 'day' => $crDayName]); ?></div>
                     <?php endif; ?>
                 <?php else: ?>
-                    <div class="cr-empty" style="padding:0;">No recurring driver for this weekday.</div>
+                    <div class="cr-empty" style="padding:0;"><?php echo $crT('customer_record.no_route_day'); ?></div>
                 <?php endif; ?>
             </div>
             <div class="cr-route-box">
-                <h3>Dated assignment (<?php echo date('M j', strtotime($selectedDate)); ?>)</h3>
+                <h3><?php echo $crT('customer_record.route_dated', ['date' => $crDate($selectedDate, 'short')]); ?></h3>
                 <?php if (!empty($ctx['dated_route']['driver_name'])): ?>
                     <div><strong><?php echo htmlspecialchars($ctx['dated_route']['driver_name']); ?></strong></div>
                     <?php if (!empty($ctx['dated_route']['route_order'])): ?>
-                    <div style="font-size:0.85rem;color:#5d5349;">Stop #<?php echo (int)$ctx['dated_route']['route_order']; ?></div>
+                    <div style="font-size:0.85rem;color:#5d5349;"><?php echo $crT('customer_record.stop', ['num' => (int)$ctx['dated_route']['route_order']]); ?></div>
                     <?php endif; ?>
                     <?php if (!empty($ctx['dated_route']['assignment_status'])): ?>
-                    <div style="font-size:0.85rem;color:#5d5349;">Status: <?php echo htmlspecialchars(ucwords(str_replace('_', ' ', $ctx['dated_route']['assignment_status']))); ?></div>
+                    <div style="font-size:0.85rem;color:#5d5349;"><?php echo $crT('customer_record.status_value', ['status' => $crStatus('route_summary.status_', $ctx['dated_route']['assignment_status'])]); ?></div>
                     <?php endif; ?>
                     <?php
                     $standingDriver = $ctx['standing_route']['driver_id'] ?? null;
                     $datedDriver = $ctx['dated_route']['driver_id'] ?? null;
                     if ($standingDriver && $datedDriver && (int)$standingDriver !== (int)$datedDriver):
                     ?>
-                    <div style="font-size:0.82rem;color:#b85d20;margin-top:4px;">Differs from recurring route</div>
+                    <div style="font-size:0.82rem;color:#b85d20;margin-top:4px;"><?php echo $crT('customer_record.route_differs'); ?></div>
                     <?php endif; ?>
                 <?php else: ?>
-                    <div class="cr-empty" style="padding:0;">No driver assigned for this date.</div>
+                    <div class="cr-empty" style="padding:0;"><?php echo $crT('customer_record.no_driver_date'); ?></div>
                 <?php endif; ?>
             </div>
         </div>
@@ -1034,12 +1127,12 @@ require_once __DIR__ . '/includes/nav.php';
         <div class="cr-actions">
             <a class="cr-btn cr-btn-primary"
                href="daily_orders.php?date=<?php echo htmlspecialchars($selectedDate); ?>&amp;customer=<?php echo $customerNameEnc; ?>&amp;view=edit">
-                View in Daily Orders
+                <?php echo $crT('customer_record.view_daily'); ?>
             </a>
             <?php if ($ctx['daily_order_id']): ?>
             <a class="cr-btn cr-btn-secondary"
                href="billing_center.php?panel=invoices&amp;customer_id=<?php echo $customerId; ?>&amp;range=custom&amp;start_date=<?php echo htmlspecialchars($selectedDate); ?>&amp;end_date=<?php echo htmlspecialchars($selectedDate); ?>">
-                View in Billing Center
+                <?php echo $crT('customer_record.view_billing'); ?>
             </a>
             <a class="cr-btn cr-btn-secondary"
                href="customer_invoice.php?daily_order_id=<?php echo (int)$ctx['daily_order_id']; ?>"
@@ -1049,12 +1142,12 @@ require_once __DIR__ . '/includes/nav.php';
             <?php endif; ?>
             <a class="cr-btn cr-btn-ghost"
                href="driver_assignment.php?date=<?php echo htmlspecialchars($selectedDate); ?>">
-                Driver assignment
+                <?php echo $crT('customer_record.driver_assignment'); ?>
             </a>
             <?php if (!empty($cust['zone'])): ?>
             <a class="cr-btn cr-btn-ghost"
                href="daily_orders.php?date=<?php echo htmlspecialchars($selectedDate); ?>&amp;zone=<?php echo $zoneEnc; ?>">
-                Daily orders in zone
+                <?php echo $crT('customer_record.daily_in_zone'); ?>
             </a>
             <?php endif; ?>
         </div>
@@ -1070,13 +1163,13 @@ require_once __DIR__ . '/includes/nav.php';
         ]);
     ?>
     <div class="cr-card">
-        <h2>Operational timeline</h2>
+        <h2><?php echo $crT('customer_record.timeline_title'); ?></h2>
         <?php if ($timelinePreview): ?>
         <ul style="list-style:none;margin:0;padding:0;">
             <?php foreach ($timelinePreview as $tlEntry): ?>
             <li style="padding:10px 0;border-bottom:1px solid #eee6d7;">
                 <strong><?= htmlspecialchars(bakery_operational_format_time($tlEntry['occurred_at'])) ?></strong>
-                <?= htmlspecialchars(date('M j', strtotime($tlEntry['occurred_at']))) ?>
+                <?= htmlspecialchars($crDate($tlEntry['occurred_at'], 'short')) ?>
                 - <?= htmlspecialchars($tlEntry['summary']) ?>
                 <?php if (!empty($tlEntry['detail_lines'])): ?>
                 <div style="font-size:0.85rem;color:#8d7c6e;margin-top:4px;">
@@ -1087,29 +1180,30 @@ require_once __DIR__ . '/includes/nav.php';
             <?php endforeach; ?>
         </ul>
         <?php else: ?>
-        <p class="cr-empty">No timeline events recorded for this customer yet.</p>
+        <p class="cr-empty"><?php echo $crT('customer_record.timeline_empty'); ?></p>
         <?php endif; ?>
         <div class="cr-actions" style="margin-top:12px;">
             <a class="cr-btn cr-btn-ghost"
                href="operational_timeline.php?context=customer&amp;customer_id=<?= $customerId ?>">
-                Full customer timeline
+                <?php echo $crT('customer_record.timeline_full'); ?>
             </a>
         </div>
     </div>
     <?php endif; ?>
 
     <div class="cr-card">
-        <h2>Recent operational history</h2>
+        <h2><?php echo $crT('customer_record.history_title'); ?></h2>
         <?php if ($record['recent_orders']): ?>
+        <div class="cr-table-scroll">
         <table class="cr-history-table">
             <thead>
                 <tr>
-                    <th>Date</th>
-                    <th>Status</th>
-                    <th class="num">Ordered</th>
-                    <th class="num">Delivered</th>
+                    <th><?php echo $crT('common.date'); ?></th>
+                    <th><?php echo $crT('common.status'); ?></th>
+                    <th class="num"><?php echo $crT('customer_record.ordered'); ?></th>
+                    <th class="num"><?php echo $crT('customer_record.delivered'); ?></th>
                     <?php if (!$salesLookup): ?>
-                    <th class="num">Amount</th>
+                    <th class="num"><?php echo $crT('customer_record.amount'); ?></th>
                     <th></th>
                     <?php endif; ?>
                 </tr>
@@ -1119,10 +1213,10 @@ require_once __DIR__ . '/includes/nav.php';
                 <tr>
                     <td>
                         <a href="<?php echo htmlspecialchars(bakery_customer_record_url($customerId, $order['order_date'])); ?>">
-                            <?php echo date('M j, Y', strtotime($order['order_date'])); ?>
+                            <?php echo htmlspecialchars($crDate($order['order_date'], 'medium')); ?>
                         </a>
                     </td>
-                    <td><?php echo htmlspecialchars(ucwords(str_replace('_', ' ', (string)$order['status']))); ?></td>
+                    <td><?php echo htmlspecialchars($crStatus('customer_record.order_status_', $order['status'])); ?></td>
                     <td class="num"><?php echo (int)$order['ordered_units']; ?></td>
                     <td class="num">
                         <?php if ($order['delivery_confirmed_at']): ?>
@@ -1141,12 +1235,12 @@ require_once __DIR__ . '/includes/nav.php';
                     <td>
                         <a class="cr-btn cr-btn-ghost" style="padding:4px 8px;font-size:0.78rem;"
                            href="daily_orders.php?date=<?php echo htmlspecialchars($order['order_date']); ?>&amp;customer=<?php echo $customerNameEnc; ?>">
-                            Daily order
+                            <?php echo $crT('customer_record.daily_order_link'); ?>
                         </a>
                         <?php if ($order['delivery_confirmed_at']): ?>
                         <a class="cr-btn cr-btn-ghost" style="padding:4px 8px;font-size:0.78rem;"
                            href="billing_center.php?panel=invoices&amp;customer_id=<?php echo $customerId; ?>&amp;range=custom&amp;start_date=<?php echo htmlspecialchars($order['order_date']); ?>&amp;end_date=<?php echo htmlspecialchars($order['order_date']); ?>">
-                            Billing
+                            <?php echo $crT('customer_record.billing_link'); ?>
                         </a>
                         <?php endif; ?>
                     </td>
@@ -1155,21 +1249,22 @@ require_once __DIR__ . '/includes/nav.php';
             <?php endforeach; ?>
             </tbody>
         </table>
+        </div>
         <?php if (!$salesLookup): ?>
         <div class="cr-actions">
             <a class="cr-btn cr-btn-ghost"
                href="billing_center.php?panel=customer&amp;customer_id=<?php echo $customerId; ?>&amp;start_date=<?php echo urlencode(date('Y-m-01')); ?>&amp;end_date=<?php echo urlencode(date('Y-m-d')); ?>">
-                Customer billing account
+                <?php echo $crT('customer_record.billing_account'); ?>
             </a>
             <a class="cr-btn cr-btn-ghost"
                href="billing_center.php?panel=invoices&amp;customer_id=<?php echo $customerId; ?>&amp;range=month">
-                All invoices this month
+                <?php echo $crT('customer_record.invoices_month'); ?>
             </a>
-            <a class="cr-btn cr-btn-ghost" href="daily_orders.php">Daily Orders</a>
+            <a class="cr-btn cr-btn-ghost" href="daily_orders.php"><?php echo $crT('customer_record.daily_orders'); ?></a>
         </div>
         <?php endif; ?>
         <?php else: ?>
-        <p class="cr-empty">No daily orders on record for this customer yet.</p>
+        <p class="cr-empty"><?php echo $crT('customer_record.history_empty'); ?></p>
         <?php endif; ?>
     </div>
 
@@ -1219,4 +1314,17 @@ require_once __DIR__ . '/includes/nav.php';
 })();
 </script>
 
-<?php require_once __DIR__ . '/includes/footer.php'; ?>
+<?php
+if ($crModeFilter) {
+    $crBody = (string)ob_get_clean();
+    $crFiltered = preg_replace_callback('~<a\b([^>]*)>(.*?)</a>~s', static function (array $m): string {
+        if (!preg_match('~\bhref\s*=\s*"([^"]*)"~i', $m[1], $hm)
+            || bakery_admin_workspace_mode_allows_href(html_entity_decode($hm[1], ENT_QUOTES, 'UTF-8'))) {
+            return $m[0];
+        }
+        return preg_match('~\bclass\s*=\s*"[^"]*\bcr-btn\b~', $m[1]) ? '' : '<span>' . $m[2] . '</span>';
+    }, $crBody);
+    echo is_string($crFiltered) ? $crFiltered : $crBody;
+}
+require_once __DIR__ . '/includes/footer.php';
+?>

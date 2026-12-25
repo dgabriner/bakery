@@ -210,7 +210,12 @@
     cursor: pointer;
 }
 
-.gps-activity-item:hover,
+.gps-activity-item:hover {
+    border-color: #42996b;
+    background: #f1faf5;
+    outline: none;
+}
+
 .gps-activity-item:focus-visible {
     border-color: #42996b;
     background: #f1faf5;
@@ -694,12 +699,20 @@ body.pickup-sheet-open {
 
 .pickup-sheet-root {
     position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     z-index: 12000;
 }
 
 .pickup-sheet-backdrop {
     position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     border: 0;
     padding: 0;
@@ -1201,6 +1214,10 @@ body.pickup-sheet-open {
     display: none;
     position: fixed;
     z-index: 2000;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     background: rgba(0, 0, 0, 0.9);
     align-items: center;
@@ -1277,6 +1294,10 @@ body.pickup-sheet-open {
 .stop-detail-modal {
     display: none;
     position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     z-index: 1500;
     align-items: flex-end;
@@ -1285,6 +1306,10 @@ body.pickup-sheet-open {
 
 .stop-detail-backdrop {
     position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     background: rgba(12, 24, 34, 0.45);
 }
@@ -1687,5 +1712,63 @@ body.pickup-sheet-open {
         width: 48px;
         height: 44px;
         font-size: 20px;
+    }
+}
+
+/* "Close routes from Today → Routes" pointer. manager_phone.css holds the
+   same rule but is not loaded here, so the hint showed unstyled on every
+   screen. It shows only on a phone; the page itself stays usable there. */
+.manager-desktop-only-hint {
+    display: none;
+}
+
+@media (max-width: 720px) {
+    .manager-desktop-only-hint {
+        display: block;
+        margin: 0.75rem 0.75rem 0;
+        padding: 0.85rem 1rem;
+        border-radius: 12px;
+        background: #fff8de;
+        border: 1px solid #f0d7a3;
+        color: #6b4735;
+        font-weight: 650;
+    }
+
+    .manager-desktop-only-hint a {
+        display: flex;
+        align-items: center;
+        width: -webkit-fit-content;
+        width: fit-content;
+        min-height: 44px;
+        font-weight: 750;
+    }
+}
+
+/* Phone: thumb-size driver filters, and the delivery list before the
+   long pickup manifest (the manifest moves below the routes). */
+@media (max-width: 768px) {
+    .driver-checkbox {
+        min-height: 44px;
+    }
+
+    .driver-checkbox input[type="checkbox"] {
+        width: 22px;
+        height: 22px;
+        flex: 0 0 auto;
+    }
+
+    .route-manager-page {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .route-manager-page > * {
+        min-width: 0;
+    }
+
+    .route-manager-page > .pickup-board,
+    .route-manager-page > .gps-activity-panel,
+    .route-manager-page > .driver-legend {
+        order: 1;
     }
 }

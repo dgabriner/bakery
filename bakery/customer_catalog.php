@@ -99,7 +99,7 @@ $catalogI18n = [
     .cat-name { display: block; font-size: .98rem; font-weight: 700; line-height: 1.2; margin-bottom: 4px; }
     .cat-price { color: var(--terracotta); font-size: .88rem; font-weight: 600; }
     .cat-empty { color: var(--muted); padding: 30px 0; text-align: center; }
-    .sheet-backdrop { align-items: flex-end; background: rgba(55, 36, 27, .5); display: none; inset: 0; justify-content: center; position: fixed; z-index: 60; }
+    .sheet-backdrop { align-items: flex-end; background: rgba(55, 36, 27, .5); display: none; top: 0; right: 0; bottom: 0; left: 0; inset: 0; justify-content: center; position: fixed; z-index: 60; }
     .sheet-backdrop.is-open { display: flex; }
     .sheet { background: #fff; border-radius: 18px 18px 0 0; max-height: 94vh; overflow: auto; padding-bottom: calc(18px + var(--safe-b)); width: 100%; }
     .sheet-photo { aspect-ratio: 4 / 3; background: #f5ece5; display: block; object-fit: cover; width: 100%; }

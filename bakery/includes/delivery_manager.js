@@ -234,12 +234,15 @@
   function setupTodayLive(page) {
     var board = page.querySelector('[data-dm-dispatch]');
     if (!board) {
+      // Suggestions shows "Refreshing suggestions…" too, with no dispatch board.
+      if (page.querySelector('[data-dm-refreshing]')) {
+        refreshInBackground(page, '');
+      }
       return;
     }
     var jsonUrl = board.getAttribute('data-dm-json') || '';
     var csrf = board.getAttribute('data-dm-csrf') || '';
     var stamp = page.querySelector('[data-dm-updated]');
-    var refreshing = page.querySelector('[data-dm-refreshing]');
     var fetchedAt = Date.now();
     var pollTimer = null;
     var ageTimer = null;
@@ -358,34 +361,62 @@
     });
 
     if (board.getAttribute('data-dm-needs-refresh') === '1') {
-      var body = new FormData();
-      body.append('csrf_token', csrf);
-      body.append('action', 'refresh_background');
-      body.append('view', 'today');
-      fetch(window.location.pathname, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { Accept: 'application/json', 'X-CSRF-Token': csrf },
-        body: body
-      }).then(function (response) { return response.json(); })
-        .then(function (payload) {
-          if (refreshing && payload && payload.ok) {
-            refreshing.hidden = true;
-          }
-          if (payload && payload.ok && typeof payload.open === 'number') {
-            var badge = page.querySelector('.dm-tab__count');
-            if (badge) {
-              badge.textContent = String(payload.open);
-              badge.hidden = payload.open <= 0;
-            }
-          }
-        })
-        .catch(function () { /* The Refresh button still works. */ });
+      refreshInBackground(page, csrf);
     }
 
     if (!document.hidden) {
       startPoll();
     }
+  }
+
+  /* Refresh suggestions once after the page opens. "Refreshing suggestions…"
+     always clears: when another refresh holds the lock it says so, and when
+     the call fails the Refresh button still works. */
+  function refreshInBackground(page, csrf) {
+    var refreshing = page.querySelector('[data-dm-refreshing]');
+    if (!csrf) {
+      var field = page.querySelector('input[name="csrf_token"]');
+      csrf = field ? field.value : '';
+    }
+    if (!csrf || typeof window.fetch !== 'function' || typeof window.FormData !== 'function') {
+      if (refreshing) {
+        refreshing.hidden = true;
+      }
+      return;
+    }
+    var body = new FormData();
+    body.append('csrf_token', csrf);
+    body.append('action', 'refresh_background');
+    body.append('view', 'today');
+    fetch(window.location.pathname, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json', 'X-CSRF-Token': csrf },
+      body: body
+    }).then(function (response) { return response.json(); })
+      .then(function (payload) {
+        if (refreshing) {
+          var lockedText = refreshing.getAttribute('data-dm-locked-text') || '';
+          if (payload && payload.locked && lockedText !== '') {
+            refreshing.textContent = lockedText;
+          } else {
+            refreshing.hidden = true;
+          }
+        }
+        if (payload && payload.ok && typeof payload.open === 'number') {
+          var badge = page.querySelector('.dm-tab__count');
+          if (badge) {
+            badge.textContent = String(payload.open);
+            badge.hidden = payload.open <= 0;
+          }
+        }
+      })
+      .catch(function () {
+        /* The Refresh button still works. */
+        if (refreshing) {
+          refreshing.hidden = true;
+        }
+      });
   }
 
   if (document.readyState === 'loading') {

@@ -604,6 +604,8 @@ t_assert(strpos($headerSrc, 'bakery_admin_leave_driver_view_label') !== false, '
 $navSrc = (string)file_get_contents($root . '/includes/nav.php');
 t_assert(strpos($navSrc, 'bakery_admin_leave_driver_view_label') !== false, 'the driver bar offers Leave driver view');
 t_assert(strpos($navSrc, 'role.driving_as_nav') === false, 'the admin menu no longer keeps Driving as after the route');
+$loginSrc = (string)file_get_contents($root . '/login.php');
+t_assert(strpos($loginSrc, 'bakery_login_next_allowed_for_role') !== false && strpos($loginSrc, '$wantsDefaultHome ||') !== false, 'a focused role keeps a next= page it may open after login (F107)');
 
 echo "=== Baker role ===\n";
 bakery_logout();

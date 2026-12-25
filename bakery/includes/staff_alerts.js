@@ -56,7 +56,11 @@
 
       var titleText = item.title || '';
       if (item.count !== null && item.count !== undefined && item.count !== '') {
-        titleText += ' (' + item.count + ')';
+        // Some catalog titles already end in "(:count)". Do not print it twice.
+        var countSuffix = '(' + item.count + ')';
+        if (titleText.indexOf(countSuffix) === -1) {
+          titleText += ' ' + countSuffix;
+        }
       }
       var body = el('div', 'bakery-nav__alerts-copy');
       body.appendChild(el('span', 'bakery-nav__alerts-item-title', titleText));

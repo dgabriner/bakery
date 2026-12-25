@@ -312,9 +312,35 @@ function bakery_demand_scheduler_board_status(PDO $db, ?DateTimeImmutable $now =
     ];
 }
 
+/**
+ * Pacific run time for a person to read. Spanish screens get
+ * "24 de diciembre de 2026, 1:44 p. m. PST"; English keeps bakery_cron_format_pt().
+ */
+function bakery_cron_format_pt_display(?string $iso): string
+{
+    $raw = trim((string)$iso);
+    if ($raw === '') {
+        return '';
+    }
+    if (!function_exists('bakery_locale') || bakery_locale() !== 'es' || !function_exists('bakery_localized_date_label')) {
+        return bakery_cron_format_pt($raw);
+    }
+    try {
+        $at = (new DateTimeImmutable($raw))->setTimezone(bakery_cron_timezone());
+    } catch (Throwable $e) {
+        return '';
+    }
+    $meridiem = $at->format('A') === 'AM' ? 'a. m.' : 'p. m.';
+    return bakery_localized_date_label($at, true) . ', ' . $at->format('g:i') . ' ' . $meridiem . ' ' . $at->format('T');
+}
+
 function bakery_demand_scheduler_status_line(array $status): string
 {
     $when = trim((string)($status['last_run_pt'] ?? ''));
+    $localized = bakery_cron_format_pt_display(isset($status['last_run_at']) ? (string)$status['last_run_at'] : '');
+    if ($when !== '' && $localized !== '') {
+        $when = $localized;
+    }
     if ($when !== '') {
         return function_exists('bakery_t')
             ? bakery_t('dashboard.cron_overnight_last_run', ['when' => $when])

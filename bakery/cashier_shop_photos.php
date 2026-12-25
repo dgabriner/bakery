@@ -7,7 +7,7 @@ require_once __DIR__ . '/includes/shop_photo_handler.php';
 
 bakery_require_role(['cashier', 'manager', 'administrator']);
 
-$page_title = 'Shop Photos';
+$page_title = bakery_t('shop_photos.title');
 $photosEnabled = table_exists($db, 'shop_photos');
 $handler = new ShopPhotoHandler();
 $today = date('Y-m-d');

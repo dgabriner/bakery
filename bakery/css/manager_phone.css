@@ -334,6 +334,10 @@ body.workspace-manager {
 
 .manager-phone-sheet {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 1200;
   display: flex;
@@ -343,6 +347,10 @@ body.workspace-manager {
 
 .manager-phone-sheet__backdrop {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   background: rgba(12, 24, 34, 0.5);
 }
@@ -362,6 +370,18 @@ body.workspace-manager {
 .manager-phone-sheet__close {
   justify-self: end;
   font-weight: 750;
+}
+
+/* The link only, not the route closeout form that shares the class. */
+a.manager-phone-sheet__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  margin: -0.5rem -0.5rem 0 0;
+  box-sizing: border-box;
 }
 
 .manager-phone-sheet__form,
@@ -670,6 +690,17 @@ body.workspace-manager {
 .manager-phone__prefs-table input[type="checkbox"] {
   width: 24px;
   height: 24px;
+  margin: 0;
+}
+
+/* The whole 44px cell area toggles the checkbox. */
+.manager-phone__prefs-hit {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 44px;
+  min-height: 44px;
+  cursor: pointer;
 }
 
 .manager-phone__prefs-form select {

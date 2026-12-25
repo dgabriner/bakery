@@ -175,18 +175,37 @@ require_once 'includes/nav.php';
 }
 
 .action-card {
+    display: block;
     background: white;
     padding: 25px;
     border-radius: 12px;
     box-shadow: 0 4px 15px rgba(0,0,0,0.05);
     transition: all 0.3s ease;
     border: 2px solid transparent;
+    color: inherit;
+    text-decoration: none;
+    -webkit-tap-highlight-color: rgba(40, 165, 98, 0.15);
 }
 
-.action-card:hover {
-    transform: translateY(-3px);
-    border-color: #0081ea;
-    box-shadow: 0 8px 25px rgba(0, 129, 234, 0.15);
+/* Each card calls the office. Hover lift only where a mouse can hover:
+   on a phone the hover look stuck after a tap. */
+@media (hover: hover) {
+    .action-card:hover {
+        transform: translateY(-3px);
+        border-color: #28a562;
+        box-shadow: 0 8px 25px rgba(40, 165, 98, 0.15);
+    }
+}
+
+.action-card:active {
+    border-color: #28a562;
+}
+
+.action-card-call {
+    display: inline-block;
+    margin-top: 10px;
+    color: #1d7f4a;
+    font-weight: 700;
 }
 
 .action-card h4 {
@@ -491,6 +510,11 @@ require_once 'includes/nav.php';
     <div class="page-header">
         <h1>📞 <?php bakery_te('page.call_headquarters'); ?></h1>
         <p><?php bakery_te('hq.lead'); ?></p>
+        <?php
+        // Browser video/voice rooms are not watched by the office, so a
+        // driver who started one waited for nobody. Staff keep them.
+        $hqShowWebCalls = bakery_user_has_role(['administrator', 'manager']);
+        ?>
         <?php if (bakery_user_has_role('administrator')): ?>
         <button type="button" id="hqDebugBtn" onclick="testFunction()" style="background: #f79758; color: white; border: none; padding: 8px 16px; border-radius: 4px; margin: 10px 0; cursor: pointer; font-size: 0.9rem;">
             <?php bakery_te('hq.debug_test'); ?>
@@ -509,6 +533,7 @@ require_once 'includes/nav.php';
                     <span><?php bakery_te('hq.phone_call'); ?></span>
                 </a>
                 
+                <?php if ($hqShowWebCalls): ?>
                 <button onclick="startVideoCall()" class="call-button video-call" id="videoCallBtn">
                     <span class="call-icon">📹</span>
                     <span><?php bakery_te('hq.video_call'); ?></span>
@@ -518,16 +543,18 @@ require_once 'includes/nav.php';
                     <span class="call-icon">🎤</span>
                     <span><?php bakery_te('hq.voice_call'); ?></span>
                 </button>
+                <?php endif; ?>
             </div>
         </div>
         
         <div class="device-note">
             <strong><?php bakery_te('hq.call_options'); ?></strong><br>
-            • <strong><?php bakery_te('hq.phone_call'); ?>:</strong> <?php bakery_te('hq.phone_call_help'); ?><br>
+            • <strong><?php bakery_te('hq.phone_call'); ?>:</strong> <?php bakery_te('hq.phone_call_help'); ?><?php if ($hqShowWebCalls): ?><br>
             • <strong><?php bakery_te('hq.video_call'); ?>:</strong> <?php bakery_te('hq.video_call_help'); ?><br>
-            • <strong><?php bakery_te('hq.voice_call'); ?>:</strong> <?php bakery_te('hq.voice_call_help'); ?>
+            • <strong><?php bakery_te('hq.voice_call'); ?>:</strong> <?php bakery_te('hq.voice_call_help'); ?><?php endif; ?>
         </div>
         
+        <?php if ($hqShowWebCalls): ?>
         <div class="webrtc-setup">
             <h4><?php bakery_te('hq.browser_title'); ?></h4>
             <p><strong><?php bakery_te('hq.browser_lead'); ?></strong></p>
@@ -551,6 +578,7 @@ require_once 'includes/nav.php';
             
             <p><?php bakery_te('hq.browser_benefits'); ?></p>
         </div>
+        <?php endif; ?>
     </div>
     
     <div class="contact-info">
@@ -570,25 +598,29 @@ require_once 'includes/nav.php';
     </div>
     
     <div class="quick-actions">
-        <div class="action-card">
+        <a class="action-card" href="tel:+14155091210">
             <h4><?php bakery_te('hq.card_emergency_title'); ?></h4>
             <p><?php bakery_te('hq.card_emergency_body'); ?></p>
-        </div>
+            <span class="action-card-call">&#128222; <?php bakery_te('hq.phone_call'); ?></span>
+        </a>
         
-        <div class="action-card">
+        <a class="action-card" href="tel:+14155091210">
             <h4><?php bakery_te('hq.card_support_title'); ?></h4>
             <p><?php bakery_te('hq.card_support_body'); ?></p>
-        </div>
+            <span class="action-card-call">&#128222; <?php bakery_te('hq.phone_call'); ?></span>
+        </a>
         
-        <div class="action-card">
+        <a class="action-card" href="tel:+14155091210">
             <h4><?php bakery_te('hq.card_reporting_title'); ?></h4>
             <p><?php bakery_te('hq.card_reporting_body'); ?></p>
-        </div>
+            <span class="action-card-call">&#128222; <?php bakery_te('hq.phone_call'); ?></span>
+        </a>
         
-        <div class="action-card">
+        <a class="action-card" href="tel:+14155091210">
             <h4><?php bakery_te('hq.card_admin_title'); ?></h4>
             <p><?php bakery_te('hq.card_admin_body'); ?></p>
-        </div>
+            <span class="action-card-call">&#128222; <?php bakery_te('hq.phone_call'); ?></span>
+        </a>
     </div>
 </div>
 
@@ -719,8 +751,6 @@ document.addEventListener('DOMContentLoaded', function() {
             e.preventDefault();
             startVideoCall();
         });
-    } else {
-        console.error('Video call button not found');
     }
     
     if (voiceBtn) {
@@ -730,8 +760,6 @@ document.addEventListener('DOMContentLoaded', function() {
             e.preventDefault();
             startVoiceCall();
         });
-    } else {
-        console.error('Voice call button not found');
     }
 });
 

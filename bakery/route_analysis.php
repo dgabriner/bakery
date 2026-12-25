@@ -10,7 +10,7 @@ if ($user && bakery_is_driver_route_role($user['role_slug'] ?? '')) {
     exit;
 }
 
-$page_title = 'Route Analysis';
+$page_title = bakery_t('route_analysis.title');
 $today = date('Y-m-d');
 $dateRaw = (string)($_GET['date'] ?? $today);
 $dateObject = DateTimeImmutable::createFromFormat('!Y-m-d', $dateRaw);
@@ -29,11 +29,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $customerId = max(0, (int)($_POST['customer_id'] ?? 0));
         $minutes = max(0, (int)($_POST['delivery_time'] ?? 0));
         if ($customerId < 1 || $minutes < 1 || $minutes > 120) {
-            throw new RuntimeException('Choose a default stop time between 1 and 120 minutes.');
+            throw new RuntimeException(bakery_t('route_analysis.time_range'));
         }
         $stmt = $db->prepare('UPDATE customers SET delivery_time = ? WHERE id = ?');
         $stmt->execute([$minutes, $customerId]);
-        $flash = 'Default stop time updated.';
+        $flash = bakery_t('route_analysis.time_saved');
         $selectedDate = $postDate;
         $_GET['driver_id'] = $postDriverId;
     } catch (Throwable $e) {
@@ -111,6 +111,19 @@ unset($stop);
 $avgLoad = $stats['timed_count'] ? (int)round($stats['timed_total'] / $stats['timed_count']) : null;
 $selectedDriverName = '';
 foreach ($drivers as $driver) if ((int)$driver['id'] === $selectedDriverId) $selectedDriverName = $driver['name'];
+$minutesLabel = static function (int $minutes): string {
+    return bakery_t('route_analysis.minutes', ['count' => $minutes]);
+};
+// "Thursday, December 24, 2026" in English, "Jueves 24 de diciembre de 2026" in Spanish.
+$selectedDay = new DateTimeImmutable($selectedDate);
+if (function_exists('bakery_locale') && bakery_locale() === 'es') {
+    $selectedDayLabel = bakery_localized_date_label($selectedDay, true, true);
+    $selectedDayLabel = function_exists('mb_strtoupper')
+        ? mb_strtoupper(mb_substr($selectedDayLabel, 0, 1, 'UTF-8'), 'UTF-8') . mb_substr($selectedDayLabel, 1, null, 'UTF-8')
+        : ucfirst($selectedDayLabel);
+} else {
+    $selectedDayLabel = $selectedDay->format('l, F j, Y');
+}
 
 require_once 'includes/header.php';
 require_once 'includes/nav.php';
@@ -118,39 +131,40 @@ require_once 'includes/nav.php';
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/route_analysis.css'); ?>">
 <main class="route-analysis">
   <header class="ra-header">
-    <div><p class="ra-eyebrow">Delivery intelligence</p><h1>Route Analysis</h1><p>Use the first and second delivery photos to see how long each store took to load, then decide whether its default stop time should change.</p></div>
+    <div><p class="ra-eyebrow"><?php bakery_te('route_analysis.eyebrow'); ?></p><h1><?php bakery_te('route_analysis.title'); ?></h1><p><?php bakery_te('route_analysis.lead'); ?></p></div>
     <form class="ra-filter" method="get" action="">
-      <label><span>Date</span><input type="date" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>"></label>
-      <label><span>Driver</span><select name="driver_id"<?php echo $drivers ? '' : ' disabled'; ?>><?php foreach ($drivers as $driver): ?><option value="<?php echo (int)$driver['id']; ?>"<?php echo (int)$driver['id'] === $selectedDriverId ? ' selected' : ''; ?>><?php echo htmlspecialchars($driver['name']); ?></option><?php endforeach; ?></select></label>
-      <button type="submit">View route</button>
+      <label><span><?php bakery_te('common.date'); ?></span><input type="date" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>"></label>
+      <label><span><?php bakery_te('route_health.col_driver'); ?></span><select name="driver_id"<?php echo $drivers ? '' : ' disabled'; ?>><?php foreach ($drivers as $driver): ?><option value="<?php echo (int)$driver['id']; ?>"<?php echo (int)$driver['id'] === $selectedDriverId ? ' selected' : ''; ?>><?php echo htmlspecialchars($driver['name']); ?></option><?php endforeach; ?></select></label>
+      <button type="submit"><?php bakery_te('route_analysis.view_route'); ?></button>
     </form>
   </header>
   <?php if ($flash): ?><div class="ra-alert ra-alert--<?php echo $flashType; ?>" role="alert"><?php echo htmlspecialchars($flash); ?></div><?php endif; ?>
   <?php if (!$drivers): ?>
-    <section class="ra-empty"><h2>No route on this date</h2><p>Choose another day with assigned deliveries to review its route.</p></section>
+    <section class="ra-empty"><h2><?php bakery_te('route_analysis.empty_title'); ?></h2><p><?php bakery_te('route_analysis.empty_body'); ?></p></section>
   <?php else: ?>
-    <section class="ra-context" aria-label="Route being analyzed"><strong><?php echo htmlspecialchars($selectedDriverName); ?></strong><span><?php echo htmlspecialchars(date('l, F j, Y', strtotime($selectedDate))); ?></span><span><?php echo $stats['stops']; ?> planned stops</span></section>
-    <section class="ra-summary" aria-label="Route summary">
-      <div><span>Completed</span><strong><?php echo $stats['completed']; ?>/<?php echo $stats['stops']; ?></strong><small>stops delivered</small></div>
-      <div><span>Average load time</span><strong><?php echo $avgLoad !== null ? $avgLoad . ' min' : '-'; ?></strong><small>first photo to second photo</small></div>
-      <div><span>Stops timed</span><strong><?php echo $stats['timed_count']; ?>/<?php echo $stats['stops']; ?></strong><small>at least two photos recorded</small></div>
-      <div><span>Need second photo</span><strong><?php echo max(0, $stats['stops'] - $stats['second_photo_count']); ?></strong><small>stops without a photo pair</small></div>
+    <section class="ra-context" aria-label="<?php bakery_te('route_analysis.context_label'); ?>"><strong><?php echo htmlspecialchars($selectedDriverName); ?></strong><span><?php echo htmlspecialchars($selectedDayLabel); ?></span><span><?php echo htmlspecialchars(bakery_t_count('route_analysis.planned_one', 'route_analysis.planned_many', (int)$stats['stops'])); ?></span></section>
+    <section class="ra-summary" aria-label="<?php bakery_te('route_analysis.summary_label'); ?>">
+      <div><span><?php bakery_te('route_analysis.completed'); ?></span><strong><?php echo $stats['completed']; ?>/<?php echo $stats['stops']; ?></strong><small><?php bakery_te('route_analysis.completed_help'); ?></small></div>
+      <div><span><?php bakery_te('route_analysis.avg_load'); ?></span><strong><?php echo $avgLoad !== null ? htmlspecialchars($minutesLabel($avgLoad)) : '-'; ?></strong><small><?php bakery_te('route_analysis.avg_load_help'); ?></small></div>
+      <div><span><?php bakery_te('route_analysis.timed'); ?></span><strong><?php echo $stats['timed_count']; ?>/<?php echo $stats['stops']; ?></strong><small><?php bakery_te('route_analysis.timed_help'); ?></small></div>
+      <div><span><?php bakery_te('route_analysis.need_second'); ?></span><strong><?php echo max(0, $stats['stops'] - $stats['second_photo_count']); ?></strong><small><?php bakery_te('route_analysis.need_second_help'); ?></small></div>
     </section>
-    <?php if (!$photosAvailable): ?><div class="ra-note">Photo timing is unavailable because the delivery-photo table is not installed.</div>
-    <?php elseif ($stats['timed_count'] === 0): ?><div class="ra-note">This route has no photo pairs yet. Load time appears as soon as a stop has a first and second delivery photo.</div><?php endif; ?>
+    <?php if (!$photosAvailable): ?><div class="ra-note"><?php bakery_te('route_analysis.no_photo_table'); ?></div>
+    <?php elseif ($stats['timed_count'] === 0): ?><div class="ra-note"><?php bakery_te('route_analysis.no_pairs'); ?></div><?php endif; ?>
     <section class="ra-section">
-      <div class="ra-section-head"><div><p class="ra-eyebrow">Stop-by-stop replay</p><h2>Photo-timed loading</h2></div><p>The first two photos at each stop define its observed load time. The suggested default rounds that time up to the next five minutes.</p></div>
+      <div class="ra-section-head"><div><p class="ra-eyebrow"><?php bakery_te('route_analysis.replay_eyebrow'); ?></p><h2><?php bakery_te('route_analysis.replay_title'); ?></h2></div><p><?php bakery_te('route_analysis.replay_help'); ?></p></div>
       <div class="ra-table-wrap"><table class="ra-table">
-        <thead><tr><th>Stop</th><th>First photo</th><th>Second photo</th><th>Load time</th><th>Default time</th></tr></thead>
+        <thead><tr><th><?php bakery_te('route_analysis.col_stop'); ?></th><th><?php bakery_te('route_analysis.col_first'); ?></th><th><?php bakery_te('route_analysis.col_second'); ?></th><th><?php bakery_te('route_analysis.col_load'); ?></th><th><?php bakery_te('route_analysis.col_default'); ?></th></tr></thead>
         <tbody><?php foreach ($stops as $stop):
-          $suggested = $stop['load_minutes'] !== null ? (int)(ceil($stop['load_minutes'] / 5) * 5) : null;
+          // At least 5: two photos 0 minutes apart would offer "Use 0 min", and the save takes only 1-120.
+          $suggested = $stop['load_minutes'] !== null ? min(120, max(5, (int)(ceil($stop['load_minutes'] / 5) * 5))) : null;
           $shouldSuggest = $suggested !== null && $suggested !== (int)$stop['default_minutes'];
         ?><tr>
           <td><span class="ra-stop-num">#<?php echo (int)$stop['route_order']; ?></span><strong><?php echo htmlspecialchars($stop['customer_name']); ?></strong><?php if ($stop['zone']): ?><small><?php echo htmlspecialchars($stop['zone']); ?></small><?php endif; ?></td>
-          <td><strong><?php echo route_analysis_datetime($stop['first_photo_at']); ?></strong><small><?php echo $stop['first_photo_at'] ? htmlspecialchars((string)$stop['first_photo_type']) . ' · photo 1 of ' . $stop['photo_count'] : 'not taken'; ?></small></td>
-          <td><strong><?php echo route_analysis_datetime($stop['second_photo_at']); ?></strong><small><?php echo $stop['second_photo_at'] ? htmlspecialchars((string)$stop['second_photo_type']) . ' · photo 2' : 'not taken'; ?></small></td>
-          <td><strong><?php echo $stop['load_minutes'] !== null ? $stop['load_minutes'] . ' min' : '-'; ?></strong><small><?php echo $stop['load_minutes'] !== null ? 'between photos' : 'needs two photos'; ?></small></td>
-          <td><div class="ra-default"><strong><?php echo (int)$stop['default_minutes']; ?> min</strong><?php if ($shouldSuggest): ?><span>Observed: <?php echo $suggested; ?> min</span><form method="post" action=""><input type="hidden" name="action" value="update_default_time"><?php echo bakery_csrf_field(); ?><input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>"><input type="hidden" name="driver_id" value="<?php echo $selectedDriverId; ?>"><input type="hidden" name="customer_id" value="<?php echo (int)$stop['customer_id']; ?>"><input type="hidden" name="delivery_time" value="<?php echo $suggested; ?>"><button type="submit">Use <?php echo $suggested; ?> min</button></form><?php else: ?><small><?php echo $suggested !== null ? 'Matches observed time' : 'No change suggested'; ?></small><?php endif; ?></div></td>
+          <td><strong><?php echo route_analysis_datetime($stop['first_photo_at']); ?></strong><small><?php echo htmlspecialchars($stop['first_photo_at'] ? bakery_t('route_analysis.photo_first', ['type' => (string)$stop['first_photo_type'], 'count' => (int)$stop['photo_count']]) : bakery_t('route_analysis.not_taken')); ?></small></td>
+          <td><strong><?php echo route_analysis_datetime($stop['second_photo_at']); ?></strong><small><?php echo htmlspecialchars($stop['second_photo_at'] ? bakery_t('route_analysis.photo_second', ['type' => (string)$stop['second_photo_type']]) : bakery_t('route_analysis.not_taken')); ?></small></td>
+          <td><strong><?php echo $stop['load_minutes'] !== null ? htmlspecialchars($minutesLabel((int)$stop['load_minutes'])) : '-'; ?></strong><small><?php bakery_te($stop['load_minutes'] !== null ? 'route_analysis.between_photos' : 'route_analysis.needs_two'); ?></small></td>
+          <td><div class="ra-default"><strong><?php echo htmlspecialchars($minutesLabel((int)$stop['default_minutes'])); ?></strong><?php if ($shouldSuggest): ?><span><?php bakery_te('route_analysis.observed', ['count' => $suggested]); ?></span><form method="post" action=""><input type="hidden" name="action" value="update_default_time"><?php echo bakery_csrf_field(); ?><input type="hidden" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>"><input type="hidden" name="driver_id" value="<?php echo $selectedDriverId; ?>"><input type="hidden" name="customer_id" value="<?php echo (int)$stop['customer_id']; ?>"><input type="hidden" name="delivery_time" value="<?php echo $suggested; ?>"><button type="submit"><?php bakery_te('route_analysis.use_minutes', ['count' => $suggested]); ?></button></form><?php else: ?><small><?php bakery_te($suggested !== null ? 'route_analysis.matches' : 'route_analysis.no_change'); ?></small><?php endif; ?></div></td>
         </tr><?php endforeach; ?></tbody>
       </table></div>
     </section>

@@ -228,7 +228,10 @@
   text-decoration: none;
 }
 
-.delivery-review__kpi a:hover,
+.delivery-review__kpi a:hover {
+  background: var(--dr-soft);
+}
+
 .delivery-review__kpi a:focus-visible {
   background: var(--dr-soft);
 }
@@ -556,7 +559,11 @@
   border-color: #f3e8e0;
 }
 
-.delivery-review a.delivery-review__cell:hover,
+.delivery-review a.delivery-review__cell:hover {
+  outline: 2px solid var(--dr-accent);
+  outline-offset: 1px;
+}
+
 .delivery-review a.delivery-review__cell:focus-visible {
   outline: 2px solid var(--dr-accent);
   outline-offset: 1px;
@@ -912,7 +919,10 @@ p.delivery-review__day-facts {
   text-decoration: none;
 }
 
-.delivery-review__card-title a:hover,
+.delivery-review__card-title a:hover {
+  text-decoration: underline;
+}
+
 .delivery-review__card-title a:focus-visible {
   text-decoration: underline;
 }

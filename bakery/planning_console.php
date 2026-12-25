@@ -36,6 +36,37 @@ if (function_exists('bakery_daily_run_memo_enable')) {
     bakery_daily_run_memo_enable();
 }
 
+/**
+ * Delivery and Production modes refuse some pages. Links to them show as
+ * plain text so a tap does not bounce to the mode home. Full Admin and
+ * non-admins are unchanged.
+ */
+$pcModeLinks = static function (string $html): string {
+    if (!function_exists('bakery_admin_workspace_mode_allows_href') || !function_exists('bakery_admin_workspace_mode')
+        || bakery_admin_workspace_mode() === 'full') {
+        return $html;
+    }
+    $out = preg_replace_callback('~<a\b([^>]*)>(.*?)</a>~s', static function (array $m): string {
+        if (!preg_match('~\bhref\s*=\s*"([^"]*)"~i', $m[1], $hm)) {
+            return $m[0];
+        }
+        if (bakery_admin_workspace_mode_allows_href(html_entity_decode($hm[1], ENT_QUOTES, 'UTF-8'))) {
+            return $m[0];
+        }
+        return '<span class="pc-link-off">' . $m[2] . '</span>';
+    }, $html);
+    if (!is_string($out)) {
+        return $html;
+    }
+    // A link list item or links line holding only a refused link is dropped.
+    $dropped = preg_replace(
+        ['~<li>\s*<span class="pc-link-off">[^<]*</span>\s*</li>~', '~<p class="pc-links">\s*<span class="pc-link-off">[^<]*</span>\s*</p>~'],
+        ['', ''],
+        $out
+    );
+    return is_string($dropped) ? $dropped : $out;
+};
+
 $today = date('Y-m-d');
 $req = bakery_planning_parse_request($_GET, $today);
 bakery_planning_link_context(['lens' => $req['lens'], 'date' => $req['date']]);
@@ -51,6 +82,9 @@ if ($req['part'] !== '') {
     } catch (Throwable $e) {
         error_log('planning console ' . $req['part'] . ': ' . $e->getMessage());
         $out = ['status' => 500, 'body' => ['ok' => false, 'error' => bakery_error_message_for_user($e)]];
+    }
+    if (isset($out['body']['html']) && is_string($out['body']['html'])) {
+        $out['body']['html'] = $pcModeLinks($out['body']['html']);
     }
     http_response_code($out['status']);
     echo json_encode($out['body']);
@@ -82,7 +116,7 @@ require_once 'includes/nav.php';
   <p class="pc-banner" role="alert"><?php echo htmlspecialchars($pageError, ENT_QUOTES, 'UTF-8'); ?></p>
 </main>
 <?php else: ?>
-<?php echo bakery_planning_render_page($model, $drawer, []); ?>
+<?php echo $pcModeLinks(bakery_planning_render_page($model, $drawer, [])); ?>
 <script>window.__PLANNING_CONSOLE__ = <?php echo json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;</script>
 <?php require_once 'includes/ui.php'; echo bakery_ui_script_tag(); ?>
 <script src="<?php echo bakery_asset_href('includes/planning_console.js'); ?>" defer></script>

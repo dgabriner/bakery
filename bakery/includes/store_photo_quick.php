@@ -11,7 +11,48 @@ $sfQuickPhotoUser = function_exists('bakery_current_user') ? bakery_current_user
 $sfQuickPhotoRole = (string)($sfQuickPhotoUser['role_slug'] ?? '');
 $sfQuickPhotoEligibleRoles = ['administrator', 'manager', 'driver', 'driver_assistant', 'cashier'];
 
-if ($sfQuickPhotoUser && in_array($sfQuickPhotoRole, $sfQuickPhotoEligibleRoles, true)):
+// An administrator in a focused workspace mode (or a driver view) can only
+// reach the upload endpoints that mode lists. Offer only the saves that will
+// work, and skip the button when neither can, so a photo is never lost to a
+// blocked upload. Adding the endpoints to the mode list brings it back.
+$sfQuickPhotoCanStore = true;
+$sfQuickPhotoCanShop = true;
+if ($sfQuickPhotoRole === 'administrator' && function_exists('bakery_admin_workspace_mode') && function_exists('bakery_admin_workspace_mode_allows')) {
+    $sfQuickPhotoPreview = function_exists('bakery_admin_craft_preview') ? bakery_admin_craft_preview() : '';
+    $sfQuickPhotoPreviewScripts = ($sfQuickPhotoPreview === 'driver' && function_exists('bakery_admin_craft_preview_driver_scripts'))
+        ? bakery_admin_craft_preview_driver_scripts()
+        : [];
+    $sfQuickPhotoMode = bakery_admin_workspace_mode();
+    if ($sfQuickPhotoPreview === 'driver') {
+        // A shop upload would end the driver view; store photos stay on it.
+        $sfQuickPhotoCanStore = in_array('upload_driver_photo.php', $sfQuickPhotoPreviewScripts, true)
+            || bakery_admin_workspace_mode_allows($sfQuickPhotoMode, 'upload_driver_photo.php');
+        $sfQuickPhotoCanShop = false;
+    } else {
+        $sfQuickPhotoCanStore = bakery_admin_workspace_mode_allows($sfQuickPhotoMode, 'upload_driver_photo.php');
+        $sfQuickPhotoCanShop = bakery_admin_workspace_mode_allows($sfQuickPhotoMode, 'upload_shop_photo.php');
+    }
+}
+
+// Pages that already put a Photo button on every stop hide the floating one,
+// so it never sits on their banners and toggles. The sheet stays, so those
+// buttons and More > Store photo still open it.
+$sfQuickPhotoFabOffPages = ['driver.php', 'driver_stops.php'];
+$sfQuickPhotoScript = strtolower(basename((string)($_SERVER['PHP_SELF'] ?? $_SERVER['SCRIPT_NAME'] ?? '')));
+$sfQuickPhotoFabOff = in_array($sfQuickPhotoScript, $sfQuickPhotoFabOffPages, true);
+// The driver bar (nav.php: driver roles, staff driving as themselves, an admin
+// driver view) always has More > Store photo, and its pages (time clock, pack
+// list, survey, HQ) have no free corner above the bar, so the floating button
+// stays off there too.
+if (
+    (function_exists('bakery_is_driver_route_role') && bakery_is_driver_route_role($sfQuickPhotoRole))
+    || !empty($navDrivingAsSelf)
+    || !empty($navDriverPreview)
+) {
+    $sfQuickPhotoFabOff = true;
+}
+
+if ($sfQuickPhotoUser && in_array($sfQuickPhotoRole, $sfQuickPhotoEligibleRoles, true) && ($sfQuickPhotoCanStore || $sfQuickPhotoCanShop)):
     $sfQuickPhotoShopOnly = ($sfQuickPhotoRole === 'cashier');
     $sfQuickPhotoDateRaw = $_GET['date'] ?? date('Y-m-d');
     $sfQuickPhotoDateObj = DateTimeImmutable::createFromFormat('!Y-m-d', (string)$sfQuickPhotoDateRaw);
@@ -34,7 +75,7 @@ if ($sfQuickPhotoUser && in_array($sfQuickPhotoRole, $sfQuickPhotoEligibleRoles,
                 $sfQuickPhotoDefaultDriverId = (int)bakery_get_selected_driver_id();
             }
 
-            if ($sfQuickPhotoShopOnly || (in_array($sfQuickPhotoRole, ['administrator', 'manager'], true) && function_exists('table_exists') && table_exists($db, 'shop_photos'))) {
+            if ($sfQuickPhotoShopOnly || ($sfQuickPhotoCanShop && in_array($sfQuickPhotoRole, ['administrator', 'manager'], true) && function_exists('table_exists') && table_exists($db, 'shop_photos'))) {
                 $sfQuickPhotoStores[] = [
                     'id' => 'shop',
                     'name' => bakery_t('store_photo.shop_option'),
@@ -44,7 +85,7 @@ if ($sfQuickPhotoUser && in_array($sfQuickPhotoRole, $sfQuickPhotoEligibleRoles,
                 ];
             }
 
-            if (!$sfQuickPhotoShopOnly && function_exists('table_exists') && table_exists($db, 'customers')) {
+            if (!$sfQuickPhotoShopOnly && $sfQuickPhotoCanStore && function_exists('table_exists') && table_exists($db, 'customers')) {
                 $todayMap = [];
                 if (table_exists($db, 'daily_orders') && table_exists($db, 'daily_order_assignments')) {
                     if ($sfQuickPhotoDefaultDriverId > 0 && !in_array($sfQuickPhotoRole, ['administrator', 'manager'], true)) {
@@ -143,7 +184,7 @@ if ($sfQuickPhotoUser && in_array($sfQuickPhotoRole, $sfQuickPhotoEligibleRoles,
 ?>
 <link rel="stylesheet" href="<?php echo htmlspecialchars($sfQuickPhotoHref, ENT_QUOTES, 'UTF-8'); ?>">
 <button type="button"
-    class="sf-quick-photo-fab"
+    class="sf-quick-photo-fab<?php echo $sfQuickPhotoFabOff ? ' sf-quick-photo-fab--page-off' : ''; ?>"
     id="sfQuickPhotoFab"
     data-open-store-photo
     aria-label="<?php echo htmlspecialchars(bakery_t('store_photo.fab_aria'), ENT_QUOTES, 'UTF-8'); ?>">

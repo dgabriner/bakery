@@ -413,6 +413,65 @@
     margin: 0.25rem 0 0;
 }
 
+/* Phones: tables scroll inside the brief, never the whole page; links and
+   the date controls are easy to tap. */
+.dbrief-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 767px) {
+    .dbrief-page {
+        padding-left: var(--sf-space-3, 0.75rem);
+        padding-right: var(--sf-space-3, 0.75rem);
+    }
+
+    .dbrief-document {
+        padding: var(--sf-space-3, 0.75rem);
+    }
+
+    .dbrief-table th,
+    .dbrief-table td {
+        padding: 0.35rem 0.3rem;
+    }
+
+    .dbrief-table th {
+        letter-spacing: 0;
+    }
+
+    .dbrief-date-nav a,
+    .dbrief-date-jump button,
+    .dbrief-section-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    .dbrief-date-jump button {
+        min-width: 44px;
+        justify-content: center;
+    }
+
+    .dbrief-date-jump input[type="date"] {
+        min-height: 44px;
+        font-size: 16px;
+    }
+
+    .dbrief-muted a {
+        display: inline-block;
+        padding: 0.3rem 0;
+    }
+
+    .dbrief-resolve-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        min-height: var(--sf-touch-min, 44px);
+        max-width: 100%;
+    }
+}
+
 @media print {
     .no-print,
     .bakery-nav,
@@ -443,6 +502,10 @@
 
     .dbrief-table {
         font-size: 9pt;
+    }
+
+    .dbrief-table-scroll {
+        overflow: visible;
     }
 
     .dbrief-scale-grid dd {

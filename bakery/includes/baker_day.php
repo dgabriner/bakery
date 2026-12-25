@@ -370,6 +370,31 @@ function bakery_baker_day_format_batches(float $batches): string
 }
 
 /**
+ * Pick the singular key only for exactly one; the value keeps its own formatting
+ * ("1.5 tandas", "1,200 piezas").
+ */
+function bakery_baker_day_count_text(string $oneKey, string $manyKey, string $value): string
+{
+    return bakery_t($value === '1' ? $oneKey : $manyKey, ['count' => $value]);
+}
+
+/** "1 tanda · 127 piezas" on dough cards. */
+function bakery_baker_day_row_meta_text(string $batchLabel, int $pieces): string
+{
+    return bakery_baker_day_count_text('baker_day.batches_one', 'baker_day.batches_many', $batchLabel)
+        . ' · '
+        . bakery_baker_day_count_text('baker_day.pieces_one', 'baker_day.pieces_many', number_format($pieces));
+}
+
+/** "54 piezas pedidas · 1 parada" on product cards: the first number is pieces, not orders. */
+function bakery_baker_day_ordered_stops_text(int $ordered, int $stops): string
+{
+    return bakery_baker_day_count_text('baker_day.ordered_one', 'baker_day.ordered_many', number_format($ordered))
+        . ' · '
+        . bakery_baker_day_count_text('baker_day.stops_one', 'baker_day.stops_many', number_format($stops));
+}
+
+/**
  * @param array<string,mixed> $batch
  */
 function bakery_baker_day_displayed_batches(array $batch): float
@@ -466,10 +491,20 @@ function bakery_baker_day_batch_amounts(array $batch): array
                 }
                 $lines[] = $line;
             }
+            $englishById = [];
+            foreach ($ingredients as $ingredient) {
+                $englishId = (int)($ingredient['ingredient_id'] ?? 0);
+                if ($englishId > 0 && isset($ingredient['name_en'])) {
+                    $englishById[$englishId] = (string)$ingredient['name_en'];
+                }
+            }
             $folded = bakery_formula_fold_formula($lines, $normalized['starters'], $dough);
             foreach ($folded['ingredients'] as $ingredient) {
+                $foldedName = (string)($ingredient['ingredient_name'] ?? '');
+                $foldedId = (int)($ingredient['ingredient_id'] ?? 0);
                 $rows[] = [
-                    'name' => (string)($ingredient['ingredient_name'] ?? ''),
+                    'name' => $foldedName,
+                    'key' => (string)($englishById[$foldedId] ?? $foldedName),
                     'unit' => (string)($ingredient['unit'] ?? ''),
                     'grams' => (float)($ingredient['grams'] ?? 0),
                 ];
@@ -479,6 +514,7 @@ function bakery_baker_day_batch_amounts(array $batch): array
             foreach ($ingredients as $ingredient) {
                 $rows[] = [
                     'name' => (string)($ingredient['name'] ?? ''),
+                    'key' => (string)($ingredient['name_en'] ?? $ingredient['name'] ?? ''),
                     'unit' => (string)($ingredient['unit'] ?? ''),
                     'grams' => $flour * (((float)($ingredient['percentage'] ?? 0)) / 100),
                 ];
@@ -491,11 +527,82 @@ function bakery_baker_day_batch_amounts(array $batch): array
         }
         $rows[] = [
             'name' => (string)($row['ingredient_name'] ?? ''),
+            'key' => (string)($row['ingredient_name_en'] ?? $row['ingredient_name'] ?? ''),
             'unit' => (string)($row['unit'] ?? ''),
             'grams' => (float)($row['grams'] ?? 0),
         ];
     }
     return $rows;
+}
+
+/**
+ * Spanish bakers read ingredients.name_es when it is filled in; English stays the fallback.
+ * The English name is kept as name_en (ingredient_name_en on add-ins) so merges keep keying on it.
+ * Display only: nothing is written.
+ *
+ * @param list<array<string,mixed>> $batches
+ * @return list<array<string,mixed>>
+ */
+function bakery_baker_day_localize_ingredient_names(PDO $db, array $batches): array
+{
+    if ($batches === [] || !function_exists('bakery_locale') || bakery_locale() !== 'es') {
+        return $batches;
+    }
+    if (!table_exists($db, 'ingredients') || !column_exists($db, 'ingredients', 'name_es')) {
+        return $batches;
+    }
+    $ids = [];
+    foreach ($batches as $batch) {
+        foreach ((is_array($batch['ingredients'] ?? null) ? $batch['ingredients'] : []) as $ingredient) {
+            $id = (int)($ingredient['ingredient_id'] ?? 0);
+            if ($id > 0) {
+                $ids[$id] = $id;
+            }
+        }
+        foreach ((is_array($batch['add_in_rows'] ?? null) ? $batch['add_in_rows'] : []) as $row) {
+            $id = is_array($row) ? (int)($row['ingredient_id'] ?? 0) : 0;
+            if ($id > 0) {
+                $ids[$id] = $id;
+            }
+        }
+    }
+    if ($ids === []) {
+        return $batches;
+    }
+    $marks = implode(',', array_fill(0, count($ids), '?'));
+    $stmt = $db->prepare("SELECT id, name_es FROM ingredients WHERE id IN ({$marks}) AND name_es IS NOT NULL AND TRIM(name_es) <> ''");
+    $stmt->execute(array_values($ids));
+    $spanish = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $spanish[(int)$row['id']] = trim((string)$row['name_es']);
+    }
+    if ($spanish === []) {
+        return $batches;
+    }
+    foreach ($batches as &$batch) {
+        if (is_array($batch['ingredients'] ?? null)) {
+            foreach ($batch['ingredients'] as &$ingredient) {
+                $id = (int)($ingredient['ingredient_id'] ?? 0);
+                if (isset($spanish[$id])) {
+                    $ingredient['name_en'] = (string)($ingredient['name'] ?? '');
+                    $ingredient['name'] = $spanish[$id];
+                }
+            }
+            unset($ingredient);
+        }
+        if (is_array($batch['add_in_rows'] ?? null)) {
+            foreach ($batch['add_in_rows'] as &$row) {
+                $id = is_array($row) ? (int)($row['ingredient_id'] ?? 0) : 0;
+                if (isset($spanish[$id])) {
+                    $row['ingredient_name_en'] = (string)($row['ingredient_name'] ?? '');
+                    $row['ingredient_name'] = $spanish[$id];
+                }
+            }
+            unset($row);
+        }
+    }
+    unset($batch);
+    return $batches;
 }
 
 /**
@@ -511,9 +618,15 @@ function bakery_baker_day_pull_list(array $batches): array
             if ($name === '' || $row['grams'] <= 0) {
                 continue;
             }
+            // Merge on the English name so two ingredients never fold together
+            // just because they share a Spanish label.
+            $keyName = trim((string)($row['key'] ?? ''));
+            if ($keyName === '') {
+                $keyName = $name;
+            }
             $key = function_exists('bakery_staff_name_key')
-                ? bakery_staff_name_key($name)
-                : strtolower($name);
+                ? bakery_staff_name_key($keyName)
+                : strtolower($keyName);
             if (!isset($sum[$key])) {
                 $sum[$key] = ['name' => $name, 'unit' => $row['unit'], 'grams' => 0.0];
             }
@@ -1121,6 +1234,7 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
     }
 
     $sheet = bakery_baker_mix_sheet($db, $date, $bakerProductIds, $activeQuantities);
+    $sheet['batches'] = bakery_baker_day_localize_ingredient_names($db, is_array($sheet['batches'] ?? null) ? $sheet['batches'] : []);
     $batches = [];
     $targetUnits = 0;
     $madeUnits = 0;
@@ -1282,11 +1396,13 @@ function bakery_baker_day_view(PDO $db, string $date, ?array $bakerProductIds = 
 
     $bakeSplits = bakery_baker_day_bake_splits($db, $date, $juanScoped, $bakerProductIds, $batches);
     $shortageIds = bakery_baker_day_shortage_ids($db, $date, $bakerProductIds);
+    $todayYmd = (new DateTimeImmutable('now', bakery_baker_day_zone()))->format('Y-m-d');
     foreach ($batches as &$batchForSplit) {
         foreach ($batchForSplit['products'] as &$prodForSplit) {
             $splitPid = (int)$prodForSplit['product_id'];
             $prodForSplit['bake_split_text'] = (string)($bakeSplits[$splitPid]['text'] ?? '');
-            $prodForSplit['short_flag'] = isset($shortageIds[$splitPid]);
+            $prodForSplit['short_flag'] = isset($shortageIds[$splitPid])
+                && bakery_baker_day_short_has_evidence($prodForSplit, $date, $todayYmd);
         }
         unset($prodForSplit);
     }
@@ -1814,6 +1930,30 @@ function bakery_baker_day_short_day(string $date, array $short): string
     $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
     $weekday = $parsed instanceof DateTimeImmutable ? (int)$parsed->format('N') : 0;
     return (string)($short[$weekday] ?? $date);
+}
+
+/**
+ * The red "Short?" flag on a baker card needs proof that the bake fell short.
+ * Before anything is made, a missing or empty stock row is not a shortage:
+ * the "orders need N more" tag already covers a plan below orders.
+ * Flag only while made still trails the orders and either the bake is
+ * finished (pieces recorded and made reaches the target) or the delivery day
+ * has come. A past or current delivery day is proof on its own, even when
+ * nothing was recorded.
+ *
+ * @param array<string,mixed> $product
+ */
+function bakery_baker_day_short_has_evidence(array $product, string $date, string $todayYmd): bool
+{
+    $made = (int)($product['made_quantity'] ?? 0);
+    $planned = (int)($product['planned_quantity'] ?? 0);
+    $ordered = (int)($product['ordered_quantity'] ?? 0);
+    if ($ordered <= 0 || $made >= $ordered) {
+        return false;
+    }
+    $bakeFinished = $made > 0 && $planned > 0 && $made >= $planned;
+    $deliveryDayReached = $date !== '' && $date <= $todayYmd;
+    return $bakeFinished || $deliveryDayReached;
 }
 
 /**

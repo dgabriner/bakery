@@ -59,15 +59,23 @@ function bakery_sales_accounts_windows(string $asOf): array
 }
 
 /**
- * growing | steady | shrinking | lapsed
+ * new | growing | steady | shrinking | lapsed
  *
- * Lapsed and shrinking follow bakery_account_health_status().
+ * New is a store that has never had a delivery (just signed up), so it is not
+ * called Lapsed. Lapsed and shrinking follow bakery_account_health_status().
  * A store that is neither, and sold more pieces than the window before, is growing.
  *
  * @param array<string, mixed> $row
  */
 function bakery_sales_accounts_status(array $row): string
 {
+    if (array_key_exists('first_delivery', $row)
+        && ($row['first_delivery'] === null || (string)$row['first_delivery'] === '')
+        && (int)($row['recent_delivered_units'] ?? 0) <= 0
+        && (int)($row['prior_delivered_units'] ?? 0) <= 0
+    ) {
+        return 'new';
+    }
     $health = bakery_account_health_status($row);
     if ($health === 'lapsed') {
         return 'lapsed';
@@ -94,6 +102,8 @@ function bakery_sales_accounts_status_label(string $status): string
             return bakery_t('sales_home.store_shrinking');
         case 'lapsed':
             return bakery_t('sales_home.store_lapsed');
+        case 'new':
+            return bakery_t('sales_home.store_new');
         default:
             return bakery_t('sales_home.store_steady');
     }
@@ -227,6 +237,10 @@ function bakery_sales_accounts_rows(PDO $db, string $asOf): array
               AND {$delivered})"
         : '0';
 
+    // Archived stores are closed; they do not belong in My stores.
+    $notArchived = (function_exists('column_exists') && column_exists($db, 'customers', 'archived_at'))
+        ? ' AND c.archived_at IS NULL'
+        : '';
     $customerSql = "SELECT c.*,
                            {$orderDays} AS order_days,
                            {$routeDays} AS route_days,
@@ -241,7 +255,7 @@ function bakery_sales_accounts_rows(PDO $db, string $asOf): array
                     WHERE c.id IN (
                         SELECT DISTINCT l.customer_id FROM leads l
                         WHERE l.customer_id IS NOT NULL AND l.customer_id > 0
-                    )
+                    ){$notArchived}
                     ORDER BY c.name ASC, c.id ASC";
     try {
         $customers = $db->query($customerSql);

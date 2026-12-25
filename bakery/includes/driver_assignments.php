@@ -2796,26 +2796,42 @@ function bakery_driver_assert_route_plan_edit(PDO $db, int $driverId, string $de
 }
 
 /**
+ * Route access refusals reach the driver's phone, so they are read in the
+ * driver's language. The English text stays as the fallback when the key is
+ * missing on an older server.
+ */
+function bakery_driver_access_message(string $key, string $fallback): string
+{
+    if (function_exists('bakery_t')) {
+        $translated = bakery_t($key);
+        if ($translated !== '' && $translated !== $key) {
+            return $translated;
+        }
+    }
+    return $fallback;
+}
+
+/**
  * Drivers may only act on data for their linked/selected driver identity.
  * Managers and administrators may access any driver.
  */
 function bakery_assert_driver_identity(PDO $db, int $requestedDriverId, string $date): void
 {
     if ($requestedDriverId <= 0) {
-        throw new RuntimeException('Invalid driver_id');
+        throw new RuntimeException(bakery_driver_access_message('driver.invalid_driver_id', 'Invalid driver_id'));
     }
     if (bakery_user_has_role(['administrator', 'manager'])) {
         return;
     }
     if (!bakery_user_has_role(bakery_driver_route_roles())) {
-        throw new RuntimeException('Insufficient permissions');
+        throw new RuntimeException(bakery_driver_access_message('driver.access_no_permission', 'Insufficient permissions'));
     }
     $allowedDriverId = bakery_route_worker_driver_id($db, bakery_current_user(), $date);
     if ($allowedDriverId <= 0) {
-        throw new RuntimeException('Select your driver identity before continuing');
+        throw new RuntimeException(bakery_driver_access_message('driver.select_identity_first', 'Select your driver identity before continuing'));
     }
     if ((int)$requestedDriverId !== (int)$allowedDriverId) {
-        throw new RuntimeException('You may only access your own driver route');
+        throw new RuntimeException(bakery_driver_access_message('driver.own_route_only', 'You may only access your own driver route'));
     }
 }
 
@@ -2829,14 +2845,14 @@ function bakery_delivery_assert_driver_access(PDO $db, int $dailyOrderId): void
     }
     $user = bakery_current_user();
     if (!$user) {
-        throw new RuntimeException('Authentication required');
+        throw new RuntimeException(bakery_driver_access_message('driver.access_sign_in', 'Authentication required'));
     }
     $role = (string)($user['role_slug'] ?? '');
     if (in_array($role, ['administrator', 'manager'], true)) {
         return;
     }
     if (!bakery_is_driver_route_role($role)) {
-        throw new RuntimeException('Insufficient permissions');
+        throw new RuntimeException(bakery_driver_access_message('driver.access_no_permission', 'Insufficient permissions'));
     }
     $stmt = $db->prepare(
         "SELECT doa.driver_id
@@ -2858,6 +2874,54 @@ function bakery_delivery_assert_driver_access(PDO $db, int $dailyOrderId): void
     $orderDate = (string)$dateStmt->fetchColumn();
     $driverId = bakery_route_worker_driver_id($db, $user, $orderDate);
     if ($driverId <= 0 || $assigned === false || (int)$assigned !== $driverId) {
-        throw new RuntimeException('This stop is not assigned to your driver route');
+        throw new RuntimeException(bakery_driver_access_message('driver.stop_not_assigned_to_you', 'This stop is not assigned to your driver route'));
     }
+}
+
+/**
+ * Drivers record a stop on its delivery day or later, never ahead of it.
+ * Tomorrow's route opens the night before; a tap there must not mark
+ * tomorrow's order delivered or failed. Administrators and managers keep
+ * their override. A confirm queued offline and sent after midnight still
+ * passes, because its date is then today or earlier. Skipping stays open:
+ * the prep view drops stops from tomorrow's route on purpose.
+ */
+function bakery_delivery_assert_not_future_for_driver(PDO $db, int $dailyOrderId): void
+{
+    if ($dailyOrderId <= 0 || !function_exists('bakery_current_user')) {
+        return;
+    }
+    $user = bakery_current_user();
+    if (!is_array($user)) {
+        return;
+    }
+    if (in_array((string)($user['role_slug'] ?? ''), ['administrator', 'manager'], true)) {
+        return;
+    }
+    $stmt = $db->prepare('SELECT order_date FROM daily_orders WHERE id = ? LIMIT 1');
+    $stmt->execute([$dailyOrderId]);
+    $orderDate = substr((string)$stmt->fetchColumn(), 0, 10);
+    if ($orderDate === '' || $orderDate <= date('Y-m-d')) {
+        return;
+    }
+    $message = function_exists('bakery_t') ? bakery_t('driver.future_stop_locked') : '';
+    if ($message === '' || $message === 'driver.future_stop_locked') {
+        $message = 'This stop is for a later day. You can finish it on its delivery day.';
+    }
+    throw new RuntimeException($message);
+}
+
+/**
+ * Same guard when only the assignment is known (driver.php no-JS fail form,
+ * complete_delivery.php report_failed_stop). The order comes from the
+ * assignment row, never from a posted daily_order_id.
+ */
+function bakery_delivery_assert_assignment_not_future_for_driver(PDO $db, int $assignmentId): void
+{
+    if ($assignmentId <= 0) {
+        return;
+    }
+    $stmt = $db->prepare('SELECT daily_order_id FROM daily_order_assignments WHERE id = ? LIMIT 1');
+    $stmt->execute([$assignmentId]);
+    bakery_delivery_assert_not_future_for_driver($db, (int)$stmt->fetchColumn());
 }

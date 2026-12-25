@@ -10,7 +10,10 @@ require_once 'includes/product_manager_plan.php';
 require_once 'includes/production_workflow_strip.php';
 if (in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true) && function_exists('bakery_demand_review_memo_enable')) { bakery_demand_review_memo_enable(); }
 
-$deliveryDate = bakery_product_manager_plan_resolve_date((string)($_GET['date'] ?? ''));
+// No ?date= opens on the next delivery day (tomorrow), like production.php,
+// pack_list.php and daily_orders.php: today's bake has already happened.
+$pmpDefaultDate = function_exists('bakery_next_sell_date') ? bakery_next_sell_date() : date('Y-m-d', strtotime('+1 day'));
+$deliveryDate = bakery_product_manager_plan_resolve_date((string)($_GET['date'] ?? ''), $pmpDefaultDate);
 $familyFilter = bakery_product_manager_plan_normalize_family((string)($_GET['family'] ?? 'daily'));
 $attentionOnly = (string)($_GET['attention'] ?? '') === '1';
 
@@ -143,7 +146,7 @@ $summary = $board['summary'];
             <thead>
                 <tr>
                     <th><?= htmlspecialchars(bakery_t('product_manager_plan.col_product')) ?></th>
-                    <th><?= htmlspecialchars(bakery_t('product_manager_plan.col_standard')) ?></th>
+                    <th class="pmp-col-std"><?= htmlspecialchars(bakery_t('product_manager_plan.col_standard')) ?></th>
                     <th><?= htmlspecialchars(bakery_t('product_manager_plan.col_standing')) ?></th>
                     <th><?= htmlspecialchars(bakery_t('product_manager_plan.col_focus_demand')) ?></th>
                     <th><?= htmlspecialchars(bakery_t('product_manager_plan.col_cover_demand')) ?></th>
@@ -153,9 +156,9 @@ $summary = $board['summary'];
                     <th><?= htmlspecialchars(bakery_t('product_manager_plan.col_on_hand')) ?></th>
                     <th><?= htmlspecialchars(bakery_t('product_manager_plan.col_planned')) ?></th>
                     <th><?= htmlspecialchars(bakery_t('product_manager_plan.col_make')) ?></th>
-                    <th><?= htmlspecialchars(bakery_t('product_manager_plan.col_hint')) ?></th>
+                    <th class="pmp-col-hint"><?= htmlspecialchars(bakery_t('product_manager_plan.col_hint')) ?></th>
                     <th><?= htmlspecialchars(bakery_t('product_manager_plan.col_status')) ?></th>
-                    <th></th>
+                    <th class="pmp-col-link"></th>
                 </tr>
             </thead>
             <tbody>
@@ -175,7 +178,7 @@ $summary = $board['summary'];
                             <div class="pmp-muted"><?= htmlspecialchars($row['product_line_name']) ?></div>
                         <?php endif; ?>
                     </td>
-                    <td><?= $row['standard_quantity'] > 0 ? number_format($row['standard_quantity']) : '-' ?></td>
+                    <td class="pmp-col-std"><?= $row['standard_quantity'] > 0 ? number_format($row['standard_quantity']) : '-' ?></td>
                     <td><?= $row['standing_quantity'] > 0 ? number_format($row['standing_quantity']) : '-' ?></td>
                     <td><strong><?= number_format($row['focus_demand']) ?></strong></td>
                     <td><?= number_format($row['cover_demand']) ?></td>
@@ -185,7 +188,7 @@ $summary = $board['summary'];
                     <td><?= $board['inventory_ready'] ? number_format($row['on_hand']) : '-' ?></td>
                     <td><?= $row['has_plan'] ? number_format($row['planned']) : '-' ?></td>
                     <td><strong><?= number_format($row['make_need']) ?></strong></td>
-                    <td class="pmp-muted">
+                    <td class="pmp-muted pmp-col-hint">
                         <?php if ($row['gallons_hint'] !== null): ?>
                             ≈ <?= htmlspecialchars((string)$row['gallons_hint']) ?> gal
                         <?php elseif ($row['trays_hint'] !== null): ?>
@@ -199,7 +202,7 @@ $summary = $board['summary'];
                             <span class="pmp-status pmp-status--<?= htmlspecialchars($st['tone']) ?>"><?= htmlspecialchars($st['label']) ?></span>
                         <?php endforeach; ?>
                     </td>
-                    <td>
+                    <td class="pmp-col-link">
                         <a class="btn btn-outline btn-sm" href="production_center.php?date=<?= urlencode($deliveryDate) ?>"><?= htmlspecialchars(bakery_t('product_manager_plan.open_day_plan')) ?></a>
                     </td>
                 </tr>
@@ -245,5 +248,24 @@ $summary = $board['summary'];
 .pmp-notice.warning{background:#fff8da;border:1px solid #e7c98c}
 .btn-sm{padding:4px 8px;font-size:.8rem}
 @media(max-width:800px){.pmp-context{grid-template-columns:1fr}.pmp-day-col{display:none}}
+/* Phones: product names and column headers stay in view while the table scrolls.
+   1x suite, pack hint and the per-row day-plan link (also at the top) are hidden. */
+@media(max-width:600px){
+.pmp-center{padding-left:10px;padding-right:10px}
+.pmp-table-wrap{max-height:75vh;overflow:auto;-webkit-overflow-scrolling:touch;border:1px solid #eddbce;border-radius:8px}
+.pmp-col-std,.pmp-col-hint,.pmp-col-link{display:none}
+.pmp-table{font-size:.9rem}
+.pmp-table th,.pmp-table td{padding:6px 8px}
+.pmp-table thead th{position:-webkit-sticky;position:sticky;top:0;z-index:2;background:#f9f2ee}
+.pmp-table tbody td:first-child{position:-webkit-sticky;position:sticky;left:0;z-index:1;background:#fff;min-width:7.5rem;max-width:9.5rem;box-shadow:1px 0 0 #eddbce}
+.pmp-table thead th:first-child{left:0;z-index:3}
+.pmp-row--attention td:first-child{background:#fffaf6}
+.pmp-status{white-space:nowrap}
+}
+/* Phones: day chips and the Attention-only link get a full finger target. */
+@media(max-width:720px){
+.pmp-text-link{display:inline-flex;align-items:center;min-height:44px;min-height:var(--sf-touch-min,44px);padding:0 4px}
+.pmp-chip{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-height:var(--sf-touch-min,44px);min-width:44px;padding:4px 14px;box-sizing:border-box}
+}
 </style>
 <?php require_once 'includes/footer.php'; ?>

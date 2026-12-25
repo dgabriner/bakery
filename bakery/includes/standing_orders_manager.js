@@ -10,6 +10,32 @@ document.addEventListener('DOMContentLoaded', function() {
     let gridFetchInFlight = false;
     let gridFetchTimer = null;
     
+    // F36: run-time text in the screen's language. standing_orders_manager.php prints it
+    // in window.standingOrdersEditorCopy.manager; the English here is only a fallback.
+    var somCopy = (window.standingOrdersEditorCopy && window.standingOrdersEditorCopy.manager) || {};
+    function somT(key, fallback, params) {
+        var text = Object.prototype.hasOwnProperty.call(somCopy, key) ? String(somCopy[key]) : fallback;
+        if (params) {
+            Object.keys(params).forEach(function (name) {
+                text = text.split(':' + name).join(String(params[name]));
+            });
+        }
+        return text;
+    }
+    function somCount(base, count, fallbackOne, fallbackMany, params) {
+        var all = params || {};
+        all.count = count;
+        return count === 1 ? somT(base + '_one', fallbackOne, all) : somT(base + '_many', fallbackMany, all);
+    }
+    var somDayShort = (window.somDayNames && window.somDayNames.short)
+        || {1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat', 7: 'Sun'};
+    function somDayName(day) {
+        return somDayShort[day] || somDayShort[String(day)] || '';
+    }
+    function somZoneName(zone) {
+        return zone === 'No Zone' ? somT('no_zone', 'No zone') : zone;
+    }
+
     console.log('Standing Orders Manager initialized');
     console.log(`Total customers: ${window.__STANDING_ORDERS_MANAGER__.customerCount}`);
     console.log(`Auto-collapse threshold: 50 customers`);
@@ -17,13 +43,17 @@ document.addEventListener('DOMContentLoaded', function() {
     // PERFORMANCE: Show initial load time
     const performanceInfo = document.getElementById('performance-info');
     const pageLoadTime = performance.now();
-    setTimeout(() => {
-        updatePerformanceInfo(`Page loaded in ${Math.round(pageLoadTime)}ms`, 'good');
-        performanceInfo.style.display = 'flex';
-    }, 100);
-    
+    // The load-time badge and the two check buttons only render with ?debug=1.
+    if (performanceInfo) {
+        setTimeout(() => {
+            updatePerformanceInfo(`Page loaded in ${Math.round(pageLoadTime)}ms`, 'good');
+            performanceInfo.style.display = 'flex';
+        }, 100);
+    }
+
     // Performance check functionality
-    document.getElementById('performance-check').addEventListener('click', function() {
+    const performanceCheckBtn = document.getElementById('performance-check');
+    if (performanceCheckBtn) performanceCheckBtn.addEventListener('click', function() {
         this.disabled = true;
         this.textContent = '⚡ Checking...';
         
@@ -63,7 +93,8 @@ document.addEventListener('DOMContentLoaded', function() {
     });
     
     // Route diagnostics functionality
-    document.getElementById('diagnostic-routes').addEventListener('click', function() {
+    const diagnosticRoutesBtn = document.getElementById('diagnostic-routes');
+    if (diagnosticRoutesBtn) diagnosticRoutesBtn.addEventListener('click', function() {
         this.disabled = true;
         this.textContent = '🔍 Checking...';
         
@@ -109,10 +140,44 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     });
     
+    // No optional chaining in this file: Chrome before 80 cannot parse it.
+    function isFullWeekView() {
+        const container = document.querySelector('.som-container');
+        return !!(container && container.dataset.fullWeek === '1');
+    }
+
+    // Give every quantity input a spoken label ("Bolillo Friday") and its cell
+    // a short day name, which phones show above the input because the day
+    // header row scrolls away. Labels only: values and data-* stay untouched.
+    function labelGridInputs(root) {
+        var names = window.somDayNames || {};
+        var shortNames = names.short || {};
+        var longNames = names.long || {};
+        var inputs = (root || document).querySelectorAll('.quantity-input');
+        for (var i = 0; i < inputs.length; i++) {
+            var input = inputs[i];
+            var day = input.getAttribute('data-day');
+            var row = input.closest('.product-row');
+            var nameEl = row ? row.querySelector('.product-name') : null;
+            var productName = nameEl ? nameEl.textContent.trim() : '';
+            var dayLong = longNames[day] || '';
+            if (!input.hasAttribute('aria-label') && (productName || dayLong)) {
+                input.setAttribute('aria-label', (productName + ' ' + dayLong).trim());
+            }
+            var cell = input.parentNode;
+            if (cell && cell.classList && cell.classList.contains('quantity-cell') && shortNames[day]) {
+                cell.setAttribute('data-day-short', shortNames[day]);
+            }
+        }
+    }
+    labelGridInputs(document);
+
     function updatePerformanceInfo(text, status = 'good') {
         const performanceInfo = document.getElementById('performance-info');
+        if (!performanceInfo) return;
         const performanceText = performanceInfo.querySelector('.performance-text');
-        
+        if (!performanceText) return;
+
         performanceInfo.className = `performance-info ${status}`;
         performanceText.textContent = text;
         
@@ -168,7 +233,7 @@ document.addEventListener('DOMContentLoaded', function() {
             view: 'grid',
             customer_ids: customerIds.join(',')
         });
-        if (document.querySelector('.som-container')?.dataset.fullWeek === '1') {
+        if (isFullWeekView()) {
             params.set('full_week', '1');
         }
 
@@ -181,8 +246,8 @@ document.addEventListener('DOMContentLoaded', function() {
             const text = await response.text();
             if (!response.ok || response.redirected) {
                 throw new Error(response.redirected || response.status === 401
-                    ? 'You are signed out. Reload the page.'
-                    : (response.status === 403 ? 'This sign-in cannot open it.' : (text.trim().slice(0, 160) || ('HTTP ' + response.status))));
+                    ? somT('signed_out', 'You are signed out. Reload the page.')
+                    : (response.status === 403 ? somT('forbidden', 'This sign-in cannot open it.') : (text.trim().slice(0, 160) || ('HTTP ' + response.status))));
             }
             const template = document.createElement('template');
             template.innerHTML = text;
@@ -194,7 +259,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 const id = String(waiter.section.dataset.customerId);
                 const fragment = fragments.get(id);
                 if (!fragment) {
-                    failGrid(waiter, new Error('This customer could not be found.'));
+                    failGrid(waiter, new Error(somT('customer_missing', 'This customer could not be found.')));
                     return;
                 }
                 // The last section for this customer takes the nodes; an earlier
@@ -225,6 +290,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         container.textContent = '';
         container.appendChild(nodes);
+        labelGridInputs(container);
         // The server works the edit days out again; keep the columns in step.
         if (editDays) {
             section.dataset.editDays = editDays;
@@ -248,11 +314,11 @@ document.addEventListener('DOMContentLoaded', function() {
         box.className = 'som-grid-error';
         box.setAttribute('role', 'alert');
         const message = document.createElement('p');
-        message.textContent = 'Could not load this customer\'s week. ' + (error && error.message ? error.message : '');
+        message.textContent = somT('grid_failed', 'Could not load this customer\'s week.') + ' ' + (error && error.message ? error.message : '');
         const retry = document.createElement('button');
         retry.type = 'button';
         retry.className = 'btn btn-sm btn-primary som-grid-retry';
-        retry.textContent = 'Try again';
+        retry.textContent = somT('try_again', 'Try again');
         box.appendChild(message);
         box.appendChild(retry);
         container.appendChild(box);
@@ -344,7 +410,7 @@ document.addEventListener('DOMContentLoaded', function() {
     if (expandAllBtn) {
         expandAllBtn.addEventListener('click', function() {
             this.disabled = true;
-            this.textContent = '🔄 Expanding...';
+            this.textContent = '🔄 ' + somT('expanding', 'Opening…');
             
             // Get all collapsed sections (both customer sections and summary cards)
             const collapsedSections = document.querySelectorAll('.customer-section.collapsed, .customer-summary-card.collapsed');
@@ -382,12 +448,12 @@ document.addEventListener('DOMContentLoaded', function() {
                     Promise.all(gridLoads).then(function (results) {
                         const failed = results.filter(function (ok) { return !ok; }).length;
                         expandAllBtn.disabled = false;
-                        expandAllBtn.textContent = '🔄 Expand All Customers';
+                        expandAllBtn.textContent = '🔄 ' + somT('expand_all', 'Open all customers');
                         if (failed) {
                             // 'warning', not 'error': the editor shows "Save failed" for error toasts.
-                            showNotification(`⚠️ ${failed} of ${collapsedSections.length} customers could not load. Use Try again on each.`, 'warning');
+                            showNotification('⚠️ ' + somT('expand_failed', ':failed of :total customers could not load. Use Try again on each one.', { failed: failed, total: collapsedSections.length }), 'warning');
                         } else {
-                            showNotification(`✅ Expanded ${collapsedSections.length} customer sections`, 'success');
+                            showNotification('✅ ' + somCount('expanded', collapsedSections.length, 'Opened 1 customer.', 'Opened :count customers.'), 'success');
                         }
                     });
                 }
@@ -400,7 +466,7 @@ document.addEventListener('DOMContentLoaded', function() {
     if (collapseAllBtn) {
         collapseAllBtn.addEventListener('click', function() {
             this.disabled = true;
-            this.textContent = '📁 Collapsing...';
+            this.textContent = '📁 ' + somT('collapsing', 'Closing…');
             
             // Collapse all customer sections and summary cards
             document.querySelectorAll('.customer-section, .customer-summary-card').forEach(section => {
@@ -425,9 +491,9 @@ document.addEventListener('DOMContentLoaded', function() {
             
             // Re-enable button
             this.disabled = false;
-            this.textContent = '📁 Collapse All Customers';
+            this.textContent = '📁 ' + somT('collapse_all', 'Close all customers');
             
-            showNotification(`📁 Collapsed ${totalSections} customer sections`, 'info');
+            showNotification('📁 ' + somCount('collapsed', totalSections, 'Closed 1 customer.', 'Closed :count customers.'), 'info');
             console.log(`Collapse All: Processed ${totalSections} sections`);
         });
     }
@@ -487,10 +553,10 @@ document.addEventListener('DOMContentLoaded', function() {
         const bulkSaveBtn = document.getElementById('bulk-save');
         if (changedInputs.size === 0) {
             bulkSaveBtn.disabled = true;
-            bulkSaveBtn.textContent = '💾 Save Changes';
+            bulkSaveBtn.textContent = '💾 ' + somT('save_changes', 'Save changes');
         } else {
             bulkSaveBtn.disabled = false;
-            bulkSaveBtn.textContent = `💾 Save ${changedInputs.size} Changes`;
+            bulkSaveBtn.textContent = '💾 ' + somCount('save_n', changedInputs.size, 'Save 1 change', 'Save :count changes');
         }
     }
     
@@ -506,28 +572,28 @@ document.addEventListener('DOMContentLoaded', function() {
         switch(status) {
             case 'idle':
                 statusIcon.textContent = '💾';
-                statusText.textContent = 'Auto-save enabled';
+                statusText.textContent = somT('autosave_on', 'Auto-save on');
                 break;
             case 'pending':
                 statusElement.classList.add('saving');
                 statusIcon.textContent = '⏱️';
-                statusText.textContent = 'Changes pending...';
+                statusText.textContent = somT('autosave_pending', 'Changes pending…');
                 break;
             case 'saving':
                 statusElement.classList.add('saving');
                 statusIcon.textContent = '💾';
-                statusText.textContent = 'Auto-saving...';
+                statusText.textContent = somT('autosaving', 'Auto-saving…');
                 break;
             case 'success':
                 statusElement.classList.add('success');
                 statusIcon.textContent = '✅';
-                statusText.textContent = message || 'Auto-saved';
+                statusText.textContent = message || somT('autosaved', 'Auto-saved');
                 setTimeout(() => updateAutoSaveStatus('idle'), 2000);
                 break;
             case 'error':
                 statusElement.classList.add('error');
                 statusIcon.textContent = '❌';
-                statusText.textContent = 'Auto-save failed';
+                statusText.textContent = somT('autosave_failed', 'Auto-save failed');
                 setTimeout(() => updateAutoSaveStatus('idle'), 3000);
                 break;
         }
@@ -557,15 +623,16 @@ document.addEventListener('DOMContentLoaded', function() {
         }));
 
         const bulkSaveBtn = document.getElementById('bulk-save');
-        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+        const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+        const csrfToken = (csrfMeta && csrfMeta.getAttribute('content')) || '';
         
         // Update UI
         bulkSaveBtn.disabled = true;
         if (isAutoSave) {
-            bulkSaveBtn.textContent = '💾 Auto-saving...';
+            bulkSaveBtn.textContent = '💾 ' + somT('autosaving', 'Auto-saving…');
             updateAutoSaveStatus('saving');
         } else {
-            bulkSaveBtn.textContent = '💾 Saving...';
+            bulkSaveBtn.textContent = '💾 ' + somT('saving', 'Saving…');
         }
         
         fetch(window.location.href, {
@@ -586,10 +653,10 @@ document.addEventListener('DOMContentLoaded', function() {
             try {
                 data = JSON.parse(responseText);
             } catch (parseError) {
-                throw new Error(responseText.trim() || `Save failed (HTTP ${response.status})`);
+                throw new Error(responseText.trim() || somT('save_failed_http', 'Save failed (HTTP :status)', { status: response.status }));
             }
             if (!response.ok) {
-                throw new Error(data.error || `Save failed (HTTP ${response.status})`);
+                throw new Error(data.error || somT('save_failed_http', 'Save failed (HTTP :status)', { status: response.status }));
             }
             return data;
         })
@@ -611,22 +678,22 @@ document.addEventListener('DOMContentLoaded', function() {
                 
                 // Show success status
                 if (isAutoSave) {
-                    updateAutoSaveStatus('success', `Auto-saved ${data.updated} changes`);
+                    updateAutoSaveStatus('success', somCount('autosaved', Number(data.updated) || 0, 'Auto-saved 1 change', 'Auto-saved :count changes'));
                 } else {
-                    showNotification(`✅ Successfully updated ${data.updated} orders!`, 'success');
+                    showNotification('✅ ' + somCount('updated', Number(data.updated) || 0, 'Updated 1 order.', 'Updated :count orders.'), 'success');
                 }
             } else {
                 if (isAutoSave) {
                     updateAutoSaveStatus('error');
                 }
-                showNotification(`❌ Error: ${data.error}`, 'error');
+                showNotification('❌ ' + somT('error', 'Error: :msg', { msg: data.error }), 'error');
             }
         })
         .catch(error => {
             if (isAutoSave) {
                 updateAutoSaveStatus('error');
             }
-            showNotification(`❌ Network error: ${error.message}`, 'error');
+            showNotification('❌ ' + somT('network_error', 'Network error: :msg', { msg: error.message }), 'error');
         })
         .finally(() => {
             saveInFlight = false;
@@ -652,7 +719,7 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('view-toggle').addEventListener('click', function() {
         isCompactView = !isCompactView;
         document.body.classList.toggle('compact-view', isCompactView);
-        this.textContent = isCompactView ? '👁️ Normal View' : '👁️ Compact View';
+        this.textContent = '👁️ ' + (isCompactView ? somT('normal_view', 'Normal view') : somT('compact_view', 'Compact view'));
     });
     
     // Filter toggle
@@ -681,14 +748,14 @@ document.addEventListener('DOMContentLoaded', function() {
             event.preventDefault();
             const submitButton = quickStandingOrderForm.querySelector('button[type="submit"]');
             submitButton.disabled = true;
-            quickStandingOrderStatus.textContent = 'Saving…';
+            quickStandingOrderStatus.textContent = somT('saving', 'Saving…');
             try {
                 const body = new URLSearchParams(new FormData(quickStandingOrderForm));
                 body.append('action', 'save_order');
                 const response = await fetch('standing_orders_manager.php', { method: 'POST', body: body.toString(), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
                 const data = await response.json();
-                if (!response.ok || !data.success) throw new Error(data.error || 'Could not save standing order');
-                quickStandingOrderStatus.textContent = 'Saved. Refreshing order coverage…';
+                if (!response.ok || !data.success) throw new Error(data.error || somT('quick_failed', 'Could not save the standing order'));
+                quickStandingOrderStatus.textContent = somT('quick_saved', 'Saved. Refreshing order coverage…');
                 setTimeout(function () { window.location.reload(); }, 250);
             } catch (error) {
                 quickStandingOrderStatus.textContent = error.message;
@@ -755,10 +822,11 @@ document.addEventListener('DOMContentLoaded', function() {
         persistFilters();
     });
 
-    document.getElementById('week-view-toggle')?.addEventListener('click', function () {
+    const weekViewToggle = document.getElementById('week-view-toggle');
+    if (weekViewToggle) weekViewToggle.addEventListener('click', function () {
         if (typeof changedInputs !== 'undefined' && changedInputs.size > 0) {
             const proceed = window.confirm(
-                'You have unsaved quantity changes. Switching week view reloads the page and will discard them. Continue?'
+                somT('week_confirm', 'You have unsaved quantity changes. Switching the week view reloads the page and drops them. Continue?')
             );
             if (!proceed) return;
         }
@@ -775,7 +843,7 @@ document.addEventListener('DOMContentLoaded', function() {
         window.location.href = url.toString();
     });
 
-    const dayLabels = {1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat', 7: 'Sun'};
+    const dayLabels = somDayShort;
 
     function parseDayList(value) {
         return (value || '').split(',').map(Number).filter(day => day >= 1 && day <= 7);
@@ -808,7 +876,7 @@ document.addEventListener('DOMContentLoaded', function() {
             ensureGrid(customerSection).then(function () {
                 applyPanDulceStandard(customerSection, button);
             }).catch(function (error) {
-                showNotification('Pan Dulce was not applied: ' + error.message, 'warning');
+                showNotification(somT('pd_not_applied', 'Pan Dulce was not applied: :msg', { msg: error.message }), 'warning');
             });
         });
     });
@@ -817,7 +885,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const multiplier = Number(button.dataset.multiplier || 1);
         const rows = customerSection.querySelectorAll('.product-row[data-standard-enabled="1"]');
         const routeDays = parseDayList(customerSection.dataset.routeDays);
-        const fullWeek = document.querySelector('.som-container')?.dataset.fullWeek === '1'
+        const fullWeek = isFullWeekView()
             || customerSection.classList.contains('no-route-customer');
         let updated = 0;
         rows.forEach(function (row) {
@@ -844,7 +912,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             performSave(true);
         } else {
-            showNotification('No Pan Dulce standard quantities are configured for this customer.', 'warning');
+            showNotification(somT('pd_none', 'No Pan Dulce standard quantities are set up for this customer.'), 'warning');
         }
     }
 
@@ -874,7 +942,7 @@ document.addEventListener('DOMContentLoaded', function() {
     function updateCoverage(dayValue, customerValue, driverValues) {
         const selectedDay = dayValue ? Number(dayValue) : null;
         const coverageLabel = document.getElementById('coverage-day-label');
-        coverageLabel.textContent = selectedDay ? dayLabels[selectedDay] : 'All days';
+        coverageLabel.textContent = selectedDay ? dayLabels[selectedDay] : somT('all_days', 'All days');
 
         const counts = {
             routeOrders: 0,
@@ -907,20 +975,20 @@ document.addEventListener('DOMContentLoaded', function() {
                 counts.routeOrders++;
                 row.dataset.coverageStatus = 'route-orders';
                 status.classList.add('route-orders');
-                status.textContent = 'Route + orders';
+                status.textContent = somT('st_route_orders', 'Route + orders');
             } else if (hasRoute) {
                 counts.routeEmpty++;
                 row.dataset.coverageStatus = 'route-empty';
                 status.classList.add('route-empty');
-                status.textContent = 'Route. Add products';
+                status.textContent = somT('st_route_add', 'Route. Add products');
                 row.classList.add('coverage-highlight');
                 if (actionsCell) {
                     const btn = document.createElement('button');
                     btn.type = 'button';
                     btn.className = 'btn btn-sm btn-primary coverage-resolve-btn';
-                    btn.textContent = 'Apply Pan Dulce';
-                    btn.title = 'Set standard Pan Dulce standing order for this customer'
-                        + (selectedDay ? (' on ' + dayLabels[selectedDay]) : ' on all route days');
+                    btn.textContent = somT('pd_apply', 'Apply Pan Dulce');
+                    btn.title = somT('pd_apply_title', 'Set the standard Pan Dulce standing order for this customer')
+                        + (selectedDay ? (' (' + dayLabels[selectedDay] + ')') : '');
                     btn.dataset.customerId = row.dataset.customerId;
                     if (selectedDay) btn.dataset.dayOfWeek = String(selectedDay);
                     actionsCell.textContent = '';
@@ -930,33 +998,33 @@ document.addEventListener('DOMContentLoaded', function() {
                 counts.noRouteOrders++;
                 row.dataset.coverageStatus = 'no-route-orders';
                 status.classList.add('no-route-orders');
-                status.textContent = 'Orders. No route';
+                status.textContent = somT('st_orders_no_route', 'Orders, no route');
                 row.classList.add('coverage-highlight');
             } else {
                 counts.noRouteEmpty++;
                 row.dataset.coverageStatus = 'no-route-empty';
                 status.classList.add('no-route-empty');
-                status.textContent = 'No route / no orders';
+                status.textContent = somT('st_none', 'No route / no orders');
             }
 
             routeCell.textContent = selectedDay
-                ? (hasRoute ? `Yes. ${dayLabels[selectedDay]}` : 'No route')
-                : (routeDays.length ? routeDays.map(day => dayLabels[day]).join(', ') : 'No route');
+                ? (hasRoute ? somT('route_yes', 'Yes. :day', { day: dayLabels[selectedDay] }) : somT('no_route', 'No route'))
+                : (routeDays.length ? routeDays.map(day => dayLabels[day]).join(', ') : somT('no_route', 'No route'));
 
             let orderDetails = {};
             try { orderDetails = JSON.parse(row.dataset.orderDetails || '{}'); } catch (error) { orderDetails = {}; }
             if (selectedDay) {
                 const detail = orderDetails[selectedDay];
                 ordersCell.textContent = detail
-                    ? `${detail.product_count} product${detail.product_count == 1 ? '' : 's'} / ${detail.quantity_total} qty`
-                    : 'No orders';
+                    ? somT('cov_day_detail', 'Products: :products · Qty: :qty', { products: detail.product_count, qty: detail.quantity_total })
+                    : somT('no_orders', 'No orders');
             } else {
                 const orderSummary = Object.values(orderDetails);
                 const productCount = orderSummary.reduce((total, detail) => total + Number(detail.product_count || 0), 0);
                 const quantityTotal = orderSummary.reduce((total, detail) => total + Number(detail.quantity_total || 0), 0);
                 ordersCell.textContent = orderSummary.length
-                    ? `${orderSummary.length} day${orderSummary.length == 1 ? '' : 's'} / ${productCount} products / ${quantityTotal} qty`
-                    : 'No orders';
+                    ? somT('cov_week_detail', 'Days: :days · Products: :products · Qty: :qty', { days: orderSummary.length, products: productCount, qty: quantityTotal })
+                    : somT('no_orders', 'No orders');
             }
         });
 
@@ -971,7 +1039,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const customerValue = customerFilter.value;
         const driverValues = Array.from(driverFilter.selectedOptions).map(option => option.value);
         const dayValue = dayFilter.value;
-        const fullWeek = document.querySelector('.som-container')?.dataset.fullWeek === '1';
+        const fullWeek = isFullWeekView();
 
         // Filter customer sections
         document.querySelectorAll('.customer-section, .customer-summary-card').forEach(section => {
@@ -1039,7 +1107,8 @@ document.addEventListener('DOMContentLoaded', function() {
     });
     if (coverageStatusSort) coverageStatusSort.addEventListener('change', sortCoverageRows);
 
-    document.getElementById('day-coverage-table')?.addEventListener('click', async function (event) {
+    const dayCoverageTable = document.getElementById('day-coverage-table');
+    if (dayCoverageTable) dayCoverageTable.addEventListener('click', async function (event) {
         const button = event.target.closest('.coverage-resolve-btn');
         if (!button || button.disabled) return;
         event.preventDefault();
@@ -1048,7 +1117,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const dayOfWeek = button.dataset.dayOfWeek || '';
         const originalText = button.textContent;
         button.disabled = true;
-        button.textContent = 'Applying…';
+        button.textContent = somT('applying', 'Applying…');
 
         try {
             const body = new URLSearchParams({
@@ -1065,12 +1134,14 @@ document.addEventListener('DOMContentLoaded', function() {
             });
             const data = await response.json();
             if (!response.ok || !data.success) {
-                throw new Error(data.error || 'Could not apply Pan Dulce standard');
+                throw new Error(data.error || somT('pd_failed', 'Could not apply the Pan Dulce standard'));
             }
 
             showNotification(
-                'Applied standard Pan Dulce order (' + data.products + ' products, '
-                    + data.days.length + ' day' + (data.days.length === 1 ? '' : 's') + ').',
+                somT('pd_applied', 'Applied the standard Pan Dulce order. Products: :products · Days: :days', {
+                    products: data.products,
+                    days: (data.days || []).length
+                }),
                 'success'
             );
             setTimeout(function () { window.location.reload(); }, 400);
@@ -1195,28 +1266,37 @@ document.addEventListener('DOMContentLoaded', function() {
         const changesCount = document.getElementById('changes-count');
         const changesList = document.getElementById('changes-list');
         
-        changesCount.textContent = `${changedInputs.size} changes`;
+        changesCount.textContent = somCount('changes', changedInputs.size, '1 change', ':count changes');
         
         if (changedInputs.size === 0) {
-            changesList.innerHTML = '<p class="no-changes">No changes pending</p>';
+            changesList.innerHTML = '';
+            const noChanges = document.createElement('p');
+            noChanges.className = 'no-changes';
+            noChanges.textContent = somT('no_changes', 'No changes pending');
+            changesList.appendChild(noChanges);
         } else {
-            let html = '';
+            changesList.innerHTML = '';
             changedInputs.forEach(input => {
                 const productRow = input.closest('.product-row');
                 const customerSection = input.closest('.customer-section, .customer-summary-card');
-                const customerName = customerSection ? customerSection.dataset.customerName : 'Customer';
-                const productName = productRow.querySelector('.product-name').textContent;
+                const customerName = (customerSection && customerSection.dataset.customerName) || somT('customer', 'Customer');
+                const productEl = productRow ? productRow.querySelector('.product-name') : null;
+                const productName = productEl ? productEl.textContent : '';
                 const dayName = input.dataset.day;
-                const dayNames = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
                 const original = input.dataset.original || '0';
                 const current = input.value || '0';
-                
-                html += `<div class="change-item">
-                    <strong>${customerName}</strong> - ${productName}<br>
-                    ${dayNames[dayName]}: ${original} → ${current}
-                </div>`;
+
+                // Names can come from the public sign-up form: build nodes, never HTML strings.
+                const item = document.createElement('div');
+                item.className = 'change-item';
+                const strong = document.createElement('strong');
+                strong.textContent = customerName;
+                item.appendChild(strong);
+                item.appendChild(document.createTextNode(' - ' + productName));
+                item.appendChild(document.createElement('br'));
+                item.appendChild(document.createTextNode(somDayName(dayName) + ': ' + original + ' \u2192 ' + current));
+                changesList.appendChild(item);
             });
-            changesList.innerHTML = html;
         }
     }
     
@@ -1316,7 +1396,7 @@ document.addEventListener('DOMContentLoaded', function() {
         currentCopyType = dayBtn ? 'day' : 'all';
 
         document.getElementById('target-customer-name').textContent = btn.dataset.customerName;
-        document.getElementById('target-day-info').textContent = dayBtn ? btn.dataset.dayName : 'All Days';
+        document.getElementById('target-day-info').textContent = dayBtn ? btn.dataset.dayName : somT('all_days', 'All days');
 
         populateSourceCustomers();
         showModal();
@@ -1348,22 +1428,21 @@ document.addEventListener('DOMContentLoaded', function() {
             .map(cb => parseInt(cb.value));
         
         if (!sourceCustomerId) {
-            showNotification('❌ Please select a source customer', 'error');
+            showNotification('❌ ' + somT('pick_source', 'Pick a customer to copy from'), 'error');
             return;
         }
         
         if (selectedDays.length === 0) {
-            showNotification('❌ Please select at least one day to copy', 'error');
+            showNotification('❌ ' + somT('pick_days', 'Pick at least one day to copy'), 'error');
             return;
         }
         
         this.disabled = true;
-        this.textContent = '📋 Copying...';
+        this.textContent = '📋 ' + somT('copying', 'Copying…');
         
         const sourceCustomerName = sourceCustomerSelect.options[sourceCustomerSelect.selectedIndex].text;
         const targetCustomerName = document.getElementById('target-customer-name').textContent;
-        const dayNames = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-        const dayText = selectedDays.map(d => dayNames[d]).join(', ');
+        const dayText = selectedDays.map(somDayName).join(', ');
         
         fetch(window.location.href, {
             method: 'POST',
@@ -1378,21 +1457,21 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                showNotification(`✅ Successfully copied ${data.copied} orders from ${sourceCustomerName.split(' (')[0]} to ${targetCustomerName} for ${dayText}!`, 'success');
+                showNotification('✅ ' + somCount('copied', Number(data.copied) || 0, 'Copied 1 order from :from to :to (:days).', 'Copied :count orders from :from to :to (:days).', { from: sourceCustomerName.split(' (')[0], to: targetCustomerName, days: dayText }), 'success');
                 hideModal();
                 setTimeout(() => {
                     window.location.reload();
                 }, 2000);
             } else {
-                showNotification(`❌ Error: ${data.error}`, 'error');
+                showNotification('❌ ' + somT('error', 'Error: :msg', { msg: data.error }), 'error');
             }
         })
         .catch(error => {
-            showNotification(`❌ Network error: ${error.message}`, 'error');
+            showNotification('❌ ' + somT('network_error', 'Network error: :msg', { msg: error.message }), 'error');
         })
         .finally(() => {
             this.disabled = false;
-            this.textContent = '📋 Copy Orders';
+            this.textContent = '📋 ' + somT('copy_orders', 'Copy orders');
         });
     });
     
@@ -1459,9 +1538,9 @@ document.addEventListener('DOMContentLoaded', function() {
         // Update label based on copy type
         const daySelectionLabel = document.getElementById('day-selection-label');
         if (currentCopyType === 'day') {
-            daySelectionLabel.textContent = 'Copy this specific day:';
+            daySelectionLabel.textContent = somT('copy_day', 'Copy this one day:');
         } else {
-            daySelectionLabel.textContent = 'Select days to copy:';
+            daySelectionLabel.textContent = somT('select_days', 'Days to copy:');
         }
         
         daySelection.style.display = 'block';
@@ -1481,7 +1560,11 @@ document.addEventListener('DOMContentLoaded', function() {
     
     function populateSourceCustomers() {
         // Clear existing options
-        sourceCustomerSelect.innerHTML = '<option value="">Select a customer...</option>';
+        sourceCustomerSelect.innerHTML = '';
+        const placeholderOption = document.createElement('option');
+        placeholderOption.value = '';
+        placeholderOption.textContent = somT('select_customer', 'Pick a customer…');
+        sourceCustomerSelect.appendChild(placeholderOption);
         
         // Filter customers based on copy type
         let eligibleCustomers = [];
@@ -1504,7 +1587,7 @@ document.addEventListener('DOMContentLoaded', function() {
         eligibleCustomers.forEach(customer => {
             const option = document.createElement('option');
             option.value = customer.id;
-            option.textContent = `${customer.name} (${customer.zone}) - ${customer.route_days.map(d => ['','Mon','Tue','Wed','Thu','Fri','Sat','Sun'][d]).join(', ')}`;
+            option.textContent = customer.name + ' (' + somZoneName(customer.zone) + ') - ' + customer.route_days.map(somDayName).join(', ');
             option.dataset.days = customer.route_days.join(',');
             option.dataset.zone = customer.zone;
             sourceCustomerSelect.appendChild(option);
@@ -1512,13 +1595,14 @@ document.addEventListener('DOMContentLoaded', function() {
         
         // Show info message
         const sourceInfo = document.getElementById('source-info');
-        if (eligibleCustomers.length === 0) {
-            sourceInfo.innerHTML = `<small class="text-muted">No customers found with orders ${currentCopyType === 'day' ? 'on ' + ['','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][currentTargetDay] : 'available'}</small>`;
-            sourceInfo.style.display = 'block';
-        } else {
-            sourceInfo.innerHTML = `<small class="text-muted">${eligibleCustomers.length} customers available ${currentCopyType === 'day' ? 'with orders on this day' : 'with orders'}</small>`;
-            sourceInfo.style.display = 'block';
-        }
+        const sourceNote = document.createElement('small');
+        sourceNote.className = 'text-muted';
+        sourceNote.textContent = eligibleCustomers.length === 0
+            ? somT('source_none', 'No customer has orders to copy here.')
+            : somCount('source_count', eligibleCustomers.length, '1 customer has orders to copy.', ':count customers have orders to copy.');
+        sourceInfo.innerHTML = '';
+        sourceInfo.appendChild(sourceNote);
+        sourceInfo.style.display = 'block';
     }
     
     function updatePreview() {
@@ -1537,15 +1621,25 @@ document.addEventListener('DOMContentLoaded', function() {
         const sourceCustomerName = sourceCustomerSelect.options[sourceCustomerSelect.selectedIndex].text;
         
         // Show preview
-        let previewHtml = `<div class="preview-item">
-            <strong>Source:</strong> ${sourceCustomerName}<br>
-            <strong>Target:</strong> ${document.getElementById('target-customer-name').textContent}<br>
-            <strong>Copy Type:</strong> ${currentCopyType === 'day' ? 'Single Day' : 'Multiple Days'}<br>
-            <strong>Days:</strong> ${selectedDays.map(d => d.name).join(', ')}<br>
-            <em>All products with orders on these days will be copied.</em>
-        </div>`;
-        
-        document.getElementById('copy-preview').innerHTML = previewHtml;
+        const previewItem = document.createElement('div');
+        previewItem.className = 'preview-item';
+        [
+            [somT('copy_source', 'From'), sourceCustomerName],
+            [somT('copy_target', 'To'), document.getElementById('target-customer-name').textContent],
+            [somT('copy_days', 'Days'), selectedDays.map(function (d) { return d.name; }).join(', ')]
+        ].forEach(function (pair) {
+            const label = document.createElement('strong');
+            label.textContent = pair[0] + ': ';
+            previewItem.appendChild(label);
+            previewItem.appendChild(document.createTextNode(pair[1]));
+            previewItem.appendChild(document.createElement('br'));
+        });
+        const previewNote = document.createElement('em');
+        previewNote.textContent = somT('copy_all_note', 'Every product with orders on these days is copied.');
+        previewItem.appendChild(previewNote);
+        const copyPreview = document.getElementById('copy-preview');
+        copyPreview.innerHTML = '';
+        copyPreview.appendChild(previewItem);
         previewSection.style.display = 'block';
         copyConfirm.disabled = false;
     }

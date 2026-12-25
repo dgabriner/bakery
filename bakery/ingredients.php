@@ -866,6 +866,10 @@ function ingredients_format_cost($value) {
 .modal {
     display: none;
     position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     background: rgba(0, 0, 0, 0.5);
     z-index: 1000;
@@ -1683,7 +1687,7 @@ function showEditModal(ingredient) {
     document.getElementById('edit_unit').value = ingredient.unit;
     const seenQty = document.getElementById('edit_quantity_seen');
     if (seenQty) {
-        seenQty.value = ingredient.quantity_on_hand ?? '';
+        seenQty.value = ingredient.quantity_on_hand == null ? '' : ingredient.quantity_on_hand;
     }
     const fields = [
         ['edit_quantity_on_hand', 'quantity_on_hand'],
@@ -1698,7 +1702,7 @@ function showEditModal(ingredient) {
     fields.forEach(function ([elementId, key]) {
         const el = document.getElementById(elementId);
         if (el) {
-            el.value = ingredient[key] ?? '';
+            el.value = ingredient[key] == null ? '' : ingredient[key];
         }
     });
     document.getElementById('editModal').style.display = 'block';
@@ -1712,7 +1716,8 @@ function confirmDelete(ingredient) {
     if (!confirm(<?php echo bakery_json_for_html(bakery_t('ingredient_stock.delete_confirm')); ?>.replace(':name', ingredient.name))) {
         return;
     }
-    const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+    const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+    const csrf = (csrfMeta && csrfMeta.getAttribute('content')) || '';
     const form = document.createElement('form');
     form.method = 'POST';
     form.innerHTML =

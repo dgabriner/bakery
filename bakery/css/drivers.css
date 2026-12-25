@@ -71,7 +71,10 @@
 .lane-toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .lane-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px 5px 8px; border: 1.5px solid #d9ccb6; border-radius: 999px; background: #fff; font: inherit; font-size: 0.85rem; font-weight: 600; color: #584e45; cursor: pointer; }
 .lane-toggle-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--driver-color); background: transparent; }
-.lane-toggle[aria-pressed="true"] { border-color: var(--driver-color); background: color-mix(in srgb, var(--driver-color) 12%, #fff); color: #301f17; }
+.lane-toggle[aria-pressed="true"] { border-color: var(--driver-color); background: #f3ede3; color: #301f17; }
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+    .lane-toggle[aria-pressed="true"] { background: color-mix(in srgb, var(--driver-color) 12%, #fff); }
+}
 .lane-toggle[aria-pressed="true"] .lane-toggle-dot { background: var(--driver-color); }
 .lane-toggle.is-main { cursor: default; opacity: 1; }
 .btn-link { border: 0; background: none; padding: 2px 4px; font: inherit; font-size: 0.82rem; font-weight: 600; color: #0b65b8; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
@@ -98,7 +101,7 @@
 .day-name { font-weight: 800; color: #301f17; }
 .day-count { color: #75685c; font-size: 0.78rem; font-weight: 600; }
 .day-count.is-over { color: #b42318; font-weight: 800; }
-.archive-warning { position: fixed; inset: 0; background: rgba(48, 31, 23, 0.45); display: flex; align-items: flex-end; justify-content: center; z-index: 40; padding: 16px; }
+.archive-warning { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; background: rgba(48, 31, 23, 0.45); display: flex; align-items: flex-end; justify-content: center; z-index: 40; padding: 16px; }
 .archive-warning[hidden] { display: none !important; }
 .archive-warning-card { background: #fff; color: #3b2a20; width: min(440px, 100%); border-radius: 12px 12px 0 0; padding: 18px 16px 20px; box-shadow: 0 -4px 24px rgba(0,0,0,0.18); }
 .archive-warning-card h2 { margin: 0 0 8px; font-size: 1.15rem; }
@@ -155,6 +158,8 @@
 .route-move-btn:disabled { opacity: 0.35; cursor: default; }
 .delete-customer { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: #b3a99f; font-size: 1.1em; line-height: 1; cursor: pointer; }
 .delete-customer:hover { background: #f8d8d5; color: #b42318; }
+.delete-customer.is-armed { width: auto; padding: 0 8px; z-index: 2; background: #b42318; color: #fff; font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+.message-bar .message-action { margin-left: 12px; min-height: 40px; padding: 6px 14px; border: 1px solid currentColor; border-radius: 6px; background: #fff; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
 .route-lane.is-archived .delete-customer, .route-lane.is-archived .route-drag-handle,
 .viewing-archived .delete-customer, .viewing-archived .route-drag-handle, .viewing-archived .route-move-buttons { visibility: hidden; }
 
@@ -184,7 +189,9 @@
 .customers-list { padding: 8px; display: flex; flex-wrap: wrap; gap: 6px; background: #fbf8f4; }
 .customer-item { display: inline-flex; flex-direction: column; gap: 4px; padding: 6px 8px; background: #fff; border: 1px solid #e6dccb; border-radius: 6px; cursor: pointer; color: #301f17; max-width: 190px; transition: box-shadow 0.15s, border-color 0.15s; }
 .customer-item[hidden] { display: none; }
-.customer-item:hover, .customer-item:focus-visible { border-color: #9a8f85; box-shadow: 0 2px 5px rgba(48,31,23,0.12); outline: none; }
+.customer-item:hover { border-color: #9a8f85; box-shadow: 0 2px 5px rgba(48,31,23,0.12); outline: none; }
+
+.customer-item:focus-visible { border-color: #9a8f85; box-shadow: 0 2px 5px rgba(48,31,23,0.12); outline: none; }
 .customer-item .customer-name { font-size: 0.86rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .customer-item.is-on-board { background: #faf7f1; }
 .customer-item.is-focused { background: #fff4c6; border-color: #301f17; box-shadow: 0 0 0 1px #301f17; }
@@ -254,8 +261,32 @@ body.drivers-saving .route-board, body.drivers-saving .customer-focus { opacity:
     .driver-sidebar { position: static; }
     .driver-list { max-height: none; }
     .driver-list-actions { position: static; transform: none; box-shadow: none; background: transparent; opacity: 1; pointer-events: auto; }
-    .route-move-buttons { display: inline-flex; }
+    /* Thumb-size buttons, and Delete set apart from Archive so a slip does not land on it. */
+    .driver-list-actions .btn-icon { min-width: 44px; min-height: 44px; margin-left: 4px; padding: 6px; font-size: 18px; line-height: 1; }
+    .driver-list-actions .btn-icon:first-child { margin-left: 0; }
+    .driver-list-actions .btn-icon-danger { margin-left: 14px; }
+    /* Phones: the stop's controls get their own row of 40px buttons, with
+       the x set well apart from the arrows so a reorder slip does not hit it. */
+    .assigned-customer { flex-wrap: wrap; row-gap: 4px; padding-right: 6px; }
+    .stop-main { flex: 1 1 calc(100% - 56px); }
+    .route-move-buttons { display: inline-flex; gap: 8px; }
+    .route-move-btn { width: 44px; height: 40px; font-size: 1.05rem; }
+    .delete-customer { position: static; transform: none; margin-left: auto; min-width: 44px; height: auto; min-height: 40px; background: #fbeceb; color: #8a2c22; font-size: 1.3em; }
+    .delete-customer.is-armed { max-width: 100%; padding: 0 6px; background: #b42318; color: #fff; font-size: 0.85rem; white-space: normal; }
+    .message-bar { left: 12px; right: 12px; top: 12px; max-width: none; }
     .toolbar-label { min-width: 0; width: 100%; }
+    /* Phones: names and counts wrap to a second line instead of being cut,
+       and the zone keeps its own width on a wrapped meta line. */
+    .driver-list-name, .driver-list-stats { white-space: normal; overflow: visible; overflow-wrap: break-word; word-wrap: break-word; }
+    .assigned-customer .customer-name { white-space: normal; overflow: visible; overflow-wrap: break-word; word-wrap: break-word; line-height: 1.25; }
+    .customer-item { max-width: 100%; }
+    .customer-item .customer-name { white-space: normal; overflow: visible; overflow-wrap: break-word; word-wrap: break-word; line-height: 1.25; }
+    .stop-meta { flex-wrap: wrap; row-gap: 2px; overflow: visible; }
+    .stop-zone { flex: 0 0 auto; max-width: 100%; white-space: normal; overflow: visible; }
+    /* Thumb-size view and board controls. */
+    .segmented button.view-day-btn { min-height: 44px; min-height: var(--sf-touch-min, 44px); }
+    .lane-toggle { min-height: 44px; min-height: var(--sf-touch-min, 44px); }
+    #lane-toggle-all { display: inline-flex; align-items: center; min-height: 44px; min-height: var(--sf-touch-min, 44px); padding: 4px 8px; }
     .lane-days { grid-template-columns: repeat(7, minmax(230px, 1fr)); }
     .route-board.day-view .route-lanes { grid-template-columns: 1fr; }
     .customer-search { max-width: none; flex: 1 1 100%; }

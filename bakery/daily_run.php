@@ -29,7 +29,11 @@ $selectedDate = bakery_dashboard_resolve_date();
 $prevDate = date('Y-m-d', strtotime($selectedDate . ' -1 day'));
 $nextDate = date('Y-m-d', strtotime($selectedDate . ' +1 day'));
 $isToday = ($selectedDate === $today);
-$dateDisplay = date('l, F j, Y', strtotime($selectedDate));
+$drDateObj = DateTime::createFromFormat('!Y-m-d', $selectedDate);
+$drDayNames = bakery_day_names();
+$dateDisplay = $drDateObj
+    ? trim(($drDayNames[(int)$drDateObj->format('N')] ?? '') . ', ' . bakery_localized_date_label($drDateObj, true), ', ')
+    : date('l, F j, Y', strtotime($selectedDate));
 
 $flash = null;
 $flashType = 'success';
@@ -41,6 +45,14 @@ $error = null;
 $dailyRun = null;
 
 bakery_try_build_from_standing_post($db);
+$drFlashDate = static function (string $ymd): string {
+    $obj = DateTime::createFromFormat('!Y-m-d', $ymd);
+    return $obj ? bakery_localized_date_label($obj, true) : $ymd;
+};
+$drStamp = static function ($raw): string {
+    $moment = bakery_locale_moment(strtotime((string)$raw));
+    return $moment ? bakery_localized_date_label($moment, true) . ', ' . bakery_locale_time($moment) : '';
+};
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = (string)($_POST['action'] ?? '');
@@ -50,11 +62,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'close_day') {
             $note = trim((string)($_POST['manager_note'] ?? ''));
             bakery_daily_run_close_day($db, $postDate, (int)($user['id'] ?? 0) ?: null, $note);
-            $flash = bakery_t('daily_run.closed_success', ['date' => date('M j, Y', strtotime($postDate))]);
+            $flash = bakery_t('daily_run.closed_success', ['date' => $drFlashDate($postDate)]);
             $selectedDate = $postDate;
         } elseif ($action === 'reopen_day') {
             bakery_daily_run_reopen_day($db, $postDate, (int)($user['id'] ?? 0) ?: null);
-            $flash = bakery_t('daily_run.reopened_success', ['date' => date('M j, Y', strtotime($postDate))]);
+            $flash = bakery_t('daily_run.reopened_success', ['date' => $drFlashDate($postDate)]);
             $selectedDate = $postDate;
         } elseif ($action === 'restore_standing_stops') {
             require_once __DIR__ . '/includes/driver_assignment_actions.php';
@@ -89,6 +101,34 @@ if (is_array($dailyRun)) {
         $driverSmsBlocks = bakery_driver_day_sms_blocks($db, $selectedDate);
     } catch (Throwable $e) {
         error_log('daily_run driver sms: ' . $e->getMessage());
+    }
+}
+
+// F04: Production and Delivery modes open this page. Drop the links those
+// modes refuse; Full mode and other roles always get true here.
+$drHrefOk = static function ($href): bool {
+    return !function_exists('bakery_admin_workspace_mode_allows_href')
+        || bakery_admin_workspace_mode_allows_href((string)$href);
+};
+if (is_array($dailyRun)) {
+    foreach (['blockers', 'close_blockers'] as $drListKey) {
+        if (!empty($dailyRun[$drListKey]) && is_array($dailyRun[$drListKey])) {
+            foreach ($dailyRun[$drListKey] as $drIdx => $drItem) {
+                if (is_array($drItem) && (string)($drItem['href'] ?? '') !== '' && !$drHrefOk($drItem['href'])) {
+                    $dailyRun[$drListKey][$drIdx]['href'] = '';
+                }
+            }
+        }
+    }
+    if (!empty($dailyRun['stages']) && is_array($dailyRun['stages'])) {
+        foreach ($dailyRun['stages'] as $drIdx => $drStage) {
+            if (is_array($drStage) && (string)($drStage['href'] ?? '') !== '' && !$drHrefOk($drStage['href'])) {
+                $dailyRun['stages'][$drIdx]['href'] = '';
+            }
+        }
+    }
+    if (is_array($dailyRun['next_action'] ?? null) && !$drHrefOk($dailyRun['next_action']['href'] ?? '')) {
+        $dailyRun['next_action']['href'] = '';
     }
 }
 
@@ -135,9 +175,11 @@ require_once 'includes/nav.php';
         </div>
         <div class="dr-header-links no-print">
             <?php echo bakery_build_from_standing_button($selectedDate, 'ops-inline-action-btn'); ?>
+            <?php if ($drHrefOk('daily_brief.php')): ?>
             <a class="ops-brief-link" href="<?php echo htmlspecialchars(BASE_URL); ?>daily_brief.php?date=<?php echo urlencode($selectedDate); ?>">
                 <?php bakery_te('brief.view_brief'); ?> →
             </a>
+            <?php endif; ?>
         </div>
         <nav class="ops-date-nav" aria-label="<?php bakery_te('dashboard.date_nav_aria'); ?>">
             <a href="?date=<?php echo urlencode($prevDate); ?>"><?php bakery_te('common.prev'); ?></a>
@@ -179,11 +221,18 @@ require_once 'includes/nav.php';
                 <h2><?php echo htmlspecialchars($dailyRun['progress']['label']); ?></h2>
                 <?php if ($dailyRun['next_action']): ?>
                     <p class="dr-next-prompt"><?php bakery_te('daily_run.what_next'); ?></p>
+                    <?php if ((string)($dailyRun['next_action']['href'] ?? '') !== ''): ?>
                     <a class="dr-next-action" href="<?php echo htmlspecialchars($dailyRun['next_action']['href']); ?>">
                         <span class="dr-next-step"><?php echo htmlspecialchars(bakery_t('daily_run.step_n', ['n' => (int)$dailyRun['next_action']['step']])); ?></span>
                         <strong><?php echo htmlspecialchars($dailyRun['next_action']['label']); ?></strong>
                         <span class="dr-next-cta"><?php echo htmlspecialchars($dailyRun['next_action']['action_label']); ?> →</span>
                     </a>
+                    <?php else: ?>
+                    <div class="dr-next-action">
+                        <span class="dr-next-step"><?php echo htmlspecialchars(bakery_t('daily_run.step_n', ['n' => (int)$dailyRun['next_action']['step']])); ?></span>
+                        <strong><?php echo htmlspecialchars($dailyRun['next_action']['label']); ?></strong>
+                    </div>
+                    <?php endif; ?>
                 <?php else: ?>
                     <p class="dr-next-prompt"><?php bakery_te('daily_run.all_clear'); ?></p>
                 <?php endif; ?>
@@ -196,9 +245,11 @@ require_once 'includes/nav.php';
                 <?php endif; ?>
             </div>
             <div class="dr-hero-links">
+                <?php if ($drHrefOk($dailyRun['links']['index'] ?? '')): ?>
                 <a class="ops-quick-link dr-hub-link" href="<?php echo htmlspecialchars($dailyRun['links']['index']); ?>">
                     <?php bakery_te('nav.item.index'); ?>
                 </a>
+                <?php endif; ?>
             </div>
         </section>
 
@@ -329,7 +380,7 @@ require_once 'includes/nav.php';
                             <h3><?php echo htmlspecialchars($stage['label']); ?></h3>
                             <span class="dr-stage-state"><?php echo htmlspecialchars($uiStateLabel($stage['ui_state'])); ?></span>
                         </div>
-                        <?php if (!$isCloseout): ?>
+                        <?php if (!$isCloseout && (string)($stage['href'] ?? '') !== ''): ?>
                             <a class="dr-stage-action" href="<?php echo htmlspecialchars($stage['href']); ?>">
                                 <?php echo htmlspecialchars($stage['action_label']); ?>
                             </a>
@@ -375,7 +426,7 @@ require_once 'includes/nav.php';
                             <?php if ($confRow !== null): ?>
                                 <p class="dr-demand-confirm-status is-confirmed">
                                     <?php echo htmlspecialchars(bakery_t('daily_run.demand_confirmed_line', [
-                                        'at' => bakery_format_user_stamp(strtotime($confRow['confirmed_at']), 'M j, Y g:i A'),
+                                        'at' => $drStamp($confRow['confirmed_at']),
                                         'customers' => (int)$confRow['customers_count'],
                                         'units' => number_format((int)$confRow['units_count']),
                                     ])); ?>
@@ -419,7 +470,7 @@ require_once 'includes/nav.php';
                             <?php if ($planRow !== null): ?>
                                 <p class="dr-demand-confirm-status is-confirmed">
                                     <?php echo htmlspecialchars(bakery_t('daily_run.plan_committed_line', [
-                                        'at' => bakery_format_user_stamp(strtotime($planRow['committed_at']), 'M j, Y g:i A'),
+                                        'at' => $drStamp($planRow['committed_at']),
                                         'products' => (int)$planRow['products_count'],
                                         'units' => number_format((int)$planRow['units_count']),
                                     ])); ?>
@@ -427,9 +478,11 @@ require_once 'includes/nav.php';
                                 <?php if ($planChanges > 0): ?>
                                     <p class="dr-demand-confirm-drift">
                                         <?php echo htmlspecialchars(bakery_t('daily_run.plan_changed_since', ['count' => $planChanges])); ?>
+                                        <?php if ($drHrefOk('production_center.php')): ?>
                                         <a href="<?php echo htmlspecialchars(bakery_ops_link_production_center($dailyRun['week_start'], ['attention' => '1', 'date' => $selectedDate], 'daily_run')); ?>">
                                             <?php bakery_te('daily_run.review_plan'); ?>
                                         </a>
+                                        <?php endif; ?>
                                     </p>
                                 <?php endif; ?>
                             <?php else: ?>
@@ -457,7 +510,7 @@ require_once 'includes/nav.php';
                                 <div class="dr-closeout-status dr-closeout-status--closed">
                                     <strong><?php bakery_te('daily_run.day_closed'); ?></strong>
                                     <?php if (!empty($dailyRun['closeout']['closed_at'])): ?>
-                                        <span><?php echo htmlspecialchars(bakery_format_user_stamp(strtotime($dailyRun['closeout']['closed_at']), 'M j, Y g:i A')); ?></span>
+                                        <span><?php echo htmlspecialchars($drStamp($dailyRun['closeout']['closed_at'])); ?></span>
                                     <?php endif; ?>
                                     <?php if (!empty($dailyRun['closeout']['manager_note'])): ?>
                                         <p class="dr-closeout-note"><?php echo htmlspecialchars($dailyRun['closeout']['manager_note']); ?></p>

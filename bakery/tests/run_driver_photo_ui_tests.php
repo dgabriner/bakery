@@ -116,7 +116,9 @@ driver_photo_assert(
     'photo upload and delivery confirmation refresh CSRF immediately before saving',
     substr_count($script, 'await refreshRouteSession();') >= 2
         && substr_count($script, 'refreshRouteSession()') >= 5
-        && preg_match('/Promise\.all\(\[\s*getCoords\([^)]*\),\s*refreshRouteSession\(\)\s*\]\)/', $script) === 1
+        && preg_match_all('/Promise\.all\(\[\s*getCoords\([^)]*\),\s*refreshRouteSession\(\)(\s*\]\)|\.catch\()/', $script) >= 2
+        && substr_count($script, 'pingErr.isNetworkError') >= 2
+        && substr_count($script, 'throw pingErr;') >= 2
 );
 driver_photo_assert(
     'a recent session ping is reused so photo and Delivered do not each pay a round trip',

@@ -765,7 +765,19 @@ exit;
                            <?= $weekDay['selected'] ? 'aria-current="date"' : '' ?>>
                             <span class="da-week-name"><?= da_h($weekDay['label']) ?></span>
                             <span class="da-week-num"><?= da_h($weekDay['day']) ?></span>
-                            <span class="da-week-stops"><?= $weekDay['stops'] > 0 ? da_h(da_stops_label((int)$weekDay['stops'])) : '&mdash;' ?></span>
+                            <?php if ($weekDay['stops'] > 0):
+                                // F99: count and word apart, so a narrow phone can show only the count.
+                                $weekStopsCount = (int)$weekDay['stops'];
+                                $weekStopsLabel = da_stops_label($weekStopsCount);
+                                $weekStopsWord = trim((string)preg_replace('/^\s*' . $weekStopsCount . '\s*/u', '', $weekStopsLabel));
+                                if ($weekStopsWord === $weekStopsLabel) {
+                                    $weekStopsWord = '';
+                                }
+                            ?>
+                            <span class="da-week-stops" aria-label="<?= da_h($weekStopsLabel) ?>" title="<?= da_h($weekStopsLabel) ?>"><span class="da-week-stops-num"><?= $weekStopsWord !== '' ? $weekStopsCount : da_h($weekStopsLabel) ?></span><?php if ($weekStopsWord !== ''): ?><span class="da-week-stops-word"> <?= da_h($weekStopsWord) ?></span><?php endif; ?></span>
+                            <?php else: ?>
+                            <span class="da-week-stops">&mdash;</span>
+                            <?php endif; ?>
                         </a>
                     </li>
                 <?php endforeach; ?>
@@ -809,7 +821,7 @@ exit;
                 <span class="da-total"><strong><?= count($dailyOrders) ?></strong> <?= da_h(da_t('sum_orders', [], 'orders')) ?></span>
                 <span class="da-total"><strong><?= $routedCount ?></strong> <?= da_h(da_t('sum_routed', [], 'on a route')) ?></span>
                 <?php if ($visibleUnassignedCount > 0): ?>
-                    <a class="da-total da-total-warn" href="#unassigned-orders"><strong><?= $visibleUnassignedCount ?></strong> <?= da_h(da_t('sum_unrouted', [], 'not on a route')) ?></a>
+                    <a class="da-total da-total-warn" href="#unassigned-orders"><span><strong><?= $visibleUnassignedCount ?></strong> <?= da_h(da_t('sum_unrouted', [], 'not on a route')) ?></span></a>
                 <?php endif; ?>
                 <span class="da-total da-total-muted" title="<?= da_h(da_t('sum_standing_help', ['day' => $dayName], 'Stops on the usual :day routes')) ?>">
                     <strong><?= count($standingRoutes) ?></strong> <?= da_h(da_t('sum_standing', ['day' => $dayName], 'usual :day stops')) ?>

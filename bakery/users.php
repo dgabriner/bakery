@@ -152,11 +152,13 @@ require_once __DIR__ . '/includes/nav.php';
 .users-alert { padding: 0.75rem 1rem; border-radius: 4px; margin-bottom: 1rem; }
 .users-alert.error { background: #f8d8d5; color: #6e221b; }
 .users-alert.success { background: #d3ecdf; color: #155634; }
-.users-grid { display: grid; grid-template-columns: 1fr; gap: 1.5rem; }
+.users-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+.users-grid > * { min-width: 0; }
 @media (min-width: 900px) {
-  .users-grid { grid-template-columns: 1.2fr 1fr; align-items: start; }
+  .users-grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
 }
-.users-panel { background: #fff; border: 1px solid #eee6d7; border-radius: 8px; padding: 1.25rem; }
+.users-panel { background: #fff; border: 1px solid #eee6d7; border-radius: 8px; padding: 1.25rem; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.users-table-wrap { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .users-panel h2 { margin: 0 0 1rem; font-size: 1.1rem; color: #513628; }
 .users-table { width: 100%; border-collapse: collapse; }
 .users-table th, .users-table td { text-align: left; padding: 0.65rem 0.5rem; border-bottom: 1px solid #f3eee2; vertical-align: top; }
@@ -179,6 +181,21 @@ require_once __DIR__ . '/includes/nav.php';
 @media (pointer: coarse), (max-width: 767px) {
   .users-actions a, .users-actions button, .users-table form button { min-height: var(--sf-touch-min, 44px); padding: 0.45rem 0.8rem; }
   .users-reveal { min-height: var(--sf-touch-min, 44px); padding: 0 0.4rem; }
+}
+/* Phones: each table row becomes a card so every row action fits the screen. */
+@media (max-width: 767px) {
+  .users-page { padding: 0 0.75rem 2rem; }
+  .users-panel { padding: 1rem 0.85rem; }
+  .users-table thead { display: none; }
+  .users-table, .users-table tbody, .users-table tr, .users-table td { display: block; width: 100%; box-sizing: border-box; }
+  .users-table tr { border: 1px solid #eee6d7; border-radius: 8px; padding: 0.4rem 0.75rem; margin-bottom: 0.75rem; }
+  .users-table td { border-bottom: 0; padding: 0.35rem 0; overflow-wrap: anywhere; word-wrap: break-word; }
+  .users-table td[data-label]::before {
+    content: attr(data-label); display: block; color: #5e534a; font-size: 0.75rem;
+    text-transform: uppercase; letter-spacing: 0.03em; font-weight: 600; margin-bottom: 0.1rem;
+  }
+  .users-actions a, .users-actions button, .users-table form button { white-space: normal; text-align: left; max-width: 100%; }
+  .users-actions form { max-width: 100%; }
 }
 .users-form label { display: block; margin: 0.7rem 0 0.25rem; font-weight: 600; color: #452e22; }
 .users-form input[type=text], .users-form input[type=email], .users-form select {
@@ -284,6 +301,7 @@ require_once __DIR__ . '/includes/nav.php';
     <?php if (!$inactiveAccounts): ?>
       <p class="users-muted"><?php bakery_te('users.inactive_none'); ?></p>
     <?php else: ?>
+      <div class="users-table-wrap">
       <table class="users-table">
         <thead>
           <tr>
@@ -296,9 +314,9 @@ require_once __DIR__ . '/includes/nav.php';
         <tbody>
           <?php foreach ($inactiveAccounts as $quiet): ?>
             <tr>
-              <td><strong><?php echo htmlspecialchars((string)$quiet['display_name']); ?></strong></td>
-              <td><?php echo htmlspecialchars((string)$quiet['role_name']); ?></td>
-              <td class="users-muted">
+              <td data-label="Name"><strong><?php echo htmlspecialchars((string)$quiet['display_name']); ?></strong></td>
+              <td data-label="Type"><?php echo htmlspecialchars((string)$quiet['role_name']); ?></td>
+              <td class="users-muted" data-label="<?php echo htmlspecialchars(bakery_t('users.last_activity')); ?>">
                 <?php echo $quiet['last_activity_at']
                     ? htmlspecialchars((string)$quiet['last_activity_at'])
                     : htmlspecialchars(bakery_t('users.never')); ?>
@@ -316,12 +334,14 @@ require_once __DIR__ . '/includes/nav.php';
           <?php endforeach; ?>
         </tbody>
       </table>
+      </div>
     <?php endif; ?>
   </div>
 
   <div class="users-grid">
     <div class="users-panel">
       <h2>Staff</h2>
+      <div class="users-table-wrap">
       <table class="users-table">
         <thead>
           <tr>
@@ -337,7 +357,7 @@ require_once __DIR__ . '/includes/nav.php';
           <?php endif; ?>
           <?php foreach ($users as $u): ?>
             <tr>
-              <td>
+              <td data-label="Type">
                 <span class="users-badge<?php echo (int)$u['is_active'] === 1 ? '' : ' inactive'; ?>">
                   <?php echo htmlspecialchars($u['role_name']); ?>
                 </span>
@@ -345,7 +365,7 @@ require_once __DIR__ . '/includes/nav.php';
                   <div class="users-muted">Inactive</div>
                 <?php endif; ?>
               </td>
-              <td>
+              <td data-label="Name">
                 <strong><?php echo htmlspecialchars($u['display_name']); ?></strong>
                 <?php if (!empty($u['is_bot'])): ?>
                   <span class="users-badge"><?php bakery_te('actor.bot'); ?></span>
@@ -354,7 +374,7 @@ require_once __DIR__ . '/includes/nav.php';
                   <div class="users-muted"><?php echo bakery_t($u['role_slug'] === 'driver_assistant' ? 'users.paired_driver' : 'users.driver'); ?>: <?php echo htmlspecialchars($u['driver_name']); ?></div>
                 <?php endif; ?>
               </td>
-              <td>
+              <td data-label="Code">
                 <span class="users-code" id="users-code-<?php echo (int)$u['id']; ?>"><?php echo htmlspecialchars(bakery_audit_mask_staff_code($u['login_code'] ?? '')); ?></span>
                 <button type="button" class="users-reveal" data-user-id="<?php echo (int)$u['id']; ?>"><?php echo htmlspecialchars(bakery_t('users.reveal_code')); ?></button>
               </td>
@@ -389,6 +409,7 @@ require_once __DIR__ . '/includes/nav.php';
           <?php endforeach; ?>
         </tbody>
       </table>
+      </div>
     </div>
 
     <div class="users-panel">

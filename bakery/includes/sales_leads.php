@@ -761,6 +761,56 @@ function bakery_sales_leads_system_note_templates(): array
 }
 
 /**
+ * Short card note from leads.notes, used when a lead has no activity note yet.
+ * Drops the lead-import boilerplate ("Imported extra:" blocks, the stock
+ * first-pass fit sentence, "No notes") so queue and pipeline cards only show
+ * what a person wrote. The full text stays on the lead page.
+ */
+function bakery_sales_leads_card_note(string $notes): string
+{
+    $pos = stripos($notes, 'Imported extra:');
+    if ($pos !== false) {
+        $notes = substr($notes, 0, $pos);
+    }
+    $notes = str_ireplace(
+        'Fit is a first-pass estimate from cuisine and site keywords; not yet confirmed.',
+        '',
+        $notes
+    );
+    $notes = trim(preg_replace('/\s+/u', ' ', $notes) ?? $notes);
+    if ($notes === '' || strcasecmp($notes, 'No notes') === 0) {
+        return '';
+    }
+    return $notes;
+}
+
+/**
+ * True for the stand-in text the lead import left in empty fields
+ * ("Not provided", "No notes", "N/A" ...). Same set the cards and the
+ * route queue already treat as empty.
+ */
+function bakery_sales_leads_is_placeholder(string $value): bool
+{
+    $plain = strtolower(trim(preg_replace('/\s+/u', ' ', $value) ?? $value));
+    return in_array($plain, ['not provided', 'no notes', 'n/a', 'na', 'unknown', 'none', '-', '?'], true);
+}
+
+/**
+ * A stored lead value as an edit form shows it: imported padding trimmed and
+ * import placeholders shown as an empty field. Display only; the row is not changed.
+ */
+function bakery_sales_leads_form_text($value, bool $blankPlaceholder = true): string
+{
+    $text = (string)$value;
+    $trimmed = preg_replace('/^[\s\x{00A0}]+|[\s\x{00A0}]+$/u', '', $text);
+    $text = $trimmed !== null ? $trimmed : trim($text);
+    if ($blankPlaceholder && bakery_sales_leads_is_placeholder($text)) {
+        return '';
+    }
+    return $text;
+}
+
+/**
  * Show a note the app wrote itself (convert, sample drop, merge, sign-up) in the
  * viewer's language. Notes people typed are returned untouched.
  */
@@ -2226,6 +2276,57 @@ function bakery_sales_pipeline_query_filters(array $query): array
 }
 
 /**
+ * Where the sales lead page's Back link should go, taken from a whitelisted
+ * "from" query (from=home, or from=pipeline plus its stage/due/zone/focus).
+ * Only known keys and checked values pass, so this can never become an open
+ * redirect. Empty array means the plain pipeline.
+ *
+ * @return array<string, string>
+ */
+function bakery_sales_leads_back_params(array $query): array
+{
+    $from = (string)($query['from'] ?? '');
+    if ($from === 'home') {
+        return ['from' => 'home'];
+    }
+    if ($from !== 'pipeline') {
+        return [];
+    }
+    $out = ['from' => 'pipeline'];
+    $stage = (string)($query['stage'] ?? '');
+    if ($stage !== '' && in_array($stage, bakery_sales_leads_stages(), true)) {
+        $out['stage'] = $stage;
+    }
+    if ((string)($query['due'] ?? '') === '1') {
+        $out['due'] = '1';
+    }
+    $zone = (string)($query['zone'] ?? '');
+    if ($zone !== '' && ctype_digit($zone) && (int)$zone > 0) {
+        $out['zone'] = (string)(int)$zone;
+    }
+    $focus = (string)($query['focus'] ?? '');
+    if ($focus === 'leads' || $focus === 'prospects') {
+        $out['focus'] = $focus;
+    }
+    return $out;
+}
+
+/** "&from=..." suffix for lead links and post-save redirects, or ''. */
+function bakery_sales_leads_back_suffix(array $params): string
+{
+    return $params === [] ? '' : '&' . http_build_query($params);
+}
+
+function bakery_sales_leads_back_href(array $params): string
+{
+    if (($params['from'] ?? '') === 'home') {
+        return BASE_URL . 'sales_home.php';
+    }
+    unset($params['from']);
+    return BASE_URL . 'leads.php?' . http_build_query(['view' => 'pipeline'] + $params);
+}
+
+/**
  * @param list<int> $ids
  * @return array<int, string>
  */
@@ -2281,7 +2382,7 @@ function bakery_sales_pipeline_list(PDO $db, array $filters, string $today): arr
         $leadId = (int)($row['id'] ?? 0);
         $note = $notes[$leadId] ?? '';
         if ($note === '') {
-            $note = trim((string)($row['notes'] ?? ''));
+            $note = bakery_sales_leads_card_note((string)($row['notes'] ?? ''));
         }
         $row['last_note'] = $note;
         $bucket = bakery_sales_leads_followup_bucket($row, $today);

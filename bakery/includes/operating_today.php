@@ -405,6 +405,18 @@ function bakery_operating_load_unassigned(PDO $db, string $date, string $origin)
     return ['count' => count($ids), 'ids' => $ids, 'by_zone' => $byZone];
 }
 
+/**
+ * The SQL groups blank zones under the literal 'Unzoned'. Translate it only on screen.
+ */
+function bakery_operating_zone_label(string $zone): string
+{
+    $zone = trim($zone);
+    if ($zone === '' || strcasecmp($zone, 'Unzoned') === 0) {
+        return bakery_t('driver.no_zone');
+    }
+    return $zone;
+}
+
 function bakery_operating_standing_without_order(PDO $db, string $date, string $origin): int
 {
     if (!table_exists($db, 'standing_orders') || !table_exists($db, 'customers') || !function_exists('bakery_standing_day_in_clause')) {
@@ -479,8 +491,17 @@ function bakery_operating_yesterday_text(array $summary): string
     $drivers = bakery_operating_driver_counts_text(is_array($block['by_driver'] ?? null) ? $block['by_driver'] : []);
     $total = (int)($block['total'] ?? 0);
     $key = $total === 1 ? 'ops.today.yesterday_unclosed_one' : 'ops.today.yesterday_unclosed_many';
-    $text = bakery_operating_with_count($key, $total);
-    if ($drivers !== '' && strpos($text, $drivers) === false) {
+    // The catalog strings carry "(:drivers)". Fill it, or drop it when there is no list.
+    $text = bakery_t($key);
+    if ($drivers === '') {
+        $text = trim(str_replace(['(:drivers)', ':drivers'], '', $text));
+    }
+    $hasToken = strpos($text, ':drivers') !== false;
+    $text = str_replace([':count', ':drivers'], [(string)$total, $drivers], $text);
+    if (strpos($text, (string)$total) === false) {
+        $text = $total . ' ' . $text;
+    }
+    if ($drivers !== '' && !$hasToken) {
         $text .= ' (' . $drivers . ')';
     }
     return $text;
@@ -489,6 +510,15 @@ function bakery_operating_yesterday_text(array $summary): string
 function bakery_operating_h(string $value): string
 {
     return bakery_ui_h($value);
+}
+
+/**
+ * False only when an administrator's focused mode would refuse this link.
+ */
+function bakery_operating_link_ok(string $href): bool
+{
+    return !function_exists('bakery_admin_workspace_mode_allows_href')
+        || bakery_admin_workspace_mode_allows_href($href);
 }
 
 /**
@@ -521,10 +551,13 @@ function bakery_operating_today_summary_html(array $summary, array $quiet = [], 
     $unassigned = (int)($summary['unassigned_stops'] ?? 0);
     if ($showUnassigned && $unassigned > 0) {
         $href = $base . 'driver_assignment.php?date=' . rawurlencode($date) . '&filter=unassigned';
-        $html .= '<div class="sf-alert sf-alert--error" role="status"><a class="sf-btn" href="'
-            . bakery_operating_h($href) . '">'
-            . bakery_operating_h(bakery_operating_stops_no_driver_text($unassigned))
-            . '</a></div>';
+        $text = bakery_operating_h(bakery_operating_stops_no_driver_text($unassigned));
+        // A focused admin mode that refuses Driver Assignment keeps the count, not the link (F04).
+        $html .= '<div class="sf-alert sf-alert--error" role="status">'
+            . (bakery_operating_link_ok($href)
+                ? '<a class="sf-btn" href="' . bakery_operating_h($href) . '">' . $text . '</a>'
+                : '<strong>' . $text . '</strong>')
+            . '</div>';
     }
     $standing = (int)($summary['standing_without_order'] ?? 0);
     if ($standing > 0) {

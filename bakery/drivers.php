@@ -7,7 +7,7 @@ require_once 'includes/drivers_board.php';
 require_once 'includes/route_load.php';
 require_once 'includes/ui.php';
 
-$page_title = bakery_t('page.drivers');
+$page_title = bakery_t('nav.item.drivers_routes');
 bakery_ensure_standing_routes_order_column($db);
 
 // Handle AJAX requests
@@ -116,7 +116,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 // One shared writer for a customer's standing driver per weekday
                 // (transactional, keeps or appends the stop position).
                 require_once __DIR__ . '/includes/standing_route_analysis.php';
-                bakery_standing_route_save($db, $customerId, $driverId, $dayOfWeek);
+                if (($_POST['restore'] ?? '') === '1') {
+                    // Undo of a remove: put the route row back without seeding
+                    // standing demand the day did not have before.
+                    bakery_standing_route_save($db, $customerId, $driverId, $dayOfWeek, false);
+                } else {
+                    bakery_standing_route_save($db, $customerId, $driverId, $dayOfWeek);
+                }
 
                 echo json_encode(['success' => true]);
                 exit;
@@ -220,6 +226,10 @@ $weekStopsLabel = function (int $count): string {
 $renderStop = function (array $stop, int $dayNum) use ($dayNames, $zoneNoneLabel, $viewingArchived): void {
     $zone = trim($stop['customer_zone']) !== '' ? $stop['customer_zone'] : $zoneNoneLabel;
     $name = $stop['customer_name'];
+    // A week board prints hundreds of these cards. The card is all flex
+    // boxes, so the indentation between tags is dropped to keep the page
+    // lighter on old phones.
+    ob_start();
     ?>
     <div class="assigned-customer<?php echo $stop['is_active'] ? '' : ' is-inactive'; ?>"
          draggable="<?php echo $viewingArchived ? 'false' : 'true'; ?>"
@@ -251,6 +261,7 @@ $renderStop = function (array $stop, int $dayNum) use ($dayNames, $zoneNoneLabel
         <button type="button" class="delete-customer" aria-label="<?php bakery_te('drivers.remove_from_day', ['name' => $name, 'day' => $dayNames[$dayNum]]); ?>" title="<?php bakery_te('drivers.remove_from_day', ['name' => $name, 'day' => $dayNames[$dayNum]]); ?>">×</button>
     </div>
     <?php
+    echo preg_replace(['/>\s+</', '/\n\s+/'], ['><', ' '], (string)ob_get_clean()) . "\n";
 };
 
 $boardUrl = function (array $changes) use ($selectedDriverId, $shownDriverIds, $viewDay, $focusCustomerId, $listFilter): string {
@@ -278,7 +289,7 @@ require_once 'includes/nav.php';
     <?php endif; ?>
 
     <div class="page-header">
-        <h1><?php bakery_te('page.drivers'); ?></h1>
+        <h1><?php bakery_te('nav.item.drivers_routes'); ?></h1>
         <p><?php bakery_te('drivers.subtitle'); ?></p>
     </div>
 
@@ -538,7 +549,7 @@ require_once 'includes/nav.php';
                                              draggable="<?php echo $viewingArchived ? 'false' : 'true'; ?>"
                                              data-customer-id="<?php echo $customerId; ?>"
                                              data-customer-name="<?php echo htmlspecialchars((string)$customer['name']); ?>">
-                                            <span class="customer-name"><?php echo htmlspecialchars((string)$customer['name']); ?></span>
+                                            <span class="customer-name" title="<?php echo htmlspecialchars((string)$customer['name']); ?>"><?php echo htmlspecialchars((string)$customer['name']); ?></span>
                                             <span class="week-dots" aria-hidden="true">
                                                 <?php foreach ($dayLetters as $dayNum => $letter):
                                                     $dotDriverId = $routeDriverByCustomerDay[$customerId][$dayNum] ?? 0;
@@ -679,6 +690,9 @@ $driversBoot = [
         'archivedDriver' => bakery_t('drivers.focus_archived_driver'),
         'driverFor' => bakery_t('drivers.focus_driver_for'),
         'saved' => bakery_t('drivers.saved'),
+        'removeArm' => bakery_t('drivers.remove_arm'),
+        'removedUndo' => bakery_t('drivers.removed_undo'),
+        'undo' => bakery_t('driver_assignment.ui.undo'),
         'moveConfirm' => bakery_t('drivers.move_confirm'),
         'errorGeneric' => bakery_t('drivers.error_generic'),
         'arriveLeave' => bakery_t('drivers.arrive_leave'),

@@ -20,7 +20,10 @@ $ready = isset($db) && $db instanceof PDO
     && table_exists($db, 'lead_activity');
 $salesToday = date('Y-m-d');
 $queryText = trim((string)($_GET['q'] ?? ''));
-$showLong = (string)($_GET['long'] ?? '') === '1';
+$longParam = (string)($_GET['long'] ?? '');
+$showLong = $longParam === '1' || $longParam === 'all';
+// "Show" opens the 20 most overdue follow-ups; "Show all" opens the rest.
+$longLimit = $longParam === 'all' ? 0 : 20;
 $signupsWaiting = [];
 $searchHits = ['leads' => [], 'customers' => []];
 $plan = [
@@ -32,6 +35,8 @@ $plan = [
     'show_long' => $showLong,
 ];
 $stores = [];
+$undatedAll = (string)($_GET['undated'] ?? '') === 'all';
+$undated = ['count' => 0, 'rows' => []];
 $notice = '';
 $error = '';
 
@@ -55,8 +60,9 @@ if ((string)($_GET['snoozed'] ?? '') === '1') {
 
 if ($ready) {
     $signupsWaiting = bakery_lead_signup_waiting($db);
-    $plan = bakery_sales_queue_plan($db, $salesToday, $showLong);
+    $plan = bakery_sales_queue_plan($db, $salesToday, $showLong, $longLimit);
     $stores = bakery_sales_accounts_rows($db, $salesToday);
+    $undated = bakery_sales_queue_undated($db, $undatedAll ? 0 : 10);
     if ($queryText !== '') {
         $searchHits = bakery_sales_home_search($db, $queryText);
     }
@@ -108,7 +114,7 @@ require_once __DIR__ . '/includes/nav.php';
                         }
                         ?>
                         <li>
-                            <a href="<?php echo $salesText(BASE_URL . 'leads.php?lead=' . rawurlencode($waitingKey) . '#signup'); ?>">
+                            <a href="<?php echo $salesText(BASE_URL . 'leads.php?lead=' . rawurlencode($waitingKey) . '&from=home#signup'); ?>">
                                 <?php echo $salesText((string)$waitingRow['name']); ?>
                                 <span><?php echo $salesText(bakery_lead_signup_date_label((string)$waitingRow['completed_at'])); ?></span>
                             </a>
@@ -118,6 +124,7 @@ require_once __DIR__ . '/includes/nav.php';
             </section>
         <?php endif; ?>
         <?php bakery_sales_queue_render($plan, $salesToday, bakery_csrf_field()); ?>
+        <?php bakery_sales_queue_render_undated($undated, $undatedAll); ?>
         <?php bakery_sales_accounts_render($stores); ?>
         <section data-sales-pipeline="1">
             <h2><?php echo $salesText(bakery_t('sales_home.pipeline')); ?></h2>

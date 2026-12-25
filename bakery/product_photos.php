@@ -828,6 +828,7 @@ require_once __DIR__ . '/includes/nav.php';
 .photo-crop__panel {
   background: #fffef8;
   border-radius: 18px 18px 0 0;
+  max-height: 100vh;
   max-height: 100dvh;
   max-width: 520px;
   overflow: auto;

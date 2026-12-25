@@ -638,6 +638,10 @@ body.driver-workflow-page {
     background: var(--driver-page);
     color: var(--driver-ink);
     color-scheme: light;
+    /* "only light" keeps Chrome / Samsung forced dark off the route and prep
+       screens; plain "light" here overrode the page's meta opt-out, so the
+       prep heading went pale on the light page. */
+    color-scheme: only light;
 }
 
 body.driver-workflow-page .driver-route,
@@ -905,6 +909,10 @@ body.driver-workflow-page .route-progress-fill {
 
 .route-progress-ring::before {
     position: absolute;
+    top: 7px;
+    right: 7px;
+    bottom: 7px;
+    left: 7px;
     inset: 7px;
     border-radius: 50%;
     background: #fff;
@@ -1140,6 +1148,10 @@ body.driver-workflow-page .next-stop .order-details-container {
 
 body.driver-workflow-page .next-stop .product-name { color: #fff; }
 body.driver-workflow-page .next-stop .product-meta { color: #aadac1; }
+/* The light-card colours for these were near-invisible on the dark card. */
+body.driver-workflow-page .next-stop .product-line-header,
+body.driver-workflow-page .next-stop .product-total { color: #fff; }
+body.driver-workflow-page .next-stop .product-quantity { color: #9fd3ff; }
 
 body.driver-workflow-page .route-done-banner {
     margin: 0;
@@ -1439,6 +1451,7 @@ body.driver-workflow-page .past-stops-list {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    max-height: min(52vh, 520px);
     max-height: min(52dvh, 520px);
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -1486,7 +1499,11 @@ body.driver-workflow-page .driver-whoami h1 {
     letter-spacing: -0.035em;
 }
 
-body.driver-workflow-page .driver-whoami-btn:hover,
+body.driver-workflow-page .driver-whoami-btn:hover {
+    border-color: #70c296;
+    background: #f1faf5;
+}
+
 body.driver-workflow-page .driver-whoami-btn:focus-visible {
     border-color: #70c296;
     background: #f1faf5;
@@ -2288,8 +2305,11 @@ html {
     display: block;
 }
 
-.delivery-photo-thumb-btn:focus-visible img,
 .delivery-photo-thumb-btn:hover img {
+    border-color: #0081ea;
+}
+
+.delivery-photo-thumb-btn:focus-visible img {
     border-color: #0081ea;
 }
 
@@ -2697,6 +2717,10 @@ html {
     body.driver-field-mode .route-date-backdrop {
         display: block;
         position: fixed;
+        top: 0;
+        right: 0;
+        bottom: calc(62px + env(safe-area-inset-bottom, 0px));
+        left: 0;
         inset: 0 0 calc(62px + env(safe-area-inset-bottom, 0px));
         z-index: 1085;
         background: rgba(59, 33, 20, 0.35);
@@ -3160,6 +3184,7 @@ html {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    max-height: min(52vh, 520px);
     max-height: min(52dvh, 520px);
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -3383,6 +3408,10 @@ body.route-day-loading .driver-route {
 
 .route-calendar-label input {
     position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     width: 100%;
     height: 100%;
@@ -3478,7 +3507,9 @@ body.driver-sweep-open #deliveryPhotoModal.photo-modal {
 #deliveryPhotoModal .delivery-photo-modal-content {
     width: min(720px, 100%);
     max-width: 720px;
+    height: min(900px, calc(100vh - 24px));
     height: min(900px, calc(100dvh - 24px));
+    max-height: calc(100vh - 24px);
     max-height: calc(100dvh - 24px);
     margin: auto;
     padding: 0;
@@ -3709,6 +3740,7 @@ body.driver-sweep-open #deliveryPhotoModal.photo-modal {
 #deliveryPhotoModal .delivery-camera-frame {
     width: 100%;
     min-height: 310px;
+    max-height: 52vh;
     max-height: 52dvh;
     margin: 0 0 12px;
     border-radius: 16px;
@@ -3725,6 +3757,10 @@ body.driver-sweep-open #deliveryPhotoModal.photo-modal {
 #deliveryPhotoModal .delivery-camera-frame.is-camera-idle::after {
     content: attr(data-camera-idle);
     position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     display: flex;
     align-items: center;
@@ -4339,6 +4375,7 @@ body.driver-sweep-open #deliveryPhotoModal.photo-modal {
     flex-shrink: 0;
     position: relative;
     z-index: 4;
+    max-height: 52vh;
     max-height: 52svh;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
@@ -4542,6 +4579,7 @@ body.driver-sweep-open #deliveryPhotoModal.photo-modal {
     #deliveryPhotoModal.delivery-step-photo .delivery-camera-frame {
         flex: 0 1 auto;
         min-height: 140px;
+        max-height: 32vh;
         max-height: 32dvh;
         height: auto;
         margin: 0;
@@ -4551,12 +4589,17 @@ body.driver-sweep-open #deliveryPhotoModal.photo-modal {
     #deliveryPhotoModal.delivery-step-photo .delivery-camera-frame.is-camera-idle {
         flex: 0 1 auto;
         min-height: 140px;
+        max-height: 32vh;
         max-height: 32dvh;
     }
 
     #deliveryPhotoModal.delivery-step-photo.is-photo-uploading .delivery-camera-frame::after {
         content: attr(data-saving-photo);
         position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
         inset: 0;
         z-index: 5;
         display: flex;
@@ -4758,6 +4801,17 @@ body.driver-sweep-open #deliveryPhotoModal.photo-modal {
         opacity: 0;
         transition: opacity 0.18s ease;
         will-change: opacity;
+    }
+
+    /* No svh/dvh (Chrome < 108, iOS < 15.4): the line above has var() in it, so an
+       older phone drops it at compute time instead of falling back. Same size in vh (F02). */
+    @supports not (height: 1svh) {
+        #deliveryPhotoModal .delivery-photo-modal-content {
+            height: var(--photo-modal-locked-height, 100vh);
+            max-height: var(--photo-modal-locked-height, 100vh);
+            height: min(var(--photo-modal-locked-height, 100vh), 100vh);
+            max-height: min(var(--photo-modal-locked-height, 100vh), 100vh);
+        }
     }
 
     #deliveryPhotoModal.is-open .delivery-photo-modal-content {
@@ -4979,6 +5033,7 @@ body.driver-sweep-open #deliveryPhotoModal.photo-modal {
 
     #deliveryPhotoModal .delivery-camera-frame {
         min-height: 220px;
+        max-height: 43vh;
         max-height: 43dvh;
         margin-bottom: 8px;
     }
@@ -5013,6 +5068,7 @@ body.driver-sweep-open #deliveryPhotoModal.photo-modal {
     }
 
     #deliveryPhotoModal.delivery-step-photo .delivery-order-details {
+        max-height: min(22vh, 100px);
         max-height: min(22dvh, 100px);
     }
 
@@ -5547,6 +5603,10 @@ body.route-has-sticky-dock .route-success-toast {
 /* Skip stop modal */
 .skip-stop-modal {
     position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     z-index: 10050;
     display: flex;
@@ -5561,6 +5621,10 @@ body.route-has-sticky-dock .route-success-toast {
 
 .skip-stop-modal-backdrop {
     position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     background: rgba(12, 24, 34, 0.55);
 }
@@ -5921,8 +5985,10 @@ body.route-adjust-open .route-adjust-toggle[aria-pressed="true"] {
 }
 
 .route-map-scope {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    /* Tabs share the row and keep whole labels; at large text the row wraps
+       ("Todas" drops to a second line) instead of splitting "Siguiente". */
+    display: flex;
+    flex-wrap: wrap;
     gap: 4px;
     padding: 3px;
     border-radius: 12px;
@@ -5930,8 +5996,16 @@ body.route-adjust-open .route-adjust-toggle[aria-pressed="true"] {
 }
 
 .route-map-scope-btn {
-    min-height: 36px;
-    padding: 0 6px;
+    flex: 1 1 auto;
+    max-width: 100%;
+    min-height: 44px;
+    min-height: var(--sf-touch-min, 44px);
+    padding: 2px 8px;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    -webkit-hyphens: none;
+    hyphens: none;
     border: 0;
     border-radius: 9px;
     background: transparent;
@@ -6109,6 +6183,7 @@ body.route-adjust-open .route-adjust-toggle[aria-pressed="true"] {
 .route-map-canvas {
     position: relative;
     width: 100%;
+    height: min(38vh, 280px);
     height: min(38svh, 280px);
     min-height: 168px;
     background: #d4ecdf;
@@ -6213,6 +6288,7 @@ body.route-adjust-open .route-adjust-toggle[aria-pressed="true"] {
 }
 
 body.route-map-expanded .route-map-canvas {
+    height: min(70vh, 620px);
     height: min(70dvh, 620px);
 }
 
@@ -6233,6 +6309,7 @@ body.route-adjust-open .route-map-horizon {
 
 @media (max-height: 700px) {
     .route-map-canvas {
+        height: min(32vh, 220px);
         height: min(32svh, 220px);
         min-height: 150px;
     }
@@ -6524,6 +6601,10 @@ body.route-prep-sheet-open .route-prep-add-dock {
 
 .route-prep-sheet {
     position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     z-index: 1200;
     background: #e8f5ee;
@@ -6885,10 +6966,18 @@ body.route-prep-saving .route-prep-move-btn {
 }
 
 .now-strip-refresh {
+    /* Shares a row with the date or the Now / Route pills, wrapping its words,
+       rather than taking a row of its own. */
+    flex: 1 1 0px;
+    min-width: 150px;
+    max-width: 100%;
     min-height: 36px;
     padding: 4px 10px;
+    white-space: normal;
+    text-align: left;
     border: 0;
-    border-radius: 999px;
+    /* A full pill clips the first and last line once the words wrap to 3 lines. */
+    border-radius: 18px;
     background: #fff4ca;
     color: #923b00;
     font: inherit;
@@ -6954,6 +7043,7 @@ body.driver-workflow-page .now-card-head .next-stop-phone {
 
 .now-lines li {
     display: flex;
+    align-items: baseline;
     gap: 6px;
     min-width: 0;
     font-size: 0.9rem;
@@ -6968,15 +7058,25 @@ body.driver-workflow-page .now-card-head .next-stop-phone {
     text-align: right;
 }
 
+/* Drivers must read the whole product name, so it wraps (large text)
+   instead of being cut with an ellipsis. */
 .now-line-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: break-word;
 }
 
 .now-lines-more {
     grid-column: 1 / -1;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 12px;
     opacity: 0.8;
+}
+
+/* The pieces total shares the "+N more" row (driver_route.js). */
+.now-lines-more .now-lines-total {
+    margin: 0;
 }
 
 .now-lines-total {
@@ -7065,7 +7165,9 @@ body.driver-workflow-page .route-btn--problem {
 
 .route-action-label {
     min-width: 0;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    -webkit-hyphens: none;
+    hyphens: none;
 }
 
 .stop-row-actions .route-action-icon {
@@ -7301,6 +7403,14 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
 
 .problem-chip[hidden] {
     display: none;
+}
+
+/* "No está en mi ruta" after the first tap: red, so the second tap reads as a
+   confirm (driver_route.js swaps the text and disarms after a few seconds). */
+.problem-chip.is-armed {
+    background: #b3261e;
+    border-color: #b3261e;
+    color: #fff;
 }
 
 /* Delivery step: photo proof, totals, reasons */
@@ -7555,6 +7665,7 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
 @media (max-width: 720px), ((pointer: coarse) and (max-height: 499px)) {
     body.driver-workflow-page {
         color-scheme: light;
+        color-scheme: only light;
         --driver-nav-h: calc(64px + env(safe-area-inset-bottom, 0px));
         --driver-dock-h: 64px;
         --driver-action-bar: 112px;
@@ -7583,6 +7694,10 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
         top: auto;
         z-index: 1;
         display: flex;
+        /* A manager's view keeps the Now / Route pills here; with the
+           "Route changed" button and a long date they drop to a second row
+           instead of running off the screen. */
+        flex-wrap: wrap;
         align-items: center;
         gap: 8px;
         min-height: 44px;
@@ -7595,6 +7710,12 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
     }
 
     body:has(.bakery-nav__route-tab) .now-strip-views {
+        display: none;
+    }
+
+    /* Same rule for browsers without :has() (Chrome < 105, iOS < 15.4).
+       The driver nav with route tabs sits before the route as a sibling. */
+    .bakery-nav--driver-route ~ .driver-route .now-strip-views {
         display: none;
     }
 
@@ -7741,6 +7862,7 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
     }
 
     .driver-route[data-route-view="route"] .route-map-canvas {
+        height: 34vh !important;
         height: 34svh !important;
         min-height: 200px !important;
     }
@@ -7751,10 +7873,6 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
 
     .driver-route[data-route-view="route"] #stopList .stop-item {
         padding: 10px 12px;
-    }
-
-    .driver-route[data-route-view] #stopList .stop-item {
-        padding-right: 5.5rem;
     }
 
     /* Inline capture inside the Now view */
@@ -7771,6 +7889,10 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
 
     .photo-modal.is-inline {
         position: static !important;
+        top: auto !important;
+        right: auto !important;
+        bottom: auto !important;
+        left: auto !important;
         inset: auto !important;
         z-index: auto !important;
         width: 100% !important;
@@ -7794,6 +7916,14 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
         box-shadow: 0 6px 18px rgba(59, 33, 20, 0.12) !important;
         transform: none !important;
         overflow: hidden !important;
+    }
+
+    /* No svh/dvh (Chrome < 108, iOS < 15.4): the line above has var() in it, so an
+       older phone drops it at compute time instead of falling back. Same size in vh (F02). */
+    @supports not (height: 1svh) {
+        .photo-modal.is-inline .delivery-photo-modal-content {
+            max-height: calc(100vh - var(--driver-nav-h) - 8px) !important;
+        }
     }
 
     .photo-modal.is-inline .photo-modal-body {
@@ -7841,6 +7971,7 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
     .photo-modal.is-inline #deliveryCameraFrame {
         aspect-ratio: 4 / 3;
         height: auto !important;
+        max-height: min(45vh, 320px) !important;
         max-height: min(45svh, 320px) !important;
         border-radius: 12px;
         overflow: hidden;
@@ -7949,11 +8080,23 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
         color: #0c1822;
     }
 
+    /* :has() lives in its own rule: one unsupported selector drops the
+       whole list on older browsers. */
     .photo-modal.is-inline #deliveryPhotoStatus.is-success,
     .photo-modal.is-inline #deliverySubmitNote,
-    .photo-modal.is-inline #deliveryWizardReviewBtn,
+    .photo-modal.is-inline #deliveryWizardReviewBtn {
+        display: none !important;
+    }
+
     body:has(#driverNavProblem) .photo-modal.is-inline #deliveryWizardBackBtn,
     body:has(#driverNavProblem) .photo-modal.is-inline #deliveryWizardFailBtn {
+        display: none !important;
+    }
+
+    .bakery-nav--driver-route ~ .photo-modal.is-inline #deliveryWizardBackBtn,
+    .bakery-nav--driver-route ~ .photo-modal.is-inline #deliveryWizardFailBtn,
+    .bakery-nav--driver-route ~ * .photo-modal.is-inline #deliveryWizardBackBtn,
+    .bakery-nav--driver-route ~ * .photo-modal.is-inline #deliveryWizardFailBtn {
         display: none !important;
     }
 
@@ -7971,6 +8114,7 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
         left: 0;
         right: 0;
         bottom: 0;
+        max-height: 88vh;
         max-height: 88svh;
         margin: 0;
         overflow-y: auto;
@@ -8028,9 +8172,25 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
         padding-bottom: 16px;
     }
 
+    /* No svh/dvh (Chrome < 108, iOS < 15.4): the line above has var() in it, so an
+       older phone drops it at compute time instead of falling back. Same size in vh (F02). */
+    @supports not (height: 1svh) {
+        body.driver-workflow-page .bakery-nav--driver .bakery-nav__more[open] .bakery-nav__more-sheet {
+            max-height: calc(100vh - var(--driver-nav-h) - 16px - env(safe-area-inset-top, 0px));
+        }
+    }
+
     body.driver-workflow-page.route-has-sticky-dock:not(.now-capture-open) .bakery-nav--driver .bakery-nav__more[open] .bakery-nav__more-sheet {
         bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 8px);
         max-height: calc(100svh - var(--driver-nav-h) - var(--driver-dock-h) - 16px - env(safe-area-inset-top, 0px));
+    }
+
+    /* No svh/dvh (Chrome < 108, iOS < 15.4): the line above has var() in it, so an
+       older phone drops it at compute time instead of falling back. Same size in vh (F02). */
+    @supports not (height: 1svh) {
+        body.driver-workflow-page.route-has-sticky-dock:not(.now-capture-open) .bakery-nav--driver .bakery-nav__more[open] .bakery-nav__more-sheet {
+            max-height: calc(100vh - var(--driver-nav-h) - var(--driver-dock-h) - 16px - env(safe-area-inset-top, 0px));
+        }
     }
 
     body.driver-workflow-page .bakery-nav__more-sheet .bakery-nav__logout {
@@ -8055,6 +8215,14 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
         padding-bottom: 16px;
         overflow: auto;
         transition: none;
+    }
+
+    /* No svh/dvh (Chrome < 108, iOS < 15.4): the line above has var() in it, so an
+       older phone drops it at compute time instead of falling back. Same size in vh (F02). */
+    @supports not (height: 1svh) {
+        body.driver-field-mode.driver-workflow-page.route-has-sticky-dock .route-date-dock[open] {
+            max-height: calc(100vh - var(--driver-nav-h) - var(--driver-dock-h) - 24px);
+        }
     }
 
     body.driver-workflow-page .past-stops-list {
@@ -8084,8 +8252,15 @@ html.driver-map-deferred .route-map-toolbar .route-map-tools {
         -webkit-touch-callout: none;
     }
 
-    html:has(body.driver-workflow-page),
     body.driver-workflow-page {
+        scroll-padding-bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 16px);
+    }
+
+    html.driver-workflow-html {
+        scroll-padding-bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 16px);
+    }
+
+    html:has(body.driver-workflow-page) {
         scroll-padding-bottom: calc(var(--driver-nav-h) + var(--driver-dock-h) + 16px);
     }
 }
@@ -8123,7 +8298,7 @@ body.driver-workflow-page .route-sticky-btn--finish {
 
 .driver-closeout-stats,
 .driver-closeout-problems,
-.driver-closeout-open,
+.driver-closeout-open-list,
 .driver-closeout-lines {
     margin: 8px 0 0;
     padding: 0;
@@ -8139,7 +8314,7 @@ body.driver-workflow-page .route-sticky-btn--finish {
 .driver-closeout-stats li,
 .driver-closeout-problems li,
 .driver-closeout-lines li,
-.driver-closeout-open li {
+.driver-closeout-open-list li {
     display: grid;
     gap: 4px;
     min-width: 0;
@@ -8168,7 +8343,7 @@ body.driver-workflow-page .route-sticky-btn--finish {
 }
 
 .driver-closeout-problems,
-.driver-closeout-open,
+.driver-closeout-open-list,
 .driver-closeout-lines {
     display: grid;
     gap: 8px;
@@ -8303,6 +8478,10 @@ body.route-date-sheet-open .driver-closeout-bar {
    bottom bar, so those covered its Save button. */
 .driver-control-backdrop {
     position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     z-index: 1290;
     background: rgba(12, 24, 34, 0.5);
@@ -8324,6 +8503,14 @@ body.route-date-sheet-open .driver-closeout-bar {
     color: #0c1822;
     box-shadow: 0 -8px 24px rgba(16, 42, 49, 0.28);
     overflow: hidden;
+}
+
+/* No svh/dvh (Chrome < 108, iOS < 15.4): the line above has var() in it, so an
+   older phone drops it at compute time instead of falling back. Same size in vh (F02). */
+@supports not (height: 1dvh) {
+    .driver-control-sheet {
+        max-height: calc(var(--driver-control-vh, 100vh) - env(safe-area-inset-top, 0px) - 12px);
+    }
 }
 
 .driver-control-sheet:focus {
@@ -8351,6 +8538,105 @@ body.driver-workflow-page .driver-saved-notice {
    aside. It sat under the backdrop but still read as a live button. */
 body.driver-control-open .sf-quick-photo-fab {
     display: none !important;
+}
+
+/* My Route already has Photo on the dock, on every stop card and in
+   More > Store photo. The floating button sat on top of the "route changed"
+   refresh button and the manager's Now/Route switch. */
+body.driver-workflow-page .sf-quick-photo-fab {
+    display: none !important;
+}
+
+/* A later day's drive route is look-only (driver.php adds the class). These
+   also cover the cards the route script redraws after a reorder. */
+body.driver-route-future .route-sticky-dock,
+body.driver-route-future .next-stop .route-btn--photo,
+body.driver-route-future .next-stop .stop-problem-btn,
+body.driver-route-future .next-stop .next-stop-more,
+body.driver-route-future .stop-row-actions .stop-photo-btn,
+body.driver-route-future .stop-row-actions .stop-open-delivery,
+body.driver-route-future .stop-row-actions .stop-problem-btn,
+body.driver-route-future #routeMapSheetPhoto,
+body.driver-route-future #driverNavProblem {
+    display: none !important;
+}
+
+/* No dock on a later day, so Navigate comes back on the card. */
+body.driver-route-future.route-has-sticky-dock.driver-workflow-page .next-stop .route-btn--navigate {
+    display: inline-flex !important;
+}
+
+body.driver-route-future .next-stop-actions .route-btn--navigate {
+    grid-column: 1 / -1;
+}
+
+.driver-future-note {
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid #f0d58a;
+    border-radius: 12px;
+    background: #fff6e0;
+    color: #5a3e12;
+    font-size: 0.92rem;
+    font-weight: 700;
+    line-height: 1.35;
+}
+
+/* "Finish route" sits under the current stop, so Problem and the order list
+   stay above the fold on 640px phones. The late-day banner stays on top. */
+.driver-sweep-entry--after-stop {
+    margin: 0;
+}
+
+body.now-capture-open .driver-sweep-entry--after-stop {
+    display: none;
+}
+
+@media (max-width: 900px) {
+    .driver-sweep-entry--after-stop {
+        order: 1;
+    }
+}
+
+@media (max-width: 720px) {
+    /* The full name, on two lines if needed: three 7-Elevens all read
+       "7-Eleven ..." when the name was cut to one line. */
+    body.driver-workflow-page .stop-item-name {
+        overflow: visible;
+        text-overflow: clip;
+        white-space: normal;
+        overflow-wrap: break-word;
+    }
+}
+
+@media (max-width: 720px) and (max-height: 700px) {
+    /* Short phones (Galaxy S7/J/A at 640): the strip above already says
+       Today and opens the date sheet, so the day switcher drops its two
+       extra lines and the current stop moves up. */
+    body.driver-field-mode.driver-workflow-page .route-day-nav-kicker,
+    body.driver-field-mode.driver-workflow-page .route-day-nav-picker-hint {
+        display: none;
+    }
+
+    body.driver-field-mode.driver-workflow-page .route-day-nav-current,
+    body.driver-field-mode.driver-workflow-page .route-day-nav-arrow {
+        padding-top: 4px;
+        padding-bottom: 4px;
+    }
+}
+
+@media (max-width: 520px) {
+    /* Bottom tabs break between words only: "Problem/a" split mid-word at
+       large system font sizes. */
+    body.driver-workflow-page .bakery-nav--driver.bakery-nav--focused .bakery-nav__direct,
+    body.driver-workflow-page .bakery-nav--driver.bakery-nav--focused .bakery-nav__more-toggle {
+        overflow-wrap: normal;
+        word-break: keep-all;
+        -webkit-hyphens: none;
+        hyphens: none;
+        font-size: 0.68rem;
+        font-size: clamp(0.6rem, 2.9vw, 0.68rem);
+    }
 }
 
 .driver-control-sheet-bar {
@@ -8551,6 +8837,14 @@ body.driver-control-open .sf-quick-photo-fab {
         border-radius: 0;
     }
 
+    /* No svh/dvh (Chrome < 108, iOS < 15.4): the line above has var() in it, so an
+       older phone drops it at compute time instead of falling back. Same size in vh (F02). */
+    @supports not (height: 1dvh) {
+        .driver-control-sheet {
+            max-height: calc(var(--driver-control-vh, 100vh) - env(safe-area-inset-top, 0px));
+        }
+    }
+
     .driver-control-sheet-bar {
         padding: 4px 12px;
     }
@@ -8653,7 +8947,9 @@ button.bakery-nav__more-link {
     #deliveryPhotoModal .delivery-photo-modal-content {
         display: grid;
         grid-template-rows: auto auto minmax(0, 1fr) auto;
+        height: 100vh;
         height: 100svh;
+        max-height: 100vh;
         max-height: 100svh;
     }
 
@@ -8998,6 +9294,10 @@ button.bakery-nav__more-link {
 
 .driver-sweep {
     position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     z-index: 11000;
     display: flex;
@@ -9447,7 +9747,9 @@ body.driver-sweep-open .local-env-banner {
     }
 
     #deliveryPhotoModal:not(.is-inline) .delivery-photo-modal-content {
+        height: 100vh;
         height: 100dvh;
+        max-height: 100vh;
         max-height: 100dvh;
         border-radius: 0;
     }

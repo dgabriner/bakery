@@ -120,8 +120,11 @@
   }
   .workshop-body .card-body form.ws-fields .btn,
   .workshop-body .card-body form.ws-fields textarea,
-  .workshop-body .card-body form.ws-fields label:has(textarea),
   .workshop-body .card-body form.ws-fields input[type="file"] {
+    grid-column: 1 / -1;
+  }
+
+  .workshop-body .card-body form.ws-fields label:has(textarea) {
     grid-column: 1 / -1;
   }
 }

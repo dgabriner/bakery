@@ -161,4 +161,26 @@
     .driver-stop-title-row h3 { max-width: 100%; }
     .driver-stop-status, .driver-stop-current-badge { align-self: flex-start; }
     .driver-current-stop-action--qr { display: flex; margin: 8px 0 0; width: 100%; }
+    /* Name and address get the full width; Photo, Orders and Navigate
+       drop to their own line under the name instead of squeezing it to "7-Eleve...". */
+    .driver-stop-row { flex-wrap: wrap; }
+    .driver-stop-open { flex: 1 1 100%; }
+    .driver-stop-row > .driver-stop-photo-btn { margin-left: 41px; }
+}
+
+/* This page has Photo on every row and on the current stop. The floating
+   Photo button covered the row status badge. (Stylesheet loads only here.) */
+.sf-quick-photo-fab { display: none !important; }
+
+/* Bottom tabs break between words only ("Problem/a" at large font sizes). */
+@media (max-width: 520px) {
+    body .bakery-nav--driver.bakery-nav--focused .bakery-nav__direct,
+    body .bakery-nav--driver.bakery-nav--focused .bakery-nav__more-toggle {
+        overflow-wrap: normal;
+        word-break: keep-all;
+        -webkit-hyphens: none;
+        hyphens: none;
+        font-size: 0.68rem;
+        font-size: clamp(0.6rem, 2.9vw, 0.68rem);
+    }
 }

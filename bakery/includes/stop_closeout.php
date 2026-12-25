@@ -753,10 +753,64 @@ function bakery_stop_closeout_proof_chips(int $assignmentId): string
     return $html;
 }
 
+/** Full close-out forms printed per page load. The rest wait behind "Show more". */
+const BAKERY_STOP_CLOSEOUT_FORM_PAGE = 15;
+
+/**
+ * Which day prints full forms: ?closeout_back=N (days before today), else
+ * yesterday, else the newest day on the list. Other days print store names only.
+ *
+ * @param list<array<string, mixed>> $days
+ */
+function bakery_stop_closeout_open_day(array $days, string $today): string
+{
+    $dates = [];
+    foreach ($days as $day) {
+        $dates[] = (string)($day['date'] ?? '');
+    }
+    if ($dates === []) {
+        return '';
+    }
+    $back = isset($_GET['closeout_back']) && is_scalar($_GET['closeout_back']) ? (int)$_GET['closeout_back'] : 0;
+    if ($back < 1 || $back > bakery_stop_closeout_lookback_days()) {
+        $back = 1;
+    }
+    $want = (new DateTimeImmutable($today))->modify('-' . $back . ' day')->format('Y-m-d');
+    return in_array($want, $dates, true) ? $want : $dates[0];
+}
+
+function bakery_stop_closeout_form_limit(): int
+{
+    $page = (int)BAKERY_STOP_CLOSEOUT_FORM_PAGE;
+    $limit = isset($_GET['closeout_limit']) && is_scalar($_GET['closeout_limit']) ? (int)$_GET['closeout_limit'] : 0;
+    return max($page, min(500, $limit));
+}
+
+/** Days between $date and $today, for links that must not print a raw ISO date. */
+function bakery_stop_closeout_days_back(string $date, string $today): int
+{
+    $a = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+    $b = DateTimeImmutable::createFromFormat('!Y-m-d', $today);
+    if (!$a || !$b) {
+        return 1;
+    }
+    return max(1, (int)$a->diff($b)->days);
+}
+
+function bakery_stop_closeout_day_href(string $viewDate, int $back, int $limit = 0): string
+{
+    $query = ['date' => $viewDate, 'view' => 'missed', 'closeout_back' => $back];
+    if ($limit > 0) {
+        $query['closeout_limit'] = $limit;
+    }
+    return (defined('BASE_URL') ? BASE_URL : '') . 'manager.php?' . http_build_query($query) . '#closeout-back-' . $back;
+}
+
 /**
  * @param array<string, mixed> $stop
+ * @param int $back Days before today of the open day; 0 = default (yesterday).
  */
-function bakery_stop_closeout_stop_html(array $stop, string $viewDate): string
+function bakery_stop_closeout_stop_html(array $stop, string $viewDate, int $back = 0): string
 {
     $assignmentId = (int)$stop['assignment_id'];
     $store = (string)$stop['customer_name'];
@@ -766,7 +820,8 @@ function bakery_stop_closeout_stop_html(array $stop, string $viewDate): string
     $hidden = $csrf
         . '<input type="hidden" name="assignment_id" value="' . $assignmentId . '">'
         . '<input type="hidden" name="view" value="missed">'
-        . '<input type="hidden" name="date" value="' . bakery_stop_closeout_h($viewDate) . '">';
+        . '<input type="hidden" name="date" value="' . bakery_stop_closeout_h($viewDate) . '">'
+        . ($back > 1 ? '<input type="hidden" name="closeout_back" value="' . $back . '">' : '');
 
     ob_start();
     ?>
@@ -867,7 +922,10 @@ function bakery_stop_closeout_section_html(?PDO $db, string $viewDate, ?string $
     $flash = bakery_stop_closeout_take_flash();
     $list = bakery_stop_closeout_list($db, $today);
     $today = $today !== null && $today !== '' ? $today : date('Y-m-d');
-    $yesterday = (new DateTimeImmutable($today))->modify('-1 day')->format('Y-m-d');
+    // Only one day prints full forms, and only the first page of them. A week
+    // of missed stops was close to 1 MB of HTML on a phone.
+    $openDay = bakery_stop_closeout_open_day(is_array($list['days'] ?? null) ? $list['days'] : [], $today);
+    $formLimit = bakery_stop_closeout_form_limit();
     $csrf = function_exists('bakery_csrf_field') ? bakery_csrf_field() : '';
 
     ob_start();
@@ -923,11 +981,14 @@ function bakery_stop_closeout_section_html(?PDO $db, string $viewDate, ?string $
                 $dayLabel = function_exists('bakery_localized_date_label')
                     ? bakery_localized_date_label($dayDate, false, true)
                     : (string)$day['date'];
-                $dayOpen = (string)$day['date'] === $yesterday;
+                $dayOpen = (string)$day['date'] === $openDay;
+                $dayBack = bakery_stop_closeout_days_back((string)$day['date'], $today);
+                $formsLeft = $dayOpen ? $formLimit : 0;
                 ?>
-                <details class="stop-closeout__day"<?php echo $dayOpen ? ' open' : ''; ?>>
+                <details class="stop-closeout__day" id="closeout-back-<?php echo $dayBack; ?>"<?php echo $dayOpen ? ' open' : ''; ?>>
                     <summary><?php echo bakery_stop_closeout_h($dayLabel . ' · ' . $dayCount); ?></summary>
                     <?php foreach ($day['drivers'] as $driver): ?>
+                        <?php if ($dayOpen && $formsLeft <= 0) { break; } ?>
                         <div class="stop-closeout__driver">
                             <p class="stop-closeout__driver-name"><?php echo bakery_stop_closeout_h(
                                 (string)($driver['driver_name'] !== '' ? $driver['driver_name'] : bakery_stop_closeout_text(
@@ -936,11 +997,34 @@ function bakery_stop_closeout_section_html(?PDO $db, string $viewDate, ?string $
                                     'Unassigned driver'
                                 ))
                             ); ?></p>
-                            <?php foreach ($driver['stops'] as $stop): ?>
-                                <?php echo bakery_stop_closeout_stop_html($stop, $viewDate); ?>
-                            <?php endforeach; ?>
+                            <?php if ($dayOpen): ?>
+                                <?php foreach ($driver['stops'] as $stop): ?>
+                                    <?php if ($formsLeft <= 0) { break; } ?>
+                                    <?php echo bakery_stop_closeout_stop_html($stop, $viewDate, $dayBack); ?>
+                                    <?php $formsLeft--; ?>
+                                <?php endforeach; ?>
+                            <?php else: ?>
+                                <ul class="manager-phone__list stop-closeout__brief">
+                                    <?php foreach ($driver['stops'] as $stop): ?>
+                                        <li><?php echo bakery_stop_closeout_h((string)$stop['customer_name']); ?></li>
+                                    <?php endforeach; ?>
+                                </ul>
+                            <?php endif; ?>
                         </div>
                     <?php endforeach; ?>
+                    <?php if ($dayOpen && $dayCount > $formLimit): ?>
+                        <a class="exception-desk__btn" href="<?php echo bakery_stop_closeout_h(bakery_stop_closeout_day_href($viewDate, $dayBack, $formLimit + (int)BAKERY_STOP_CLOSEOUT_FORM_PAGE)); ?>"><?php echo bakery_stop_closeout_h(bakery_stop_closeout_text(
+                            'planning_console.show_more',
+                            ['count' => min((int)BAKERY_STOP_CLOSEOUT_FORM_PAGE, $dayCount - $formLimit)],
+                            'Show ' . min((int)BAKERY_STOP_CLOSEOUT_FORM_PAGE, $dayCount - $formLimit) . ' more'
+                        )); ?></a>
+                    <?php elseif (!$dayOpen): ?>
+                        <a class="exception-desk__btn" href="<?php echo bakery_stop_closeout_h(bakery_stop_closeout_day_href($viewDate, $dayBack)); ?>"><?php echo bakery_stop_closeout_h(bakery_stop_closeout_text(
+                            'stop_closeout.open_day',
+                            [],
+                            "Close this day's stops"
+                        )); ?></a>
+                    <?php endif; ?>
                 </details>
             <?php endforeach; ?>
         <?php else: ?>

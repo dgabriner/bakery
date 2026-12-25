@@ -774,7 +774,21 @@ function bakery_operational_timeline_from_photos(PDO $db, array $filters): array
         $customerName = (string)($row['customer_name'] ?? 'customer');
         $driverName = (string)($row['driver_name'] ?? 'Driver');
         $photoType = (string)($row['photo_type'] ?? 'After');
-        $summary = "{$driverName} attached a {$photoType} delivery photo at {$customerName}";
+        // F42: page language, and no "attached a After" article.
+        $photoTypeLabel = $photoType;
+        if (function_exists('bakery_t')) {
+            $typeKey = 'store_photo.type_' . strtolower($photoType);
+            $typeText = (string)bakery_t($typeKey);
+            if ($typeText !== $typeKey) {
+                $photoTypeLabel = $typeText;
+            }
+        }
+        $summary = function_exists('bakery_t')
+            ? (string)bakery_t('timeline.driver_photo_attached', ['driver' => $driverName, 'type' => $photoTypeLabel, 'store' => $customerName])
+            : "{$driverName} added a delivery photo ({$photoTypeLabel}) at {$customerName}";
+        if ($summary === 'timeline.driver_photo_attached') {
+            $summary = "{$driverName} added a delivery photo ({$photoTypeLabel}) at {$customerName}";
+        }
 
         $hasGps = $row['latitude'] !== null && $row['longitude'] !== null;
 

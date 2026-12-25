@@ -19,6 +19,8 @@
 .qr-customer-summary { align-items:center; display:flex; gap:14px; margin-bottom:24px; }
 .qr-customer-avatar { align-items:center; background:#d9efe3; border-radius:50%; color:var(--qr-green-dark); display:inline-flex; flex:0 0 52px; font-size:1.2rem; font-weight:850; height:52px; justify-content:center; }
 .qr-customer-summary strong,.qr-customer-summary span { display:block; }
+/* The summary span rule above would turn the avatar into a block and push its initial left. */
+.qr-customer-summary .qr-customer-avatar { display:inline-flex; text-align:center; width:52px; }
 .qr-customer-summary strong { font-size:1.1rem; }
 .qr-customer-summary div>span { color:var(--qr-muted); font-size:.86rem; margin-top:3px; }
 .qr-empty-state { padding:24px 4px; text-align:center; }
