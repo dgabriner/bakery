@@ -119,6 +119,29 @@ $counterLink = static function (array $overrides) use ($requestedView, $filterDa
     return BASE_URL . 'counter_orders.php' . ($query === [] ? '' : '?' . http_build_query($query));
 };
 
+/**
+ * Pickup date for the card heading: "Viernes 25 de diciembre" / "Friday, December 25".
+ * Falls back to the stored text when it is not a valid date.
+ */
+$counterPickupLabel = static function (string $raw): string {
+    $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $raw);
+    if (!$dt instanceof DateTimeImmutable || $dt->format('Y-m-d') !== $raw || !function_exists('bakery_localized_date_label')) {
+        return $raw;
+    }
+    if (bakery_locale() === 'es') {
+        $label = bakery_localized_date_label($dt, false, true);
+        return function_exists('mb_strtoupper')
+            ? mb_strtoupper(mb_substr($label, 0, 1, 'UTF-8'), 'UTF-8') . mb_substr($label, 1, null, 'UTF-8')
+            : ucfirst($label);
+    }
+    $names = bakery_day_names(false);
+    $weekday = (string)($names[(int)$dt->format('N')] ?? '');
+    $label = bakery_localized_date_label($dt, false, false);
+    return $weekday !== '' ? $weekday . ', ' . $label : $label;
+};
+
+// Forced dark (Samsung Internet, Chrome auto-dark) recolours staff screens badly.
+$pageColorScheme = 'only light';
 require_once __DIR__ . '/includes/header.php';
 require_once __DIR__ . '/includes/nav.php';
 ?>
@@ -250,7 +273,7 @@ require_once __DIR__ . '/includes/nav.php';
           ?>
           <li class="counter-orders__card">
             <div class="counter-orders__card-top">
-              <strong><?php echo htmlspecialchars((string)$row['pickup_date'], ENT_QUOTES, 'UTF-8'); ?></strong>
+              <strong><?php echo htmlspecialchars($counterPickupLabel((string)$row['pickup_date']), ENT_QUOTES, 'UTF-8'); ?></strong>
               <span class="counter-orders__pill"><?php bakery_te($placeKey); ?></span>
               <span class="counter-orders__pill counter-orders__pill--<?php echo htmlspecialchars((string)$row['pay_status'], ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te($payKey); ?></span>
             </div>

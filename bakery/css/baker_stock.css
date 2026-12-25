@@ -53,6 +53,25 @@
     color: #962d24;
 }
 
+.bs-soon__more summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    font-weight: 700;
+    color: #513628;
+    cursor: pointer;
+}
+
+.bs-never {
+    margin: 0.5rem 0 0.75rem;
+    padding: 0.55rem 0.85rem;
+    border-radius: 10px;
+    background: #f6f1ea;
+    color: #513628;
+    font-weight: 700;
+    font-size: 0.95rem;
+}
+
 .bs-group {
     margin: 1.1rem 0 0.5rem;
     font-size: 1rem;
@@ -183,6 +202,10 @@
 
 .bs-receive {
     position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     background: rgba(0, 0, 0, 0.45);
     z-index: 1200;

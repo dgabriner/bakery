@@ -1086,7 +1086,10 @@
 /* Touch screens have no hover: keep the remove button and the zone hint visible,
    and show both while a row has keyboard focus (#162). */
 .customer-row:focus-within .btn-remove-customer,
-.clickable-customer:focus-within .zone-edit-hint,
+.clickable-customer:focus-within .zone-edit-hint {
+    opacity: 1;
+}
+
 .clickable-customer:focus-visible .zone-edit-hint {
     opacity: 1;
 }

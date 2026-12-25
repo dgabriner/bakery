@@ -80,7 +80,15 @@ function bakery_exception_desk_subject(array $exception): string
             : ('Driver #' . (int)$context['driver_id']);
     }
     $category = trim((string)($exception['category'] ?? ''));
-    return $category !== '' ? ucfirst(str_replace('_', ' ', $category)) : bakery_t('exception_desk.operating_item');
+    if ($category === '') {
+        return bakery_t('exception_desk.operating_item');
+    }
+    $categoryKey = 'exception_desk.category_' . preg_replace('/[^a-z0-9_]+/', '_', strtolower($category));
+    $categoryLabel = bakery_t($categoryKey);
+    if ($categoryLabel !== $categoryKey) {
+        return $categoryLabel;
+    }
+    return ucfirst(str_replace('_', ' ', $category));
 }
 
 function bakery_exception_desk_fix_href(array $exception): string

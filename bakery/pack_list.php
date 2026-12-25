@@ -1042,7 +1042,7 @@ require_once 'includes/nav.php';
                             $statusLabel = !empty($countRow['matches'])
                                 ? bakery_t('pack_list.covered')
                                 : ((int)$countRow['short'] > 0
-                                    ? bakery_t('pack_list.short', ['count' => number_format((int)$countRow['short'])])
+                                    ? bakery_t((int)$countRow['short'] === 1 ? 'pack_list.short_one' : 'pack_list.short_many', ['count' => number_format((int)$countRow['short'])])
                                     : bakery_t('pack_list.count_no_supposed_short'));
                             ?>
                             <tr class="<?php echo $rowClass; ?>">
@@ -1152,7 +1152,7 @@ require_once 'includes/nav.php';
                                 <td><?php echo number_format($produced); ?></td>
                                 <td>
                                     <?php if ($short > 0): ?>
-                                        <span class="short-badge"><?php echo htmlspecialchars(bakery_t('pack_list.short', ['count' => number_format($short)]), ENT_QUOTES, 'UTF-8'); ?></span>
+                                        <span class="short-badge"><?php echo htmlspecialchars(bakery_t((int)$short === 1 ? 'pack_list.short_one' : 'pack_list.short_many', ['count' => number_format($short)]), ENT_QUOTES, 'UTF-8'); ?></span>
                                     <?php else: ?>
                                         <?php bakery_te('pack_list.covered'); ?>
                                     <?php endif; ?>
@@ -1208,6 +1208,13 @@ require_once 'includes/nav.php';
             </div>
         </form>
 
+        <?php
+        // F73: the pack views are the bulk of this page (hundreds of lines). Send
+        // one space between tags instead of the indentation: it renders the same
+        // (no <pre>, <textarea> or <script> in this block) at about half the size
+        // for old phones to parse, like the Standing Orders week grid does.
+        ob_start();
+        ?>
         <?php if ($viewMode === 'product'): ?>
             <div class="pack-screen-view">
             <?php foreach ($byProduct as $product):
@@ -1243,7 +1250,7 @@ require_once 'includes/nav.php';
                             <?php if ($inventoryReady && !$isBaker): ?>
                                 <span class="pack-qty-pill"><?php echo htmlspecialchars(bakery_t('pack_list.available_count', ['count' => number_format($available)]), ENT_QUOTES, 'UTF-8'); ?></span>
                                 <?php if ($short > 0): ?>
-                                    <span class="pack-qty-pill pack-qty-pill--short"><?php echo htmlspecialchars(bakery_t('pack_list.short', ['count' => number_format($short)]), ENT_QUOTES, 'UTF-8'); ?></span>
+                                    <span class="pack-qty-pill pack-qty-pill--short"><?php echo htmlspecialchars(bakery_t((int)$short === 1 ? 'pack_list.short_one' : 'pack_list.short_many', ['count' => number_format($short)]), ENT_QUOTES, 'UTF-8'); ?></span>
                                 <?php endif; ?>
                             <?php endif; ?>
                             <?php if ($inventoryReady): ?>
@@ -1482,6 +1489,11 @@ require_once 'includes/nav.php';
             <?php endforeach; ?>
             </div>
             <?php endif; ?>
+        <?php
+        $packViewsHtml = (string)ob_get_clean();
+        $packViewsSmall = preg_replace('/>\s+</', '> <', $packViewsHtml);
+        echo is_string($packViewsSmall) ? $packViewsSmall : $packViewsHtml;
+        ?>
     <?php endif; ?>
     <?php endif; ?>
 </main>

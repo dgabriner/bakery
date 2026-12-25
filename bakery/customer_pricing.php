@@ -14,7 +14,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
     $customerId = (int)($_POST['customer_id'] ?? 0);
     $prices = json_decode($_POST['prices'] ?? '[]', true);
     if ($customerId <= 0 || !is_array($prices)) {
-        echo json_encode(['success' => false, 'error' => 'Invalid data']);
+        echo json_encode(['success' => false, 'error' => bakery_t('customer_pricing.invalid')]);
         exit;
     }
 
@@ -60,22 +60,22 @@ require_once __DIR__ . '/includes/header.php';
 require_once __DIR__ . '/includes/nav.php';
 ?>
 
-<div class="container" style="max-width:960px;margin:0 auto;padding:20px;">
-  <h1>Customer Custom Pricing</h1>
-  <p style="color:#716458;margin-bottom:20px;">Set a store's own price for a product. It applies on every pricing tier. Leave blank to use the store's usual price.</p>
+<div class="container cp-page" style="max-width:960px;margin:0 auto;padding:20px;">
+  <h1><?php echo htmlspecialchars(bakery_t('page.customer_pricing'), ENT_QUOTES, 'UTF-8'); ?></h1>
+  <p style="color:#716458;margin-bottom:20px;"><?php echo htmlspecialchars(bakery_t('customer_pricing.intro'), ENT_QUOTES, 'UTF-8'); ?></p>
   <?php if ($separateProducts): ?>
     <p style="background:#f3f6ee;border:1px solid #cfdcbc;border-radius:8px;padding:12px;margin-bottom:16px;">
       <strong><?php echo htmlspecialchars(implode(', ', array_column($separateProducts, 'name'))); ?></strong>
-      are counted apart from the pan dulce pieces. A price here for one of them also makes the driver ask how many at every stop for this store.
+      <?php echo htmlspecialchars(bakery_t('customer_pricing.counted_apart_note'), ENT_QUOTES, 'UTF-8'); ?>
     </p>
   <?php endif; ?>
 
   <div style="margin-bottom:20px;">
-    <label style="font-weight:600;display:block;margin-bottom:6px;">Customer</label>
-    <select id="customerSelect" style="min-width:280px;padding:8px;">
+    <label for="customerSelect" style="font-weight:600;display:block;margin-bottom:6px;"><?php echo htmlspecialchars(bakery_t('customer_pricing.customer'), ENT_QUOTES, 'UTF-8'); ?></label>
+    <select id="customerSelect" style="min-width:0;width:100%;max-width:420px;min-height:44px;padding:8px;font-size:16px;">
       <?php foreach ($customers as $c): ?>
         <option value="<?php echo (int)$c['id']; ?>" <?php echo (int)$c['id'] === $selectedId ? 'selected' : ''; ?>>
-          <?php echo htmlspecialchars($c['name']); ?> (<?php echo htmlspecialchars(bakery_pricing_tier_label($c['pricing_tier'] ?? 'retail')); ?>)
+          <?php echo htmlspecialchars($c['name']); ?> (<?php echo htmlspecialchars(in_array((string)($c['pricing_tier'] ?? 'retail'), ['retail', 'wholesale', 'custom'], true) ? bakery_t('customer_record.tier_' . (string)($c['pricing_tier'] ?? 'retail')) : bakery_pricing_tier_label($c['pricing_tier'] ?? 'retail')); ?>)
         </option>
       <?php endforeach; ?>
     </select>
@@ -85,9 +85,9 @@ require_once __DIR__ . '/includes/nav.php';
   <table style="width:100%;border-collapse:collapse;background:#fff;">
     <thead>
       <tr style="background:#faf5f2;text-align:left;">
-        <th style="padding:10px;border-bottom:1px solid #eddcd0;">Product</th>
-        <th style="padding:10px;border-bottom:1px solid #eddcd0;">Retail</th>
-        <th style="padding:10px;border-bottom:1px solid #eddcd0;">Custom price</th>
+        <th style="padding:10px;border-bottom:1px solid #eddcd0;"><?php echo htmlspecialchars(bakery_t('customer_pricing.col_product'), ENT_QUOTES, 'UTF-8'); ?></th>
+        <th style="padding:10px;border-bottom:1px solid #eddcd0;"><?php echo htmlspecialchars(bakery_t('customer_pricing.col_retail'), ENT_QUOTES, 'UTF-8'); ?></th>
+        <th style="padding:10px;border-bottom:1px solid #eddcd0;"><?php echo htmlspecialchars(bakery_t('customer_pricing.col_custom'), ENT_QUOTES, 'UTF-8'); ?></th>
       </tr>
     </thead>
     <tbody>
@@ -99,7 +99,7 @@ require_once __DIR__ . '/includes/nav.php';
             <?php endif; ?>
             <?php echo htmlspecialchars($product['name']); ?>
             <?php if (isset($separateProducts[(int)$product['id']])): ?>
-              <small style="color:#3f5a24;font-weight:700;">· counted apart</small>
+              <small style="color:#3f5a24;font-weight:700;"><?php echo htmlspecialchars(bakery_t('customer_pricing.counted_apart'), ENT_QUOTES, 'UTF-8'); ?></small>
             <?php endif; ?>
           </td>
           <td style="padding:10px;border-bottom:1px solid #f3eee2;">$<?php echo number_format((float)$product['price'], 2); ?></td>
@@ -113,14 +113,57 @@ require_once __DIR__ . '/includes/nav.php';
     </tbody>
   </table>
 
-  <div style="margin-top:18px;">
-    <button type="button" id="saveBtn" class="btn-primary" style="padding:10px 20px;">Save prices</button>
-    <span id="saveStatus" style="margin-left:12px;color:#716458;"></span>
+  <div class="cp-save-bar">
+    <button type="button" id="saveBtn" class="btn-primary" style="padding:10px 20px;min-height:44px;"><?php echo htmlspecialchars(bakery_t('customer_pricing.save'), ENT_QUOTES, 'UTF-8'); ?></button>
+    <span id="saveStatus" role="status" aria-live="polite" style="margin-left:12px;color:#716458;"></span>
   </div>
 </div>
 
+<style>
+.cp-save-bar {
+  margin-top: 18px;
+  position: -webkit-sticky;
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  background: #fff;
+  padding: 10px 12px;
+  border-top: 1px solid #eddcd0;
+  box-shadow: 0 -4px 12px rgba(0,0,0,0.06);
+}
+@media (max-width: 480px) {
+  .cp-page { padding: 12px !important; }
+  .cp-page table td, .cp-page table th { padding: 8px 6px !important; }
+  .cp-page .custom-price { width: 88px !important; min-height: 40px; font-size: 16px; }
+}
+</style>
+
 <script>
 (function () {
+  var cpText = <?php echo json_encode([
+    'saving' => bakery_t('customer_pricing.saving'),
+    'saved' => bakery_t('customer_pricing.saved'),
+    'failed' => bakery_t('customer_pricing.failed'),
+    'network' => bakery_t('customer_pricing.network_error'),
+  ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+  // Keep the sticky Save bar above a bottom-fixed phone nav.
+  var saveBar = document.querySelector('.cp-save-bar');
+  function placeSaveBar() {
+    if (!saveBar) return;
+    var offset = 0;
+    var nav = document.querySelector('.bakery-nav');
+    if (nav && window.getComputedStyle(nav).position === 'fixed') {
+      var rect = nav.getBoundingClientRect();
+      if (rect.top > window.innerHeight / 2) {
+        offset = Math.max(0, Math.round(window.innerHeight - rect.top));
+      }
+    }
+    saveBar.style.bottom = offset + 'px';
+  }
+  placeSaveBar();
+  window.addEventListener('resize', placeSaveBar);
+  window.addEventListener('load', placeSaveBar);
+
   var customerSelect = document.getElementById('customerSelect');
   var saveBtn = document.getElementById('saveBtn');
   var saveStatus = document.getElementById('saveStatus');
@@ -137,7 +180,7 @@ require_once __DIR__ . '/includes/nav.php';
         unit_price: row.querySelector('.custom-price').value.trim()
       });
     });
-    saveStatus.textContent = 'Saving…';
+    saveStatus.textContent = cpText.saving;
     var body = new URLSearchParams({
       action: 'save_prices',
       customer_id: customerSelect.value,
@@ -146,9 +189,9 @@ require_once __DIR__ . '/includes/nav.php';
     fetch('customer_pricing.php', { method: 'POST', body: body })
       .then(function (r) { return r.json(); })
       .then(function (res) {
-        saveStatus.textContent = res.success ? 'Saved!' : (res.error || 'Failed');
+        saveStatus.textContent = res.success ? cpText.saved : (res.error || cpText.failed);
       })
-      .catch(function () { saveStatus.textContent = 'Network error'; });
+      .catch(function () { saveStatus.textContent = cpText.network; });
   });
 })();
 </script>

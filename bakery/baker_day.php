@@ -326,6 +326,12 @@ $tomorrowBakeLabel = bakery_baker_day_tomorrow_bake_label(
     $sheetBakeDate,
     $sheetBakeNames !== [] ? implode(' / ', $sheetBakeNames) : null
 );
+// The header always names the viewed sheet's own bake day. Off the home date a
+// separate "Volver a hoy" pill links back, so it never reads as this sheet's bake day.
+// Delivery line in the reader's language: "viernes 25 de diciembre" / "Friday, Dec 25".
+$selectedDeliveryHuman = bakery_locale() === 'es'
+    ? bakery_localized_date_label($selectedDt, false, true)
+    : ($selectedDayName . ', ' . $selectedDt->format('M j'));
 $makeAheadByProduct = [];
 foreach ($bakeListMeta['items'] ?? [] as $aheadItem) {
     $makeAheadByProduct[(int)($aheadItem['product_id'] ?? 0)] = $aheadItem;
@@ -339,6 +345,26 @@ $bdHref = static function (string $date, string $targetStage, ?string $targetPac
         $q['pack'] = $pv;
     }
     return 'baker_day.php?' . http_build_query($q);
+};
+
+// How-to line for the stage. It folds under the status box so phones reach the first card sooner.
+$stageLeadKey = null;
+if ($stage === 'mix') {
+    $stageLeadKey = 'baker_day.mix_lead';
+} elseif ($stage === 'shape') {
+    $stageLeadKey = 'baker_day.shape_confirm_lead';
+} elseif ($stage === 'pack') {
+    $stageLeadKey = $packView === 'driver' ? 'baker_day.pack_driver_lead' : ($packView === 'customer' ? 'baker_day.pack_customer_lead' : 'baker_day.pack_lead');
+}
+// Secondary boxes start open; on a phone (480px or less) this closes them before
+// they paint, so the first card shows above the bottom bar. Without JS they stay open.
+$bdPhoneFold = static function (string $id): string {
+    return '<script>(function(){var d=document.getElementById(' . json_encode($id) . ');'
+        . 'var m=window.matchMedia?window.matchMedia("(max-width: 480px)"):null;if(!d||!m){return;}'
+        . 'var touched=false;var s=d.querySelector("summary");'
+        . 'if(s){s.addEventListener("click",function(){touched=true;});}'
+        . 'function a(){if(touched){return;}if(m.matches){d.removeAttribute("open");}else{d.setAttribute("open","");}}'
+        . 'a();if(m.addListener){m.addListener(a);}})();</script>';
 };
 
 $page_title = bakery_t('baker_day.title');
@@ -377,6 +403,8 @@ foreach ($batches as $bCheck) {
     }
 }
 
+// Forced dark (Samsung Internet, Chrome auto-dark) made the amber active tab unreadable.
+$pageColorScheme = 'only light';
 require_once 'includes/header.php';
 require_once 'includes/nav.php';
 ?>
@@ -391,7 +419,7 @@ require_once 'includes/nav.php';
             </div>
             <?php if ($selectedDate !== $homeDate): ?>
                 <a class="bd-home-pill" href="<?php echo htmlspecialchars($bdHref($homeDate, $stage), ENT_QUOTES, 'UTF-8'); ?>">
-                    <?php echo htmlspecialchars($tomorrowBakeLabel, ENT_QUOTES, 'UTF-8'); ?>
+                    <span class="bd-home-pill__arrow" aria-hidden="true">&larr;</span><?php bakery_te('baker_day.back_to_today'); ?>
                 </a>
             <?php endif; ?>
         </div>
@@ -407,15 +435,52 @@ require_once 'includes/nav.php';
                 <input id="baker-day-date" type="date" name="date" value="<?php echo htmlspecialchars($selectedDate, ENT_QUOTES, 'UTF-8'); ?>" onchange="this.form.submit()">
             </label>
             <a class="bd-date__step" href="<?php echo htmlspecialchars($bdHref($nextDate, $stage), ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php bakery_te('ux.daily_orders.next_day'); ?>">&rarr;</a>
-            <strong class="bd-date__human"><?php
-                if ($selectedDate === $homeDate) {
-                    $sheetWhen = $tomorrowBakeLabel . ', ' . $selectedDayName;
-                } else {
-                    $sheetWhen = $selectedDayName;
-                }
-                echo htmlspecialchars($sheetWhen . ', ' . $selectedDt->format('M j'), ENT_QUOTES, 'UTF-8');
-            ?></strong>
+            <?php
+            $cycleFold = count($cycle['days'] ?? []) > 1;
+            ob_start();
+            ?>
+                <span class="bd-date__when"><?php echo htmlspecialchars($tomorrowBakeLabel, ENT_QUOTES, 'UTF-8'); ?></span>
+                <span class="bd-date__when"><?php echo htmlspecialchars(bakery_t('baker_day.delivery_on', ['date' => $selectedDeliveryHuman]), ENT_QUOTES, 'UTF-8'); ?></span>
+                <?php // Holidays ride on the date line so phones do not spend a row on them. ?>
+                <?php if ($bakeHolidays !== []): ?>
+                    <span class="bd-holiday-row">
+                        <?php foreach ($bakeHolidays as $holidayChip): ?>
+                            <span class="bd-holiday-chip"><?php echo bakery_ui_h((string)$holidayChip['name']); ?></span>
+                        <?php endforeach; ?>
+                    </span>
+                <?php endif; ?>
+            <?php $bdHumanInner = (string)ob_get_clean(); ?>
+            <?php if (!$cycleFold): ?>
+                <strong class="bd-date__human"><?php echo $bdHumanInner; ?></strong>
+            <?php endif; ?>
         </form>
+        <?php if ($cycleFold): ?>
+            <?php // Tapping the date line shows the other days of the cycle; on a phone it starts folded. ?>
+            <details class="bd-cycle-fold" id="bdCycleFold" open>
+                <summary class="bd-date__human"><?php echo $bdHumanInner; ?></summary>
+                <nav class="bd-cycle" aria-label="<?php bakery_te('baker_day.cycle_aria'); ?>">
+                    <span class="bd-cycle__kicker"><?php bakery_te('baker_day.cycle_label'); ?></span>
+                    <div class="bd-cycle__pills">
+                        <?php foreach ($cycle['days'] as $cDay): ?>
+                            <?php
+                            $cCls = 'bd-cycle__pill';
+                            if (!empty($cDay['is_selected'])) {
+                                $cCls .= ' is-active';
+                            }
+                            if (!empty($cDay['complete'])) {
+                                $cCls .= ' is-done';
+                            }
+                            ?>
+                            <a class="<?php echo $cCls; ?>" href="<?php echo htmlspecialchars($bdHref((string)$cDay['date'], $stage), ENT_QUOTES, 'UTF-8'); ?>"<?php echo !empty($cDay['is_selected']) ? ' aria-current="date"' : ''; ?>>
+                                <span><?php echo htmlspecialchars((string)$cDay['label'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                <small><?php echo number_format((int)$cDay['target_units']); ?><?php echo !empty($cDay['complete']) ? ' ✓' : ''; ?></small>
+                            </a>
+                        <?php endforeach; ?>
+                    </div>
+                </nav>
+            </details>
+            <?php echo $bdPhoneFold('bdCycleFold'); ?>
+        <?php endif; ?>
         <?php if (is_array($byWhen) && (string)($byWhen['median_label'] ?? '') !== ''): ?>
             <p class="bd-by-when">
                 <?php echo bakery_ui_h(bakery_baker_day_label('baker_day.drivers_usually_start', [
@@ -428,14 +493,6 @@ require_once 'includes/nav.php';
                 <?php endif; ?>
             </p>
         <?php endif; ?>
-        <?php if ($bakeHolidays !== []): ?>
-            <p class="bd-holiday-row">
-                <?php foreach ($bakeHolidays as $holidayChip): ?>
-                    <span class="bd-holiday-chip"><?php echo bakery_ui_h((string)$holidayChip['name']); ?></span>
-                <?php endforeach; ?>
-            </p>
-        <?php endif; ?>
-
         <?php if ($missingFormulas !== []): ?>
             <div class="bd-alert" role="status">
                 <ul class="bd-missing-formula" style="margin:0;padding-left:1.2rem">
@@ -446,57 +503,8 @@ require_once 'includes/nav.php';
             </div>
         <?php endif; ?>
 
-        <?php if (count($cycle['days'] ?? []) > 1): ?>
-            <nav class="bd-cycle" aria-label="<?php bakery_te('baker_day.cycle_aria'); ?>">
-                <span class="bd-cycle__kicker"><?php bakery_te('baker_day.cycle_label'); ?></span>
-                <div class="bd-cycle__pills">
-                    <?php foreach ($cycle['days'] as $cDay): ?>
-                        <?php
-                        $cCls = 'bd-cycle__pill';
-                        if (!empty($cDay['is_selected'])) {
-                            $cCls .= ' is-active';
-                        }
-                        if (!empty($cDay['complete'])) {
-                            $cCls .= ' is-done';
-                        }
-                        ?>
-                        <a class="<?php echo $cCls; ?>" href="<?php echo htmlspecialchars($bdHref((string)$cDay['date'], $stage), ENT_QUOTES, 'UTF-8'); ?>"<?php echo !empty($cDay['is_selected']) ? ' aria-current="date"' : ''; ?>>
-                            <span><?php echo htmlspecialchars((string)$cDay['label'], ENT_QUOTES, 'UTF-8'); ?></span>
-                            <small><?php echo number_format((int)$cDay['target_units']); ?><?php echo !empty($cDay['complete']) ? ' ✓' : ''; ?></small>
-                        </a>
-                    <?php endforeach; ?>
-                </div>
-            </nav>
-        <?php endif; ?>
-
-        <nav class="bd-stages" aria-label="<?php bakery_te('nav.baker_day_aria'); ?>">
-            <?php
-            $stageBadges = [
-                'mix' => count($batches) > 0 ? (string)count($batches) : '',
-                'shape' => (int)$progress['target_units'] > 0
-                    ? (!empty($progress['all_complete']) ? '✓' : number_format((int)$progress['left_units']))
-                    : '',
-                'pack' => (int)$packProgress['total_lines'] > 0
-                    ? ((int)$packProgress['checked_count'] >= (int)$packProgress['total_lines']
-                        ? '✓'
-                        : ((int)$packProgress['checked_count'] . '/' . (int)$packProgress['total_lines']))
-                    : '',
-            ];
-            ?>
-            <?php foreach (['mix' => 'baker_day.stage_mix', 'shape' => 'baker_day.stage_shape', 'pack' => 'baker_day.stage_pack'] as $key => $labelKey): ?>
-                <?php $href = $bdHref($selectedDate, $key); ?>
-                <a class="bd-stages__link<?php echo $stage === $key ? ' is-active' : ''; ?>" href="<?php echo htmlspecialchars($href, ENT_QUOTES, 'UTF-8'); ?>"<?php echo $stage === $key ? ' aria-current="page"' : ''; ?>>
-                    <span><?php bakery_te($labelKey); ?></span>
-                    <?php if ($stageBadges[$key] !== ''): ?>
-                        <small class="bd-stages__badge" data-stage-badge="<?php echo htmlspecialchars($key, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($stageBadges[$key], ENT_QUOTES, 'UTF-8'); ?></small>
-                    <?php endif; ?>
-                </a>
-            <?php endforeach; ?>
-            <?php // inventory-tab: button
-            require_once __DIR__ . '/includes/baker_stock.php'; bakery_baker_stock_render_tab_button($selectedDate); ?>
-        </nav>
-
-        <?php if ((int)$progress['target_units'] > 0): ?>
+        <?php // Pack has its own made/packed strip and Inventario has no bake work, so the bar shows on Mix and Shape only. ?>
+        <?php if ((int)$progress['target_units'] > 0 && ($stage === 'mix' || $stage === 'shape')): ?>
             <div class="bd-progress<?php echo !empty($progress['all_complete']) ? ' is-complete' : ''; ?>" id="bdProgressBox" aria-live="polite">
                 <div class="bd-progress__row">
                     <strong id="bdProgressLabel"><?php echo htmlspecialchars(bakery_t('baker_day.progress_made', [
@@ -525,6 +533,34 @@ require_once 'includes/nav.php';
         <?php endif; ?>
     </header>
 
+    <?php // Stage tabs sit outside the header so phones can keep them stuck to the top while scrolling. ?>
+    <nav class="bd-stages" aria-label="<?php bakery_te('nav.baker_day_aria'); ?>">
+        <?php
+        $stageBadges = [
+            'mix' => count($batches) > 0 ? (string)count($batches) : '',
+            'shape' => (int)$progress['target_units'] > 0
+                ? (!empty($progress['all_complete']) ? '✓' : number_format((int)$progress['left_units']))
+                : '',
+            'pack' => (int)$packProgress['total_lines'] > 0
+                ? ((int)$packProgress['checked_count'] >= (int)$packProgress['total_lines']
+                    ? '✓'
+                    : ((int)$packProgress['checked_count'] . '/' . (int)$packProgress['total_lines']))
+                : '',
+        ];
+        ?>
+        <?php foreach (['mix' => 'baker_day.stage_mix', 'shape' => 'baker_day.stage_shape', 'pack' => 'baker_day.stage_pack'] as $key => $labelKey): ?>
+            <?php $href = $bdHref($selectedDate, $key); ?>
+            <a class="bd-stages__link<?php echo $stage === $key ? ' is-active' : ''; ?>" href="<?php echo htmlspecialchars($href, ENT_QUOTES, 'UTF-8'); ?>"<?php echo $stage === $key ? ' aria-current="page"' : ''; ?>>
+                <span><?php bakery_te($labelKey); ?></span>
+                <?php if ($stageBadges[$key] !== ''): ?>
+                    <small class="bd-stages__badge" data-stage-badge="<?php echo htmlspecialchars($key, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($stageBadges[$key], ENT_QUOTES, 'UTF-8'); ?></small>
+                <?php endif; ?>
+            </a>
+        <?php endforeach; ?>
+        <?php // inventory-tab: button
+        require_once __DIR__ . '/includes/baker_stock.php'; bakery_baker_stock_render_tab_button($selectedDate); ?>
+    </nav>
+
     <div id="bdToast" class="bd-note" role="status" hidden></div>
 
     <?php if ($error !== ''): ?>
@@ -543,7 +579,12 @@ require_once 'includes/nav.php';
         <p class="bd-note" role="status"><?php bakery_te(bakery_baker_classic_nav() ? 'baker_day.classic_on' : 'baker_day.classic_off'); ?></p>
     <?php endif; ?>
 
+    <?php if ($stageLeadKey !== null): ?>
+    <details class="bd-status bd-notes" id="bdNotes" open>
+        <summary>
+    <?php else: ?>
     <div class="bd-status">
+    <?php endif; ?>
         <?php if ($isBaker): ?>
             <?php if (!empty($bakeListMeta['committed'])): ?>
                 <strong><?php bakery_te('baker_day.status_baker_match'); ?></strong>
@@ -565,7 +606,14 @@ require_once 'includes/nav.php';
                 'juan' => number_format((int)$status['juan_pieces']),
             ]), ENT_QUOTES, 'UTF-8'); ?>
         <?php endif; ?>
+    <?php if ($stageLeadKey !== null): ?>
+        </summary>
+        <p class="bd-stage-lead"><?php bakery_te($stageLeadKey); ?></p>
+    </details>
+    <?php echo $bdPhoneFold('bdNotes'); ?>
+    <?php else: ?>
     </div>
+    <?php endif; ?>
 
     <?php if ($commitDiff !== []): ?>
         <details class="bd-order-banner" open>
@@ -624,7 +672,6 @@ require_once 'includes/nav.php';
     <?php endif; ?>
 
     <?php if ($stage === 'mix'): ?>
-        <p class="bd-stage-lead"><?php bakery_te('baker_day.mix_lead'); ?></p>
         <?php if (!empty($view['starter_feedings']) || $view['pull'] !== []): ?>
             <?php
             $formulaDefaultUnit = bakery_formula_default_unit_mode(true);
@@ -642,7 +689,7 @@ require_once 'includes/nav.php';
         <?php endif; ?>
 
         <?php if (!empty($view['starter_feedings'])): ?>
-            <details class="bd-card" open>
+            <details class="bd-card" id="bdStarterCard" open>
                 <summary><?php bakery_te('baker_day.starter_title'); ?></summary>
                 <p class="bd-card__lead"><?php bakery_te('baker_day.starter_lead'); ?></p>
                 <?php $feedings = $view['starter_feedings']; ?>
@@ -673,9 +720,10 @@ require_once 'includes/nav.php';
                     <?php endforeach; ?>
                 </div>
             </details>
+            <?php echo $bdPhoneFold('bdStarterCard'); ?>
         <?php endif; ?>
 
-        <details class="bd-card" open>
+        <details class="bd-card" id="bdPullCard" open>
             <summary><?php bakery_te('baker_day.pull_title'); ?></summary>
             <p class="bd-card__lead"><?php bakery_te('baker_day.pull_lead'); ?></p>
             <?php if ($view['pull'] === []): ?>
@@ -688,6 +736,7 @@ require_once 'includes/nav.php';
                 </ul>
             <?php endif; ?>
         </details>
+        <?php echo $bdPhoneFold('bdPullCard'); ?>
 
         <?php if ($batches === []): ?>
             <p class="bd-empty"><?php bakery_te('baker_day.empty'); ?></p>
@@ -726,10 +775,10 @@ require_once 'includes/nav.php';
                                 ?>
                             </span>
                         </div>
-                        <p class="bd-batch__meta"><?php echo htmlspecialchars(bakery_t('baker_day.row_meta', [
-                            'batches' => $batchLabel,
-                            'pieces' => number_format((int)$batch['planned_units']),
-                        ]), ENT_QUOTES, 'UTF-8'); ?></p>
+                        <p class="bd-batch__meta"><?php echo htmlspecialchars(bakery_baker_day_row_meta_text(
+                            (string)$batchLabel,
+                            (int)$batch['planned_units']
+                        ), ENT_QUOTES, 'UTF-8'); ?></p>
                         <?php if (!empty($batch['pan_dulce_hint'])): ?>
                             <p class="bd-bench-hint">
                                 <?php echo htmlspecialchars(bakery_t('production.batch_left_values', [
@@ -806,9 +855,8 @@ require_once 'includes/nav.php';
         <?php endif; ?>
 
     <?php elseif ($stage === 'shape'): ?>
+        <?php if ($inventoryReady && (int)$progress['left_units'] > 0): ?>
         <div class="bd-stage-bar">
-            <p class="bd-stage-lead"><?php bakery_te('baker_day.shape_confirm_lead'); ?></p>
-            <?php if ($inventoryReady && (int)$progress['left_units'] > 0): ?>
                 <form method="post" action="baker_day.php" onsubmit="return confirm(<?php echo htmlspecialchars((string)json_encode(bakery_t('baker_day.confirm_all_prompt', ['count' => number_format((int)$progress['left_units'])]), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8'); ?>);">
                     <?php echo bakery_csrf_field(); ?>
                     <input type="hidden" name="action" value="confirm_all_remaining">
@@ -818,8 +866,8 @@ require_once 'includes/nav.php';
                         <?php echo htmlspecialchars(bakery_t('baker_day.confirm_all_remaining', ['count' => number_format((int)$progress['left_units'])]), ENT_QUOTES, 'UTF-8'); ?>
                     </button>
                 </form>
-            <?php endif; ?>
         </div>
+        <?php endif; ?>
 
         <?php if ($batches === []): ?>
             <p class="bd-empty"><?php bakery_te('baker_day.empty'); ?></p>
@@ -851,10 +899,10 @@ require_once 'includes/nav.php';
                                 ?>
                             </span>
                         </div>
-                        <p class="bd-batch__meta"><?php echo htmlspecialchars(bakery_t('baker_day.row_meta', [
-                            'batches' => bakery_baker_day_format_batches((float)($batch['displayed_batches'] ?? 0)),
-                            'pieces' => number_format($doughTarget),
-                        ]), ENT_QUOTES, 'UTF-8'); ?></p>
+                        <p class="bd-batch__meta"><?php echo htmlspecialchars(bakery_baker_day_row_meta_text(
+                            bakery_baker_day_format_batches((float)($batch['displayed_batches'] ?? 0)),
+                            (int)$doughTarget
+                        ), ENT_QUOTES, 'UTF-8'); ?></p>
                     </div>
                     <?php if ($inventoryReady && $doughId > 0 && $doughLeft > 0): ?>
                         <form method="post" action="baker_day.php" class="bd-dough-done">
@@ -910,10 +958,7 @@ require_once 'includes/nav.php';
                                                 <span><?php echo number_format((int)$product['weight_grams']); ?>g</span>
                                             <?php endif; ?>
                                             <?php if ($stopsCount > 0 || $ordered > 0): ?>
-                                                <span><?php echo htmlspecialchars(bakery_t('baker_day.for_customer_stops', [
-                                                    'orders' => number_format($ordered),
-                                                    'stops' => number_format($stopsCount),
-                                                ]), ENT_QUOTES, 'UTF-8'); ?></span>
+                                                <span><?php echo htmlspecialchars(bakery_baker_day_ordered_stops_text($ordered, $stopsCount), ENT_QUOTES, 'UTF-8'); ?></span>
                                             <?php endif; ?>
                                             <?php if ($ordered > $planned): ?>
                                                 <strong class="bd-prod__short-tag"><?php echo htmlspecialchars(bakery_t('baker_day.orders_need_more', [
@@ -1104,15 +1149,20 @@ require_once 'includes/nav.php';
         });
         $checkedMap = $packProgress['checked_map'] ?? [];
         $packProgressReady = !empty($packProgress['ready']);
+        // Shortage is known per product, not per driver or customer line, so the
+        // badge on each line says it is the product's total ("Faltan 14 en total").
         $shortByProductId = [];
+        $bdShortTotalText = static function (int $short): string {
+            return bakery_t($short === 1 ? 'baker_day.short_total_one' : 'baker_day.short_total_many', [
+                'count' => number_format($short),
+            ]);
+        };
         foreach ($packRows as $pr) {
             if ((int)$pr['short_output'] > 0) {
                 $shortByProductId[(int)$pr['product_id']] = (int)$pr['short_output'];
             }
         }
         ?>
-
-        <p class="bd-stage-lead"><?php bakery_te($packView === 'driver' ? 'baker_day.pack_driver_lead' : ($packView === 'customer' ? 'baker_day.pack_customer_lead' : 'baker_day.pack_lead')); ?></p>
 
         <section class="bd-output-strip" aria-label="<?php bakery_te('baker_day.output_strip_aria'); ?>">
             <div class="bd-output-metrics">
@@ -1130,10 +1180,11 @@ require_once 'includes/nav.php';
                 </div>
             </div>
             <?php if ($inventoryReady && (int)$progress['left_units'] > 0): ?>
-                <div class="bd-output-warn">
-                    <p><?php echo htmlspecialchars(bakery_t('baker_day.pack_unconfirmed_warn', [
+                <?php // The warning stays in view; on a phone its two buttons fold under it. ?>
+                <details class="bd-output-warn" id="bdOutputWarn" open>
+                    <summary><?php echo htmlspecialchars(bakery_t('baker_day.pack_unconfirmed_warn', [
                         'count' => number_format((int)$progress['left_units']),
-                    ]), ENT_QUOTES, 'UTF-8'); ?></p>
+                    ]), ENT_QUOTES, 'UTF-8'); ?></summary>
                     <div class="bd-output-warn__actions">
                         <a class="bd-btn bd-btn--outline" href="<?php echo htmlspecialchars($bdHref($selectedDate, 'shape'), ENT_QUOTES, 'UTF-8'); ?>">
                             <?php bakery_te('baker_day.open_shape_confirm'); ?>
@@ -1149,7 +1200,8 @@ require_once 'includes/nav.php';
                             </button>
                         </form>
                     </div>
-                </div>
+                </details>
+                <?php echo $bdPhoneFold('bdOutputWarn'); ?>
             <?php endif; ?>
         </section>
 
@@ -1164,6 +1216,8 @@ require_once 'includes/nav.php';
             <?php endforeach; ?>
         </nav>
 
+        <?php // An empty counter card moves below the products so phones see a product first. ?>
+        <?php ob_start(); ?>
         <details class="bd-card"<?php echo $view['counter'] !== [] ? ' open' : ''; ?>>
             <summary><?php bakery_te('baker_day.capp_counter'); ?> (<?php echo count($view['counter']); ?>)</summary>
             <p class="bd-card__lead"><?php bakery_te('baker_day.capp_counter_lead'); ?></p>
@@ -1180,6 +1234,13 @@ require_once 'includes/nav.php';
                 </ul>
             <?php endif; ?>
         </details>
+        <?php
+        $counterCardHtml = (string)ob_get_clean();
+        $counterCardLast = $view['counter'] === [];
+        if (!$counterCardLast) {
+            echo $counterCardHtml;
+        }
+        ?>
 
         <?php if ($packView === 'driver'): ?>
             <?php $destinations = bakery_baker_day_pack_destinations($packRows); ?>
@@ -1240,7 +1301,7 @@ require_once 'includes/nav.php';
                                 <h3>
                                     <?php echo htmlspecialchars((string)$product['product_name'] . ' · ' . number_format((int)$product['quantity']), ENT_QUOTES, 'UTF-8'); ?>
                                     <?php if ($inventoryReady && $pShort > 0): ?>
-                                        <span class="bd-short-inline"><?php echo htmlspecialchars(bakery_t('pack_list.short', ['count' => number_format($pShort)]), ENT_QUOTES, 'UTF-8'); ?></span>
+                                        <span class="bd-short-inline"><?php echo htmlspecialchars($bdShortTotalText($pShort), ENT_QUOTES, 'UTF-8'); ?></span>
                                     <?php endif; ?>
                                 </h3>
                                 <ul>
@@ -1332,7 +1393,7 @@ require_once 'includes/nav.php';
                                     <span class="bd-pack-stop__name">
                                         <?php echo htmlspecialchars((string)$cp['product_name'], ENT_QUOTES, 'UTF-8'); ?>
                                         <?php if ($inventoryReady && $pShort > 0): ?>
-                                            <span class="bd-short-inline"><?php echo htmlspecialchars(bakery_t('pack_list.short', ['count' => number_format($pShort)]), ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <span class="bd-short-inline"><?php echo htmlspecialchars($bdShortTotalText($pShort), ENT_QUOTES, 'UTF-8'); ?></span>
                                         <?php endif; ?>
                                     </span>
                                     <strong><?php echo number_format((int)$cp['quantity']); ?></strong>
@@ -1459,6 +1520,7 @@ require_once 'includes/nav.php';
                 </article>
             <?php endforeach; ?>
         <?php endif; ?>
+        <?php if ($counterCardLast) { echo $counterCardHtml; } ?>
     <?php endif; ?>
     <?php // inventory-tab: panel
     require_once __DIR__ . '/includes/baker_stock.php'; bakery_baker_stock_render_panel($db, $craftUser, $bakerLineIds, $selectedDate); ?>

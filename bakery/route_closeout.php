@@ -17,7 +17,7 @@ try {
 $focusDriverId = (int)($_GET['driver_id'] ?? $_POST['driver_id'] ?? 0);
 $attentionOpen = (string)($_GET['attention'] ?? '') === 'open';
 $returnTarget = bakery_ops_return_resolve($_GET['return'] ?? null, $selectedDate);
-$attentionLabel = $attentionOpen ? 'Showing routes that still need closeout' : '';
+$attentionLabel = $attentionOpen ? bakery_t('closeout.attention_label') : '';
 $notice = '';
 $error = '';
 
@@ -85,7 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 header('Location: ' . $dest);
                 exit;
             }
-            $notice = 'Route closed. Loaded units are reconciled as delivered, returned, waste, and door credits.';
+            $notice = bakery_t('closeout.notice_closed');
             $focusDriverId = $postDriverId;
         } elseif ($action === 'reopen_route') {
             require_once __DIR__ . '/includes/driver_route_control.php';
@@ -113,7 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 header('Location: ' . $dest);
                 exit;
             }
-            $notice = 'Route reopened. Closeout ledger movements were reversed; review pickup and close again when ready.';
+            $notice = bakery_t('closeout.notice_reopened');
             $focusDriverId = $postDriverId;
         }
     } catch (Throwable $e) {
@@ -166,10 +166,26 @@ foreach ($board as $row) {
 $page_title = bakery_t('page.route_closeout');
 require_once 'includes/header.php';
 require_once 'includes/nav.php';
+// The Today → Routes pointer is for managers and Full Admin. Driver Manager
+// mode sends closeout here on purpose, and drivers close from My Route.
+$showManagerHint = (function_exists('bakery_user_has_role') && bakery_user_has_role(['manager']))
+    || (function_exists('bakery_admin_workspace_mode') && bakery_admin_workspace_mode_is_admin() && bakery_admin_workspace_mode() === 'full');
+// "Thursday, Dec 24" in English, "Jueves 24 de diciembre" in Spanish.
+$closeoutDay = new DateTimeImmutable($selectedDate);
+if (function_exists('bakery_locale') && bakery_locale() === 'es') {
+    $closeoutDayLabel = bakery_localized_date_label($closeoutDay, false, true);
+    $closeoutDayLabel = function_exists('mb_strtoupper')
+        ? mb_strtoupper(mb_substr($closeoutDayLabel, 0, 1, 'UTF-8'), 'UTF-8') . mb_substr($closeoutDayLabel, 1, null, 'UTF-8')
+        : ucfirst($closeoutDayLabel);
+} else {
+    $closeoutDayLabel = $closeoutDay->format('l, M j');
+}
 ?>
+<?php if ($showManagerHint): ?>
 <p class="manager-desktop-only-hint"><?php bakery_te('manager_phone.desktop_use_manager'); ?>
   <a href="<?php echo htmlspecialchars((defined('BASE_URL') ? BASE_URL : '') . 'manager.php?date=' . rawurlencode($selectedDate) . '&view=routes', ENT_QUOTES, 'UTF-8'); ?>"><?php bakery_te('nav.manager_today'); ?></a>
 </p>
+<?php endif; ?>
 <main class="closeout-page container">
     <?php echo bakery_ops_render_return_banner($returnTarget, $attentionLabel); ?>
     <div class="closeout-heading">
@@ -197,7 +213,7 @@ require_once 'includes/nav.php';
                 <?php foreach ($board as $row): ?>
                     <option value="<?php echo (int)$row['driver_id']; ?>" <?php echo $focusDriverId === (int)$row['driver_id'] ? 'selected' : ''; ?>>
                         <?php echo htmlspecialchars($row['driver_name']); ?>
-                        <?php echo !empty($row['is_reconciled']) ? ' (closed)' : (!empty($row['needs_closeout']) ? ' (open)' : ''); ?>
+                        <?php echo !empty($row['is_reconciled']) ? ' ' . htmlspecialchars(bakery_t('closeout.option_closed')) : (!empty($row['needs_closeout']) ? ' ' . htmlspecialchars(bakery_t('closeout.option_open')) : ''); ?>
                     </option>
                 <?php endforeach; ?>
             </select>
@@ -220,13 +236,13 @@ require_once 'includes/nav.php';
     <?php else: ?>
         <div class="closeout-day-summary">
             <div class="closeout-day-summary-main">
-                <strong><?php echo date('l, M j', strtotime($selectedDate)); ?></strong>
+                <strong><?php echo htmlspecialchars($closeoutDayLabel); ?></strong>
                 <span><?php bakery_te('closeout.summary'); ?></span>
             </div>
             <div class="closeout-day-pills">
-                <span class="closeout-pill"><?php echo (int)$stats['drivers']; ?> driver<?php echo $stats['drivers'] === 1 ? '' : 's'; ?></span>
-                <span class="closeout-pill open"><?php echo (int)$stats['open']; ?> open</span>
-                <span class="closeout-pill closed"><?php echo (int)$stats['closed']; ?> closed</span>
+                <span class="closeout-pill"><?php echo htmlspecialchars(bakery_t_count('closeout.conductor_count_one', 'closeout.conductor_count_many', (int)$stats['drivers'])); ?></span>
+                <span class="closeout-pill open"><?php echo htmlspecialchars(bakery_t_count('closeout.open_count_one', 'closeout.open_count', (int)$stats['open'])); ?></span>
+                <span class="closeout-pill closed"><?php echo htmlspecialchars(bakery_t_count('closeout.closed_count_one', 'closeout.closed_count', (int)$stats['closed'])); ?></span>
             </div>
         </div>
 
@@ -253,12 +269,7 @@ require_once 'includes/nav.php';
             }
             $canClose = !$isClosed && $hasLoad && $openStops === 0 && $lines !== [] && !$hasShortLoad;
             $statusKey = $isClosed ? 'closed' : ($openStops > 0 ? 'in_progress' : (!empty($sheet['needs_closeout']) ? 'open' : 'idle'));
-            $statusLabel = [
-                'closed' => 'Closed',
-                'in_progress' => 'Stops open',
-                'open' => 'Needs closeout',
-                'idle' => 'No closeout needed',
-            ][$statusKey];
+            $statusLabel = bakery_t('closeout.status_' . $statusKey);
         ?>
         <section class="closeout-driver" id="driver-<?php echo $driverId; ?>">
             <div class="closeout-driver-head">
@@ -267,8 +278,8 @@ require_once 'includes/nav.php';
                     <span class="closeout-ready closeout-ready-<?php echo htmlspecialchars($statusKey); ?>"><?php echo htmlspecialchars($statusLabel); ?></span>
                 </div>
                 <div class="closeout-driver-meta">
-                    <span><?php echo (int)$sheet['stop_count']; ?> stop<?php echo (int)$sheet['stop_count'] === 1 ? '' : 's'; ?></span>
-                    <span><?php echo (int)$sheet['delivered_stops']; ?> delivered</span>
+                    <span><?php echo htmlspecialchars(bakery_t_count('closeout.stops_one', 'closeout.stops_many', (int)$sheet['stop_count'])); ?></span>
+                    <span><?php echo htmlspecialchars(bakery_t_count('closeout.delivered_one', 'closeout.delivered_many', (int)$sheet['delivered_stops'])); ?></span>
                     <?php
                     $closeoutProofStops = bakery_route_closeout_stops($db, $selectedDate, $driverId);
                     $closeoutProof = bakery_stop_proof_report_counts($closeoutProofStops);
@@ -279,12 +290,12 @@ require_once 'includes/nav.php';
                         'none' => (int)$closeoutProof['none'],
                     ])); ?></span>
                     <?php if ($openStops > 0): ?>
-                        <span class="closeout-meta-warn"><?php echo $openStops; ?> still open</span>
+                        <span class="closeout-meta-warn"><?php echo htmlspecialchars(bakery_t_count('closeout.still_open_one', 'closeout.still_open_many', $openStops)); ?></span>
                     <?php endif; ?>
                     <?php if ((int)$sheet['failed_stops'] > 0): ?>
-                        <span class="closeout-meta-warn"><?php echo (int)$sheet['failed_stops']; ?> failed</span>
+                        <span class="closeout-meta-warn"><?php echo htmlspecialchars(bakery_t_count('closeout.failed_one', 'closeout.failed_many', (int)$sheet['failed_stops'])); ?></span>
                     <?php endif; ?>
-                    <span><?php echo number_format((int)$sheet['loaded_units']); ?> loaded units</span>
+                    <span><?php echo htmlspecialchars(bakery_t((int)$sheet['loaded_units'] === 1 ? 'closeout.loaded_units_one' : 'closeout.loaded_units_many', ['count' => number_format((int)$sheet['loaded_units'])])); ?></span>
                 </div>
             </div>
 
@@ -321,12 +332,11 @@ require_once 'includes/nav.php';
             <div class="manager-desktop-only">
             <?php if (!$hasLoad): ?>
                 <div class="closeout-empty-inline">
-                    No pickup load saved for this driver.
-                    <a href="driver_load.php?date=<?php echo urlencode($selectedDate); ?>&amp;driver_id=<?php echo $driverId; ?>">Save pickup load</a>
-                    before closing the route.
+                    <?php bakery_te('closeout.conductor_no_load'); ?>
+                    <a href="driver_load.php?date=<?php echo urlencode($selectedDate); ?>&amp;driver_id=<?php echo $driverId; ?>"><?php bakery_te('closeout.save_load'); ?></a>
                 </div>
             <?php elseif ($lines === []): ?>
-                <div class="closeout-empty-inline">No product lines on this load.</div>
+                <div class="closeout-empty-inline"><?php bakery_te('closeout.no_lines'); ?></div>
             <?php else: ?>
                 <form method="post" class="closeout-sheet">
                     <?php echo function_exists('bakery_csrf_field') ? bakery_csrf_field() : ''; ?>
@@ -340,13 +350,13 @@ require_once 'includes/nav.php';
                         <table class="closeout-table">
                             <thead>
                                 <tr>
-                                    <th>Product</th>
-                                    <th>Loaded</th>
-                                    <th>Delivered</th>
+                                    <th><?php bakery_te('route_manager.col_product'); ?></th>
+                                    <th><?php bakery_te('manager_phone.closeout_loaded'); ?></th>
+                                    <th><?php bakery_te('manager_phone.closeout_delivered'); ?></th>
                                     <th><?php bakery_te('closeout.door_credits'); ?></th>
-                                    <th>Returned</th>
-                                    <th>Waste</th>
-                                    <th>Balance</th>
+                                    <th><?php bakery_te('manager_phone.closeout_returned'); ?></th>
+                                    <th><?php bakery_te('manager_phone.closeout_waste'); ?></th>
+                                    <th><?php bakery_te('manager_phone.closeout_balance'); ?></th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -382,7 +392,7 @@ require_once 'includes/nav.php';
                                                    name="line[<?php echo $pid; ?>][returned]"
                                                    value="<?php echo $returned; ?>"
                                                    data-returned
-                                                   aria-label="Returned <?php echo htmlspecialchars($line['product_name']); ?>">
+                                                   aria-label="<?php echo htmlspecialchars(bakery_t('manager_phone.closeout_returned') . ' ' . $line['product_name']); ?>">
                                         <?php endif; ?>
                                     </td>
                                     <td>
@@ -393,7 +403,7 @@ require_once 'includes/nav.php';
                                                    name="line[<?php echo $pid; ?>][wasted]"
                                                    value="<?php echo $wasted; ?>"
                                                    data-wasted
-                                                   aria-label="Waste <?php echo htmlspecialchars($line['product_name']); ?>">
+                                                   aria-label="<?php echo htmlspecialchars(bakery_t('manager_phone.closeout_waste') . ' ' . $line['product_name']); ?>">
                                         <?php endif; ?>
                                     </td>
                                     <td data-balance class="<?php echo $balance === 0 ? 'is-ok' : 'is-bad'; ?>">
@@ -410,27 +420,27 @@ require_once 'includes/nav.php';
                     </p>
 
                     <?php if (!$isClosed): ?>
-                        <label class="closeout-notes">Closeout note (optional)
-                            <input name="notes" maxlength="500" placeholder="e.g. 2 baguettes crushed; remainder returned to rack">
+                        <label class="closeout-notes"><?php bakery_te('closeout.note_label'); ?>
+                            <input name="notes" maxlength="500" placeholder="<?php bakery_te('closeout.note_placeholder'); ?>">
                         </label>
                         <div class="closeout-submit-row">
                             <button class="btn btn-success" type="submit" name="action" value="close_route"
                                 <?php echo $canClose ? '' : 'disabled'; ?>>
-                                Close route
+                                <?php bakery_te('closeout.close_route'); ?>
                             </button>
                             <?php if ($openStops > 0): ?>
-                                <span class="closeout-submit-help">Finish open stops before closing.</span>
+                                <span class="closeout-submit-help"><?php bakery_te('closeout.finish_open'); ?></span>
                             <?php elseif (!$canClose): ?>
-                                <span class="closeout-submit-help">Nothing to close yet.</span>
+                                <span class="closeout-submit-help"><?php bakery_te('closeout.nothing_to_close'); ?></span>
                             <?php else: ?>
-                                <span class="closeout-submit-help">Posts return, waste, and delivery movements on the finished-goods ledger.</span>
+                                <span class="closeout-submit-help"><?php bakery_te('closeout.close_help'); ?></span>
                             <?php endif; ?>
                         </div>
                     <?php elseif (!$isDriverOnly): ?>
                         <div class="closeout-submit-row">
                             <button class="btn btn-outline" type="submit" name="action" value="reopen_route"
-                                    onclick="return confirm('Reopen this route and reverse closeout inventory movements?');">
-                                Reopen closeout
+                                    onclick="return confirm(<?php echo htmlspecialchars(json_encode(bakery_t('closeout.reopen_confirm'), JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8'); ?>);">
+                                <?php bakery_te('closeout.reopen'); ?>
                             </button>
                         </div>
                     <?php endif; ?>
@@ -441,11 +451,13 @@ require_once 'includes/nav.php';
         <?php endforeach; ?>
 
         <?php if ($shown === 0): ?>
-            <div class="closeout-empty">No drivers need route closeout for this date.</div>
+            <div class="closeout-empty"><?php bakery_te('closeout.no_conductors_for_date'); ?></div>
         <?php endif; ?>
     <?php endif; ?>
 </main>
 <style>
+.manager-desktop-only-hint{display:none}
+@media(max-width:720px){.manager-desktop-only-hint{display:block;margin:.75rem .75rem 0;padding:.85rem 1rem;border-radius:12px;background:#fff8de;border:1px solid #f0d7a3;color:#6b4735;font-weight:650}.manager-desktop-only-hint a{display:flex;align-items:center;width:-webkit-fit-content;width:fit-content;min-height:44px;font-weight:750}}
 .closeout-page{--ink:var(--sf-text,#3f291f);--muted:var(--sf-text-muted,#76695d);--line:var(--sf-border,#e8dcc6);--bg:var(--sf-bg,#f9f6f0);--ok:var(--sf-success,#1f6a42);--warn:var(--sf-warning,#a04c15);--bad:var(--sf-danger,#962d24);margin-bottom:40px}
 .closeout-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin:24px 0 14px}
 .closeout-heading h1{margin:0;color:var(--ink)}

@@ -111,8 +111,11 @@ function bakery_sr_store_row_html(array $store, array $ctx): string
         . '" data-statuses=" ' . bakery_sr_h(implode(' ', array_keys($statuses))) . ' ">';
     $out .= '<th scope="row" class="sr-store">'
         . '<a class="sr-store-name" href="customer_record.php?customer_id=' . $id . '">' . bakery_sr_h($name) . '</a>'
-        . '<a class="sr-store-sub" href="standing_orders_manager.php?customer_id=' . $id . '&amp;full_week=1">'
-        . bakery_sr_h(bakery_t('standing_routes.orders_link')) . '</a>';
+        // Delivery mode cannot open Standing Orders: leave the link out there (F04).
+        . ((!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('standing_orders_manager.php'))
+            ? '<a class="sr-store-sub" href="standing_orders_manager.php?customer_id=' . $id . '&amp;full_week=1">'
+                . bakery_sr_h(bakery_t('standing_routes.orders_link')) . '</a>'
+            : '');
     if ((int)$store['applyable_count'] > 0) {
         $out .= '<button type="button" class="sr-btn sr-btn-soft sr-apply-store" data-customer-id="' . $id . '">'
             . bakery_sr_h(bakery_t('standing_routes.apply_all', ['n' => (int)$store['applyable_count']])) . '</button>';
@@ -216,13 +219,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 }
 
 // Load the rest of the includes for normal page load
+$page_title = bakery_t('page.standing_routes');
 require_once 'includes/header.php';
 require_once 'includes/nav.php';
 ?>
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/standing_routes.css'); ?>">
 <?php
 
-$page_title = bakery_t('page.standing_routes');
 $view = (string)($_GET['view'] ?? 'stores');
 if ($view !== 'board') {
     $view = 'stores';

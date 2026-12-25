@@ -688,13 +688,65 @@ function bakery_account_health_cleanup_queue(PDO $db, string $asOf): array
 }
 
 /**
+ * Rows of the cleanup queue the page shows. A long queue (thousands of old
+ * Pending orders) shows its first rows only, so a phone can load the page;
+ * ?cleanup=all shows every row.
+ *
  * @param array<int, array<string, mixed>> $queue
+ * @return array<int, array<string, mixed>>
  */
-function bakery_account_health_render_cleanup(array $queue): string
+function bakery_account_health_cleanup_visible(array $queue, bool $showAll): array
+{
+    $first = 25;
+    if ($showAll || count($queue) <= $first + 5) {
+        return $queue;
+    }
+    return array_slice($queue, 0, $first);
+}
+
+/**
+ * @param array<int, array<string, mixed>> $queue
+ * @param array<string, string> $query
+ */
+function bakery_account_health_render_cleanup(array $queue, array $query = []): string
 {
     $h = static function (string $value): string {
         return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
     };
+    $showAll = (string)($query['cleanup'] ?? '') === 'all';
+    $total = count($queue);
+    $visible = bakery_account_health_cleanup_visible($queue, $showAll);
+    $more = '';
+    if (count($visible) < $total) {
+        // A stale count for an account past the first rows lands here, on the Show all link.
+        $shownIds = [];
+        foreach ($visible as $item) {
+            $shownIds[(int)$item['customer_id']] = true;
+        }
+        $marks = '';
+        foreach ($queue as $item) {
+            $customerId = (int)$item['customer_id'];
+            if (!isset($shownIds[$customerId])) {
+                $marks .= '<span id="ah-cleanup-' . $customerId . '"></span>';
+                $shownIds[$customerId] = true;
+            }
+        }
+        $more = '<p>' . $marks . $h(bakery_t('account_health.cleanup_first_rows', [
+                'shown' => (string)count($visible),
+                'count' => (string)$total,
+            ]))
+            . ' <a class="sf-btn sf-btn--sm sf-btn--secondary" href="'
+            . $h(bakery_account_health_url($query, ['cleanup' => 'all']) . '#ah-cleanup') . '">'
+            . $h(bakery_t('account_health.cleanup_all_rows', ['count' => (string)$total])) . '</a></p>';
+    } elseif ($showAll && count(bakery_account_health_cleanup_visible($queue, false)) < $total) {
+        $back = $query;
+        unset($back['cleanup']);
+        $more = '<p><a class="sf-btn sf-btn--sm sf-btn--secondary" href="'
+            . $h(bakery_account_health_url($back) . '#ah-cleanup') . '">'
+            . $h(bakery_t('account_health.cleanup_first_only', [
+                'shown' => (string)count(bakery_account_health_cleanup_visible($queue, false)),
+            ])) . '</a></p>';
+    }
     $columns = [
         'customer' => 'account_health.col_customer',
         'date' => 'account_health.cleanup_col_date',
@@ -712,7 +764,7 @@ function bakery_account_health_render_cleanup(array $queue): string
         $body = '<tr><td colspan="' . count($columns) . '">' . $h(bakery_t('account_health.cleanup_empty')) . '</td></tr>';
     }
     $anchored = [];
-    foreach ($queue as $item) {
+    foreach ($visible as $item) {
         $customerId = (int)$item['customer_id'];
         $orderId = (int)$item['daily_order_id'];
         $orderDate = (string)$item['order_date'];
@@ -741,6 +793,7 @@ function bakery_account_health_render_cleanup(array $queue): string
     return '<div class="sf-section" id="ah-cleanup">'
         . '<h2>' . $h(bakery_t('account_health.cleanup_title')) . '</h2>'
         . '<p style="color:var(--sf-text-muted);max-width:70ch;">' . $h(bakery_t('account_health.cleanup_note')) . '</p>'
+        . $more
         . '<div class="sf-table-wrap"><table class="sf-table sf-table--stack-sm">'
         . '<caption class="sf-sr-only">' . $h(bakery_t('account_health.cleanup_title')) . '</caption>'
         . '<thead><tr>' . $head . '</tr></thead><tbody>' . $body . '</tbody></table></div>'
@@ -758,6 +811,11 @@ function bakery_account_health_render(array $rows, array $allRows, array $query,
     $query['status'] = bakery_account_health_normalize_status((string)($query['status'] ?? 'all'));
     $query['sort'] = bakery_account_health_normalize_sort((string)($query['sort'] ?? 'status'));
     $query['dir'] = bakery_account_health_normalize_dir((string)($query['dir'] ?? 'asc'));
+    if ((string)($query['cleanup'] ?? '') === 'all') {
+        $query['cleanup'] = 'all';
+    } else {
+        unset($query['cleanup']);
+    }
     if ($asOf === '') {
         $asOf = date('Y-m-d');
     }
@@ -901,5 +959,5 @@ function bakery_account_health_render(array $rows, array $allRows, array $query,
         . '<caption class="sf-sr-only">' . $h(bakery_t('account_health.title')) . '</caption>'
         . '<thead><tr>' . $head . '</tr></thead><tbody>' . $body . '</tbody></table></div>'
         . '</div>'
-        . bakery_account_health_render_cleanup($queue);
+        . bakery_account_health_render_cleanup($queue, $query);
 }

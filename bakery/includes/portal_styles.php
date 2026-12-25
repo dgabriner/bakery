@@ -61,7 +61,7 @@ if (!defined('ACCESS_ALLOWED')) {
   /* ── Top bar ── */
   .portal-top {
     align-items: center;
-    background: color-mix(in srgb, var(--cream) 86%, white);
+    background: var(--cream);
     border-bottom: 3px solid var(--terracotta);
     display: flex;
     gap: 10px;
@@ -70,6 +70,10 @@ if (!defined('ACCESS_ALLOWED')) {
     position: sticky;
     top: 0;
     z-index: 20;
+  }
+  /* Solid cream first: an older phone without color-mix would leave the sticky bar see-through. */
+  @supports (background: color-mix(in srgb, red 50%, blue)) {
+    .portal-top { background: color-mix(in srgb, var(--cream) 86%, white); }
   }
   .portal-top__brand {
     align-items: center;
@@ -155,6 +159,10 @@ if (!defined('ACCESS_ALLOWED')) {
   /* ── More sheet ── */
   .portal-sheet-backdrop {
     background: rgba(55, 36, 27, .4);
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     opacity: 0;
     pointer-events: none;
@@ -395,7 +403,7 @@ if (!defined('ACCESS_ALLOWED')) {
   .diff--zero { color: var(--muted); }
 
   /* ── Confirm / toast ── */
-  .confirm-panel { align-items: flex-end; background: rgba(0,0,0,.35); inset: 0; justify-content: center; padding: 20px; position: fixed; z-index: 60; }
+  .confirm-panel { align-items: flex-end; background: rgba(0,0,0,.35); top: 0; right: 0; bottom: 0; left: 0; inset: 0; justify-content: center; padding: 20px; position: fixed; z-index: 60; }
   .confirm-panel[hidden] { display: none !important; }
   .confirm-panel:not([hidden]) { display: flex; }
   .confirm-panel__inner { background: #fff; border-radius: 16px 16px 0 0; max-width: 480px; padding: 20px; position: relative; width: 100%; z-index: 1; }

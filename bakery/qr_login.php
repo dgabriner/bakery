@@ -109,7 +109,7 @@ if ($invite) {
     <section class="qr-generator-card">
       <?php if ($selectedCustomer): ?>
         <div class="qr-customer-summary">
-          <span class="qr-customer-avatar" aria-hidden="true"><?php echo bakery_ui_h(strtoupper(substr($selectedCustomer['name'], 0, 1))); ?></span>
+          <span class="qr-customer-avatar" aria-hidden="true"><?php echo bakery_ui_h(function_exists('mb_substr') ? mb_strtoupper(mb_substr((string)$selectedCustomer['name'], 0, 1, 'UTF-8'), 'UTF-8') : strtoupper(substr((string)$selectedCustomer['name'], 0, 1))); ?></span>
           <div><strong><?php echo bakery_ui_h($selectedCustomer['name']); ?></strong><span><?php echo bakery_ui_h($selectedCustomer['address'] ?: bakery_t('qr.staff_current_customer')); ?></span></div>
         </div>
         <form method="post"><?php echo bakery_csrf_field(); ?><button type="submit" class="qr-primary-button"><?php bakery_te('qr.staff_generate_stop'); ?></button></form>

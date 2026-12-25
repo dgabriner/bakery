@@ -137,11 +137,22 @@ a.exception-desk__btn {
   padding: 0.35rem 0.75rem;
 }
 
-.exception-desk__chip input:checked + span,
-.exception-desk__chip input:focus-visible + span {
+/* Keep :checked in its own rule: old engines (Chrome < 86, Safari < 15.4)
+   drop a whole selector list that contains :focus-visible. */
+.exception-desk__chip input:checked + span {
+  background: #1b6d41;
   background: var(--sf-primary, #1b6d41);
   border-color: var(--sf-primary, #1b6d41);
   color: #fff;
+}
+
+.exception-desk__chip input:focus + span {
+  outline: 2px solid var(--sf-primary, #1b6d41);
+  outline-offset: 2px;
+}
+
+.exception-desk__chip input:focus:not(:focus-visible) + span {
+  outline: none;
 }
 
 .exception-desk__note-label,
@@ -230,6 +241,10 @@ body.workspace-driver .exception-desk--driver .exception-desk__btn {
 
 #failStopModal.exception-desk-modal {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 10060;
   display: flex;
@@ -244,6 +259,10 @@ body.workspace-driver .exception-desk--driver .exception-desk__btn {
 
 .exception-desk-modal__backdrop {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   background: rgba(12, 24, 34, 0.55);
 }

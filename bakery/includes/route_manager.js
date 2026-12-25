@@ -7,12 +7,13 @@ const driverColors = [
     '#F06292', '#AED581', '#90CAF9', '#FFCC02', '#FF7043'
 ];
 
+// English fallbacks; route_manager.php passes the page language in copy (F48).
 const statusLabels = {
-    pending: 'Pending',
-    in_transit: 'In transit',
-    delivered: 'Delivered',
-    failed: 'Failed',
-    cancelled: 'Cancelled'
+    pending: routeCopy('status_pending', 'Pending'),
+    in_transit: routeCopy('status_in_transit', 'In transit'),
+    delivered: routeCopy('status_delivered', 'Delivered'),
+    failed: routeCopy('status_failed', 'Failed'),
+    cancelled: routeCopy('status_cancelled', 'Cancelled')
 };
 
 const paymentLabels = {
@@ -204,14 +205,14 @@ function loadDeliveries(options) {
             }
         } else {
             console.error('Failed to load deliveries:', data.error);
-            if (!background) showError('Failed to load deliveries: ' + (data.error || 'Unknown error'));
+            if (!background) showError(routeCopy('load_failed', 'Could not load deliveries') + (data.error ? ': ' + data.error : ''));
         }
     })
     .catch(error => {
         if ((error && error.name === 'AbortError') || requestSeq !== deliveriesRequestSeq) return;
         console.error('Error loading deliveries:', error);
         if (!background) {
-            showError('Network error loading deliveries' + (error && error.message ? ': ' + error.message : ''));
+            showError(routeCopy('load_network', 'Network error loading deliveries') + (error && error.message ? ': ' + error.message : ''));
         }
     });
 }
@@ -274,7 +275,7 @@ function loadTrackingOverlay(options) {
 }
 
 function formatGpsActivityTime(value) {
-    if (!value) return 'Time unavailable';
+    if (!value) return routeCopy('time_unavailable', 'Time unavailable');
     const parsed = new Date(String(value).replace(' ', 'T'));
     if (Number.isNaN(parsed.getTime())) return String(value);
     return window.bakeryLocaleTime ? window.bakeryLocaleTime(parsed) : '';
@@ -301,8 +302,8 @@ function renderGpsActivity(data) {
 
     events.sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
     if (!events.length) {
-        status.textContent = 'No GPS updates yet';
-        list.innerHTML = '<p class="gps-activity-empty">No location updates have been recorded for the selected day.</p>';
+        status.textContent = routeCopy('gps_none', 'No GPS updates yet');
+        list.innerHTML = '<p class="gps-activity-empty">' + escapeHtml(routeCopy('gps_none_day', 'No location updates have been recorded for the selected day.')) + '</p>';
         return;
     }
 
@@ -363,7 +364,7 @@ function deliveryInfoHtml(driverName, delivery, driverId) {
         <div class="map-info-window">
  <strong>#${delivery.route_order || '-'} ${escapeHtml(delivery.customer_name)}</strong><br>
             <span>${escapeHtml(driverName)}</span><br>
-            <span>${escapeHtml(delivery.address || 'No address')}</span><br>
+            <span>${escapeHtml(delivery.address || routeCopy('no_address', 'No address'))}</span><br>
             <span>Zone: ${escapeHtml(delivery.zone)}</span><br>
             <span>Status: ${escapeHtml(status)}</span><br>
             <span>Payment: ${escapeHtml(paymentLabels[delivery.payment_collection] || delivery.payment_collection || 'Signature')}</span><br>
@@ -495,7 +496,7 @@ function updateLegend() {
     const entries = Object.keys(driversData).filter(id => (driversData[id].deliveries || []).length > 0);
 
     if (entries.length === 0) {
-        legendContent.innerHTML = '<p class="text-muted">No assigned deliveries for selected date/drivers</p>';
+        legendContent.innerHTML = '<p class="text-muted">' + escapeHtml(routeCopy('no_deliveries', 'No assigned deliveries for this date and these drivers.')) + '</p>';
         return;
     }
 
@@ -1406,7 +1407,7 @@ function updateDeliveryList() {
     const entries = Object.keys(driversData).filter(id => (driversData[id].deliveries || []).length > 0);
 
     if (entries.length === 0) {
-        listEl.innerHTML = '<p class="text-muted">No assigned deliveries for this date and driver selection.</p>';
+        listEl.innerHTML = '<p class="text-muted">' + escapeHtml(routeCopy('no_deliveries', 'No assigned deliveries for this date and these drivers.')) + '</p>';
         return;
     }
 
@@ -1454,7 +1455,7 @@ function updateDeliveryList() {
                     data-status="${escapeHtml(d.delivery_status)}"
                     draggable="${isRouteLocked ? 'false' : 'true'}"
                     tabindex="0"
-                    title="${isRouteLocked ? 'This stop is locked in route history' : 'Move with ↑ ↓ · Tap to view stop details'}">
+                    title="${escapeHtml(isRouteLocked ? routeCopy('stop_locked', 'This stop is locked in route history') : routeCopy('stop_move_hint', 'Move with ↑ ↓ · Tap to see the stop'))}">
                     ${isRouteLocked ? '' : '<span class="drag-handle" title="Drag to reorder" aria-hidden="true">⋮⋮</span>'}
  <div class="stop-order">${d.route_order > 0 ? d.route_order : '-'}</div>
                     <div class="stop-body">
@@ -1464,7 +1465,7 @@ function updateDeliveryList() {
                             ${paymentBadge}
                             ${photosHint}
                         </div>
-                        <div class="stop-meta">${escapeHtml(d.address || 'No address')}</div>
+                        <div class="stop-meta">${escapeHtml(d.address || routeCopy('no_address', 'No address'))}</div>
                         <div class="stop-meta">
                             ${escapeHtml(d.zone)}
                             · ${escapeHtml(status)}
@@ -1582,7 +1583,7 @@ function updateDeliveryList() {
                 const res = await fetch('route_manager.php', { method: 'POST', body, credentials: 'same-origin' });
                 const data = await res.json();
                 if (!data || !data.success) {
-                    window.alert((data && data.error) || 'Could not record COD turn-in');
+                    window.alert((data && data.error) || routeCopy('cod_turnin_failed', 'Could not record the COD turn-in'));
                     return;
                 }
                 if (driversData[driverId] && driversData[driverId].cash_summary) {
@@ -1594,7 +1595,7 @@ function updateDeliveryList() {
                 updateStatistics();
                 updateLegend();
             } catch (err) {
-                window.alert('Could not record COD turn-in');
+                window.alert(routeCopy('cod_turnin_failed', 'Could not record the COD turn-in'));
             }
         });
     });
@@ -1809,21 +1810,21 @@ function saveRouteOrder(driverId, orderIds) {
     .then(response => response.json())
     .then(data => {
         if (data.success) {
-            setReorderStatus('Order saved', 'saved');
+            setReorderStatus(routeCopy('order_saved', 'Order saved'), 'saved');
             updateLastRefreshTime();
             reorderSaveTimer = setTimeout(() => setReorderStatus(''), 2000);
         } else {
-            setReorderStatus('Save failed', 'error');
+            setReorderStatus(routeCopy('order_save_failed', 'Save failed'), 'error');
             console.error('Failed to save route order:', data.error);
-            showError('Failed to save route order: ' + (data.error || 'Unknown error'));
+            showError(routeCopy('order_save_error', 'Could not save the route order') + (data.error ? ': ' + data.error : ''));
             // Reload to restore canonical order from the server
             loadDeliveries();
         }
     })
     .catch(error => {
         console.error('Error saving route order:', error);
-        setReorderStatus('Save failed', 'error');
-        showError('Network error saving route order');
+        setReorderStatus(routeCopy('order_save_failed', 'Save failed'), 'error');
+        showError(routeCopy('order_save_network', 'Network error saving the route order'));
         loadDeliveries();
     });
 }
@@ -1963,7 +1964,7 @@ function closeStopDetailModal() {
 function viewStopDetail(driverId, orderId) {
     const found = findDelivery(driverId, orderId);
     if (!found) {
-        showError('Delivery not found');
+        showError(routeCopy('delivery_not_found', 'Delivery not found'));
         return;
     }
 
@@ -2050,7 +2051,7 @@ function viewStopDetail(driverId, orderId) {
             .then(response => response.json())
             .then(data => {
                 if (!data.success) {
-                    showError(data.error || 'Could not record the COD override');
+                    showError(data.error || routeCopy('cod_override_failed', 'Could not record the COD override'));
                     return;
                 }
                 delivery.cod_override_reason = reason;

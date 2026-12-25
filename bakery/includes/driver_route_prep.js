@@ -111,10 +111,19 @@
       var down = el.querySelector('.route-prep-move-down');
       if (up) up.disabled = index === 0;
       if (down) down.disabled = index === stops.length - 1;
-      var num = el.querySelector('.route-prep-stop-num');
-      var order = el.getAttribute('data-route-order') || String(index + 1);
-      if (num) num.textContent = order;
     });
+    // Number the stops 1, 2, 3 in list order, like driver.php and My stops
+    // (F68). Done stops carry data-visible-number="0" and keep their check
+    // mark or dash; data-route-order stays as data only.
+    var all = document.querySelectorAll('#routePrepList .route-prep-stop');
+    var n = 0;
+    for (var i = 0; i < all.length; i++) {
+      var num = all[i].querySelector('.route-prep-stop-num');
+      if (!num) continue;
+      if (num.getAttribute('data-visible-number') === '0') continue;
+      n++;
+      num.textContent = String(n);
+    }
   }
 
   var savingOrder = false;

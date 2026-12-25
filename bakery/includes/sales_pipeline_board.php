@@ -33,13 +33,15 @@ $boardAction = BASE_URL . 'leads.php';
     <h2><?php echo $salesText(bakery_t('sales_home.pipeline')); ?></h2>
     <div class="sales-pipe__tabs" role="tablist">
         <?php
-        $allHref = 'leads.php?view=pipeline';
-        $dueHref = 'leads.php?view=pipeline&due=1';
+        // The zone filter stays on when switching tabs.
+        $zoneSuffix = ($activeZone !== '' && ctype_digit($activeZone)) ? '&zone=' . rawurlencode($activeZone) : '';
+        $allHref = 'leads.php?view=pipeline' . $zoneSuffix;
+        $dueHref = 'leads.php?view=pipeline&due=1' . $zoneSuffix;
         ?>
         <a class="<?php echo $activeStage === '' && !$activeDue && $activeFocus === '' ? 'is-active' : ''; ?>" href="<?php echo $salesText(BASE_URL . $allHref); ?>"><?php echo $salesText(bakery_t('pipeline.all')); ?></a>
         <a class="<?php echo $activeDue ? 'is-active' : ''; ?>" href="<?php echo $salesText(BASE_URL . $dueHref); ?>"><?php echo $salesText(bakery_t('pipeline.due')); ?></a>
         <?php foreach (bakery_sales_leads_stages() as $stage): ?>
-            <a class="<?php echo $activeStage === $stage ? 'is-active' : ''; ?>" href="<?php echo $salesText(BASE_URL . 'leads.php?view=pipeline&stage=' . rawurlencode($stage)); ?>">
+            <a class="<?php echo $activeStage === $stage ? 'is-active' : ''; ?>" href="<?php echo $salesText(BASE_URL . 'leads.php?view=pipeline&stage=' . rawurlencode($stage) . $zoneSuffix); ?>">
                 <?php echo $salesText(bakery_t('leads.stage.' . $stage)); ?>
                 <span><?php echo (int)($pipelineCounts[$stage] ?? 0); ?></span>
             </a>
@@ -61,7 +63,7 @@ $boardAction = BASE_URL . 'leads.php';
                 <input type="hidden" name="focus" value="<?php echo $salesText($activeFocus); ?>">
             <?php endif; ?>
             <label for="sales-pipeline-zone"><?php echo $salesText(bakery_t('pipeline.zone')); ?>
-                <select id="sales-pipeline-zone" name="zone">
+                <select id="sales-pipeline-zone" name="zone" onchange="this.form.submit()">
                     <option value=""><?php echo $salesText(bakery_t('leads.zone_any')); ?></option>
                     <?php foreach ($zones as $zone): ?>
                         <option value="<?php echo (int)$zone['id']; ?>" <?php echo $activeZone === (string)$zone['id'] ? 'selected' : ''; ?>><?php echo $salesText((string)$zone['name']); ?></option>
@@ -75,21 +77,35 @@ $boardAction = BASE_URL . 'leads.php';
     <?php if ($pipelineRows === []): ?>
         <p class="sales-home__empty"><?php echo $salesText(bakery_t('leads.empty')); ?></p>
     <?php else: ?>
+        <?php
+        $rowBackSuffix = bakery_sales_leads_back_suffix(bakery_sales_leads_back_params([
+            'from' => 'pipeline',
+            'stage' => $activeStage,
+            'due' => $activeDue ? '1' : '',
+            'zone' => $activeZone,
+            'focus' => $activeFocus,
+        ]));
+        ?>
         <ul class="sales-pipe__list">
             <?php foreach ($pipelineRows as $item): ?>
                 <?php
-                $href = BASE_URL . 'leads.php?lead=' . rawurlencode($salesPublicId($item));
+                $href = BASE_URL . 'leads.php?lead=' . rawurlencode($salesPublicId($item)) . $rowBackSuffix;
                 $stageName = (string)($item['stage'] ?? '');
                 $stageLabel = $stageName !== '' ? bakery_t('leads.stage.' . $stageName) : '';
                 $when = substr((string)($item['next_action_date'] ?? ''), 0, 10);
+                $whenDate = $when !== '' ? DateTimeImmutable::createFromFormat('!Y-m-d', $when) : false;
+                $whenLabel = $whenDate instanceof DateTimeImmutable ? bakery_localized_compact_date($whenDate) : $when;
+                $rowNote = bakery_sales_leads_localize_note((string)($item['last_note'] ?? ''));
                 $bucket = bakery_sales_leads_followup_bucket($item, $salesToday);
                 ?>
                 <li class="sales-pipe__row<?php echo $bucket === 'overdue' || $bucket === 'today' ? ' is-due' : ''; ?>">
                     <a href="<?php echo $salesText($href); ?>">
                         <strong><?php echo $salesText((string)($item['customer_name'] ?? '')); ?></strong>
                         <span><?php echo $salesText($stageLabel); ?></span>
-                        <span><?php echo $salesText($when); ?></span>
-                        <span><?php echo $salesText(bakery_sales_leads_localize_note((string)($item['last_note'] ?? ''))); ?></span>
+                        <span class="sales-pipe__date"><?php if ($when !== ''): ?><time datetime="<?php echo $salesText($when); ?>"><?php echo $salesText($whenLabel); ?></time><?php endif; ?></span>
+                        <?php if ($rowNote !== ''): ?>
+                            <span class="sales-pipe__note"><?php echo $salesText($rowNote); ?></span>
+                        <?php endif; ?>
                     </a>
                 </li>
             <?php endforeach; ?>

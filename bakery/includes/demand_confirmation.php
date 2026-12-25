@@ -662,6 +662,14 @@ function bakery_render_demand_cadence_strip(PDO $db, string $fromDate, string $r
     $routeHref = bakery_ops_link_driver_assignment($routeDate, [], $returnKey);
     $runHref = (defined('BASE_URL') ? BASE_URL : '') . 'daily_run.php?date=' . rawurlencode($routeDate);
 
+    // A workspace mode that refuses a page gets its label as plain text, not a link that bounces.
+    $cadenceLink = static function (string $href, string $text): string {
+        if (function_exists('bakery_admin_workspace_mode_allows_href') && !bakery_admin_workspace_mode_allows_href($href)) {
+            return '<span class="ops-cadence-day">' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</span>';
+        }
+        return '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</a>';
+    };
+
     echo '<section class="ops-cadence" aria-label="' . htmlspecialchars(bakery_t('cadence.aria'), ENT_QUOTES, 'UTF-8') . '">';
     echo '<div class="ops-cadence-head">';
     echo '<strong>' . htmlspecialchars(bakery_t('cadence.title')) . '</strong>';
@@ -674,7 +682,7 @@ function bakery_render_demand_cadence_strip(PDO $db, string $fromDate, string $r
 
     echo '<li class="ops-cadence-leg">';
     echo '<span class="ops-cadence-kicker">' . htmlspecialchars(bakery_t('cadence.confirm_kicker')) . '</span>';
-    echo '<a href="' . htmlspecialchars($confirmHref, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($routeLabel) . '</a>';
+    echo $cadenceLink($confirmHref, $routeLabel);
     echo '<span class="ops-cadence-meta">' . htmlspecialchars(bakery_t('cadence.confirm_meta', [
         'customers' => $customers,
         'units' => $units,
@@ -684,7 +692,7 @@ function bakery_render_demand_cadence_strip(PDO $db, string $fromDate, string $r
 
     echo '<li class="ops-cadence-leg">';
     echo '<span class="ops-cadence-kicker">' . htmlspecialchars(bakery_t('cadence.bake_kicker')) . '</span>';
-    echo '<a href="' . htmlspecialchars($productionHref, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($bakeLabel) . '</a>';
+    echo $cadenceLink($productionHref, $bakeLabel);
     echo '<span class="ops-cadence-meta">' . htmlspecialchars(bakery_t('cadence.bake_meta', [
         'route_day' => $routeLabel,
     ])) . '</span>';
@@ -692,9 +700,8 @@ function bakery_render_demand_cadence_strip(PDO $db, string $fromDate, string $r
 
     echo '<li class="ops-cadence-leg">';
     echo '<span class="ops-cadence-kicker">' . htmlspecialchars(bakery_t('cadence.route_kicker')) . '</span>';
-    echo '<a href="' . htmlspecialchars($routeHref, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($routeLabel) . '</a>';
-    echo '<span class="ops-cadence-meta"><a href="' . htmlspecialchars($runHref, ENT_QUOTES, 'UTF-8') . '">'
-        . htmlspecialchars(bakery_t('cadence.open_run')) . '</a></span>';
+    echo $cadenceLink($routeHref, $routeLabel);
+    echo '<span class="ops-cadence-meta">' . $cadenceLink($runHref, bakery_t('cadence.open_daily_run')) . '</span>';
     echo '</li>';
 
     echo '</ol>';

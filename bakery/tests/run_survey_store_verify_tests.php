@@ -591,7 +591,8 @@ $assert(strpos($commsSrc, 'page.survey_center') !== false, 'surveys view uses Su
 
 $navCatalog = (string)file_get_contents($root . '/includes/navigation_catalog.php');
 $assert(strpos($navCatalog, "nav_key' => 'survey_center'") !== false, 'navigation catalog declares Survey Center nav_key');
-$assert(substr_count($navCatalog, "text_comms.php?view=surveys") >= 2, 'Survey Center appears in Workday and Delivery');
+// The Workday copy was a duplicate menu row; Survey Center now lives once, under Delivery.
+$assert(substr_count($navCatalog, "text_comms.php?view=surveys") === 1, 'Survey Center appears once in the menu (Delivery)');
 $navSrc = (string)file_get_contents($root . '/includes/nav.php');
 $assert(strpos($navSrc, 'text_comms.php?view=surveys') === false, 'manager navigation omits Survey Center');
 $assert(strpos($navSrc, 'survey.php') !== false, 'driver and manager nav include survey.php');

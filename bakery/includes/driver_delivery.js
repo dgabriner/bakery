@@ -79,6 +79,13 @@
   // through to type the count by hand.
   var SUMMARY_FETCH_TIMEOUT_MS = 10 * 1000;
   var SUMMARY_WAIT_LIMIT_MS = 12 * 1000;
+  // A one-bar link can hold a request open for minutes without failing, and
+  // the sheet cannot close while a save is out. Past these limits a confirm
+  // or photo goes to the outbox (same client_request_id, so never saved
+  // twice) and anything else shows a retry message.
+  var PING_FETCH_TIMEOUT_MS = 8 * 1000;
+  var SAVE_FETCH_TIMEOUT_MS = 20 * 1000;
+  var PHOTO_FETCH_TIMEOUT_MS = 60 * 1000;
   var CAMERA_PREF_KEY = 'bakeryDriverCameraPref';
 
   var CAMERA_DENIED_KEY = 'bakeryDriverCameraDenied';
@@ -211,6 +218,53 @@
   // AbortError when the wait limit cut the request off.
   function isConnectionError(err) {
     return !!err && (err.isNetworkError === true || err.name === 'TypeError' || err.name === 'AbortError');
+  }
+
+  // The browser's own network text ("Failed to fetch") is English and tells
+  // a driver nothing. Show the page's own sentence instead.
+  function errorText(err, fallback) {
+    if (isConnectionError(err)) {
+      return i18n('connection_slow', fallback || i18n('request_failed'));
+    }
+    return (err && err.message) || fallback || i18n('request_failed');
+  }
+
+  /**
+   * fetch() plus reading the body, both under one wait limit. readBody gets
+   * the response and returns a promise (usually readJsonResponse). Old
+   * WebViews without AbortController still stop waiting; their request is
+   * left to finish on its own.
+   */
+  function fetchWithTimeout(url, options, ms, readBody) {
+    options = options || {};
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    if (controller) options.signal = controller.signal;
+    var timer = null;
+    var work = fetch(url, options).then(function (response) {
+      return readBody ? readBody(response) : response;
+    });
+    var startedAt = Date.now();
+    var limit = new Promise(function (resolve, reject) {
+      timer = setTimeout(function () {
+        // A browser timer never fires early. One that does (a stubbed
+        // setTimeout that runs at once) is not a real wait.
+        if (Date.now() - startedAt < ms / 2) return;
+        if (controller) {
+          try { controller.abort(); } catch (abortErr) { /* already done */ }
+        }
+        var timeoutErr = new Error(i18n('connection_slow', i18n('request_failed')));
+        timeoutErr.name = 'AbortError';
+        timeoutErr.isNetworkError = true;
+        reject(timeoutErr);
+      }, ms);
+    });
+    return Promise.race([work, limit]).then(function (value) {
+      clearTimeout(timer);
+      return value;
+    }, function (err) {
+      clearTimeout(timer);
+      throw err;
+    });
   }
 
   // The count is not the driver's to edit while the order is still loading:
@@ -425,13 +479,14 @@
       content.innerHTML = '';
     }
     try {
-      var response = await fetch('get_customer_order_details.php', {
+      var data = await fetchWithTimeout('get_customer_order_details.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         credentials: 'same-origin',
         body: 'daily_order_id=' + encodeURIComponent(String(state.dailyOrderId))
+      }, SAVE_FETCH_TIMEOUT_MS, function (response) {
+        return readJsonResponse(response, i18n('order_details_load_error'));
       });
-      var data = await readJsonResponse(response, i18n('order_details_load_error'));
       if (loading) loading.hidden = true;
       if (!content) return;
       content.hidden = false;
@@ -450,7 +505,7 @@
         content.hidden = false;
         content.innerHTML =
           '<div class="no-products">' +
-          escapeHtml((err && err.message) || i18n('order_details_load_error')) +
+          escapeHtml(isConnectionError(err) ? i18n('order_details_load_error') : ((err && err.message) || i18n('order_details_load_error'))) +
           '</div>';
       }
     }
@@ -479,7 +534,7 @@
   }
 
   async function readJsonResponse(response, fallbackMessage) {
-    var raw = await response.text();
+    var raw = typeof response.bakeryRawText === 'string' ? response.bakeryRawText : await response.text();
     var data = null;
     try {
       data = raw ? JSON.parse(raw) : null;
@@ -531,10 +586,16 @@
 
     state.sessionRefreshPromise = (async function () {
       try {
-        var response = await fetch('driver_session_ping.php', {
+        var response = await fetchWithTimeout('driver_session_ping.php', {
           cache: 'no-store',
           credentials: 'same-origin',
           headers: { Accept: 'application/json' }
+        }, PING_FETCH_TIMEOUT_MS, function (pingResponse) {
+          // Read the body inside the wait limit, then hand both on.
+          return pingResponse.text().then(function (raw) {
+            pingResponse.bakeryRawText = raw;
+            return pingResponse;
+          });
         });
         if (response.redirected && /login\.php(?:[?#]|$)/i.test(response.url || '')) {
           var redirectError = new Error(i18n('session_expired'));
@@ -555,9 +616,10 @@
         if (err && err.isSessionError) {
           throw err;
         }
-        var networkError = new Error((err && err.message) || i18n('session_expired'));
+        var offlinePing = isConnectionError(err);
+        var networkError = new Error(offlinePing ? errorText(err) : ((err && err.message) || i18n('session_expired')));
         networkError.isSessionError = true;
-        networkError.isNetworkError = isConnectionError(err);
+        networkError.isNetworkError = offlinePing;
         throw networkError;
       }
     })();
@@ -1759,12 +1821,13 @@
         '&date=' +
         encodeURIComponent(requestDate);
 
-      var response = await fetch('upload_driver_photo.php', {
+      var data = await fetchWithTimeout('upload_driver_photo.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body
+      }, SAVE_FETCH_TIMEOUT_MS, function (response) {
+        return readJsonResponse(response, i18n('could_not_load_photos'));
       });
-      var data = await readJsonResponse(response, i18n('could_not_load_photos'));
       if (!data || !data.success) {
         throw new Error((data && data.error) || i18n('could_not_load_photos'));
       }
@@ -1776,7 +1839,7 @@
       if (grid) {
         grid.innerHTML =
           '<div class="error-photos">' +
-          escapeHtml(err.message || i18n('could_not_load_photos')) +
+          escapeHtml(isConnectionError(err) ? i18n('could_not_load_photos') : (err.message || i18n('could_not_load_photos'))) +
           '</div>';
       }
     }
@@ -1793,13 +1856,14 @@
 
     try {
       await refreshRouteSession();
-      var response = await fetch('upload_driver_photo.php', {
+      var data = await fetchWithTimeout('upload_driver_photo.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body,
         credentials: 'same-origin'
+      }, SAVE_FETCH_TIMEOUT_MS, function (response) {
+        return readJsonResponse(response, i18n('could_not_remove_photo'));
       });
-      var data = await readJsonResponse(response, i18n('could_not_remove_photo'));
       if (!data || !data.success) {
         throw new Error((data && data.error) || i18n('could_not_remove_photo'));
       }
@@ -1816,7 +1880,7 @@
       }
       return { ok: true };
     } catch (err) {
-      var message = (err && err.message) || i18n('could_not_remove_photo');
+      var message = errorText(err, i18n('could_not_remove_photo'));
       if (!options.silent) {
         setStatus(message, 'error');
       }
@@ -2017,12 +2081,18 @@
         || 'Before';
       // The upload must not wait on GPS: Delivered waits on this upload. A cached
       // fix is used when one exists, otherwise at most a short wait.
+      var outbox = window.BakeryDriverOutbox;
+      var canQueuePhoto = !!(outbox && typeof outbox.enqueuePhoto === 'function');
       var coordsAndSession = await Promise.all([
         getCoords({ timeout: 400, maximumAge: 300000 }),
-        refreshRouteSession()
+        refreshRouteSession().catch(function (pingErr) {
+          // No answer from the office is not a sign-out: the photo can wait in the outbox.
+          if (pingErr && pingErr.isNetworkError && canQueuePhoto) return { ok: false, network: true };
+          throw pingErr;
+        })
       ]);
       var photoCoords = coordsAndSession[0] || {};
-      var outbox = window.BakeryDriverOutbox;
+      var photoPingDown = !!(coordsAndSession[1] && coordsAndSession[1].network);
       var requestId = outbox && typeof outbox.newId === 'function' ? outbox.newId('photo') : '';
       var payload = {
         driver_id: String(state.driverId),
@@ -2040,7 +2110,7 @@
       if (fill) fill.style.width = '70%';
 
       var data = null;
-      var offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      var offline = (typeof navigator !== 'undefined' && navigator.onLine === false) || photoPingDown;
       if (offline && outbox && typeof outbox.enqueuePhoto === 'function') {
         await outbox.enqueuePhoto({
           id: requestId,
@@ -2059,12 +2129,13 @@
         });
         if (requestId) formData.append('client_request_id', requestId);
         try {
-          var response = await fetch('upload_driver_photo.php', {
+          data = await fetchWithTimeout('upload_driver_photo.php', {
             method: 'POST',
             credentials: 'same-origin',
             body: formData
+          }, PHOTO_FETCH_TIMEOUT_MS, function (response) {
+            return readJsonResponse(response, i18n('photo_upload_failed'));
           });
-          data = await readJsonResponse(response, i18n('photo_upload_failed'));
         } catch (networkErr) {
           if (outbox && typeof outbox.enqueuePhoto === 'function') {
             await outbox.enqueuePhoto({
@@ -2143,18 +2214,18 @@
         setSecondState(keptAfter ? 'saved' : '', keptAfter ? thumbUrl(keptAfter) : '');
         if (state.currentStep !== 'leave') goToStep('leave');
         else syncWizardActions();
-        setStatus(err.message || i18n('upload_failed'), 'error');
+        setStatus(errorText(err, i18n('upload_failed')), 'error');
         return;
       }
       if (state.proofState === 'uploading') {
         setProofState('');
         state.proofAccepted = false;
         syncWizardActions();
-        setStatus(err.message || i18n('upload_failed'), 'error');
+        setStatus(errorText(err, i18n('upload_failed')), 'error');
         return;
       }
       retakeCapture({
-        message: err.message || i18n('upload_failed'),
+        message: errorText(err, i18n('upload_failed')),
         kind: 'error'
       });
     } finally {
@@ -3514,12 +3585,19 @@
 
     try {
       // GPS and the session check run together; neither waits on the other, and a cached fix is fine.
+      var outbox = window.BakeryDriverOutbox;
       var confirmContext = await Promise.all([
         getCoords({ timeout: 800, maximumAge: 300000 }),
-        refreshRouteSession()
+        refreshRouteSession().catch(function (pingErr) {
+          // No answer from the office is not a sign-out: the stop can wait in the outbox.
+          if (pingErr && pingErr.isNetworkError && outbox && typeof outbox.enqueueConfirm === 'function') {
+            return { ok: false, network: true };
+          }
+          throw pingErr;
+        })
       ]);
       var coords = confirmContext[0];
-      var outbox = window.BakeryDriverOutbox;
+      var confirmPingDown = !!(confirmContext[1] && confirmContext[1].network);
       var requestId = outbox && typeof outbox.newId === 'function' ? outbox.newId('confirm') : '';
       var body = 'action=confirm_delivery&daily_order_id=' + encodeURIComponent(String(state.dailyOrderId)) +
         '&delivered_pieces=' + encodeURIComponent(String(pieces)) +
@@ -3546,7 +3624,7 @@
       }
 
       var data = null;
-      var offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      var offline = (typeof navigator !== 'undefined' && navigator.onLine === false) || confirmPingDown;
       var canQueueConfirm = !!(outbox && typeof outbox.enqueueConfirm === 'function');
       if (offline && !canQueueConfirm) {
         setSubmitting(false);
@@ -3570,12 +3648,13 @@
           window.bakeryUsageTrack({ action: 'delivery_completed', outcome: 'started', choices: { step: 'confirm' } });
         }
         try {
-          var response = await fetch('complete_delivery.php', {
+          data = await fetchWithTimeout('complete_delivery.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: body
+          }, SAVE_FETCH_TIMEOUT_MS, function (response) {
+            return readJsonResponse(response, i18n('could_not_complete_delivery'));
           });
-          data = await readJsonResponse(response, i18n('could_not_complete_delivery'));
         } catch (networkErr) {
           if (outbox && typeof outbox.enqueueConfirm === 'function') {
             await outbox.enqueueConfirm({ id: requestId, dailyOrderId: state.dailyOrderId, body: body });
@@ -3615,8 +3694,9 @@
         setSubmitting(false);
         return;
       }
-      var failText = (err.message || i18n('could_not_complete_delivery')) + ', ' + i18n('nothing_saved_retry');
-      setQtyError(err.message || i18n('qty_invalid'));
+      var failReason = errorText(err, i18n('could_not_complete_delivery'));
+      var failText = failReason + ', ' + i18n('nothing_saved_retry');
+      setQtyError(isConnectionError(err) ? failReason : (err.message || i18n('qty_invalid')));
       setStatus(failText, 'error');
       setSubmitting(false);
     }
@@ -4137,12 +4217,13 @@
     setStatus(i18n('saving_delivery'), 'loading');
     try {
       await refreshRouteSession();
-      var response = await fetch('complete_delivery.php', {
+      var data = await fetchWithTimeout('complete_delivery.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: 'action=flag_empty_order&daily_order_id=' + encodeURIComponent(String(state.dailyOrderId))
+      }, SAVE_FETCH_TIMEOUT_MS, function (response) {
+        return readJsonResponse(response, i18n('could_not_complete_delivery'));
       });
-      var data = await readJsonResponse(response, i18n('could_not_complete_delivery'));
       if (!data || !data.success || data.flagged !== true) {
         throw new Error((data && data.error) || i18n('could_not_complete_delivery'));
       }
@@ -4153,7 +4234,7 @@
       }
       closeModal();
     } catch (err) {
-      setStatus((err && err.message) || i18n('could_not_complete_delivery'), 'error');
+      setStatus(errorText(err, i18n('could_not_complete_delivery')), 'error');
       setSubmitting(false);
     }
   }

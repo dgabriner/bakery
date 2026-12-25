@@ -621,7 +621,7 @@ function bakery_standing_route_decide(
     ]);
 }
 
-function bakery_standing_route_save(PDO $db, int $customerId, int $driverId, int $dayOfWeek): void
+function bakery_standing_route_save(PDO $db, int $customerId, int $driverId, int $dayOfWeek, bool $seedStanding = true): void
 {
     bakery_require_role(['administrator', 'manager']);
     $dayOfWeek = bakery_normalize_standing_day($dayOfWeek);
@@ -689,7 +689,9 @@ function bakery_standing_route_save(PDO $db, int $customerId, int $driverId, int
             // the driver or position of a day that already had a route is a
             // route-only change and never writes standing demand: an all-zero
             // weekday there is a decision, not a gap.
-            if ($currentRow === null) {
+            // Undo of a remove (drivers.php) passes false: it puts back the row
+            // it took away and must not add standing demand the day never had.
+            if ($currentRow === null && $seedStanding) {
                 require_once __DIR__ . '/customer_order_mutations.php';
                 bakery_customer_seed_route_day_standing($db, $customerId, $dayOfWeek);
             }

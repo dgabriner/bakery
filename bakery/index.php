@@ -210,7 +210,7 @@ require_once 'includes/nav.php';
             </div>
         <?php elseif ($dbError): ?>
             <div class="ops-alert ops-alert-warning" role="alert">
-                Trend chart unavailable: <?php echo htmlspecialchars($dbError); ?>
+                <?php bakery_te('dashboard.chart_unavailable'); ?> <?php echo htmlspecialchars($dbError); ?>
             </div>
         <?php endif; ?>
 
@@ -277,11 +277,14 @@ require_once 'includes/nav.php';
                 <?php
                 $tr = $tomorrowReadiness;
                 $trState = $tr['state'];
-                $trDateLabel = date('D, M j', strtotime($tr['date']));
+                $trDateObj = DateTime::createFromFormat('!Y-m-d', (string)$tr['date']);
+                $trDateLabel = ($trDateObj && bakery_locale() === 'es')
+                    ? bakery_localized_date_label($trDateObj, false, true)
+                    : date('D, M j', strtotime($tr['date']));
                 $trReview = [];
                 if ((int)$tr['changed'] > 0) {
                     $trReview[] = '<a href="' . htmlspecialchars(bakery_ops_link_daily_orders($tr['date'], ['review' => 'changed'], 'dashboard')) . '">'
-                        . (int)$tr['changed'] . ' ' . bakery_t('dashboard.tomorrow_changed') . '</a>';
+                        . (int)$tr['changed'] . ' ' . bakery_t((int)$tr['changed'] === 1 ? 'dashboard.tomorrow_changed_one' : 'dashboard.tomorrow_changed') . '</a>';
                 }
                 if ((int)$tr['one_off'] > 0) {
                     $trReview[] = '<a href="' . htmlspecialchars(bakery_ops_link_daily_orders($tr['date'], ['review' => 'one_off'], 'dashboard')) . '">'
@@ -289,7 +292,7 @@ require_once 'includes/nav.php';
                 }
                 if ((int)$tr['paused'] > 0) {
                     $trReview[] = '<a href="' . htmlspecialchars(bakery_ops_link_daily_orders($tr['date'], ['review' => 'paused'], 'dashboard')) . '">'
-                        . (int)$tr['paused'] . ' ' . bakery_t('dashboard.tomorrow_paused') . '</a>';
+                        . (int)$tr['paused'] . ' ' . bakery_t((int)$tr['paused'] === 1 ? 'dashboard.tomorrow_paused_one' : 'dashboard.tomorrow_paused') . '</a>';
                 }
                 $trInline = static function (string $action, string $label, string $confirm) use ($tr): string {
                     return '<form class="ops-inline-action" method="post" action="' . htmlspecialchars(BASE_URL) . 'daily_run_api.php"'
@@ -306,7 +309,7 @@ require_once 'includes/nav.php';
                     <div class="ops-tomorrow-head">
                         <span class="ops-tomorrow-date"><?php bakery_te('dashboard.tomorrow_label'); ?> · <?php echo htmlspecialchars($trDateLabel); ?></span>
                         <a class="ops-brief-link" href="<?php echo htmlspecialchars(BASE_URL); ?>daily_run.php?date=<?php echo urlencode($tr['date']); ?>">
-                            <?php bakery_te('dashboard.tomorrow_open_run'); ?> →
+                            <?php bakery_te('dashboard.tomorrow_open_daily_run'); ?> →
                         </a>
                     </div>
                     <div class="ops-tomorrow-body">
@@ -314,16 +317,16 @@ require_once 'includes/nav.php';
                             <strong><?php bakery_te('dashboard.tomorrow_no_demand'); ?></strong>
                         <?php elseif ($trState === 'not_generated'): ?>
                             <strong><?php bakery_te('dashboard.tomorrow_not_generated'); ?></strong>
-                            <span><?php echo htmlspecialchars(bakery_t('dashboard.tomorrow_not_generated_desc', ['count' => (int)$tr['expected_customers']])); ?></span>
+                            <span><?php echo htmlspecialchars(bakery_t_count('dashboard.tomorrow_not_generated_desc_one', 'dashboard.tomorrow_not_generated_desc', (int)$tr['expected_customers'])); ?></span>
                         <?php elseif ($trState === 'incomplete'): ?>
                             <strong><?php bakery_te('dashboard.tomorrow_incomplete'); ?></strong>
-                            <span><?php echo htmlspecialchars(bakery_t('dashboard.tomorrow_incomplete_desc', ['count' => (int)$tr['missing_daily'] + (int)$tr['empty_daily']])); ?></span>
+                            <span><?php echo htmlspecialchars(bakery_t_count('dashboard.tomorrow_incomplete_desc_one', 'dashboard.tomorrow_incomplete_desc', (int)$tr['missing_daily'] + (int)$tr['empty_daily'])); ?></span>
                         <?php elseif ($trState === 'ready_unconfirmed'): ?>
                             <strong><?php bakery_te('dashboard.tomorrow_ready'); ?></strong>
-                            <span><?php echo (int)$tr['customers_with_daily']; ?> <?php bakery_te('dashboard.tomorrow_customers'); ?> · <?php echo number_format((int)$tr['daily_units']); ?> <?php bakery_te('dashboard.tomorrow_units'); ?></span>
+                            <span><?php echo (int)$tr['customers_with_daily']; ?> <?php bakery_te((int)$tr['customers_with_daily'] === 1 ? 'dashboard.tomorrow_customer_one' : 'dashboard.tomorrow_customers'); ?> · <?php echo number_format((int)$tr['daily_units']); ?> <?php bakery_te('dashboard.tomorrow_units'); ?></span>
                         <?php elseif ($trState === 'confirmed_with_changes'): ?>
                             <strong><?php bakery_te('dashboard.tomorrow_confirmed'); ?></strong>
-                            <span><?php echo htmlspecialchars(bakery_t('dashboard.tomorrow_drift', ['count' => (int)$tr['changed_since']['count']])); ?></span>
+                            <span><?php echo htmlspecialchars(bakery_t_count('dashboard.tomorrow_drift_one', 'dashboard.tomorrow_drift_many', (int)$tr['changed_since']['count'])); ?></span>
                         <?php else: ?>
                             <strong><?php bakery_te('dashboard.tomorrow_confirmed'); ?></strong>
                             <span><?php echo htmlspecialchars(bakery_t('dashboard.tomorrow_confirmed_desc', [
@@ -433,16 +436,22 @@ require_once 'includes/nav.php';
         <section class="ops-section ops-chart-section">
             <h2><?php bakery_te('dashboard.chart_orders_7d'); ?></h2>
             <div class="ops-chart">
-                <div class="ops-chart-bars" role="img" aria-label="Bar chart of daily order counts for the last seven days">
+                <div class="ops-chart-bars" role="img" aria-label="<?php bakery_te('dashboard.chart_aria'); ?>">
+                    <?php $chartShortDays = bakery_day_names(true); ?>
                     <?php foreach ($chartData as $bar): ?>
                         <?php
                         $heightPct = $chartMax > 0 ? max(2, round(($bar['count'] / $chartMax) * 100)) : 2;
                         $barIsSelected = !empty($bar['is_today']);
+                        $barDateObj = DateTime::createFromFormat('!Y-m-d', (string)$bar['date']);
+                        $barDayLabel = $barDateObj ? ($chartShortDays[(int)$barDateObj->format('N')] ?? $bar['label']) : $bar['label'];
+                        $barTitle = bakery_t_count('dashboard.chart_bar_one', 'dashboard.chart_bar_many', (int)$bar['count'], [
+                            'date' => $barDateObj ? bakery_localized_date_label($barDateObj, false, true) : (string)$bar['date'],
+                        ]);
                         ?>
-                        <a class="ops-chart-bar-wrap" href="?date=<?php echo urlencode($bar['date']); ?>" title="<?php echo htmlspecialchars($bar['date'] . ': ' . $bar['count'] . ' orders'); ?>">
+                        <a class="ops-chart-bar-wrap" href="?date=<?php echo urlencode($bar['date']); ?>" title="<?php echo htmlspecialchars($barTitle); ?>">
                             <span class="ops-chart-count"><?php echo $bar['count'] > 0 ? (int)$bar['count'] : '0'; ?></span>
                             <div class="ops-chart-bar<?php echo $barIsSelected ? ' is-today' : ''; ?>" style="height: <?php echo (int)$heightPct; ?>%;"></div>
-                            <span class="ops-chart-label"><?php echo htmlspecialchars($bar['label']); ?></span>
+                            <span class="ops-chart-label"><?php echo htmlspecialchars($barDayLabel); ?></span>
                         </a>
                     <?php endforeach; ?>
                 </div>

@@ -51,18 +51,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     exit;
 }
 
+$page_title = bakery_t('page.standing_orders_manager');
 require_once 'includes/header.php';
 require_once 'includes/nav.php';
 ?>
 <link rel="stylesheet" href="<?php echo bakery_asset_href('css/standing_orders_manager.css'); ?>">
-<script>
-window.standingOrdersEditorCopy = <?php echo json_encode([
+<?php
+// Strings the editor and manager scripts print, built here so the inline
+// script stays a small bootstrap (tests/run_extract_assets_tests.php).
+$somEditorCopy = [
     'dayTotal' => bakery_t('standing_orders.day_total'),
     'unsaved' => bakery_t('standing_orders.unsaved'),
     'saved' => bakery_t('standing_orders.saved'),
     'saveFailed' => bakery_t('standing_orders.save_failed'),
     'leave' => bakery_t('standing_orders.leave_warning'),
-], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+    // F36: strings the manager script writes at run time (includes/standing_orders_manager.js).
+    'manager' => (static function (): array {
+        $keys = ['autosave_on', 'autosave_pending', 'autosaving', 'autosaved', 'autosaved_one', 'autosaved_many',
+            'autosave_failed', 'save_changes', 'save_n_one', 'save_n_many', 'save_failed_http', 'updated_one', 'updated_many',
+            'error', 'network_error', 'week_confirm', 'compact_view', 'normal_view', 'changes_one', 'changes_many', 'no_changes',
+            'customer', 'all_days', 'quick_failed', 'quick_saved', 'st_route_orders', 'st_route_add', 'st_orders_no_route',
+            'st_none', 'route_yes', 'no_route', 'no_orders', 'cov_day_detail', 'cov_week_detail', 'expand_all', 'collapse_all',
+            'expanding', 'collapsing', 'expand_failed', 'expanded_one', 'expanded_many', 'collapsed_one', 'collapsed_many',
+            'signed_out', 'forbidden', 'customer_missing', 'grid_failed', 'try_again', 'pd_apply', 'pd_apply_title',
+            'pd_not_applied', 'pd_none', 'pd_failed', 'pd_applied', 'applying', 'select_customer', 'select_days', 'copy_day',
+            'copy_orders', 'copying', 'pick_source', 'pick_days', 'copied_one', 'copied_many', 'copy_source', 'copy_target',
+            'copy_days', 'copy_all_note', 'source_none', 'source_count_one', 'source_count_many', 'no_zone'];
+        $out = [];
+        foreach ($keys as $key) {
+            $out[$key] = bakery_t('som.' . $key);
+        }
+        $out['saving'] = bakery_t('common.saving');
+        return $out;
+    })(),
+];
+// Weekday names for the grid inputs' labels (1 = Monday ... 7 = Sunday).
+$somDayNames = [
+    'short' => bakery_day_names(true),
+    'long' => bakery_day_names(false),
+];
+?>
+<script>
+window.standingOrdersEditorCopy = <?php echo json_encode($somEditorCopy, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+window.somDayNames = <?php echo json_encode($somDayNames, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 </script>
 <script src="<?php echo bakery_asset_href('includes/standing_orders_editor.js'); ?>"></script>
 <?php
@@ -182,77 +213,90 @@ try {
     exit;
 }
 
-$page_title = bakery_t('page.standing_orders_manager');
-$days = [
-    1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 
-    5 => 'Fri', 6 => 'Sat', 7 => 'Sun'
-];
+// Short weekday names in the screen's language (1 = Monday ... 7 = Sunday).
+$days = bakery_day_names(true);
+$somT = static function (string $key, array $params = []): string {
+    return htmlspecialchars(bakery_t('som.' . $key, $params), ENT_QUOTES, 'UTF-8');
+};
+$somCount = static function (string $base, int $count): string {
+    return htmlspecialchars(bakery_t_count('som.' . $base . '_one', 'som.' . $base . '_many', $count), ENT_QUOTES, 'UTF-8');
+};
+$somZone = static function (string $zone) use ($somT): string {
+    return $somT('zone', ['zone' => $zone === 'No Zone' ? bakery_t('som.no_zone') : $zone]);
+};
 // Full-week mode restores legacy standing_orders.php behavior: edit any weekday,
 // not only standing_routes days. Default remains route-focused for routed customers.
 $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
+// The load-time badge and the Check Performance / Check Routes buttons are
+// troubleshooting tools: they only show with ?debug=1.
+$somShowDebugTools = (string)($_GET['debug'] ?? '') === '1';
 ?>
 
 <div class="som-container" data-full-week="<?php echo $showFullWeek ? '1' : '0'; ?>">
     <div class="som-header">
-        <h1>🗓️ Standing Orders Manager</h1>
+        <h1>🗓️ <?php echo htmlspecialchars($page_title, ENT_QUOTES, 'UTF-8'); ?></h1>
         <div class="som-actions">
+            <?php if ($somShowDebugTools): ?>
             <div id="performance-info" class="performance-info" style="display: none;">
                 <span class="performance-icon">⚡</span>
                 <span class="performance-text">Loading...</span>
             </div>
+            <?php endif; ?>
             <div id="auto-save-status" class="auto-save-status">
                 <span class="status-icon">💾</span>
-                <span class="status-text">Auto-save enabled</span>
+                <span class="status-text"><?php echo $somT('autosave_on'); ?></span>
             </div>
+            <?php if ($somShowDebugTools): ?>
             <button id="performance-check" class="btn btn-info">⚡ Check Performance</button>
             <button id="diagnostic-routes" class="btn btn-warning">🔍 Check Routes</button>
-            <button id="bulk-save" class="btn btn-success" disabled>💾 Save Changes</button>
-            <button id="week-view-toggle" class="btn btn-secondary" title="Show every weekday for every customer, like the classic Standing Orders page">
-                <?php echo $showFullWeek ? '📅 Route Days' : '📅 Full Week'; ?>
+            <?php endif; ?>
+            <button id="bulk-save" class="btn btn-success" disabled>💾 <?php echo $somT('save_changes'); ?></button>
+            <button id="week-view-toggle" class="btn btn-secondary" title="<?php echo $somT('full_week_title'); ?>">
+                📅 <?php echo $showFullWeek ? $somT('route_days') : $somT('full_week'); ?>
             </button>
-            <button id="view-toggle" class="btn btn-secondary">👁️ Compact View</button>
-            <button id="filter-toggle" class="btn btn-primary">🔍 Filters</button>
-            <button id="changes-toggle" class="btn btn-info">📊 Changes</button>
+            <button id="view-toggle" class="btn btn-secondary">👁️ <?php echo $somT('compact_view'); ?></button>
+            <button id="filter-toggle" class="btn btn-primary">🔍 <?php echo $somT('filters'); ?></button>
+            <button id="changes-toggle" class="btn btn-info">📊 <?php echo $somT('changes'); ?></button>
         </div>
     </div>
     <div id="som-dirty-banner" class="som-dirty-banner" role="status" hidden></div>
     <div id="som-save-confirm" class="som-save-confirm" role="status" aria-live="assertive" hidden></div>
     <?php if ($showFullWeek): ?>
         <div class="som-week-mode-banner" role="status">
- Full week editing is on. Every customer shows Monday to Sunday, matching the classic Standing Orders page. Route days stay marked for reference.
+ <?php echo $somT('full_week_banner'); ?>
         </div>
     <?php endif; ?>
     
     <!-- Changes Summary Panel -->
     <div id="changes-panel" class="som-changes" style="display: none;">
         <div class="changes-header">
-            <h3>📊 Pending Changes Summary</h3>
-            <span id="changes-count">0 changes</span>
+            <h3>📊 <?php echo $somT('pending_title'); ?></h3>
+            <span id="changes-count"><?php echo $somCount('changes', 0); ?></span>
         </div>
         <div id="changes-list" class="changes-list">
-            <p class="no-changes">No changes pending</p>
+            <p class="no-changes"><?php echo $somT('no_changes'); ?></p>
         </div>
     </div>
     
     <!-- Filters Panel -->
     <div id="filters-panel" class="som-filters" style="display: none;">
         <div class="filter-section">
-            <label>Customer:</label>
+            <label for="customer-filter"><?php echo $somT('customer'); ?></label>
             <select id="customer-filter">
-                <option value="">All Customers</option>
-                <optgroup label="Customers with Routes">
+                <option value=""><?php echo $somT('all_customers'); ?></option>
+                <optgroup label="<?php echo $somT('with_routes'); ?>">
                     <?php foreach ($customersWithOrders as $customer): ?>
                         <option value="<?php echo $customer['id']; ?>">
                             <?php echo htmlspecialchars($customer['name']); ?>
-                            (<?php echo count($customerRoutes[$customer['id']] ?? []); ?> route days, <?php echo $customer['order_count']; ?> orders)
+                            (<?php echo $somT('opt_route_counts', ['days' => (string)count($customerRoutes[$customer['id']] ?? []), 'orders' => (string)(int)$customer['order_count']]); ?>)
                         </option>
                     <?php endforeach; ?>
                 </optgroup>
-                <optgroup label="Customers without Routes (full week editable)">
+                <optgroup label="<?php echo $somT('without_routes_editable'); ?>">
                     <?php foreach ($customersWithoutOrders as $customer): ?>
                         <option value="<?php echo $customer['id']; ?>">
                             <?php echo htmlspecialchars($customer['name']); ?>
-                            (No routes. <?php echo (int)$customer['order_count']; ?> orders)
+                            (<?php echo $somT('opt_no_routes', ['orders' => (string)(int)$customer['order_count']]); ?>)
                         </option>
                     <?php endforeach; ?>
                 </optgroup>
@@ -260,61 +304,61 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
         </div>
 
         <div class="filter-section">
-            <label for="driver-filter">Driver:</label>
-            <select id="driver-filter" multiple size="4" title="Hold Ctrl or Command to select multiple drivers">
+            <label for="driver-filter"><?php echo $somT('driver'); ?></label>
+            <select id="driver-filter" multiple size="4" title="<?php echo $somT('driver_title'); ?>">
                 <?php foreach ($drivers as $driver): ?>
                     <option value="<?php echo (int)$driver['id']; ?>"><?php echo htmlspecialchars($driver['name']); ?></option>
                 <?php endforeach; ?>
             </select>
-            <small class="filter-help">Select one or more drivers.</small>
+            <small class="filter-help"><?php echo $somT('driver_help'); ?></small>
         </div>
         
         <div class="filter-section">
-            <label>Product Line:</label>
+            <label for="product-line-filter"><?php echo $somT('product_line'); ?></label>
             <select id="product-line-filter">
-                <option value="">All Product Lines</option>
+                <option value=""><?php echo $somT('all_product_lines'); ?></option>
                 <?php foreach ($productsByProductLine as $productLine => $data): ?>
                     <option value="<?php echo htmlspecialchars($productLine); ?>">
                         <?php echo htmlspecialchars($productLine); ?>
-                        (<?php echo count($data['products']); ?> products)
+                        (<?php echo $somT('opt_products', ['count' => (string)count($data['products'])]); ?>)
                     </option>
                 <?php endforeach; ?>
             </select>
         </div>
         
         <div class="filter-section">
-            <label>Day:</label>
+            <label for="day-filter"><?php echo $somT('day'); ?></label>
             <select id="day-filter">
-                <option value="">All Days</option>
+                <option value=""><?php echo $somT('all_days'); ?></option>
                 <?php foreach ($days as $num => $name): ?>
                     <option value="<?php echo $num; ?>"><?php echo $name; ?></option>
                 <?php endforeach; ?>
             </select>
         </div>
         
-        <button id="clear-filters" class="btn btn-sm btn-outline">Clear All</button>
+        <button id="clear-filters" class="btn btn-sm btn-outline"><?php echo $somT('clear_filters'); ?></button>
     </div>
 
     <section class="quick-standing-order" aria-labelledby="quick-standing-order-title">
         <div>
-            <h2 id="quick-standing-order-title">Add a product for one day</h2>
-            <p>Choose a customer, day, product, and quantity. This saves immediately.</p>
+            <h2 id="quick-standing-order-title"><?php echo $somT('quick_title'); ?></h2>
+            <p><?php echo $somT('quick_help'); ?></p>
         </div>
         <form id="quick-standing-order-form" class="quick-standing-order-form">
-            <label>Customer
+            <label><?php echo $somT('customer'); ?>
                 <select name="customer_id" required>
-                    <option value="">Choose customer</option>
+                    <option value=""><?php echo $somT('choose_customer'); ?></option>
                     <?php foreach ($customers as $customer): ?><option value="<?php echo (int)$customer['id']; ?>"><?php echo htmlspecialchars($customer['name']); ?></option><?php endforeach; ?>
                 </select>
             </label>
-            <label>Day
+            <label><?php echo $somT('day'); ?>
                 <select name="day_of_week" required>
                     <?php foreach ($days as $num => $name): ?><option value="<?php echo $num; ?>"><?php echo htmlspecialchars($name); ?></option><?php endforeach; ?>
                 </select>
             </label>
-            <label>Product
+            <label><?php echo $somT('product'); ?>
                 <select name="product_id" required>
-                    <option value="">Choose product</option>
+                    <option value=""><?php echo $somT('choose_product'); ?></option>
                     <?php foreach ($productsByProductLine as $productLine => $lineData): ?>
                         <optgroup label="<?php echo htmlspecialchars($productLine); ?>">
                             <?php foreach ($lineData['products'] as $product): ?><option value="<?php echo (int)$product['id']; ?>"><?php echo htmlspecialchars($product['name']); ?></option><?php endforeach; ?>
@@ -322,10 +366,10 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
                     <?php endforeach; ?>
                 </select>
             </label>
-            <label>Quantity
+            <label><?php echo htmlspecialchars(bakery_t('common.quantity'), ENT_QUOTES, 'UTF-8'); ?>
                 <input type="number" name="quantity" min="1" step="1" value="1" required>
             </label>
-            <button class="btn btn-primary" type="submit">Add standing order</button>
+            <button class="btn btn-primary" type="submit"><?php echo $somT('quick_submit'); ?></button>
         </form>
         <div id="quick-standing-order-status" class="quick-standing-order-status" aria-live="polite"></div>
     </section>
@@ -334,39 +378,39 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
     <div id="day-coverage-panel" class="day-coverage-panel">
         <div class="coverage-header">
             <div>
-                <h2>Route &amp; Order Coverage</h2>
-                <p>Use the Day filter to find customers who need products added or changed. Apply Pan Dulce from the Resolve column to set the standard standing order.</p>
+                <h2><?php echo $somT('cov_title'); ?></h2>
+                <p><?php echo $somT('cov_help'); ?></p>
             </div>
-            <span id="coverage-day-label" class="coverage-day-label">All days</span>
-            <label class="coverage-sort-control">Sort by
+            <span id="coverage-day-label" class="coverage-day-label"><?php echo $somT('all_days'); ?></span>
+            <label class="coverage-sort-control"><?php echo $somT('sort_by'); ?>
                 <select id="coverage-status-sort">
-                    <option value="default">Status (default)</option>
-                    <option value="attention">Needs attention first</option>
-                    <option value="route">Route (earliest day)</option>
-                    <option value="route-orders">Route + orders</option>
-                    <option value="route-empty">Route, no orders</option>
-                    <option value="no-route-orders">Orders, no route</option>
-                    <option value="no-route-empty">No route / no orders</option>
+                    <option value="default"><?php echo $somT('sort_default'); ?></option>
+                    <option value="attention"><?php echo $somT('sort_attention'); ?></option>
+                    <option value="route"><?php echo $somT('sort_route'); ?></option>
+                    <option value="route-orders"><?php echo $somT('st_route_orders'); ?></option>
+                    <option value="route-empty"><?php echo $somT('st_route_empty'); ?></option>
+                    <option value="no-route-orders"><?php echo $somT('st_orders_no_route'); ?></option>
+                    <option value="no-route-empty"><?php echo $somT('st_none'); ?></option>
                 </select>
             </label>
         </div>
 
         <div class="coverage-summary" aria-live="polite">
-            <div class="coverage-stat coverage-stat-route-orders"><strong id="coverage-route-orders">0</strong><span>Route + orders</span></div>
-            <div class="coverage-stat coverage-stat-route-empty"><strong id="coverage-route-empty">0</strong><span>Route, no orders</span></div>
-            <div class="coverage-stat coverage-stat-no-route-orders"><strong id="coverage-no-route-orders">0</strong><span>Orders, no route</span></div>
-            <div class="coverage-stat coverage-stat-no-route-empty"><strong id="coverage-no-route-empty">0</strong><span>No route / no orders</span></div>
+            <div class="coverage-stat coverage-stat-route-orders"><strong id="coverage-route-orders">0</strong><span><?php echo $somT('st_route_orders'); ?></span></div>
+            <div class="coverage-stat coverage-stat-route-empty"><strong id="coverage-route-empty">0</strong><span><?php echo $somT('st_route_empty'); ?></span></div>
+            <div class="coverage-stat coverage-stat-no-route-orders"><strong id="coverage-no-route-orders">0</strong><span><?php echo $somT('st_orders_no_route'); ?></span></div>
+            <div class="coverage-stat coverage-stat-no-route-empty"><strong id="coverage-no-route-empty">0</strong><span><?php echo $somT('st_none'); ?></span></div>
         </div>
 
         <div class="coverage-table-wrap">
             <table id="day-coverage-table" class="day-coverage-table">
                 <thead>
                     <tr>
-                        <th>Customer</th>
-                        <th>Status</th>
-                        <th>Standing route</th>
-                        <th>Orders</th>
-                        <th>Resolve</th>
+                        <th><?php echo $somT('customer'); ?></th>
+                        <th><?php echo htmlspecialchars(bakery_t('common.status'), ENT_QUOTES, 'UTF-8'); ?></th>
+                        <th><?php echo $somT('th_route'); ?></th>
+                        <th><?php echo $somT('th_orders'); ?></th>
+                        <th><?php echo $somT('th_resolve'); ?></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -407,32 +451,32 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
     <div class="som-stats">
         <div class="stat-card">
             <h3><?php echo count($customersWithOrders); ?></h3>
-            <span>Customers with Routes</span>
+            <span><?php echo $somT('with_routes'); ?></span>
         </div>
         <div class="stat-card">
             <h3><?php echo count($customersWithoutOrders); ?></h3>
-            <span>Customers without Routes</span>
+            <span><?php echo $somT('without_routes'); ?></span>
         </div>
         <div class="stat-card">
             <h3><?php echo array_sum(array_column($customers, 'order_count')); ?></h3>
-            <span>Total Orders</span>
+            <span><?php echo $somT('stat_total_orders'); ?></span>
         </div>
         <div class="stat-card">
             <h3><?php echo count($productsByProductLine); ?></h3>
-            <span>Product Lines</span>
+            <span><?php echo $somT('stat_lines'); ?></span>
         </div>
         <div class="stat-card">
             <h3><?php echo array_sum(array_map(function($pl) { return count($pl['products']); }, $productsByProductLine)); ?></h3>
-            <span>Products</span>
+            <span><?php echo $somT('stat_products'); ?></span>
         </div>
     </div>
     
     <?php if ($somLazyGrids): ?>
         <div class="som-list-notice" role="note">
-            <p>Customers start closed. Open a customer to load and edit their week.</p>
+            <p><?php echo $somT('lazy_note'); ?></p>
             <div class="som-list-notice-actions">
-                <button type="button" id="expand-all-customers" class="btn btn-sm btn-primary">🔄 Expand All Customers</button>
-                <button type="button" id="collapse-all-customers" class="btn btn-sm btn-secondary">📁 Collapse All Customers</button>
+                <button type="button" id="expand-all-customers" class="btn btn-sm btn-primary">🔄 <?php echo $somT('expand_all'); ?></button>
+                <button type="button" id="collapse-all-customers" class="btn btn-sm btn-secondary">📁 <?php echo $somT('collapse_all'); ?></button>
             </div>
         </div>
     <?php endif; ?>
@@ -443,10 +487,10 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
         <?php if (!empty($customersWithoutOrders)): ?>
             <div class="no-orders-section">
                 <div class="no-orders-header">
-                    <h2>🆕 Customers Without Delivery Routes</h2>
-                    <span class="customer-count"><?php echo count($customersWithoutOrders); ?> customers</span>
+                    <h2>🆕 <?php echo $somT('no_routes_title'); ?></h2>
+                    <span class="customer-count"><?php echo $somCount('customers', count($customersWithoutOrders)); ?></span>
                 </div>
- <p class="no-orders-help">These customers have no standing routes yet, but you can still set standing orders for any day of the week. Same as the classic Standing Orders page. Add routes later when delivery days are known.</p>
+ <p class="no-orders-help"><?php echo $somT('no_routes_help'); ?></p>
                 
                 <?php 
                 // Group by zone, most standing orders first within a zone
@@ -457,8 +501,8 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
                     <div class="zone-section no-orders-zone">
                         <div class="zone-header zone-toggle" data-zone="no-orders-<?php echo htmlspecialchars($zone); ?>">
                             <div class="zone-title">
-                                <h3>🏷️ Zone: <?php echo htmlspecialchars($zone); ?></h3>
-                                <span class="zone-count"><?php echo count($zoneCustomers); ?> customers</span>
+                                <h3>🏷️ <?php echo $somZone((string)$zone); ?></h3>
+                                <span class="zone-count"><?php echo $somCount('customers', count($zoneCustomers)); ?></span>
                             </div>
                             <button class="zone-toggle-btn">
                                 <span class="zone-toggle-icon">▼</span>
@@ -486,13 +530,13 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
                                             <?php if ($customer['address']): ?>
                                                 📍 <?php echo htmlspecialchars($customer['address']); ?>
                                             <?php endif; ?>
-                                            | 📦 <?php echo $customer['order_count']; ?> orders
- | 📅 No delivery routes, full week editable
-                                            <span class="no-orders-badge">📋 Ready for Orders</span>
+                                            | 📦 <?php echo $somCount('orders', (int)$customer['order_count']); ?>
+ | 📅 <?php echo $somT('no_routes_full_week'); ?>
+                                            <span class="no-orders-badge">📋 <?php echo $somT('ready'); ?></span>
                                         </span>
                                     </div>
                                     <div class="customer-summary-actions">
-                                        <div class="standard-quantity-actions" onclick="event.stopPropagation()" title="Apply Pan Dulce standard quantities for this customer">
+                                        <div class="standard-quantity-actions" onclick="event.stopPropagation()" title="<?php echo $somT('pd_title'); ?>">
                                             <span>Pan Dulce:</span>
                                             <button type="button" class="btn btn-sm btn-outline apply-standard-btn" data-multiplier="1">1×</button>
                                             <button type="button" class="btn btn-sm btn-outline apply-standard-btn" data-multiplier="1.5">1.5×</button>
@@ -501,9 +545,9 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
                                         <button class="btn btn-sm btn-primary copy-all-btn" 
                                                 data-target-customer="<?php echo $customer['id']; ?>"
                                                 data-customer-name="<?php echo htmlspecialchars($customer['name']); ?>"
-                                                title="Copy all orders from another customer"
+                                                title="<?php echo $somT('quick_copy_title'); ?>"
                                                 onclick="event.stopPropagation()">
-                                            📋 Quick Copy
+                                            📋 <?php echo $somT('quick_copy'); ?>
                                         </button>
                                         <span class="expand-toggle">▼</span>
                                     </div>
@@ -526,8 +570,8 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
         <!-- Customers With Orders Section -->
         <div class="with-orders-section">
             <div class="with-orders-header">
-                <h2>📋 Customers With Delivery Routes</h2>
-                <span class="customer-count"><?php echo count($customersWithOrders); ?> customers</span>
+                <h2>📋 <?php echo $somT('with_routes_title'); ?></h2>
+                <span class="customer-count"><?php echo $somCount('customers', count($customersWithOrders)); ?></span>
             </div>
             
             <?php 
@@ -539,8 +583,8 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
             <div class="zone-section">
                 <div class="zone-header zone-toggle" data-zone="with-orders-<?php echo htmlspecialchars($zone); ?>">
                     <div class="zone-title">
-                        <h2>🏷️ Zone: <?php echo htmlspecialchars($zone); ?></h2>
-                        <span class="zone-count"><?php echo count($zoneCustomers); ?> customers</span>
+                        <h2>🏷️ <?php echo $somZone((string)$zone); ?></h2>
+                        <span class="zone-count"><?php echo $somCount('customers', count($zoneCustomers)); ?></span>
                     </div>
                     <button class="zone-toggle-btn">
                         <span class="zone-toggle-icon">▼</span>
@@ -571,16 +615,16 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
                                     <?php if ($customer['address']): ?>
                                         📍 <?php echo htmlspecialchars($customer['address']); ?>
                                     <?php endif; ?>
-                                    | 📦 <?php echo $customer['order_count']; ?> orders
-                                    | 📅 Route: <?php echo implode(', ', array_map(function($d) use ($days) { return $days[$d]; }, $customerRouteDays)); ?>
+                                    | 📦 <?php echo $somCount('orders', (int)$customer['order_count']); ?>
+                                    | 📅 <?php echo $somT('route_label', ['days' => implode(', ', array_map(function($d) use ($days) { return $days[$d]; }, $customerRouteDays))]); ?>
                                     <?php if ($showFullWeek): ?>
-                                        | Editing: Full week
+                                        | <?php echo $somT('editing_full_week'); ?>
                                     <?php elseif (array_diff($customerActiveDays, $customerRouteDays)): ?>
-                                        | + order days without route
+                                        | <?php echo $somT('extra_order_days'); ?>
                                     <?php endif; ?>
                                 </span>
                             </div>
-                            <div class="standard-quantity-actions" onclick="event.stopPropagation()" title="Apply Pan Dulce standard quantities for this customer">
+                            <div class="standard-quantity-actions" onclick="event.stopPropagation()" title="<?php echo $somT('pd_title'); ?>">
                                 <span>Pan Dulce:</span>
                                 <button type="button" class="btn btn-sm btn-outline apply-standard-btn" data-multiplier="1">1×</button>
                                 <button type="button" class="btn btn-sm btn-outline apply-standard-btn" data-multiplier="1.5">1.5×</button>
@@ -608,42 +652,42 @@ $showFullWeek = isset($_GET['full_week']) && (string)$_GET['full_week'] === '1';
 <div id="copy-orders-modal" class="modal" style="display: none;">
     <div class="modal-content">
         <div class="modal-header">
-            <h3>📋 Copy Orders to <span id="target-customer-name"></span> - <span id="target-day-info"></span></h3>
+            <h3>📋 <?php echo $somT('copy_to'); ?> <span id="target-customer-name"></span> - <span id="target-day-info"></span></h3>
             <button class="modal-close">&times;</button>
         </div>
         
         <div class="modal-body">
             <div class="source-selection">
-                <label for="source-customer-select">Copy from Customer:</label>
+                <label for="source-customer-select"><?php echo $somT('copy_from'); ?></label>
                 <select id="source-customer-select">
-                    <option value="">Select a customer...</option>
+                    <option value=""><?php echo $somT('select_customer'); ?></option>
                 </select>
                 <div class="source-info" id="source-info" style="display: none;">
-                    <small class="text-muted">Select a customer who has orders on the target day(s)</small>
+                    <small class="text-muted"><?php echo $somT('source_help'); ?></small>
                 </div>
             </div>
             
             <div class="day-selection" id="day-selection" style="display: none;">
-                <label id="day-selection-label">Select days to copy:</label>
+                <label id="day-selection-label"><?php echo $somT('select_days'); ?></label>
                 <div class="day-checkboxes">
                     <?php foreach ($days as $num => $name): ?>
                         <label class="day-checkbox">
-                            <input type="checkbox" value="<?php echo $num; ?>" data-day-name="<?php echo $name; ?>">
-                            <?php echo $name; ?>
+                            <input type="checkbox" value="<?php echo $num; ?>" data-day-name="<?php echo htmlspecialchars($name, ENT_QUOTES, 'UTF-8'); ?>">
+                            <?php echo htmlspecialchars($name, ENT_QUOTES, 'UTF-8'); ?>
                         </label>
                     <?php endforeach; ?>
                 </div>
             </div>
             
             <div class="preview-section" id="preview-section" style="display: none;">
-                <h4>Preview - Orders to be copied:</h4>
+                <h4><?php echo $somT('preview_title'); ?></h4>
                 <div id="copy-preview"></div>
             </div>
         </div>
         
         <div class="modal-footer">
-            <button id="copy-confirm" class="btn btn-success" disabled>📋 Copy Orders</button>
-            <button class="btn btn-secondary modal-cancel">Cancel</button>
+            <button id="copy-confirm" class="btn btn-success" disabled>📋 <?php echo $somT('copy_orders'); ?></button>
+            <button class="btn btn-secondary modal-cancel"><?php echo htmlspecialchars(bakery_t('common.cancel'), ENT_QUOTES, 'UTF-8'); ?></button>
         </div>
     </div>
 </div>

@@ -374,7 +374,7 @@ $tabs = [
         ]); ?></p>
       <?php endif; ?>
       <?php if ($needsRefresh): ?>
-        <p class="dm-muted" data-dm-refreshing><?php echo $t('refreshing'); ?></p>
+        <p class="dm-muted" data-dm-refreshing data-dm-locked-text="<?php echo $t('refresh_locked'); ?>"><?php echo $t('refreshing'); ?></p>
       <?php endif; ?>
       <?php if ($view === 'today'): ?>
         <p class="dm-muted" data-dm-updated data-dm-age="<?php echo $t('updated_ago', ['sec' => ':sec']); ?>" data-dm-updated-at="<?php echo $h(is_array($dispatch) ? (string)$dispatch['updated_at'] : ''); ?>"><?php echo $t('updated_now'); ?></p>
@@ -560,12 +560,17 @@ $renderSuggestion = static function (array $s, bool $compact = false) use ($h, $
   ?>
     <section class="dm-spine" aria-label="<?php echo $t('spine_aria'); ?>">
       <ol class="dm-spine__list">
-        <?php foreach ($strip['stages'] as $stage):
+        <?php
+          // Number only the steps shown here (1, 2, 3), not the full-day spine
+          // numbers (5, 6, 8), so the list does not look like it skips one.
+          $spineNumber = 0;
+          foreach ($strip['stages'] as $stage):
           $state = (string)($stage['ui_state'] ?? 'not_started');
+          $spineNumber++;
         ?>
           <li class="dm-spine__stage is-<?php echo $h($state); ?> is-delivery">
             <a href="<?php echo $h((string)($stage['href'] ?? '#')); ?>">
-              <span class="dm-spine__step"><?php echo (int)($stage['step'] ?? 0); ?></span>
+              <span class="dm-spine__step"><?php echo (int)$spineNumber; ?></span>
               <span class="dm-spine__label"><?php echo $h((string)($stage['label'] ?? '')); ?></span>
               <span class="dm-spine__state"><?php echo $t('stage_state.' . (in_array($state, ['complete', 'empty', 'needs_attention', 'in_progress', 'not_started', 'unavailable'], true) ? $state : 'not_started')); ?></span>
             </a>

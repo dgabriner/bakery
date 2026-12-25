@@ -1246,7 +1246,7 @@ function bakery_ops_customer_related_situations(PDO $db, int $customerId, string
 function bakery_ops_render_customer_related_strip(array $items, string $date): string
 {
     $heading = function_exists('bakery_t')
-        ? bakery_t('ops.related_heading', ['date' => date('M j', strtotime($date))])
+        ? bakery_t('ops.related_heading', ['date' => function_exists('bakery_localized_compact_date') && strtotime($date) !== false ? bakery_localized_compact_date((new DateTimeImmutable())->setTimestamp((int)strtotime($date))) : date('M j', strtotime($date))])
         : ('Open situations for ' . date('M j', strtotime($date)));
     $html = '<section class="ops-related-strip" aria-label="' . htmlspecialchars($heading) . '">';
     $html .= '<h2>' . htmlspecialchars($heading) . '</h2>';

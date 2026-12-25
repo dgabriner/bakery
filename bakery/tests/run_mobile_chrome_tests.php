@@ -143,7 +143,8 @@ $assert(strpos($shell, "target.focus({ preventScroll: true })") !== false && str
 $assert(strpos($shell, "return el.querySelector('.bakery-nav__more-sheet') || el;") !== false, 'a sheet takes focus on its panel, not its first field, so the phone keyboard stays down');
 $assert(strpos($shell, "t.tagName === 'DETAILS' || t.tagName === 'DIALOG' || t.tagName === 'NAV' || t.hasAttribute('data-sf-overlay')") !== false && strpos($shell, "attributeFilter: ['open', 'class', 'hidden', 'aria-hidden']") !== false, 'the overlay watcher does cheap tag checks and ignores inline styles (the driver map changes them constantly)');
 $assert(strpos($shell, "event.key !== 'Escape'") !== false, 'Escape closes a page sheet its own script left open');
-$assert(strpos($shell, "return !!document.querySelector('.bakery-nav--driver, #driverRouteRoot');") !== false && strpos($shell, 'if (driverMode()) return list;') !== false, 'driver mode, including the route page a manager opens (#driverRouteRoot), keeps its own Back handling, so nobody gets two Back handlers (review 6)');
+$assert(strpos($shell, "return !!document.getElementById('driverRouteRoot');") !== false && strpos($shell, 'if (driverMode()) return list;') !== false, 'driver mode is only the route page (#driverRouteRoot, which runs driver_route.js), so nobody gets two Back handlers (review 6)');
+$assert(strpos($shell, "querySelector('.bakery-nav--driver, #driverRouteRoot')") === false, 'Back closes More on driver pages other than the route page (F108)');
 
 // Review 1: closing an overlay never cancels the navigation the same tap started.
 $assert(strpos($shell, "window.addEventListener('beforeunload', markLeaving);") !== false && strpos($shell, '} else if (!now.length && overlayEntry && !overlayClosing && !leaving) {') !== false, 'once the page is leaving, closing an overlay does not call history.back() (review 1)');
@@ -225,6 +226,19 @@ $assert(strpos($read('css/standing_orders_manager.css'), '.btn-info { background
 $users = $read('users.php');
 $assert(strpos($users, "\$_SESSION['users_flash'] = \$success;") !== false && strpos($users, "header('Location: ' . BASE_URL . 'users.php', true, 303);") !== false, 'a Staff page save redirects, so Back never offers to send it again');
 $assert(strpos($users, "in_array(\$action, ['create', 'update', 'deactivate', 'activate', 'change_role'], true)") !== false, 'the role-change review and errors still render in place');
+
+// F33: syntax an older phone (Chrome < 85, Samsung Internet < 14) cannot parse
+// stops the whole script. Keep it out of the shared scripts.
+$newSyntax = [];
+foreach (glob($root . '/includes/*.js') ?: [] as $jsFile) {
+    $js = (string)file_get_contents($jsFile);
+    $js = (string)preg_replace('~/\*.*?\*/~s', '', $js);
+    $js = (string)preg_replace('~^\s*//.*$~m', '', $js);
+    if (preg_match('/\?\.[A-Za-z_$\[(]|\?\?|\|\|=|&&=|\.replaceAll\(|\bstructuredClone\(/', $js, $hit)) {
+        $newSyntax[] = basename($jsFile) . ' (' . $hit[0] . ')';
+    }
+}
+$assert($newSyntax === [], 'shared scripts avoid ?. ?? ||= &&= replaceAll and structuredClone' . ($newSyntax ? ': ' . implode(', ', $newSyntax) : ''));
 
 $failed = array_filter($results, static function ($r) {
     return !$r[0];

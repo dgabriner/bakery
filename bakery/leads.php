@@ -69,7 +69,7 @@ if (!$ready) {
         $saved = bakery_sales_leads_save($db, $payload, $actorId);
         if (!empty($saved['ok'])) {
             $target = (string)($saved['external_id'] !== '' ? $saved['external_id'] : $saved['id']);
-            header('Location: ' . BASE_URL . 'leads.php?lead=' . rawurlencode($target) . '&saved=1');
+            header('Location: ' . BASE_URL . 'leads.php?lead=' . rawurlencode($target) . '&saved=1' . bakery_sales_leads_back_suffix(bakery_sales_leads_back_params($_GET)));
             exit;
         }
         $saveError = (string)($saved['error'] ?? 'save_failed');
@@ -80,7 +80,7 @@ if (!$ready) {
         $touched = bakery_sales_touch_apply($db, $_POST, $actorId);
         if (!empty($touched['ok'])) {
             $target = (string)(($touched['external_id'] ?? '') !== '' ? $touched['external_id'] : $touched['id']);
-            header('Location: ' . BASE_URL . 'leads.php?lead=' . rawurlencode($target) . '&touched=1');
+            header('Location: ' . BASE_URL . 'leads.php?lead=' . rawurlencode($target) . '&touched=1' . bakery_sales_leads_back_suffix(bakery_sales_leads_back_params($_GET)));
             exit;
         }
         $touchError = (string)($touched['error'] ?? 'save_failed');
@@ -257,9 +257,14 @@ $zones = $ready ? bakery_sales_leads_zones($db) : [];
 $editing = $ready && array_key_exists('lead', $_GET);
 $leadKey = $editing ? (string)$_GET['lead'] : '';
 $lead = ($editing && $leadKey !== 'new') ? bakery_sales_leads_find($db, $leadKey) : null;
+$leadMissing = false;
 if ($editing && $leadKey !== 'new' && !$lead && $error === '') {
     $error = bakery_sales_leads_error_text('not_found');
     $editing = false;
+    $leadMissing = true;
+}
+if (!$editing && $error === '' && (string)($_GET['missing'] ?? '') === '1') {
+    $error = bakery_sales_leads_error_text('not_found');
 }
 if ($salesUser && $ready && !$editing && (string)($_GET['export'] ?? '') !== 'csv') {
     $legacyTarget = '';
@@ -278,6 +283,10 @@ if ($salesUser && $ready && !$editing && (string)($_GET['export'] ?? '') !== 'cs
         $keptStage = (string)($_GET['stage'] ?? '');
         if ($keptStage !== '' && $view !== 'won' && in_array($keptStage, bakery_sales_leads_stages(), true)) {
             $legacyTarget .= '&stage=' . rawurlencode($keptStage);
+        }
+        if ($leadMissing) {
+            // Keep the "lead not found" message across the redirect.
+            $legacyTarget .= '&missing=1';
         }
         header('Location: ' . BASE_URL . 'leads.php?' . $legacyTarget);
         exit;
@@ -336,6 +345,16 @@ $recordWonReadOnly = $salesUser && is_array($lead) && (string)($lead['stage'] ??
 $showWriterTools = !$salesUser || in_array($view, ['leads', 'prospects'], true);
 $canMerge = bakery_sales_leads_can_merge();
 $duplicateOthers = (is_array($lead) && isset($duplicateIndex[(int)$lead['id']])) ? $duplicateIndex[(int)$lead['id']] : [];
+// Pipeline tables: '2026-10-27 00:00:00' reads as 'Oct 27' / '27 oct' (year added when it is not this year).
+$leadsShortDate = static function ($value): string {
+    $raw = trim((string)$value);
+    $date = $raw !== '' ? DateTime::createFromFormat('!Y-m-d', substr($raw, 0, 10)) : false;
+    if (!$date) {
+        return $raw;
+    }
+    $label = bakery_localized_compact_date($date);
+    return $date->format('Y') === date('Y') ? $label : $label . ' ' . $date->format('Y');
+};
 $page_title = isset($viewTitleKeys[$view]) ? bakery_t($viewTitleKeys[$view]) : bakery_t('page.leads');
 $pageHelp = isset($viewHelpKeys[$view]) ? bakery_t($viewHelpKeys[$view]) : bakery_t('leads.subtitle');
 
@@ -382,6 +401,16 @@ if (!$salesUser && $ready && $_SERVER['REQUEST_METHOD'] === 'POST' && bakery_sal
 require_once __DIR__ . '/includes/header.php';
 require_once __DIR__ . '/includes/nav.php';
 if ($salesUser) {
+    if (is_array($lead)) {
+        // Saves already ran: show the row as the manager form does (padding trimmed,
+        // import placeholders like "Not provided" as empty fields) so Save cannot write them back.
+        $lead['customer_name'] = bakery_sales_leads_form_text($lead['customer_name'] ?? '', false);
+        foreach (['contact_name', 'contact_channel', 'address', 'neighborhood', 'notes', 'cuisine', 'website', 'next_action'] as $leadField) {
+            if (array_key_exists($leadField, $lead)) {
+                $lead[$leadField] = bakery_sales_leads_form_text($lead[$leadField]);
+            }
+        }
+    }
     require __DIR__ . '/includes/sales_workspace_page.php';
     require __DIR__ . '/includes/footer.php';
     exit;
@@ -412,7 +441,8 @@ $form = [
     'priority' => '',
     'stage' => 'New',
     'next_action' => '',
-    'next_action_date' => '',
+    // A new lead starts with a follow-up tomorrow so it shows in Today's plan; it can be cleared.
+    'next_action_date' => date('Y-m-d', strtotime('+1 day')),
     'route_fit' => '',
     'zone_id' => '',
     'source' => '',
@@ -449,6 +479,24 @@ if ($lead) {
         'change_note' => '',
     ];
 }
+// Imported rows carry padding and stand-ins ("Not provided", "No notes"). Show them trimmed and
+// empty with a localized hint, so a save does not keep English filler. The row itself is not touched.
+$formBlanked = [];
+if ($lead) {
+    foreach ($form as $key => $value) {
+        if (in_array($key, ['internal_id', 'stage', 'priority', 'fit_score', 'zone_id', 'next_action_date', 'last_updated', 'change_note'], true)) {
+            continue;
+        }
+        $shown = bakery_sales_leads_form_text($value, !in_array($key, ['name', 'external_id'], true));
+        if ($shown === '' && trim((string)$value) !== '') {
+            $formBlanked[$key] = true;
+        }
+        $form[$key] = $shown;
+    }
+}
+$leadsHint = static function (string $key) use ($formBlanked): string {
+    return isset($formBlanked[$key]) ? ' placeholder="' . bakery_sales_leads_h(bakery_t('leads.field_empty_hint')) . '"' : '';
+};
 if ($error !== '' && $_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? '') === 'save') {
     foreach ($form as $key => $unused) {
         if (isset($_POST[$key])) {
@@ -458,11 +506,11 @@ if ($error !== '' && $_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['a
 }
 
 $convertForm = [
-    'name' => $lead ? (string)$lead['customer_name'] : '',
-    'address' => $lead ? (string)($lead['address'] ?? '') : '',
-    'neighborhood' => $lead ? (string)($lead['neighborhood'] ?? '') : '',
-    'contact_channel' => $lead ? (string)($lead['contact_channel'] ?? '') : '',
-    'notes' => $lead ? (string)($lead['notes'] ?? '') : '',
+    'name' => $lead ? bakery_sales_leads_form_text($lead['customer_name'], false) : '',
+    'address' => $lead ? bakery_sales_leads_form_text($lead['address'] ?? '') : '',
+    'neighborhood' => $lead ? bakery_sales_leads_form_text($lead['neighborhood'] ?? '') : '',
+    'contact_channel' => $lead ? bakery_sales_leads_form_text($lead['contact_channel'] ?? '') : '',
+    'notes' => $lead ? bakery_sales_leads_form_text($lead['notes'] ?? '') : '',
     'zone_id' => $lead ? (string)($lead['zone_id'] ?? '') : '',
 ];
 if ($lead && empty($lead['customer_id']) && (string)($lead['stage'] ?? '') === 'Won' && isset($_GET['convert'])) {
@@ -552,9 +600,9 @@ $exportQuery = http_build_query(array_filter([
         <h2><?php echo bakery_sales_leads_h($lead ? bakery_t('leads.edit_title') : bakery_t('leads.new_title')); ?></h2>
         <?php if ($lead): ?>
             <?php
-            $legacyContact = trim((string)($lead['contact_name'] ?? ''));
-            $legacyPhone = trim((string)($lead['phone'] ?? ''));
-            $legacyEmail = trim((string)($lead['email'] ?? ''));
+            $legacyContact = bakery_sales_leads_form_text($lead['contact_name'] ?? '');
+            $legacyPhone = bakery_sales_leads_form_text($lead['phone'] ?? '');
+            $legacyEmail = bakery_sales_leads_form_text($lead['email'] ?? '');
             $legacyBits = [];
             if ($legacyContact !== '') {
                 $legacyBits[] = bakery_t('leads.legacy_contact') . ': ' . $legacyContact;
@@ -581,7 +629,7 @@ $exportQuery = http_build_query(array_filter([
                 <input type="text" name="name" required value="<?php echo bakery_sales_leads_h($form['name']); ?>" maxlength="255">
             </label>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.field_type')); ?>
-                <input type="text" name="type" value="<?php echo bakery_sales_leads_h($form['type']); ?>" maxlength="120">
+                <input type="text" name="type" value="<?php echo bakery_sales_leads_h($form['type']); ?>"<?php echo $leadsHint('type'); ?> maxlength="120">
             </label>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.field_priority')); ?>
                 <select name="priority">
@@ -607,25 +655,25 @@ $exportQuery = http_build_query(array_filter([
                 </select>
             </label>
             <label class="span-2"><?php echo bakery_sales_leads_h(bakery_t('leads.field_address')); ?>
-                <input type="text" name="address" value="<?php echo bakery_sales_leads_h($form['address']); ?>">
+                <input type="text" name="address" value="<?php echo bakery_sales_leads_h($form['address']); ?>"<?php echo $leadsHint('address'); ?>>
             </label>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.field_neighborhood')); ?>
-                <input type="text" name="neighborhood" value="<?php echo bakery_sales_leads_h($form['neighborhood']); ?>" maxlength="120">
+                <input type="text" name="neighborhood" value="<?php echo bakery_sales_leads_h($form['neighborhood']); ?>"<?php echo $leadsHint('neighborhood'); ?> maxlength="120">
             </label>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.field_cuisine')); ?>
-                <input type="text" name="cuisine" value="<?php echo bakery_sales_leads_h($form['cuisine']); ?>" maxlength="120">
+                <input type="text" name="cuisine" value="<?php echo bakery_sales_leads_h($form['cuisine']); ?>"<?php echo $leadsHint('cuisine'); ?> maxlength="120">
             </label>
             <label class="span-2"><?php echo bakery_sales_leads_h(bakery_t('leads.field_website')); ?>
-                <input type="text" name="website" value="<?php echo bakery_sales_leads_h($form['website']); ?>" maxlength="255">
+                <input type="text" name="website" value="<?php echo bakery_sales_leads_h($form['website']); ?>"<?php echo $leadsHint('website'); ?> maxlength="255">
             </label>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.field_contact_channel')); ?>
-                <input type="text" name="contact_channel" value="<?php echo bakery_sales_leads_h($form['contact_channel']); ?>" maxlength="255">
+                <input type="text" name="contact_channel" value="<?php echo bakery_sales_leads_h($form['contact_channel']); ?>"<?php echo $leadsHint('contact_channel'); ?> maxlength="255">
             </label>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.field_contact_verified')); ?>
-                <input type="text" name="contact_verified" value="<?php echo bakery_sales_leads_h($form['contact_verified']); ?>" maxlength="255">
+                <input type="text" name="contact_verified" value="<?php echo bakery_sales_leads_h($form['contact_verified']); ?>"<?php echo $leadsHint('contact_verified'); ?> maxlength="255">
             </label>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.field_current_supplier')); ?>
-                <input type="text" name="current_supplier" value="<?php echo bakery_sales_leads_h($form['current_supplier']); ?>" maxlength="255">
+                <input type="text" name="current_supplier" value="<?php echo bakery_sales_leads_h($form['current_supplier']); ?>"<?php echo $leadsHint('current_supplier'); ?> maxlength="255">
             </label>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.field_zone')); ?>
                 <select name="zone_id">
@@ -636,13 +684,13 @@ $exportQuery = http_build_query(array_filter([
                 </select>
             </label>
             <label class="span-2"><?php echo bakery_sales_leads_h(bakery_t('leads.field_route_fit')); ?>
-                <textarea name="route_fit" rows="2"><?php echo bakery_sales_leads_h($form['route_fit']); ?></textarea>
+                <textarea name="route_fit" rows="2"<?php echo $leadsHint('route_fit'); ?>><?php echo bakery_sales_leads_h($form['route_fit']); ?></textarea>
             </label>
             <label class="span-2"><?php echo bakery_sales_leads_h(bakery_t('leads.field_fit_reason')); ?>
-                <textarea name="fit_reason" rows="2"><?php echo bakery_sales_leads_h($form['fit_reason']); ?></textarea>
+                <textarea name="fit_reason" rows="2"<?php echo $leadsHint('fit_reason'); ?>><?php echo bakery_sales_leads_h($form['fit_reason']); ?></textarea>
             </label>
             <label class="span-2"><?php echo bakery_sales_leads_h(bakery_t('leads.field_next_action')); ?>
-                <input type="text" name="next_action" value="<?php echo bakery_sales_leads_h($form['next_action']); ?>" maxlength="255">
+                <input type="text" name="next_action" value="<?php echo bakery_sales_leads_h($form['next_action']); ?>"<?php echo $leadsHint('next_action'); ?> maxlength="255">
             </label>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.field_next_action_date')); ?>
                 <input type="date" name="next_action_date" value="<?php echo bakery_sales_leads_h(substr($form['next_action_date'], 0, 10)); ?>">
@@ -651,13 +699,13 @@ $exportQuery = http_build_query(array_filter([
                 <input type="date" name="last_updated" value="<?php echo bakery_sales_leads_h(substr($form['last_updated'], 0, 10)); ?>">
             </label>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.field_source')); ?>
-                <input type="text" name="source" value="<?php echo bakery_sales_leads_h($form['source']); ?>" maxlength="255">
+                <input type="text" name="source" value="<?php echo bakery_sales_leads_h($form['source']); ?>"<?php echo $leadsHint('source'); ?> maxlength="255">
             </label>
             <label><?php echo bakery_sales_leads_h(bakery_t('leads.field_source_url')); ?>
-                <input type="text" name="source_url" value="<?php echo bakery_sales_leads_h($form['source_url']); ?>" maxlength="512">
+                <input type="text" name="source_url" value="<?php echo bakery_sales_leads_h($form['source_url']); ?>"<?php echo $leadsHint('source_url'); ?> maxlength="512">
             </label>
             <label class="span-2"><?php echo bakery_sales_leads_h(bakery_t('leads.field_notes')); ?>
-                <textarea name="notes" rows="4"><?php echo bakery_sales_leads_h($form['notes']); ?></textarea>
+                <textarea name="notes" rows="4"<?php echo $leadsHint('notes'); ?>><?php echo bakery_sales_leads_h($form['notes']); ?></textarea>
             </label>
             <label class="span-2"><?php echo bakery_sales_leads_h(bakery_t('leads.field_change_note')); ?>
                 <input type="text" name="change_note" value="<?php echo bakery_sales_leads_h($form['change_note']); ?>">
@@ -989,7 +1037,13 @@ $exportQuery = http_build_query(array_filter([
     <?php elseif ($ready): ?>
         <?php
         $boardToday = date('Y-m-d');
-        $salesBoard = bakery_sales_board_load($db, $boardToday);
+        try {
+            $salesBoard = bakery_sales_board_load($db, $boardToday);
+        } catch (Throwable $boardError) {
+            // The board is a summary; a failure there must not take the lead list down with it.
+            error_log('sales board load: ' . $boardError->getMessage());
+            $salesBoard = null;
+        }
         $lastTouches = is_array($salesBoard) ? ($salesBoard['last_touches'] ?? []) : bakery_sales_board_last_touches($db);
         $staleOnly = (string)($_GET['stale'] ?? '') === '1';
         ?>
@@ -1126,7 +1180,7 @@ $exportQuery = http_build_query(array_filter([
                                     </td>
                                     <td><?php echo bakery_sales_leads_h(bakery_t('leads.stage.' . (string)($item['stage'] ?? ''))); ?></td>
                                     <td><?php echo bakery_sales_leads_h((string)($item['next_action'] ?? '')); ?></td>
-                                    <td><?php echo bakery_sales_leads_h((string)($item['next_action_date'] ?? '')); ?></td>
+                                    <td><?php echo bakery_sales_leads_h($leadsShortDate($item['next_action_date'] ?? '')); ?></td>
                                 </tr>
                             <?php endforeach; ?>
                             </tbody>
@@ -1136,7 +1190,7 @@ $exportQuery = http_build_query(array_filter([
             <?php endforeach; ?>
         <?php else: ?>
             <div class="sales-leads-table-wrap">
-                <table class="sales-leads-table">
+                <table class="sales-leads-table sales-leads-table--cards">
                     <thead>
                         <tr>
                             <th><?php echo bakery_sales_leads_h(bakery_t('leads.field_id')); ?></th>
@@ -1164,25 +1218,25 @@ $exportQuery = http_build_query(array_filter([
                         }
                         ?>
                         <tr>
-                            <td><a href="<?php echo bakery_sales_leads_h($href); ?>"><?php echo bakery_sales_leads_h($publicId); ?></a></td>
-                            <td><?php echo bakery_sales_leads_h((string)$item['customer_name']); ?>
+                            <td class="sales-leads-cell-id"><a href="<?php echo bakery_sales_leads_h($href); ?>"><?php echo bakery_sales_leads_h($publicId); ?></a></td>
+                            <td class="sales-leads-cell-name"><?php echo bakery_sales_leads_h((string)$item['customer_name']); ?>
                             </td>
-                            <td><?php echo bakery_sales_leads_h((string)($item['priority'] ?? '')); ?></td>
-                            <td><?php
+                            <td data-label="<?php echo bakery_sales_leads_h(bakery_t('leads.field_priority')); ?>"><?php echo bakery_sales_leads_h((string)($item['priority'] ?? '')); ?></td>
+                            <td data-label="<?php echo bakery_sales_leads_h(bakery_t('leads.field_stage')); ?>"><?php
                                 $stageName = (string)($item['stage'] ?? '');
                                 echo bakery_sales_leads_h($stageName !== '' ? bakery_t('leads.stage.' . $stageName) : '');
                                 if (!empty($item['customer_id'])) {
                                     echo ' <strong class="sales-leads-marker">' . bakery_sales_leads_h(bakery_t('leads.converted_marker')) . '</strong>';
                                 }
                             ?></td>
-                            <td><?php echo bakery_sales_leads_h($zoneLabel); ?></td>
-                            <td><?php echo bakery_sales_leads_h((string)($item['next_action'] ?? '')); ?></td>
-                            <td><?php echo bakery_sales_leads_h((string)($item['next_action_date'] ?? '')); ?></td>
-                            <td><?php
+                            <td data-label="<?php echo bakery_sales_leads_h(bakery_t('leads.field_zone')); ?>"><?php echo bakery_sales_leads_h($zoneLabel); ?></td>
+                            <td class="sales-leads-cell-wide" data-label="<?php echo bakery_sales_leads_h(bakery_t('leads.field_next_action')); ?>"><?php echo bakery_sales_leads_h((string)($item['next_action'] ?? '')); ?></td>
+                            <td data-label="<?php echo bakery_sales_leads_h(bakery_t('leads.field_next_action_date')); ?>"><?php echo bakery_sales_leads_h($leadsShortDate($item['next_action_date'] ?? '')); ?></td>
+                            <td class="sales-leads-cell-low" data-label="<?php echo bakery_sales_leads_h(bakery_t('sales_board.last_touched')); ?>"><?php
                                 $lastTouch = $lastTouches[(int)$item['id']] ?? '';
-                                echo bakery_sales_leads_h($lastTouch !== '' ? $lastTouch : bakery_t('sales_board.never_touched'));
+                                echo bakery_sales_leads_h($lastTouch !== '' ? $leadsShortDate($lastTouch) : bakery_t('sales_board.never_touched'));
                             ?></td>
-                            <td><?php echo bakery_sales_leads_h((string)($item['fit_score'] ?? '')); ?></td>
+                            <td class="sales-leads-cell-low" data-label="<?php echo bakery_sales_leads_h(bakery_t('leads.field_fit_score')); ?>"><?php echo bakery_sales_leads_h((string)($item['fit_score'] ?? '')); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -1278,6 +1332,37 @@ $exportQuery = http_build_query(array_filter([
     border-bottom: 1px solid var(--sf-border, #e8dcc5);
     vertical-align: top;
 }
+/* Phones: tables fit the screen; the lead list becomes one card per lead (name, ID link, stage, zone, next step). */
+@media (max-width: 720px) {
+    .sales-leads-table { min-width: 0; }
+    .sales-leads-table th,
+    .sales-leads-table td { overflow-wrap: break-word; word-wrap: break-word; }
+    .sales-leads-table--cards,
+    .sales-leads-table--cards tbody { display: block; width: 100%; }
+    .sales-leads-table--cards thead {
+        position: absolute; width: 1px; height: 1px; overflow: hidden;
+        clip: rect(0 0 0 0); white-space: nowrap;
+    }
+    .sales-leads-table--cards tr {
+        display: flex; flex-wrap: wrap; align-items: baseline;
+        padding: 0.5rem 0.25rem; border-bottom: 1px solid var(--sf-border, #e8dcc5);
+    }
+    .sales-leads-table--cards td { display: block; padding: 0.1rem 0.75rem 0.1rem 0; border: 0; min-width: 0; max-width: 100%; }
+    .sales-leads-table--cards td[data-label]::before {
+        content: attr(data-label) ": ";
+        color: var(--sf-text-muted, #5c5346);
+        font-size: 0.85rem;
+    }
+    .sales-leads-table--cards .sales-leads-cell-name { -webkit-box-ordinal-group: 0; order: -2; flex: 1 1 60%; font-weight: 700; }
+    .sales-leads-table--cards .sales-leads-cell-id { -webkit-box-ordinal-group: 1; order: -1; margin-left: auto; padding-right: 0; }
+    .sales-leads-table--cards .sales-leads-cell-id a {
+        display: inline-flex; align-items: center;
+        min-height: 44px; min-height: var(--sf-touch-min, 44px); padding: 0 0.5rem;
+    }
+    .sales-leads-table--cards .sales-leads-cell-wide { flex: 1 1 100%; }
+    .sales-leads-table--cards .sales-leads-cell-low,
+    .sales-leads-table--cards td:empty { display: none; }
+}
 .sales-board,
 .sales-cleanup {
     margin: 0.75rem 0 1.25rem;
@@ -1309,5 +1394,19 @@ $exportQuery = http_build_query(array_filter([
     min-height: 44px;
 }
 .sales-board-kinds { color: #5c5346; font-size: 0.9rem; }
+/* Stage links and call-next names are tap targets on a phone: 44px tall, stage links as wrapping chips. */
+.sales-board-funnel { display: flex; flex-wrap: wrap; gap: 0.4rem 0.75rem; list-style: none; padding-left: 0; }
+.sales-board-funnel li { display: inline-flex; align-items: center; gap: 0.35rem; }
+.sales-board-funnel a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 0.8rem;
+    border: 1px solid var(--sf-border, #e8dcc5);
+    border-radius: 999px;
+    background: #fff;
+}
+.sales-board-call li { margin: 0.1rem 0; }
+.sales-board-call a { display: inline-flex; align-items: center; min-height: 44px; }
 </style>
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

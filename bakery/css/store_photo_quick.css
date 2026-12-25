@@ -26,7 +26,12 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.sf-quick-photo-fab:hover,
+.sf-quick-photo-fab:hover {
+  background: #115832;
+  outline: 2px solid #f3d8a1;
+  outline-offset: 2px;
+}
+
 .sf-quick-photo-fab:focus-visible {
   background: #115832;
   outline: 2px solid #f3d8a1;
@@ -46,10 +51,43 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   display: none !important;
 }
 
+/* Pages with their own Photo buttons hide the floating one (store_photo_quick.php
+   adds --page-off on driver.php and driver_stops.php and wherever the driver
+   bar shows, which has More > Store photo; driver.php also marks its
+   body). Any page can hide it with body.sf-photo-fab-hidden, or with
+   BakeryQuickStorePhoto.setFabHidden(true). The sheet still opens from
+   [data-open-store-photo] buttons and More > Store photo. */
+.sf-quick-photo-fab.sf-quick-photo-fab--page-off,
+body.driver-workflow-page .sf-quick-photo-fab,
+body.sf-photo-fab-hidden .sf-quick-photo-fab,
+body.sf-photo-fab-covered .sf-quick-photo-fab,
+body.sf-photo-fab-typing .sf-quick-photo-fab {
+  display: none !important;
+}
+
+/* Room at the end of the page so the last row can scroll above the button.
+   store_photo_quick.js adds it only while the button sits at the bottom. */
+.sf-quick-photo-fab-spacer {
+  display: none;
+  height: 64px;
+}
+
+body.sf-photo-fab-bottom .sf-quick-photo-fab-spacer {
+  display: block;
+}
+
+/* On a phone the button sits at the bottom right, under the thumb and off the
+   page headings, banners and toggles at the top. store_photo_quick.js lifts it
+   above any bar fixed to the bottom (the staff bar, a save bar) and reads
+   --sf-photo-fab-place to know it is down here. A page can add its own lift
+   with BakeryQuickStorePhoto.setFabLift(px). */
 @media (max-width: 768px) {
   .sf-quick-photo-fab {
-    top: max(8px, env(safe-area-inset-top, 8px));
-    right: 10px;
+    --sf-photo-fab-place: bottom;
+    top: auto;
+    right: 12px;
+    bottom: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     padding: 8px 13px;
     font-size: 0.86rem;
   }
@@ -58,14 +96,83 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   body.workspace-ops .sf-quick-photo-fab {
     z-index: 1105;
   }
+
+  /* A round camera button: less of the page under it than the labelled pill.
+     The name stays for screen readers (aria-label) and in the span below. */
+  .sf-quick-photo-fab {
+    width: 48px;
+    height: 48px;
+    min-height: 48px;
+    padding: 0;
+    border-radius: 50%;
+  }
+
+  .sf-quick-photo-fab > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .sf-quick-photo-fab__icon {
+    width: 22px;
+    height: 22px;
+    flex-basis: 22px;
+  }
+
+  /* A manager's bottom bar has More > Store photo, and the round button sat on
+     its rows and links, so phones use that (like the driver bar). */
+  body.workspace-manager .sf-quick-photo-fab {
+    display: none !important;
+  }
+
+  /* An admin phone has no Store photo in its Menu, and the floating button sat
+     on row links. store_photo_quick.js moves it into the room at the end of the
+     page (body.sf-photo-fab-inline): a labelled button after the last row, with
+     nothing under it. */
+  body.sf-photo-fab-inline .sf-quick-photo-fab-spacer {
+    display: flex;
+    justify-content: flex-end;
+    height: auto;
+    padding: 12px 12px 16px;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  body.sf-photo-fab-inline .sf-quick-photo-fab-spacer .sf-quick-photo-fab {
+    position: static;
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    min-height: var(--sf-touch-min, 44px);
+    padding: 8px 16px;
+    border-radius: 999px;
+    box-shadow: none;
+    white-space: normal;
+    text-align: left;
+  }
+
+  body.sf-photo-fab-inline .sf-quick-photo-fab-spacer .sf-quick-photo-fab > span {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+  }
 }
 
-/* Under 1181px the ops bar is one row, with Menu at its right end. Sit just
-   below the bar (nav_menus.js keeps --sf-nav-bottom current while a Staging
-   or Local banner scrolls away), never on top of Menu or the alerts bell. */
+/* Under 1181px the ops bar is one row, with Menu at its right end. Sitting
+   just below it put the button over page titles and first cards, so a tablet
+   uses the bottom right too. */
 @media (max-width: 1180px) {
   body.workspace-ops .sf-quick-photo-fab {
-    top: calc(var(--sf-nav-bottom, 62px) + 8px);
+    --sf-photo-fab-place: bottom;
+    top: auto;
+    right: 12px;
+    bottom: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -79,6 +186,7 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
 
 @media print {
   .sf-quick-photo-fab,
+  .sf-quick-photo-fab-spacer,
   .sf-qp-modal {
     display: none !important;
   }
@@ -88,8 +196,19 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   display: none !important;
 }
 
+/* The sheet's own display rules (flex, grid, inline-flex) beat the browser's
+   [hidden] rule, so the empty preview, Retry / Another / Done and the store
+   list showed before any photo. Keep hidden parts hidden. */
+.sf-qp-modal [hidden] {
+  display: none !important;
+}
+
 .sf-qp-modal {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 1350;
   display: flex;
@@ -109,6 +228,7 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
 .sf-qp-sheet {
   width: 100%;
   max-width: 520px;
+  max-height: min(94vh, 760px);
   max-height: min(94svh, 760px);
   display: flex;
   flex-direction: column;
@@ -263,7 +383,10 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   box-shadow: 0 6px 18px rgba(21, 108, 62, 0.24);
 }
 
-.sf-qp-btn--primary:hover,
+.sf-qp-btn--primary:hover {
+  background: #115832;
+}
+
 .sf-qp-btn--primary:focus-visible {
   background: #115832;
 }
@@ -385,6 +508,7 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: 42vh;
   max-height: 42svh;
   overflow-y: auto;
   padding-right: 2px;
@@ -417,7 +541,11 @@ body.bakery-nav-drawer-open .sf-quick-photo-fab {
   cursor: pointer;
 }
 
-.sf-qp-store-row:hover,
+.sf-qp-store-row:hover {
+  border-color: #156c3e;
+  background: #f3fbf6;
+}
+
 .sf-qp-store-row:focus-visible {
   border-color: #156c3e;
   background: #f3fbf6;

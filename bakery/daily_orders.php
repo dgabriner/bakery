@@ -346,6 +346,22 @@ $summary = $demandSummaryAll['summary'];
             <button type="button" class="btn btn-secondary" onclick="showDatePicker()">
                 <?= htmlspecialchars(bakery_t('ux.daily_orders.change_date')) ?>
             </button>
+            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('standing_orders_manager.php')): ?>
+            <a class="btn btn-outline" href="standing_orders_manager.php"><?= htmlspecialchars(bakery_t('ux.daily_orders.edit_standing')) ?></a>
+            <?php endif; ?>
+            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('special_orders.php')): ?>
+            <a class="btn btn-outline" href="special_orders.php?date=<?= htmlspecialchars(rawurlencode($selectedDate)) ?>"><?= htmlspecialchars(bakery_t('special_order.open_page')) ?></a>
+            <?php endif; ?>
+            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('pan_dulce_quantities.php')): ?>
+            <a class="btn btn-outline" href="pan_dulce_quantities.php"><?= htmlspecialchars(bakery_t('nav.item.pan_dulce_quantities')) ?></a>
+            <?php endif; ?>
+            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('production.php')): ?>
+            <a class="btn btn-outline" href="production.php?date=<?= urlencode($selectedDate) ?>"><?= htmlspecialchars(bakery_t('page.production_baker')) ?></a>
+            <?php endif; ?>
+            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('driver_assignment.php')): ?>
+            <a class="btn btn-outline" href="driver_assignment.php?date=<?= urlencode($selectedDate) ?>"><?= htmlspecialchars(bakery_t('page.driver_assignment')) ?></a>
+            <?php endif; ?>
+            <?php /* Destructive actions last, away from Change Date (thumb reach on phones). */ ?>
             <button type="button" class="btn btn-danger" onclick="clearSelectedDay()">
                 <?= htmlspecialchars(bakery_t('ux.daily_orders.clear_day')) ?>
             </button>
@@ -354,11 +370,6 @@ $summary = $demandSummaryAll['summary'];
                     <?= htmlspecialchars(bakery_t('daily_orders.skip_unassigned')) ?>
                 </button>
             <?php endif; ?>
-            <a class="btn btn-outline" href="standing_orders_manager.php"><?= htmlspecialchars(bakery_t('ux.daily_orders.edit_standing')) ?></a>
-            <a class="btn btn-outline" href="special_orders.php?date=<?= htmlspecialchars(rawurlencode($selectedDate)) ?>"><?= htmlspecialchars(bakery_t('special_order.open_page')) ?></a>
-            <a class="btn btn-outline" href="pan_dulce_quantities.php"><?= htmlspecialchars(bakery_t('nav.item.pan_dulce_quantities')) ?></a>
-            <a class="btn btn-outline" href="production.php?date=<?= urlencode($selectedDate) ?>"><?= htmlspecialchars(bakery_t('page.production_baker')) ?></a>
-            <a class="btn btn-outline" href="driver_assignment.php?date=<?= urlencode($selectedDate) ?>"><?= htmlspecialchars(bakery_t('page.driver_assignment')) ?></a>
         </div>
         <p id="dailyOrdersSkipNote" class="modal-note" hidden></p>
     </div>
@@ -426,22 +437,22 @@ $summary = $demandSummaryAll['summary'];
         <?php endif; ?>
         <?php if ($viewMode !== 'visit'): ?>
         <fieldset class="filter-group group-by-options">
-            <legend>Group dated orders by</legend>
-            <label><input type="radio" name="group_by" value="driver" <?= $groupBy === 'driver' ? 'checked' : '' ?>> Driver route</label>
-            <label><input type="radio" name="group_by" value="zone" <?= $groupBy === 'zone' ? 'checked' : '' ?>> Zone</label>
+            <legend><?= htmlspecialchars(bakery_t('daily_orders.group_by_legend')) ?></legend>
+            <label><input type="radio" name="group_by" value="driver" <?= $groupBy === 'driver' ? 'checked' : '' ?>> <?= htmlspecialchars(bakery_t('daily_orders.group_by_driver')) ?></label>
+            <label><input type="radio" name="group_by" value="zone" <?= $groupBy === 'zone' ? 'checked' : '' ?>> <?= htmlspecialchars(bakery_t('daily_orders.group_by_zone')) ?></label>
         </fieldset>
         <div class="filter-group">
-            <label for="review">Demand focus</label>
+            <label for="review"><?= htmlspecialchars(bakery_t('daily_orders.demand_focus')) ?></label>
             <select id="review" name="review">
-                <option value="differences" <?= $reviewFilter === 'differences' ? 'selected' : '' ?>>Differences only</option>
-                <option value="missing" <?= $reviewFilter === 'missing' ? 'selected' : '' ?>>No dated order yet</option>
-                <option value="changed" <?= $reviewFilter === 'changed' ? 'selected' : '' ?>>Changed quantities</option>
-                <option value="one_off" <?= $reviewFilter === 'one_off' ? 'selected' : '' ?>>Added for this date</option>
+                <option value="differences" <?= $reviewFilter === 'differences' ? 'selected' : '' ?>><?= htmlspecialchars(bakery_t('daily_orders.review_differences')) ?></option>
+                <option value="missing" <?= $reviewFilter === 'missing' ? 'selected' : '' ?>><?= htmlspecialchars(bakery_t('daily_orders.review_missing')) ?></option>
+                <option value="changed" <?= $reviewFilter === 'changed' ? 'selected' : '' ?>><?= htmlspecialchars(bakery_t('daily_orders.review_changed')) ?></option>
+                <option value="one_off" <?= $reviewFilter === 'one_off' ? 'selected' : '' ?>><?= htmlspecialchars(bakery_t('daily_orders.review_one_off')) ?></option>
                 <option value="empty" <?= $reviewFilter === 'empty' ? 'selected' : '' ?>><?= htmlspecialchars(bakery_t('demand.empty_daily_label')) ?></option>
                 <option value="routed_zero" <?= $reviewFilter === 'routed_zero' ? 'selected' : '' ?>><?= htmlspecialchars(bakery_t('demand.review_routed_zero')) ?></option>
-                <option value="paused" <?= $reviewFilter === 'paused' ? 'selected' : '' ?>>Paused this week</option>
-                <option value="matches" <?= $reviewFilter === 'matches' ? 'selected' : '' ?>>Matches standing</option>
-                <option value="all" <?= $reviewFilter === 'all' ? 'selected' : '' ?>>All customers</option>
+                <option value="paused" <?= $reviewFilter === 'paused' ? 'selected' : '' ?>><?= htmlspecialchars(bakery_t('daily_orders.review_paused')) ?></option>
+                <option value="matches" <?= $reviewFilter === 'matches' ? 'selected' : '' ?>><?= htmlspecialchars(bakery_t('daily_orders.review_matches')) ?></option>
+                <option value="all" <?= $reviewFilter === 'all' ? 'selected' : '' ?>><?= htmlspecialchars(bakery_t('daily_orders.review_all')) ?></option>
             </select>
         </div>
         <?php else: ?>
@@ -463,14 +474,14 @@ $summary = $demandSummaryAll['summary'];
         </div>
         <?php endif; ?>
         <div class="filter-group">
-            <label for="customer">Customer</label>
-            <input type="search" id="customer" name="customer" value="<?= htmlspecialchars($customerSearch) ?>" placeholder="Search name" enterkeyhint="search" autocomplete="off">
+            <label for="customer"><?= htmlspecialchars(bakery_t('daily_orders.customer')) ?></label>
+            <input type="search" id="customer" name="customer" value="<?= htmlspecialchars($customerSearch) ?>" placeholder="<?= htmlspecialchars(bakery_t('daily_orders.search_name')) ?>" enterkeyhint="search" autocomplete="off">
         </div>
         <?php if ($viewMode !== 'visit'): ?>
         <div class="filter-group">
-            <label for="product_id">Product</label>
+            <label for="product_id"><?= htmlspecialchars(bakery_t('daily_orders.filter_product')) ?></label>
             <select id="product_id" name="product_id">
-                <option value="">All products</option>
+                <option value=""><?= htmlspecialchars(bakery_t('daily_orders.all_products')) ?></option>
                 <?php foreach ($products as $product): ?>
                     <option value="<?= (int)$product['id'] ?>" <?= $selectedProductId === (int)$product['id'] ? 'selected' : '' ?>>
                         <?= htmlspecialchars($product['name']) ?>
@@ -480,24 +491,24 @@ $summary = $demandSummaryAll['summary'];
         </div>
         <?php endif; ?>
         <div class="filter-group">
-            <label for="driver_id">Driver route</label>
+            <label for="driver_id"><?= htmlspecialchars(bakery_t('daily_orders.group_by_driver')) ?></label>
             <select id="driver_id" name="driver_id">
-                <option value="">All driver routes</option>
+                <option value=""><?= htmlspecialchars(bakery_t('daily_orders.all_driver_routes')) ?></option>
                 <?php foreach ($drivers as $driver): ?>
                     <option value="<?= (int)$driver['id'] ?>" <?= $selectedDriverId === (int)$driver['id'] ? 'selected' : '' ?>><?= htmlspecialchars($driver['name']) ?></option>
                 <?php endforeach; ?>
             </select>
         </div>
         <div class="filter-group">
-            <label for="zone">Zone</label>
+            <label for="zone"><?= htmlspecialchars(bakery_t('daily_orders.group_by_zone')) ?></label>
             <select id="zone" name="zone">
-                <option value="">All zones</option>
+                <option value=""><?= htmlspecialchars(bakery_t('daily_orders.all_zones')) ?></option>
                 <?php foreach ($zones as $zone): ?>
                     <option value="<?= htmlspecialchars($zone) ?>" <?= $selectedZone === $zone ? 'selected' : '' ?>><?= htmlspecialchars($zone) ?></option>
                 <?php endforeach; ?>
             </select>
         </div>
-        <button type="submit" class="btn btn-primary">Apply Filters</button>
+        <button type="submit" class="btn btn-primary"><?= htmlspecialchars(bakery_t('daily_orders.apply_filters')) ?></button>
         <?php
             $visitFiltersDirty = $viewMode === 'visit' && $visitFilter !== 'deviations';
             $reviewFiltersDirty = $viewMode !== 'visit' && $reviewFilter !== 'differences';
@@ -508,7 +519,7 @@ $summary = $demandSummaryAll['summary'];
                 'view' => $viewMode,
                 'review' => 'differences',
                 'visit' => $viewMode === 'visit' ? 'deviations' : $visitFilter,
-            ])) ?>" class="btn btn-outline">Clear Filters</a>
+            ])) ?>" class="btn btn-outline"><?= htmlspecialchars(bakery_t('daily_orders.clear_filters')) ?></a>
         <?php endif; ?>
     </form>
 
@@ -580,9 +591,15 @@ $summary = $demandSummaryAll['summary'];
         </div>
 
         <p class="visit-board-actions">
+            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('driver_assignment.php')): ?>
             <a class="btn btn-primary" href="driver_assignment.php?date=<?= urlencode($selectedDate) ?>"><?= htmlspecialchars(bakery_t('daily_orders.visit_open_today_route')) ?></a>
+            <?php endif; ?>
+            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('driver_assignment.php')): ?>
             <a class="btn btn-outline" href="driver_assignment.php?date=<?= urlencode($visitCompare['prior_date']) ?>"><?= htmlspecialchars(bakery_t('daily_orders.visit_open_prior_route')) ?></a>
+            <?php endif; ?>
+            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('standing_routes.php')): ?>
             <a class="btn btn-outline" href="standing_routes.php"><?= htmlspecialchars(bakery_t('daily_orders.visit_open_standing_routes')) ?></a>
+            <?php endif; ?>
         </p>
 
         <?php if (empty($visitDrivers)): ?>
@@ -603,7 +620,9 @@ $summary = $demandSummaryAll['summary'];
                             </p>
                         </div>
                         <?php if ((int)$vg['driver_id'] > 0): ?>
+                            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('driver_assignment.php')): ?>
                             <a class="btn btn-small btn-primary" href="driver_assignment.php?date=<?= urlencode($selectedDate) ?>&driver_id=<?= (int)$vg['driver_id'] ?>"><?= htmlspecialchars(bakery_t('daily_orders.visit_open_today_route')) ?></a>
+                            <?php endif; ?>
                         <?php endif; ?>
                     </div>
                     <div class="visit-route-scan">
@@ -640,6 +659,7 @@ $summary = $demandSummaryAll['summary'];
                     <?php if (empty($vg['stops'])): ?>
                         <p class="visit-no-look"><?= htmlspecialchars(bakery_t('daily_orders.visit_no_look')) ?></p>
                     <?php else: ?>
+                    <div class="review-table-scroll">
                     <table class="items-table compact-table visit-route-table">
                         <thead>
                             <tr>
@@ -694,6 +714,7 @@ $summary = $demandSummaryAll['summary'];
                             <?php endforeach; ?>
                         </tbody>
                     </table>
+                    </div>
                     <?php endif; ?>
                 </section>
             <?php endforeach; ?>
@@ -702,55 +723,63 @@ $summary = $demandSummaryAll['summary'];
     <?php endif; ?>
 
     <?php if ($viewMode !== 'visit'): ?>
+    <?php
+        $reviewFocusKeys = [
+            'differences' => 'daily_orders.review_differences',
+            'missing' => 'daily_orders.review_missing',
+            'changed' => 'daily_orders.review_changed',
+            'one_off' => 'daily_orders.review_one_off',
+            'empty' => 'demand.empty_daily_label',
+            'routed_zero' => 'demand.review_routed_zero',
+            'paused' => 'daily_orders.review_paused',
+            'matches' => 'daily_orders.review_matches',
+            'all' => 'daily_orders.review_all',
+        ];
+        $reviewFocusLabel = isset($reviewFocusKeys[$reviewFilter]) ? bakery_t($reviewFocusKeys[$reviewFilter]) : str_replace('_', ' ', (string)$reviewFilter);
+    ?>
     <!-- Demand Review -->
     <section class="demand-review" id="demand-review">
         <div class="demand-review-header">
-            <h2>Selected-date demand review</h2>
-            <p>
-                Compare <strong>standing forecast</strong> (recurring <?= htmlspecialchars($dayName) ?> demand)
-                with <strong>dated daily orders</strong> for this delivery date.
-                Production and delivery use dated orders when they exist.
-            </p>
+            <h2><?= htmlspecialchars(bakery_t('daily_orders.review_title')) ?></h2>
+            <p><?= htmlspecialchars(bakery_t('daily_orders.review_intro', ['day' => $dayName])) ?></p>
         </div>
 
         <div class="demand-summary-grid">
             <div class="demand-stat">
-                <span class="demand-stat-label">Expected from standing</span>
+                <span class="demand-stat-label"><?= htmlspecialchars(bakery_t('daily_orders.stat_expected')) ?></span>
                 <span class="demand-stat-value"><?= (int)$summary['expected_customers'] ?></span>
-                <span class="demand-stat-sub"><?= (int)$summary['standing_units'] ?> units</span>
+                <span class="demand-stat-sub"><?= htmlspecialchars(bakery_t_count('daily_orders.stat_units_one', 'daily_orders.stat_units_many', (int)$summary['standing_units'])) ?></span>
             </div>
             <div class="demand-stat">
-                <span class="demand-stat-label">Customers with dated orders</span>
+                <span class="demand-stat-label"><?= htmlspecialchars(bakery_t('daily_orders.stat_with_dated')) ?></span>
                 <span class="demand-stat-value"><?= (int)$summary['customers_with_daily'] ?></span>
-                <span class="demand-stat-sub"><?= (int)$summary['daily_units'] ?> units</span>
+                <span class="demand-stat-sub"><?= htmlspecialchars(bakery_t_count('daily_orders.stat_units_one', 'daily_orders.stat_units_many', (int)$summary['daily_units'])) ?></span>
             </div>
             <div class="demand-stat <?= (int)$summary['missing_daily'] > 0 ? 'is-alert' : '' ?>">
-                <span class="demand-stat-label">No dated order yet</span>
+                <span class="demand-stat-label"><?= htmlspecialchars(bakery_t('daily_orders.review_missing')) ?></span>
                 <span class="demand-stat-value"><?= (int)$summary['missing_daily'] ?></span>
-                <span class="demand-stat-sub">Standing exists; daily row missing</span>
+                <span class="demand-stat-sub"><?= htmlspecialchars(bakery_t('daily_orders.stat_missing_sub')) ?></span>
             </div>
             <div class="demand-stat <?= (int)$summary['changed'] > 0 ? 'is-warn' : '' ?>">
-                <span class="demand-stat-label">Changed for this date</span>
+                <span class="demand-stat-label"><?= htmlspecialchars(bakery_t('daily_orders.stat_changed')) ?></span>
                 <span class="demand-stat-value"><?= (int)$summary['changed'] ?></span>
-                <span class="demand-stat-sub">Quantities differ from standing</span>
+                <span class="demand-stat-sub"><?= htmlspecialchars(bakery_t('daily_orders.stat_changed_sub')) ?></span>
             </div>
             <div class="demand-stat">
-                <span class="demand-stat-label">Added for this date</span>
+                <span class="demand-stat-label"><?= htmlspecialchars(bakery_t('daily_orders.review_one_off')) ?></span>
                 <span class="demand-stat-value"><?= (int)$summary['one_off'] ?></span>
-                <span class="demand-stat-sub">Dated order, no standing</span>
+                <span class="demand-stat-sub"><?= htmlspecialchars(bakery_t('daily_orders.stat_one_off_sub')) ?></span>
             </div>
             <div class="demand-stat">
-                <span class="demand-stat-label">Unit delta (daily − standing)</span>
+                <span class="demand-stat-label"><?= htmlspecialchars(bakery_t('daily_orders.stat_delta')) ?></span>
                 <span class="demand-stat-value"><?= ((int)$summary['unit_delta'] > 0 ? '+' : '') . (int)$summary['unit_delta'] ?></span>
-                <span class="demand-stat-sub"><?= (int)$summary['matches'] ?> match · <?= (int)$summary['paused'] ?> paused · <?= (int)$summary['empty_daily'] ?> empty</span>
+                <span class="demand-stat-sub"><?= htmlspecialchars(bakery_t('daily_orders.stat_delta_sub', ['matches' => (int)$summary['matches'], 'paused' => (int)$summary['paused'], 'empty' => (int)$summary['empty_daily']])) ?></span>
             </div>
         </div>
 
         <?php if ((int)$demandSummaryAll['advanced_status_count'] > 0): ?>
             <div class="demand-ops-warning">
-                <?= (int)$demandSummaryAll['advanced_status_count'] ?> dated order(s) on this date already look progressed
-                (in production, ready, out for delivery, delivered, or invoiced).
- Quantity edits affect operational demand. Confirm with production/delivery before changing them.
+                <?= htmlspecialchars(bakery_t_count('daily_orders.progressed_warning_one', 'daily_orders.progressed_warning_many', (int)$demandSummaryAll['advanced_status_count'])) ?>
             </div>
         <?php endif; ?>
 
@@ -764,14 +793,15 @@ $summary = $demandSummaryAll['summary'];
         ?>
         <?php if (!empty($productDiffs)): ?>
             <div class="product-diff-panel">
-                <h3>Product totals that differ</h3>
+                <h3><?= htmlspecialchars(bakery_t('daily_orders.product_diff_title')) ?></h3>
+                <div class="review-table-scroll">
                 <table class="items-table compact-table">
                     <thead>
                         <tr>
-                            <th>Product</th>
-                            <th>Standing</th>
-                            <th>Dated</th>
-                            <th>Delta</th>
+                            <th><?= htmlspecialchars(bakery_t('daily_orders.filter_product')) ?></th>
+                            <th><?= htmlspecialchars(bakery_t('daily_orders.col_standing')) ?></th>
+                            <th><?= htmlspecialchars(bakery_t('daily_orders.col_dated')) ?></th>
+                            <th><?= htmlspecialchars(bakery_t('daily_orders.col_delta')) ?></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -788,32 +818,37 @@ $summary = $demandSummaryAll['summary'];
                         <?php endforeach; ?>
                     </tbody>
                 </table>
+                </div>
                 <?php if (count($productDiffs) > 20): ?>
-                    <p class="modal-note">Showing top 20 product differences.</p>
+                    <p class="modal-note"><?= htmlspecialchars(bakery_t('daily_orders.product_diff_top20')) ?></p>
                 <?php endif; ?>
             </div>
         <?php endif; ?>
 
         <div class="review-customer-list">
             <h3>
-                Customer demand
-                <span>(<?= count($demandReviewCustomers) ?> shown · focus: <?= htmlspecialchars(str_replace('_', ' ', $reviewFilter)) ?>)</span>
+                <?= htmlspecialchars(bakery_t('daily_orders.customer_demand')) ?>
+                <span><?= htmlspecialchars(bakery_t('daily_orders.customer_demand_summary', ['count' => count($demandReviewCustomers), 'focus' => $reviewFocusLabel])) ?></span>
             </h3>
 
             <?php if (empty($demandReviewCustomers)): ?>
                 <div class="empty-state compact-empty">
-                    <h3>No customers match this demand focus</h3>
+                    <h3><?= htmlspecialchars(bakery_t('daily_orders.review_empty_title')) ?></h3>
                     <p>
                         <?php if ($reviewFilter === 'differences' && (int)$summary['expected_customers'] + (int)$summary['customers_with_daily'] > 0): ?>
-                            All visible customers match standing for this date. Switch focus to “All customers” or “Matches standing” to browse them.
+                            <?= htmlspecialchars(bakery_t('daily_orders.review_empty_all_match')) ?>
                         <?php elseif ((int)$summary['expected_customers'] === 0 && (int)$summary['customers_with_daily'] === 0): ?>
-                            No standing forecast and no dated orders for this date yet.
+                            <?= htmlspecialchars(bakery_t('daily_orders.review_empty_nothing')) ?>
                         <?php else: ?>
-                            Try a broader demand focus or clear filters.
+                            <?= htmlspecialchars(bakery_t('daily_orders.review_empty_broader')) ?>
                         <?php endif; ?>
                     </p>
                 </div>
             <?php else: ?>
+                <?php
+                $reviewDatedObj = DateTime::createFromFormat('!Y-m-d', (string)$selectedDate);
+                $reviewDatedLabel = $reviewDatedObj ? bakery_localized_date_label($reviewDatedObj) : (string)$selectedDate;
+                ?>
                 <?php foreach ($demandReviewCustomers as $rc): ?>
                     <article class="review-card state-<?= htmlspecialchars($rc['state']) ?><?= in_array($rc['state'], ['missing_daily', 'empty_daily'], true) ? ' ops-attention-row' : '' ?>" id="customer-<?= (int)$rc['customer_id'] ?>">
                         <div class="review-card-header">
@@ -839,7 +874,14 @@ $summary = $demandSummaryAll['summary'];
                                         · <?= htmlspecialchars($rc['route_driver_name']) ?>
                                     <?php endif; ?>
                                     <?php if (!empty($rc['status'])): ?>
-                                        · status <?= htmlspecialchars(str_replace('_', ' ', $rc['status'])) ?>
+                                        <?php
+                                        $rcStatusKey = 'customer_record.order_status_' . (string)$rc['status'];
+                                        $rcStatusLabel = bakery_t($rcStatusKey);
+                                        if ($rcStatusLabel === $rcStatusKey) {
+                                            $rcStatusLabel = str_replace('_', ' ', (string)$rc['status']);
+                                        }
+                                        ?>
+                                        · <?= htmlspecialchars(bakery_t('daily_orders.review_status', ['status' => $rcStatusLabel])) ?>
                                     <?php endif; ?>
                                 </p>
                             </div>
@@ -848,21 +890,22 @@ $summary = $demandSummaryAll['summary'];
                                     <?= htmlspecialchars(bakery_demand_review_state_label($rc['state'])) ?>
                                 </span>
                                 <?php if (!empty($rc['paused'])): ?>
-                                    <span class="state-badge state-paused">Paused week</span>
+                                    <span class="state-badge state-paused"><?= htmlspecialchars(bakery_t('daily_orders.visit_chip_paused')) ?></span>
                                 <?php endif; ?>
                                 <?php if (!empty($rc['is_advanced'])): ?>
-                                    <span class="state-badge state-advanced">In ops pipeline</span>
+                                    <span class="state-badge state-advanced"><?= htmlspecialchars(bakery_t('daily_orders.review_in_pipeline')) ?></span>
                                 <?php endif; ?>
                             </div>
                         </div>
 
+                        <div class="review-table-scroll">
                         <table class="items-table compact-table">
                             <thead>
                                 <tr>
-                                    <th>Product</th>
-                                    <th>Standing (<?= htmlspecialchars($dayName) ?>)</th>
-                                    <th>Dated (<?= htmlspecialchars(date('M j', strtotime($selectedDate))) ?>)</th>
-                                    <th>Note</th>
+                                    <th><?= htmlspecialchars(bakery_t('daily_orders.filter_product')) ?></th>
+                                    <th><?= htmlspecialchars(bakery_t('daily_orders.col_standing')) ?> (<?= htmlspecialchars($dayName) ?>)</th>
+                                    <th><?= htmlspecialchars(bakery_t('daily_orders.col_dated')) ?> (<?= htmlspecialchars($reviewDatedLabel) ?>)</th>
+                                    <th><?= htmlspecialchars(bakery_t('delivery_review.col_note')) ?></th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -877,22 +920,22 @@ $summary = $demandSummaryAll['summary'];
                                 if (empty($lines)):
                                 ?>
                                     <tr>
-                                        <td colspan="4">No product lines for this customer under the current filters.</td>
+                                        <td colspan="4"><?= htmlspecialchars(bakery_t('daily_orders.review_no_lines')) ?></td>
                                     </tr>
                                 <?php else: ?>
                                     <?php foreach ($lines as $line): ?>
                                         <?php
                                         $s = $line['standing_qty'];
                                         $d = $line['daily_qty'];
-                                        $note = 'Matches';
+                                        $note = bakery_t('daily_orders.review_note_matches');
                                         if ($s !== null && $d === null) {
-                                            $note = 'On standing only';
+                                            $note = bakery_t('daily_orders.review_note_standing_only');
                                         } elseif ($s !== null && $d !== null && (int)$d === 0 && (int)$s > 0) {
                                             $note = bakery_t('ux.daily_orders.removed_one_day');
                                         } elseif ($s === null && $d !== null) {
-                                            $note = 'Dated only (this date)';
+                                            $note = bakery_t('daily_orders.review_note_dated_only');
                                         } elseif ($s !== null && $d !== null && (int)$s !== (int)$d) {
-                                            $note = 'Changed for this date';
+                                            $note = bakery_t('daily_orders.review_note_changed');
                                         } elseif ($s === null && $d === null) {
                                             $note = '-';
                                         }
@@ -903,14 +946,14 @@ $summary = $demandSummaryAll['summary'];
                                                 <?php if ($s === null): ?>
  <span class="muted">-</span>
                                                 <?php else: ?>
-                                                    <span class="qty-standing" title="From standing_orders (recurring)"><?= (int)$s ?></span>
+                                                    <span class="qty-standing"><?= (int)$s ?></span>
                                                 <?php endif; ?>
                                             </td>
                                             <td>
                                                 <?php if ($d === null): ?>
  <span class="muted">-</span>
                                                 <?php else: ?>
-                                                    <span class="qty-daily"<?php if (!empty($rc['daily_order_id'])): ?> data-review-order="<?= (int)$rc['daily_order_id'] ?>" data-review-product="<?= (int)$line['product_id'] ?>"<?php endif; ?> title="From daily_order_items for <?= htmlspecialchars($selectedDate) ?>"><?= (int)$d ?></span>
+                                                    <span class="qty-daily"<?php if (!empty($rc['daily_order_id'])): ?> data-review-order="<?= (int)$rc['daily_order_id'] ?>" data-review-product="<?= (int)$line['product_id'] ?>"<?php endif; ?>><?= (int)$d ?></span>
                                                 <?php endif; ?>
                                             </td>
                                             <td><?= htmlspecialchars($note) ?></td>
@@ -919,6 +962,7 @@ $summary = $demandSummaryAll['summary'];
                                 <?php endif; ?>
                             </tbody>
                         </table>
+                        </div>
 
                         <div class="review-card-actions">
                             <?php if (!empty($rc['daily_order_id'])): ?>
@@ -945,19 +989,21 @@ $summary = $demandSummaryAll['summary'];
                                 <?php endif; ?>
                                 <a class="btn btn-small btn-primary"
                                    href="<?= htmlspecialchars(daily_orders_filter_url($selectedDate, $selectedDriverId, $selectedZone, $groupBy, array_merge($filterExtra, ['view' => 'edit', 'review' => 'all']))) ?>#order-<?= (int)$rc['daily_order_id'] ?>">
-                                    Edit dated order
+                                    <?= htmlspecialchars(bakery_t('driver_assignment.edit_dated_order')) ?>
                                 </a>
                                 <?php if ($rc['state'] === 'empty_daily' && $reviewLockLevel !== 'invoiced'): ?>
                                     <button type="button"
                                             class="btn btn-small btn-outline-danger"
                                             onclick="removeDatedOrder(<?= (int)$rc['daily_order_id'] ?>, <?= bakery_json_for_attr($rc['customer_name']) ?>, false, <?= $reviewLockLevel === 'delivered' ? 'true' : 'false' ?>)">
-                                        Remove dated order
+                                        <?= htmlspecialchars(bakery_t('daily_orders.remove_dated_order')) ?>
                                     </button>
                                 <?php endif; ?>
                             <?php elseif ($rc['state'] === 'missing_daily'): ?>
                                 <span class="review-hint"><?= htmlspecialchars(bakery_t('ux.daily_orders.missing_hint')) ?></span>
                             <?php endif; ?>
-                            <a class="btn btn-small btn-outline" href="standing_orders_manager.php">Standing forecast (recurring)</a>
+                            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('standing_orders_manager.php')): ?>
+                            <a class="btn btn-small btn-outline" href="standing_orders_manager.php"><?= htmlspecialchars(bakery_t('ux.daily_orders.edit_standing')) ?></a>
+                            <?php endif; ?>
                         </div>
                     </article>
                 <?php endforeach; ?>
@@ -1249,7 +1295,7 @@ $summary = $demandSummaryAll['summary'];
                                 <button type="button"
                                         class="btn btn-small btn-outline-danger"
                                         onclick="removeDatedOrder(<?= (int)$order['id'] ?>, <?= bakery_json_for_attr($order['customer_name']) ?>, false, <?= $orderDelivered ? 'true' : 'false' ?>)">
-                                    Remove dated order
+                                    <?= htmlspecialchars(bakery_t('daily_orders.remove_dated_order')) ?>
                                 </button>
                                 <?php endif; ?>
                             </div>
@@ -2205,6 +2251,56 @@ $summary = $demandSummaryAll['summary'];
     .add-product-controls .product-select {
         width: 100%;
     }
+}
+
+/* Long translated labels (Spanish "Saltar todas las paradas…") wrap instead of
+   widening the page and the bottom nav past the phone screen. */
+@media (max-width: 720px) {
+    .page-header .button-group .btn {
+        white-space: normal;
+        max-width: 100%;
+        min-width: 0;
+        min-height: 44px;
+        text-align: center;
+        overflow-wrap: break-word;
+    }
+}
+
+/* Demand-review tables scroll inside their card, so long Spanish headers
+   ("Fechado (26 de diciembre)") never make the page pan sideways. */
+.review-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    margin-bottom: 20px;
+}
+.review-table-scroll > .items-table {
+    margin-bottom: 0;
+}
+@media (max-width: 720px) {
+    .review-card {
+        padding: 12px 10px;
+    }
+    .review-table-scroll .compact-table th,
+    .review-table-scroll .compact-table td {
+        padding: 6px 5px;
+        white-space: normal;
+        overflow-wrap: break-word;
+    }
+}
+
+/* Group-by radios: full-height rows that are easy to tap. */
+.group-by-options label {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-right: 14px;
+    cursor: pointer;
+}
+.group-by-options input[type="radio"] {
+    width: 20px;
+    height: 20px;
+    margin: 0 8px 0 0;
 }
 </style>
 

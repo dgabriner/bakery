@@ -42,6 +42,11 @@
     font-size: 0.9rem;
 }
 
+/* Flex drops the space after the arrow, so the arrow carries its own gap. */
+.bd-home-pill__arrow {
+    margin-right: 6px;
+}
+
 .bd-lead,
 .bd-stage-lead,
 .bd-status,
@@ -102,6 +107,21 @@
 .bd-date__human {
     font-size: 0.95rem;
     opacity: 0.95;
+}
+
+.bd-date__when {
+    display: block;
+}
+
+/* With a multi-day cycle the date line is the summary that opens the day chips. */
+.bd-cycle-fold {
+    margin-top: 8px;
+}
+
+.bd-cycle-fold > summary {
+    display: list-item;
+    cursor: pointer;
+    font-weight: 700;
 }
 
 .bd-date input,
@@ -194,29 +214,40 @@
     display: block;
 }
 
+/* The stage tabs sit just below the header card, on the page background. */
 .bd-stages {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
     gap: 8px;
-    margin-top: 12px;
+    margin: 0 0 12px;
 }
 
 .bd-stages__link {
     min-height: 46px;
+    min-width: 0;
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 2px 6px;
+    padding: 4px 6px;
     border-radius: 10px;
+    border: 1px solid rgba(86, 48, 29, 0.22);
     text-decoration: none;
+    text-align: center;
+    line-height: 1.15;
     color: #56301d;
     font-weight: 800;
-    background: rgba(255, 255, 255, 0.88);
+    background: #fff;
+    overflow-wrap: anywhere;
 }
 
+/* The dark inset line keeps the active tab distinct when Samsung Internet or
+   Chrome auto-dark recolours the amber fill. */
 .bd-stages__link.is-active {
     background: #f3b332;
     color: #56301d;
+    box-shadow: inset 0 0 0 3px #56301d;
 }
 
 .bd-stages__badge {
@@ -405,6 +436,14 @@
 .bd-order-banner {
     background: #fff4ec;
     border: 1px solid #f3cdb3;
+    /* These boxes can sit inside the white-text header; keep their text dark. */
+    color: #5a2d12;
+}
+
+.bd-alert a,
+.bd-gap a,
+.bd-order-banner a {
+    color: #5a2d12;
 }
 
 .bd-order-banner summary {
@@ -511,6 +550,26 @@
     align-items: center;
     font-weight: 700;
     cursor: pointer;
+}
+
+/* display:flex hides the native marker; show one so a closed card reads as tappable. */
+.bd-card > summary::before {
+    content: "\25B6";
+    flex: 0 0 auto;
+    margin-right: 8px;
+    font-size: 0.7em;
+}
+
+.bd-card[open] > summary::before {
+    content: "\25BC";
+}
+
+.bd-card > summary {
+    list-style: none;
+}
+
+.bd-card > summary::-webkit-details-marker {
+    display: none;
 }
 
 .bd-batch__head h2,
@@ -772,9 +831,39 @@
     color: #924410;
 }
 
-.bd-output-warn p {
+.bd-output-warn p,
+.bd-output-warn > summary {
     margin: 0 0 8px;
     font-weight: 700;
+}
+
+.bd-output-warn > summary,
+.bd-notes > summary {
+    cursor: pointer;
+}
+
+.bd-output-warn:not([open]) > summary {
+    margin-bottom: 0;
+}
+
+.bd-notes .bd-stage-lead {
+    margin: 6px 0 0;
+}
+
+/* Bake day, delivery and holidays run as one line (it is also the summary
+   that opens the cycle chips, so its marker sits beside the text). */
+.bd-date__human .bd-date__when {
+    display: inline;
+}
+
+.bd-date__human .bd-date__when + .bd-date__when:before {
+    content: " \00b7  ";
+}
+
+.bd-date__human .bd-holiday-row {
+    display: inline-flex;
+    vertical-align: middle;
+    margin: 0 0 0 6px;
 }
 
 .bd-output-warn__actions {
@@ -1082,5 +1171,246 @@
     .bd-prod__actions .bd-confirm-form,
     .bd-prod__actions .bd-btn--done {
         width: 100%;
+    }
+}
+
+/* Phones: get the first batch closer to the top of the screen.
+   The lead repeats the tab names, the date label repeats the delivery line,
+   and the cycle chips scroll sideways inside their own row. */
+@media (max-width: 480px) {
+    .bd-screen {
+        padding-left: 10px;
+        padding-right: 10px;
+    }
+
+    .bd-header {
+        padding: 10px;
+        /* The sticky tab strip below adds its own top padding. */
+        margin-bottom: 2px;
+    }
+
+    /* F21: on a 360x640 phone the header pushed every card below the bottom
+       bar. The title repeats "Mi día" in the bar, so it stays for screen
+       readers only; the date lines run together; the how-to text folds under
+       the status box (see $bdPhoneFold in baker_day.php). */
+    .bd-title {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+    }
+
+    .bd-lead {
+        display: none;
+    }
+
+    .bd-home-pill {
+        font-size: 0.85rem;
+        padding: 0 12px;
+        margin-bottom: 6px;
+    }
+
+    .bd-date {
+        margin-top: 0;
+        gap: 6px;
+    }
+
+    /* A global label margin made the date row 8px taller than its 44px controls. */
+    .bd-date__field {
+        margin: 0;
+    }
+
+    .bd-date__human {
+        font-size: 0.88rem;
+        line-height: 1.35;
+    }
+
+    .bd-date__human .bd-holiday-chip {
+        min-height: 22px;
+        font-size: 0.78rem;
+    }
+
+    .bd-date__label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        border: 0;
+    }
+
+    .bd-date__human {
+        flex: 1 1 100%;
+    }
+
+    .bd-cycle-fold {
+        margin-top: 6px;
+    }
+
+    .bd-cycle {
+        margin-top: 6px;
+        padding-top: 6px;
+        flex-wrap: nowrap;
+    }
+
+    .bd-cycle__kicker {
+        flex: 0 0 auto;
+    }
+
+    .bd-cycle__pills {
+        flex: 1 1 auto;
+        min-width: 0;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 2px;
+    }
+
+    .bd-cycle__pill {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
+
+    /* The Staging / local environment banner (base.css) is sticky at top: 0
+       too and sits above everything, so it would cover the stuck tabs once
+       the page scrolls. On Baker Day phones it stays at the top of the page
+       and scrolls away; the tabs own top: 0. This file only loads here. */
+    .local-env-banner {
+        position: static;
+    }
+
+    /* The bottom bar no longer repeats the stages, so the tabs stay stuck to
+       the top of the screen while the baker scrolls. The solid page colour
+       keeps cards from showing through; the bottom bar is fixed at the
+       bottom on phones, and the banner above no longer sticks, so top: 0
+       is clear. */
+    .bd-stages {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        position: -webkit-sticky;
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        margin: 0 -10px 4px;
+        padding: 4px 10px;
+        background: #f9f3e6;
+        box-shadow: 0 1px 0 rgba(86, 48, 29, 0.12);
+    }
+
+    .bd-stages__link {
+        min-height: 44px;
+    }
+
+    .bd-stages__badge {
+        font-size: 0.72rem;
+        padding: 1px 6px;
+    }
+
+    .bd-progress {
+        margin-top: 6px;
+        padding: 6px 10px;
+    }
+
+    .bd-progress__row {
+        font-size: 0.82rem;
+        line-height: 1.3;
+        margin-bottom: 4px;
+        flex-wrap: wrap;
+        gap: 0 10px;
+    }
+
+    .bd-progress__track {
+        height: 7px;
+    }
+
+    .bd-status {
+        font-size: 0.85rem;
+        line-height: 1.35;
+        padding: 6px 10px;
+        margin: 2px 0 4px;
+    }
+
+    /* The summary carries the padding so the whole box is the tap target. */
+    .bd-notes {
+        padding: 0 10px;
+    }
+
+    .bd-notes > summary {
+        min-height: 36px;
+        padding: 6px 0;
+        -webkit-box-sizing: border-box;
+        box-sizing: border-box;
+    }
+
+    .bd-notes .bd-stage-lead {
+        margin: 0;
+        padding-bottom: 8px;
+    }
+
+    /* Folded, the status shows one line; a tap opens the full text and the how-to. */
+    .bd-notes:not([open]) > summary {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .bd-card,
+    .bd-batch {
+        padding: 10px;
+        margin: 6px 0;
+    }
+
+    .bd-batch__head {
+        gap: 6px 10px;
+    }
+
+    .bd-output-strip {
+        padding: 6px;
+        margin: 4px 0;
+    }
+
+    .bd-output-metrics {
+        gap: 6px;
+    }
+
+    .bd-output-metrics > div {
+        padding: 4px;
+    }
+
+    .bd-output-metrics span {
+        font-size: 0.7rem;
+        line-height: 1.15;
+    }
+
+    .bd-output-metrics strong {
+        font-size: 1.1rem;
+        line-height: 1.2;
+        margin-top: 0;
+    }
+
+    .bd-output-warn {
+        margin-top: 4px;
+        padding: 6px 10px;
+        font-size: 0.88rem;
+    }
+
+    .bd-pack-view {
+        margin: 4px 0 6px;
+    }
+
+    .bd-stage-bar {
+        margin: 6px 0;
+        gap: 6px;
+    }
+
+    .bd-stage-bar .bd-stage-lead {
+        font-size: 0.9rem;
     }
 }

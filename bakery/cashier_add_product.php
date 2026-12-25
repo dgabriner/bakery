@@ -111,7 +111,13 @@ require_once __DIR__ . '/includes/nav.php';
   opacity: 0;
   pointer-events: none;
 }
-.kind-toggle input:checked + span,
+/* Separate rules: a browser without :has() drops a whole selector list.
+   syncKind() sets .is-checked on the chosen label for those browsers. */
+.kind-toggle label.is-checked {
+  border-color: #30714e;
+  background: #e8f5ee;
+  color: #633721;
+}
 .kind-toggle label:has(input:checked) {
   border-color: #30714e;
   background: #e8f5ee;
@@ -320,6 +326,13 @@ require_once __DIR__ . '/includes/nav.php';
   function syncKind() {
     var bakery = document.querySelector('input[name="kind"][value="bakery"]');
     var isBakery = bakery && bakery.checked;
+    var kindInputs = document.querySelectorAll('.kind-toggle input[name="kind"]');
+    for (var k = 0; k < kindInputs.length; k++) {
+      var kindLabel = kindInputs[k].parentNode;
+      if (kindLabel && kindLabel.classList) {
+        kindLabel.classList.toggle('is-checked', !!kindInputs[k].checked);
+      }
+    }
     if (doughWrap) {
       doughWrap.hidden = !isBakery;
     }

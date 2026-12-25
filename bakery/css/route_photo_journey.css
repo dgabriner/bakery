@@ -342,6 +342,10 @@
 
 .journey-lightbox {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 80;
   display: grid;
@@ -354,6 +358,10 @@
 
 .journey-lightbox__backdrop {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   background: rgba(28, 18, 10, 0.72);
 }

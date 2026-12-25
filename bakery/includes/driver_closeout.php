@@ -300,7 +300,7 @@ function bakery_driver_closeout_render(PDO $db, string $date, int $driverId, arr
                     ['count' => $openStops]
                 )); ?></p>
                 <?php if ($summary['open_stop_names'] !== []): ?>
-                    <ul class="driver-closeout-open">
+                    <ul class="driver-closeout-open-list">
                         <?php foreach ($summary['open_stop_names'] as $openName): ?>
                             <li><?php echo $h($openName); ?></li>
                         <?php endforeach; ?>

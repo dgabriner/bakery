@@ -165,16 +165,31 @@ function bakery_manager_route_plan(PDO $db, string $date): array
     if (!table_exists($db, 'daily_orders') || !table_exists($db, 'daily_order_assignments')) {
         return $plan;
     }
+    // Same rule as bakery_operating_load_unassigned (F30): an order is a stop
+    // only with goods on it, and a cancelled assignment does not count as assigned.
+    $goodsFilter = '';
+    if (table_exists($db, 'daily_order_items')) {
+        if (!function_exists('bakery_order_goods_only_sql')) {
+            require_once __DIR__ . '/order_goods.php';
+        }
+        $goodsFilter = " AND EXISTS (SELECT 1 FROM daily_order_items doi WHERE doi.daily_order_id = do.id AND doi.quantity > 0"
+            . bakery_order_goods_only_sql($db, 'doi') . ')';
+    }
     $stmt = $db->prepare(
         "SELECT do.id AS daily_order_id, c.name AS customer_name, COALESCE(NULLIF(c.zone, ''), 'Unzoned') AS zone,
                 c.deliver_after, c.deliver_by, COALESCE(c.delivery_time, 20) AS service_minutes
          FROM daily_orders do JOIN customers c ON c.id = do.customer_id
          " . bakery_sfb_ops_origin_clause('c', $db) . "
-         LEFT JOIN daily_order_assignments doa ON doa.daily_order_id = do.id AND doa.delivery_date = ?
-         WHERE do.order_date = ? AND doa.id IS NULL
+         WHERE do.order_date = ?{$goodsFilter}
+           AND NOT EXISTS (
+               SELECT 1 FROM daily_order_assignments doa
+               WHERE doa.daily_order_id = do.id
+                 AND doa.delivery_date = do.order_date
+                 AND COALESCE(doa.delivery_status, 'pending') <> 'cancelled'
+           )
          ORDER BY zone, c.deliver_by IS NULL, c.deliver_by, c.name"
     );
-    $stmt->execute([$date, $date]);
+    $stmt->execute([$date]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $after = (string)($row['deliver_after'] ?? '');
         $by = (string)($row['deliver_by'] ?? '');

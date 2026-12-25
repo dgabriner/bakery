@@ -89,6 +89,11 @@ function bakery_portal_apply_signin_locale(): void {
     if (!function_exists('bakery_set_locale')) {
         return;
     }
+    // A signed-in staff member keeps their own language: the phone's
+    // Accept-Language must never flip a staff session.
+    if (!empty($_SESSION['user_id'])) {
+        return;
+    }
     bakery_set_locale(bakery_portal_signin_locale(), false);
 }
 

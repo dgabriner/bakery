@@ -96,15 +96,33 @@ function bakery_sales_queue_tel(string $phone): string
     return $digits !== '' ? 'tel:' . $digits : '';
 }
 
+/**
+ * False for blank addresses and the placeholders the lead import left behind
+ * ("unverified", "unverified (Union Square)", "Not provided"). Those must not
+ * reach Google Maps as a destination or a route stop.
+ */
+function bakery_sales_queue_address_usable(string $address): bool
+{
+    $plain = strtolower(trim(preg_replace('/\s+/u', ' ', $address) ?? $address));
+    if ($plain === '') {
+        return false;
+    }
+    if (strpos($plain, 'unverified') === 0) {
+        return false;
+    }
+    return !in_array($plain, ['not provided', 'n/a', 'na', 'unknown', 'none', '-', '?'], true);
+}
+
 function bakery_sales_queue_address(array $row): string
 {
-    return trim((string)($row['address'] ?? ''));
+    $address = trim((string)($row['address'] ?? ''));
+    return bakery_sales_queue_address_usable($address) ? $address : '';
 }
 
 function bakery_sales_queue_maps_search_url(string $address): string
 {
     $address = trim($address);
-    if ($address === '') {
+    if (!bakery_sales_queue_address_usable($address)) {
         return '';
     }
     return 'https://www.google.com/maps/dir/?api=1&destination=' . rawurlencode($address) . '&travelmode=driving';
@@ -121,7 +139,7 @@ function bakery_sales_queue_route_url(array $addresses): string
     $stops = [];
     foreach ($addresses as $address) {
         $address = trim((string)$address);
-        if ($address === '') {
+        if (!bakery_sales_queue_address_usable($address)) {
             continue;
         }
         $stops[] = $address;
@@ -245,6 +263,7 @@ function bakery_sales_queue_rows(PDO $db, string $today): array
     $sql .= ' WHERE l.next_action_date IS NOT NULL
                 AND l.next_action_date <= ?
                 AND (l.stage IS NULL OR l.stage <> \'Lost\')
+                AND NOT (COALESCE(l.stage, \'\') = \'Won\' AND COALESCE(l.customer_id, 0) > 0)
               ORDER BY l.next_action_date ASC, l.customer_name ASC, l.id ASC';
     try {
         $stmt = $db->prepare($sql);
@@ -261,7 +280,7 @@ function bakery_sales_queue_rows(PDO $db, string $today): array
         }
         $note = trim((string)($row['last_note'] ?? ''));
         if ($note === '') {
-            $note = trim((string)($row['notes'] ?? ''));
+            $note = bakery_sales_leads_card_note((string)($row['notes'] ?? ''));
         }
         $row['bucket'] = $bucket;
         $row['last_note'] = $note;
@@ -310,7 +329,7 @@ function bakery_sales_queue_group(array $rows): array
  *   show_long: bool
  * }
  */
-function bakery_sales_queue_plan(PDO $db, string $today, bool $showLong = false): array
+function bakery_sales_queue_plan(PDO $db, string $today, bool $showLong = false, int $longLimit = 0): array
 {
     $buckets = [
         'today' => [],
@@ -325,14 +344,92 @@ function bakery_sales_queue_plan(PDO $db, string $today, bool $showLong = false)
         }
     }
     $longCount = count($buckets['long']);
+    // Rows arrive oldest first, so a limit keeps the most overdue follow-ups.
+    $longRows = $buckets['long'];
+    if ($showLong && $longLimit > 0 && $longCount > $longLimit) {
+        $longRows = array_slice($longRows, 0, $longLimit);
+    }
     return [
         'today' => bakery_sales_queue_group($buckets['today']),
         'overdue' => bakery_sales_queue_group($buckets['overdue']),
-        'long' => $showLong ? bakery_sales_queue_group($buckets['long']) : [],
+        'long' => $showLong ? bakery_sales_queue_group($longRows) : [],
         'next' => bakery_sales_queue_group($buckets['next']),
         'long_count' => $longCount,
+        'long_shown' => $showLong ? count($longRows) : 0,
         'show_long' => $showLong,
     ];
+}
+
+/**
+ * F55: open leads that have no next action date never reach the plan.
+ * One statement; returns the total plus the first $limit rows by name
+ * ($limit 0 returns every row).
+ *
+ * @return array{count:int, rows:list<array<string, mixed>>}
+ */
+function bakery_sales_queue_undated(PDO $db, int $limit = 10): array
+{
+    $empty = ['count' => 0, 'rows' => []];
+    if (!function_exists('table_exists') || !table_exists($db, 'leads')) {
+        return $empty;
+    }
+    try {
+        $stmt = $db->query('SELECT l.id, l.external_id, l.customer_name, l.stage
+            FROM leads l
+            WHERE l.next_action_date IS NULL
+              AND (l.stage IS NULL OR l.stage <> \'Lost\')
+              AND NOT (COALESCE(l.stage, \'\') = \'Won\' AND COALESCE(l.customer_id, 0) > 0)
+            ORDER BY TRIM(REPLACE(REPLACE(REPLACE(l.customer_name, \'\\r\', \' \'), \'\\n\', \' \'), \'\\t\', \' \')) ASC, l.id ASC');
+        $rows = $stmt ? ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: []) : [];
+    } catch (Throwable $e) {
+        error_log('sales queue undated: ' . $e->getMessage());
+        return $empty;
+    }
+    $count = count($rows);
+    if ($limit > 0 && $count > $limit) {
+        $rows = array_slice($rows, 0, $limit);
+    }
+    return ['count' => $count, 'rows' => $rows];
+}
+
+/**
+ * Short list of leads with no follow-up date, under the plan on Sales Home.
+ *
+ * @param array{count:int, rows:list<array<string, mixed>>} $undated
+ */
+function bakery_sales_queue_render_undated(array $undated, bool $showAll): void
+{
+    $count = (int)($undated['count'] ?? 0);
+    if ($count <= 0) {
+        return;
+    }
+    $h = static function (string $value): string {
+        return bakery_ui_h($value);
+    };
+    $rows = (array)($undated['rows'] ?? []);
+    echo '<section class="sales-queue__group" id="sales-queue-undated" data-sales-group="undated" data-sales-undated-count="' . $count . '">';
+    echo '<h2>' . $h(bakery_t('sales_home.undated_title')) . '</h2>';
+    echo '<p class="sales-queue__long-count">'
+        . $h(bakery_t_count('sales_home.undated_count_one', 'sales_home.undated_count_many', $count)) . '</p>';
+    echo '<ul class="sales-home__hits">';
+    foreach ($rows as $row) {
+        $external = trim((string)($row['external_id'] ?? ''));
+        $publicId = $external !== '' ? $external : (string)(int)($row['id'] ?? 0);
+        $stage = (string)($row['stage'] ?? '');
+        echo '<li><a href="' . $h(BASE_URL . 'leads.php?lead=' . rawurlencode($publicId) . '&from=home') . '">'
+            . $h(trim((string)($row['customer_name'] ?? '')))
+            . '<span>' . $h($stage !== '' ? bakery_t('leads.stage.' . $stage) : '') . '</span></a></li>';
+    }
+    echo '</ul>';
+    $shown = count($rows);
+    if (!$showAll && $shown < $count) {
+        echo '<p class="sales-home__more"><a href="' . $h(BASE_URL . 'sales_home.php?undated=all#sales-queue-undated') . '">'
+            . $h(bakery_t('sales_home.undated_show_all', ['shown' => (string)$shown, 'count' => (string)$count])) . '</a></p>';
+    } elseif ($showAll && $count > 10) {
+        echo '<p class="sales-home__more"><a href="' . $h(BASE_URL . 'sales_home.php#sales-queue-undated') . '">'
+            . $h(bakery_t('sales_home.long_hide')) . '</a></p>';
+    }
+    echo '</section>';
 }
 
 /**
@@ -427,6 +524,10 @@ function bakery_sales_search_render(
         $external = trim((string)($row['external_id'] ?? ''));
         return $external !== '' ? $external : (string)(int)($row['id'] ?? 0);
     };
+    // Lead links remember where they came from so the lead page's Back returns there.
+    $backSuffix = strpos($action, 'sales_home.php') !== false
+        ? '&from=home'
+        : bakery_sales_leads_back_suffix(bakery_sales_leads_back_params(array_merge($hidden, ['from' => 'pipeline'])));
     echo '<form class="sales-home__search" method="get" action="' . $h($action) . '">';
     foreach ($hidden as $name => $value) {
         echo '<input type="hidden" name="' . $h((string)$name) . '" value="' . $h((string)$value) . '">';
@@ -447,7 +548,7 @@ function bakery_sales_search_render(
     } else {
         echo '<ul class="sales-home__hits">';
         foreach ($leads as $hit) {
-            echo '<li><a href="' . $h(BASE_URL . 'leads.php?lead=' . rawurlencode($publicId($hit))) . '">';
+            echo '<li><a href="' . $h(BASE_URL . 'leads.php?lead=' . rawurlencode($publicId($hit)) . $backSuffix) . '">';
             echo $h((string)($hit['customer_name'] ?? ''));
             echo '<span>' . $h(bakery_t('leads.stage.' . (string)($hit['stage'] ?? ''))) . '</span>';
             echo '</a></li>';
@@ -512,7 +613,7 @@ function bakery_sales_queue_render_row(array $row, string $today, string $csrfFi
     };
     $external = trim((string)($row['external_id'] ?? ''));
     $publicId = $external !== '' ? $external : (string)(int)($row['id'] ?? 0);
-    $href = BASE_URL . 'leads.php?lead=' . rawurlencode($publicId);
+    $href = BASE_URL . 'leads.php?lead=' . rawurlencode($publicId) . '&from=home';
     $stage = (string)($row['stage'] ?? '');
     $phone = (string)($row['phone_display'] ?? '');
     $address = (string)($row['address_display'] ?? '');
@@ -587,19 +688,25 @@ function bakery_sales_queue_render(array $plan, string $today, string $csrfField
     }
 
     $longCount = (int)($plan['long_count'] ?? 0);
-    echo '<div class="sales-queue__group" data-sales-group="long">';
+    $longCountText = bakery_t_count('sales_home.long_count_one', 'sales_home.long_count_many', $longCount);
+    echo '<div class="sales-queue__group" id="sales-queue-long" data-sales-group="long">';
     echo '<h2>' . $h(bakery_t('sales_home.group_long')) . '</h2>';
     if ($longCount <= 0) {
         echo '<p class="sales-home__empty">' . $h(bakery_t('sales_home.group_empty')) . '</p>';
     } elseif (empty($plan['show_long'])) {
         echo '<p class="sales-queue__long-count" data-sales-long-count="' . $longCount . '">'
-            . $h(bakery_t('sales_home.long_count', ['count' => (string)$longCount])) . '</p>';
+            . $h($longCountText) . '</p>';
         echo '<p class="sales-home__more"><a href="' . $h(BASE_URL . 'sales_home.php?long=1') . '">'
             . $h(bakery_t('sales_home.long_show')) . '</a></p>';
     } else {
         echo '<p class="sales-queue__long-count" data-sales-long-count="' . $longCount . '">'
-            . $h(bakery_t('sales_home.long_count', ['count' => (string)$longCount])) . '</p>';
+            . $h($longCountText) . '</p>';
         bakery_sales_queue_render_groups($plan['long'] ?? [], $today, $csrfField);
+        $longShown = isset($plan['long_shown']) ? (int)$plan['long_shown'] : $longCount;
+        if ($longShown > 0 && $longShown < $longCount) {
+            echo '<p class="sales-home__more" data-sales-long-more="1"><a href="' . $h(BASE_URL . 'sales_home.php?long=all#sales-queue-long') . '">'
+                . $h(bakery_t('sales_home.long_show_all', ['shown' => (string)$longShown, 'count' => (string)$longCount])) . '</a></p>';
+        }
         echo '<p class="sales-home__more"><a href="' . $h(BASE_URL . 'sales_home.php') . '">'
             . $h(bakery_t('sales_home.long_hide')) . '</a></p>';
     }

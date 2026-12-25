@@ -119,7 +119,7 @@ $assert(count($matched) === 1, 'chip helper matches a row that caused the except
 
 $dailyRunSrc = (string)file_get_contents($root . '/includes/daily_run.php');
 $assert(
-    strpos($dailyRunSrc, "\$dispatchStage['action_label'] = 'Open Driver Pickup Loads'") !== false
+    strpos($dailyRunSrc, "\$dispatchStage['action_label'] = bakery_t('daily_run.act_open_pickup')") !== false
         && strpos($dailyRunSrc, "'attention' => 'incomplete'") !== false,
     'Assign/Load/Dispatch with only incomplete loads opens Driver Pickup Loads'
 );

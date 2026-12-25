@@ -59,6 +59,17 @@ function bakery_manager_phone_href(string $date, string $view = 'today', array $
     return (defined('BASE_URL') ? BASE_URL : '') . 'manager.php?' . http_build_query($query);
 }
 
+/**
+ * False when an administrator's focused mode (Production, Delivery) would refuse
+ * this link, so the phone home does not draw a button that bounces (F04).
+ * Every other role, and Full mode, gets true.
+ */
+function bakery_manager_phone_link_ok(string $href): bool
+{
+    return !function_exists('bakery_admin_workspace_mode_allows_href')
+        || bakery_admin_workspace_mode_allows_href($href);
+}
+
 function bakery_manager_phone_date_label(string $date, bool $short = false): string
 {
     $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
@@ -76,6 +87,10 @@ function bakery_manager_phone_date_label(string $date, bool $short = false): str
         if (is_string($label) && $label !== '') {
             return $label;
         }
+    }
+    // No intl extension: keep the date readable in the active language.
+    if (function_exists('bakery_localized_date_label')) {
+        return bakery_localized_date_label($dt, !$short, true);
     }
     return $dt->format('Y-m-d');
 }
@@ -951,7 +966,19 @@ function bakery_manager_phone_sort_drivers_by_mission(array $driverRows, array $
 function bakery_manager_phone_missed(PDO $db, string $date, array $routePlan): array
 {
     $out = ['failed' => [], 'pending' => [], 'unassigned' => []];
-    foreach ($routePlan['unassigned_by_zone'] ?? [] as $zone => $stops) {
+    // Same rule as the pulse and the manager home: goods on the order and no
+    // live (non-cancelled) assignment. The route plan list is only a fallback.
+    $unassignedByZone = $routePlan['unassigned_by_zone'] ?? [];
+    if (function_exists('bakery_operating_load_unassigned')) {
+        try {
+            $origin = function_exists('bakery_sfb_ops_origin_clause') ? bakery_sfb_ops_origin_clause('c', $db) : '';
+            $loaded = bakery_operating_load_unassigned($db, $date, $origin);
+            $unassignedByZone = is_array($loaded['by_zone'] ?? null) ? $loaded['by_zone'] : [];
+        } catch (Throwable $e) {
+            $unassignedByZone = $routePlan['unassigned_by_zone'] ?? [];
+        }
+    }
+    foreach ($unassignedByZone as $zone => $stops) {
         foreach ($stops as $stop) {
             if (!is_array($stop)) {
                 continue;
@@ -1086,19 +1113,13 @@ function bakery_manager_phone_pulse(PDO $db, string $date): ?array
         );
         $assigned->execute([$date]);
         $row = $assigned->fetch(PDO::FETCH_ASSOC) ?: [];
-        $unassigned = $db->prepare(
-            "SELECT COUNT(*)
-             FROM daily_orders do
-             JOIN customers c ON c.id = do.customer_id
-             {$origin}
-             LEFT JOIN daily_order_assignments doa ON doa.daily_order_id = do.id AND doa.delivery_date = ?
-             WHERE do.order_date = ? AND doa.id IS NULL"
-        );
-        $unassigned->execute([$date, $date]);
+        // Same rule as the manager home: an order with goods and no live
+        // (non-cancelled) assignment. Empty orders are not stops.
+        $unassigned = bakery_operating_load_unassigned($db, $date, $origin);
         return bakery_manager_phone_pulse_from_counts(
             $date,
             (int)($row['failed'] ?? 0),
-            (int)$unassigned->fetchColumn(),
+            (int)$unassigned['count'],
             (int)($row['assigned'] ?? 0) > 0
         );
     } catch (Throwable $e) {
@@ -1119,7 +1140,8 @@ function bakery_manager_phone_pulse_html(?array $pulse): string
         $parts[] = bakery_t('ux.manager.pulse_failed', ['n' => number_format((int)$pulse['failed'])]);
     }
     if ((int)$pulse['unassigned'] > 0) {
-        $parts[] = bakery_t('ux.manager.pulse_unassigned', ['n' => number_format((int)$pulse['unassigned'])]);
+        // Same words as the manager home ("1 parada sin chofer"), singular included.
+        $parts[] = bakery_operating_stops_no_driver_text((int)$pulse['unassigned']);
     }
     // Only failed and unassigned stops are counted here, so "nothing" is neutral, never green.
     $text = $parts === [] ? bakery_t('ux.manager.pulse_quiet') : implode(' · ', $parts);
@@ -1635,10 +1657,10 @@ function bakery_manager_phone_prefs_html(array $ctx): string
     foreach (bakery_manager_card_personal_ids($role) as $id) {
         $foldable = bakery_manager_card_foldable($byId[$id]);
         $html .= '<tr><td>' . $h(bakery_manager_card_label($id)) . '</td>'
-            . '<td><input type="checkbox" name="hide[]" value="' . $h($id) . '"' . (in_array($id, $prefs['hidden'], true) ? ' checked' : '')
-            . ' aria-label="' . $h(bakery_t('ux.manager.hide') . ': ' . bakery_manager_card_label($id)) . '"></td>'
-            . '<td>' . ($foldable ? '<input type="checkbox" name="collapse[]" value="' . $h($id) . '"' . (in_array($id, $prefs['collapsed'], true) ? ' checked' : '')
-            . ' aria-label="' . $h(bakery_t('ux.manager.collapse') . ': ' . bakery_manager_card_label($id)) . '">' : '') . '</td></tr>';
+            . '<td><label class="manager-phone__prefs-hit"><input type="checkbox" name="hide[]" value="' . $h($id) . '"' . (in_array($id, $prefs['hidden'], true) ? ' checked' : '')
+            . ' aria-label="' . $h(bakery_t('ux.manager.hide') . ': ' . bakery_manager_card_label($id)) . '"></label></td>'
+            . '<td>' . ($foldable ? '<label class="manager-phone__prefs-hit"><input type="checkbox" name="collapse[]" value="' . $h($id) . '"' . (in_array($id, $prefs['collapsed'], true) ? ' checked' : '')
+            . ' aria-label="' . $h(bakery_t('ux.manager.collapse') . ': ' . bakery_manager_card_label($id)) . '"></label>' : '') . '</td></tr>';
     }
     $html .= '</tbody></table><label>' . $h(bakery_t('ux.manager.default_tab')) . ' <select name="tab"><option value="">'
         . $h(bakery_t('nav.manager_today')) . '</option>';
@@ -1685,10 +1707,16 @@ function bakery_manager_phone_render(array $ctx): void
     <p class="manager-phone__when"><?php echo $h((string)$ctx['dateDisplay']); ?></p>
     <?php if (in_array(($ctx['viewer_role'] ?? ''), ['administrator', 'manager'], true)): ?>
       <p class="manager-phone__hero-links">
+        <?php if (bakery_manager_phone_link_ok((defined('BASE_URL') ? BASE_URL : '') . 'planning_console.php?date=' . rawurlencode($date))): ?>
         <a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'planning_console.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('nav.item.planning_console'); ?></a>
+        <?php endif; ?>
         <?php if (($ctx['viewer_role'] ?? '') === 'administrator'): ?>
+        <?php if (bakery_manager_phone_link_ok((defined('BASE_URL') ? BASE_URL : '') . 'daily_run.php?date=' . rawurlencode($date))): ?>
         <a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'daily_run.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('nav.item.daily_run'); ?></a>
+        <?php endif; ?>
+        <?php if (bakery_manager_phone_link_ok((defined('BASE_URL') ? BASE_URL : '') . 'daily_brief.php?date=' . rawurlencode($date))): ?>
         <a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'daily_brief.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('nav.item.daily_brief'); ?></a>
+        <?php endif; ?>
         <?php endif; ?>
       </p>
     <?php endif; ?>
@@ -1823,7 +1851,9 @@ function bakery_manager_phone_card_next(array $ctx, array $v): void
     <?php if ($whyText !== '' && $whyText !== $whyKey): ?>
       <p class="manager-phone__why"><?php echo $h($whyText); ?></p>
     <?php endif; ?>
+    <?php if (bakery_manager_phone_link_ok($action['href'])): ?>
     <a class="manager-phone__btn manager-phone__btn--primary" href="<?php echo $h($action['href']); ?>"><?php bakery_te('manager_phone.open'); ?></a>
+    <?php endif; ?>
   </section>
   <?php
 }
@@ -1929,7 +1959,7 @@ function bakery_manager_phone_card_tomorrow(array $ctx, array $v): void
       <a class="manager-phone__tomorrow<?php echo $trNeeds ? ' manager-phone__tomorrow--needs' : ''; ?>" href="<?php echo $h($trNeeds
           ? bakery_ops_link_daily_orders((string)$ctx['tomorrow_date'], [], 'manager')
           : bakery_manager_phone_href((string)$ctx['tomorrow_date'], 'today')); ?>">
-        <span><?php bakery_te('manager_phone.tomorrow'); ?> · <?php echo $h((string)$ctx['tomorrow_date']); ?></span>
+        <span><?php bakery_te('manager_phone.tomorrow'); ?> · <?php echo $h(bakery_manager_phone_date_label((string)$ctx['tomorrow_date'], true)); ?></span>
         <strong><?php
           if ($trNeeds) {
               bakery_te('manager_phone.tomorrow_needs_work');
@@ -1997,7 +2027,7 @@ function bakery_manager_phone_card_unassigned(array $ctx, array $v): void
           $shown = array_slice($stops, 0, 8);
           $extra = count($stops) - count($shown);
         ?>
-        <p class="manager-phone__zone"><?php echo $h((string)$zone); ?> · <?php echo count($stops); ?></p>
+        <p class="manager-phone__zone"><?php echo $h(bakery_operating_zone_label((string)$zone)); ?> · <?php echo count($stops); ?></p>
         <ul class="manager-phone__list">
           <?php foreach ($shown as $stop): ?>
             <li><?php echo $h((string)($stop['customer_name'] ?? '')); ?></li>
@@ -2007,7 +2037,9 @@ function bakery_manager_phone_card_unassigned(array $ctx, array $v): void
           <p><?php echo htmlspecialchars(bakery_t('manager_phone.and_more', ['count' => $extra]), ENT_QUOTES, 'UTF-8'); ?></p>
         <?php endif; ?>
       <?php endforeach; ?>
+      <?php if (bakery_manager_phone_link_ok(bakery_ops_link_driver_assignment($date, ['filter' => 'unassigned'], 'manager'))): ?>
       <a class="manager-phone__btn manager-phone__btn--primary" href="<?php echo $h(bakery_ops_link_driver_assignment($date, ['filter' => 'unassigned'], 'manager')); ?>"><?php bakery_te('manager_phone.assign_these'); ?></a>
+      <?php endif; ?>
     </section>
   <?php endif; ?>
   <?php
@@ -2018,9 +2050,16 @@ function bakery_manager_phone_card_driver_missions(array $ctx, array $v): void
 {
     ['date' => $date, 'h' => $h, 'driverStops' => $driverStops, 'restoreByDriver' => $restoreByDriver] = $v;
     ?>
-  <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager.php?tab=today&date=' . rawurlencode($date)); ?>"><?php $openDispatchLabel = bakery_t('manager_phone.open_dispatch'); echo $h($openDispatchLabel === 'manager_phone.open_dispatch' ? ((function_exists('bakery_locale') && bakery_locale() === 'es') ? 'Abrir despacho' : 'Open dispatch') : $openDispatchLabel); ?></a></p>
+  <?php $dispatchHref = (defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager.php?tab=today&date=' . rawurlencode($date); ?>
+  <?php if (bakery_manager_phone_link_ok($dispatchHref)): ?>
+  <p class="manager-phone__cadence"><a href="<?php echo $h($dispatchHref); ?>"><?php $openDispatchLabel = bakery_t('manager_phone.open_dispatch'); echo $h($openDispatchLabel === 'manager_phone.open_dispatch' ? ((function_exists('bakery_locale') && bakery_locale() === 'es') ? 'Abrir despacho' : 'Open dispatch') : $openDispatchLabel); ?></a></p>
+  <?php endif; ?>
+  <?php if (bakery_manager_phone_link_ok((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager_review.php?from=' . rawurlencode($date) . '&to=' . rawurlencode($date))): ?>
   <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'delivery_manager_review.php?from=' . rawurlencode($date) . '&to=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.delivery_review'); ?></a></p>
+  <?php endif; ?>
+  <?php if (bakery_manager_phone_link_ok((defined('BASE_URL') ? BASE_URL : '') . 'route_photo_journey.php?date=' . rawurlencode($date))): ?>
   <p class="manager-phone__cadence"><a href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'route_photo_journey.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.journey'); ?></a></p>
+  <?php endif; ?>
   <section class="manager-phone__drivers" aria-label="<?php bakery_te('manager_phone.driver_board'); ?>">
     <?php if (empty($ctx['driverRows'])): ?>
       <p class="manager-phone__cadence"><?php bakery_te('manager_phone.no_drivers'); ?></p>
@@ -2217,8 +2256,12 @@ function bakery_manager_phone_card_driver_missions(array $ctx, array $v): void
           <?php if ($needsClose && !$isClosed): ?>
             <a class="manager-phone__btn manager-phone__btn--primary" data-sf-sheet-open href="<?php echo $h(bakery_manager_phone_href($date, 'routes', ['sheet' => 'close', 'driver_id' => $id])); ?>"><?php bakery_te('manager_phone.close_route'); ?></a>
           <?php endif; ?>
+          <?php if (bakery_manager_phone_link_ok((defined('BASE_URL') ? BASE_URL : '') . 'route_photo_journey.php?date=' . rawurlencode($date) . '&driver_id=' . $id)): ?>
           <a class="manager-phone__btn" href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'route_photo_journey.php?date=' . rawurlencode($date) . '&driver_id=' . $id); ?>"><?php bakery_te('manager_phone.journey'); ?></a>
+          <?php endif; ?>
+          <?php if (bakery_manager_phone_link_ok(is_array($ctx['my_route'] ?? null) && (int)$ctx['my_route']['driver_id'] === $id ? (string)$ctx['my_route']['href'] : (defined('BASE_URL') ? BASE_URL : '') . 'driver.php?driver_id=' . $id . '&date=' . rawurlencode($date))): ?>
           <a class="manager-phone__btn" href="<?php echo $h(is_array($ctx['my_route'] ?? null) && (int)$ctx['my_route']['driver_id'] === $id ? (string)$ctx['my_route']['href'] : (defined('BASE_URL') ? BASE_URL : '') . 'driver.php?driver_id=' . $id . '&date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.open_route'); ?></a>
+          <?php endif; ?>
         </div>
       </article>
     <?php endforeach; ?>
@@ -2547,11 +2590,17 @@ function bakery_manager_phone_card_kitchen_bake(array $ctx, array $v): void
     <?php if (!$bakeKnown || !$packKnown): ?>
       <p class="manager-phone__why"><?php bakery_te('ux.manager.why_skipped'); ?></p>
     <?php endif; ?>
+    <?php if (bakery_manager_phone_link_ok($kitchenAction['href'])): ?>
     <a class="manager-phone__btn manager-phone__btn--primary" href="<?php echo $h($kitchenAction['href']); ?>"><?php bakery_te($kitchenAction['label_key']); ?></a>
+    <?php endif; ?>
     <?php if (in_array($kitchenAction['key'], ['release', 'drift', 'review'], true)): ?>
+      <?php if (bakery_manager_phone_link_ok($bakeHref)): ?>
       <a class="manager-phone__btn" href="<?php echo $h($bakeHref); ?>"><?php bakery_te('manager_phone.open_bake'); ?></a>
+      <?php endif; ?>
     <?php else: ?>
+      <?php if (bakery_manager_phone_link_ok($centerHref)): ?>
       <a class="manager-phone__btn" href="<?php echo $h($centerHref); ?>"><?php bakery_te('nav.item.production_center'); ?></a>
+      <?php endif; ?>
     <?php endif; ?>
   </section>
   <?php
@@ -2581,7 +2630,9 @@ function bakery_manager_phone_card_kitchen_pack(array $ctx, array $v): void
         ])); ?></p>
       <?php endif; ?>
     <?php endif; ?>
+    <?php if (bakery_manager_phone_link_ok(bakery_ops_link_pack_list($date, ['view' => 'product'], 'manager'))): ?>
     <a class="manager-phone__btn manager-phone__btn--primary" href="<?php echo $h(bakery_ops_link_pack_list($date, ['view' => 'product'], 'manager')); ?>"><?php bakery_te('manager_phone.open_pack'); ?></a>
+    <?php endif; ?>
   </section>
   <?php
 }
@@ -2728,7 +2779,9 @@ function bakery_manager_phone_card_missed_buckets(array $ctx, array $v): void
             <strong><?php echo $h($row['customer_name']); ?></strong>
             <small><?php echo $h((string)$row['driver_name']); ?></small>
             <?php if ($routeHref !== ''): ?>
+              <?php if (bakery_manager_phone_link_ok($routeHref)): ?>
               <a href="<?php echo $h($routeHref); ?>"><?php bakery_te('manager_phone.open_route'); ?></a>
+              <?php endif; ?>
             <?php endif; ?>
           </li>
         <?php endforeach; ?>
@@ -2746,7 +2799,9 @@ function bakery_manager_phone_card_missed_buckets(array $ctx, array $v): void
           <strong><?php echo $h($row['customer_name']); ?></strong>
           <small><?php echo $h((string)$row['driver_name']); ?></small>
           <?php if ($routeHref !== ''): ?>
+            <?php if (bakery_manager_phone_link_ok($routeHref)): ?>
             <a href="<?php echo $h($routeHref); ?>"><?php bakery_te('manager_phone.open_route'); ?></a>
+            <?php endif; ?>
           <?php endif; ?>
         </li>
       <?php endforeach; ?>
@@ -2764,7 +2819,9 @@ function bakery_manager_phone_card_missed_buckets(array $ctx, array $v): void
           <strong><?php echo $h($row['customer_name']); ?></strong>
           <small><?php echo $h((string)$row['driver_name']); ?></small>
           <?php if ($routeHref !== ''): ?>
+            <?php if (bakery_manager_phone_link_ok($routeHref)): ?>
             <a href="<?php echo $h($routeHref); ?>"><?php bakery_te('manager_phone.open_route'); ?></a>
+            <?php endif; ?>
           <?php endif; ?>
         </li>
       <?php endforeach; ?>
@@ -2786,15 +2843,19 @@ function bakery_manager_phone_card_missed_buckets(array $ctx, array $v): void
         <?php foreach ($unassignedRows as $row): ?>
           <li>
             <strong><?php echo $h((string)($row['customer_name'] ?? '')); ?></strong>
-            <small><?php echo $h((string)($row['zone'] ?? '')); ?></small>
+            <small><?php echo $h(bakery_operating_zone_label((string)($row['zone'] ?? ''))); ?></small>
           </li>
         <?php endforeach; ?>
       </ul>
+      <?php if (bakery_manager_phone_link_ok(bakery_ops_link_driver_assignment($date, ['filter' => 'unassigned'], 'manager'))): ?>
       <a class="manager-phone__btn" href="<?php echo $h(bakery_ops_link_driver_assignment($date, ['filter' => 'unassigned'], 'manager')); ?>"><?php bakery_te('manager_phone.assign_these'); ?></a>
+      <?php endif; ?>
     <?php endif; ?>
   </section>
 
+  <?php if (bakery_manager_phone_link_ok((defined('BASE_URL') ? BASE_URL : '') . 'route_summary.php?date=' . rawurlencode($date))): ?>
   <a class="manager-phone__btn" href="<?php echo $h((defined('BASE_URL') ? BASE_URL : '') . 'route_summary.php?date=' . rawurlencode($date)); ?>"><?php bakery_te('manager_phone.photos'); ?></a>
+  <?php endif; ?>
   <?php
 }
 

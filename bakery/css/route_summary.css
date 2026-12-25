@@ -212,8 +212,17 @@
   top: var(--rs-sticky-top, var(--sf-nav-h, 0px));
   z-index: 2;
   padding: 0.7rem 0 0.6rem;
-  background: color-mix(in srgb, var(--sf-bg) 92%, transparent);
-  backdrop-filter: blur(8px);
+  /* Solid first: older phones (Chrome < 111, iOS < 16.2) have no color-mix,
+     and a var() inside it would leave the sticky name see-through. */
+  background: var(--sf-bg, #fbf7f0);
+}
+
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+  .rs-driver__head {
+    background: color-mix(in srgb, var(--sf-bg) 92%, transparent);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
 }
 
 .rs-driver__head h2 {
@@ -490,6 +499,10 @@
 
 .rs-lightbox {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 80;
   display: grid;
@@ -502,6 +515,10 @@
 
 .rs-lightbox__backdrop {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   background: rgba(28, 18, 14, 0.82);
 }

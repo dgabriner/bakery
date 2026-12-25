@@ -237,6 +237,40 @@
   border-color: #b94f09;
 }
 
+/* Name and note take the wide column; stage and date stay short on the right. */
+.sales-pipe__row a > * {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.sales-pipe__row a > span:nth-child(2),
+.sales-pipe__date {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.sales-pipe__date {
+  align-self: start;
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.sales-pipe__note {
+  color: var(--sf-muted, #5b5048);
+  grid-column: 1;
+  grid-row: 2;
+}
+
+/* Keep long imported notes to two lines on cards; the lead page has the full text. */
+.sales-pipe__note,
+.sales-queue__note {
+  -webkit-box-orient: vertical;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
 .sales-leads-duplicate {
   background: #fff4ca;
   border-radius: 10px;
@@ -620,6 +654,11 @@
   margin: 0;
 }
 
+/* A lone Call or Maps button (no phone or no usable address) uses the full row. */
+.sales-queue__actions > a:only-of-type {
+  grid-column: 1 / -1;
+}
+
 .sales-queue__snooze button {
   background: #fff;
   border: 2px solid var(--sf-border, #d8b299);
@@ -649,6 +688,10 @@
 
 .sales-stores__row[data-store-status="growing"] {
   border-color: var(--sf-primary, #206e44);
+}
+
+.sales-stores__row[data-store-status="new"] {
+  border-style: dashed;
 }
 
 /* Driver per delivery day on the sign-up confirm (#231). */

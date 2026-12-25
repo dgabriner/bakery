@@ -58,6 +58,74 @@
     window.bakerySweepReminderDue = bakerySweepReminderDue;
     var boot = window.__DRIVER_ROUTE_BOOT__ || {};
 
+    // A one-bar connection can hold a request open for minutes without
+    // failing. The limit lets the driver try again instead of waiting on a
+    // frozen button. Old WebViews without AbortController still stop waiting;
+    // their request is left to finish on its own.
+    var ROUTE_FETCH_TIMEOUT_MS = 20000;
+
+    function routeFetchJson(url, options, ms) {
+        return routeFetchTimed(url, options, function (response) {
+            return response.json().then(function (data) {
+                return { response: response, data: data };
+            }, function () {
+                return { response: response, data: null };
+            });
+        }, ms);
+    }
+
+    // The same wait limit for any request: read(response) reads the body, and
+    // the limit covers the body as well as the headers.
+    function routeFetchTimed(url, options, read, ms) {
+        options = options || {};
+        var controller = typeof AbortController === 'function' ? new AbortController() : null;
+        if (controller) options.signal = controller.signal;
+        var timer = null;
+        var work = fetch(url, options).then(function (response) {
+            return read(response);
+        });
+        var waitMs = ms || ROUTE_FETCH_TIMEOUT_MS;
+        var startedAt = Date.now();
+        var limit = new Promise(function (resolve, reject) {
+            timer = setTimeout(function () {
+                // A browser timer never fires early. One that does (a stubbed
+                // setTimeout that runs at once) is not a real wait.
+                if (Date.now() - startedAt < waitMs / 2) return;
+                if (controller) {
+                    try { controller.abort(); } catch (abortErr) { /* already done */ }
+                }
+                var timeoutErr = new Error(di.connection_slow || di.request_failed || '');
+                timeoutErr.name = 'AbortError';
+                timeoutErr.isNetworkError = true;
+                reject(timeoutErr);
+            }, waitMs);
+        });
+        return Promise.race([work, limit]).then(function (result) {
+            clearTimeout(timer);
+            return result;
+        }, function (err) {
+            clearTimeout(timer);
+            throw err;
+        });
+    }
+
+    // fetch() rejects with a TypeError when the phone has no signal, and with
+    // an AbortError when the wait limit cut the request off.
+    function isRouteConnectionError(err) {
+        if (!err) return false;
+        if (err.isNetworkError === true || err.name === 'TypeError' || err.name === 'AbortError') return true;
+        return /failed to fetch|load failed|networkerror|network request failed/i.test(String(err.message || ''));
+    }
+
+    // The browser's own network text ("Failed to fetch") is English and tells
+    // a driver nothing. Show the page's own sentence instead.
+    function routeErrorText(err, fallback) {
+        if (isRouteConnectionError(err)) {
+            return di.connection_slow || fallback || di.request_failed || '';
+        }
+        return (err && err.message) || fallback || di.request_failed || '';
+    }
+
     var DRIVER_MONTHS_ES = ['', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
     var DRIVER_MONTHS_EN = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     var DRIVER_MONTHS_SHORT_ES = ['', 'ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -336,19 +404,19 @@
             contentDiv.innerHTML = '';
         }
 
-        fetch('get_customer_order_details.php', {
+        routeFetchJson('get_customer_order_details.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: 'daily_order_id=' + encodeURIComponent(String(dailyOrderId || 0))
         })
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
+            .then(function (result) {
+                var data = result.data;
                 if (loadingDiv) loadingDiv.style.display = 'none';
                 if (!contentDiv) return;
                 contentDiv.style.display = 'block';
                 if (!data || !data.success) {
                     var err = (data && (data.error || data.message)) || di.order_details_error;
-                    contentDiv.innerHTML = '<div class="no-products">Error: ' + escapeHtml(err) + '</div>';
+                    contentDiv.innerHTML = '<div class="no-products">' + escapeHtml(err) + '</div>';
                     return;
                 }
                 if (data.html) {
@@ -463,9 +531,12 @@
     var NOW_LINE_LIMIT = 6;
     var nowLinesExpandedFor = '';
 
-    function renderNowLines(stopEl) {
+    // totalText ("185 pieces ordered") rides on the "+N more" row when there
+    // is one, so the Problem button stays above the dock at large text sizes.
+    function renderNowLines(stopEl, totalText) {
+        var totalP = totalText ? '<p class="now-lines-total">' + escapeHtml(totalText) + '</p>' : '';
         var lines = parseStopLines(stopEl);
-        if (!lines.length) return '';
+        if (!lines.length) return totalP;
         var stopId = stopEl.getAttribute('data-daily-order-id') || '';
         var showAll = nowLinesExpandedFor === stopId;
         var shown = showAll ? lines : lines.slice(0, NOW_LINE_LIMIT);
@@ -475,9 +546,12 @@
         if (!showAll && lines.length > NOW_LINE_LIMIT) {
             html += '<li class="now-lines-more"><button type="button" class="now-lines-more-btn">' +
                 escapeHtml(fillTemplate(di.lines_more || '+:count more', { count: lines.length - NOW_LINE_LIMIT })) +
-                '</button></li>';
+                '</button>' +
+                (totalText ? '<span class="now-lines-total">' + escapeHtml(totalText) + '</span>' : '') +
+                '</li>';
+            return html + '</ul>';
         }
-        return html + '</ul>';
+        return html + '</ul>' + totalP;
     }
 
     function syncCloseoutBar(routeDone) {
@@ -562,10 +636,7 @@
             '<p class="next-stop-address">' + escapeHtml(address || di.no_address) + '</p>' +
             (tel ? '<a class="next-stop-phone" href="' + tel + '">' + escapeHtml(di.call_store || phone) + '</a>' : '') +
             '</div>' +
-            renderNowLines(stopEl) +
-            (orderedPieces > 0
-                ? '<p class="now-lines-total">' + escapeHtml(String(di.pieces_ordered || '').replace('__COUNT__', String(orderedPieces))) + '</p>'
-                : '') +
+            renderNowLines(stopEl, orderedPieces > 0 ? String(di.pieces_ordered || '').replace('__COUNT__', String(orderedPieces)) : '') +
             (stopNotes
                 ? '<button type="button" class="next-stop-notes is-clamped" id="nextStopNotes" aria-expanded="false"><strong>' +
                   escapeHtml(di.delivery_notes) + '</strong> <span>' + escapeHtml(stopNotes) + '</span></button>'
@@ -1196,7 +1267,7 @@
         try {
             await submitRouteOrder(ids);
         } catch (err) {
-            showSuccessToast(err.message || di.route_order_error);
+            showSuccessToast(routeErrorText(err, di.route_order_error));
         }
     }
 
@@ -1215,17 +1286,13 @@
             + '&driver_id=' + encodeURIComponent(root.getAttribute('data-driver-id') || '0')
             + '&date=' + encodeURIComponent(root.getAttribute('data-date') || '')
             + '&order_ids=' + encodeURIComponent((orderIds || []).join(','));
-        var response = await fetch('complete_delivery.php', {
+        var result = await routeFetchJson('complete_delivery.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: body
         });
-        var data = null;
-        try {
-            data = await response.json();
-        } catch (parseErr) {
-            throw new Error(di.route_order_error);
-        }
+        var response = result.response;
+        var data = result.data;
         if (!response.ok || !data || !data.success) {
             throw new Error((data && (data.error || data.message)) || di.route_order_error);
         }
@@ -1235,14 +1302,27 @@
         return data;
     }
 
+    // One reorder at a time: a second tap while the first is still out would
+    // send the same order twice.
+    var goNextInFlight = false;
+
     async function goNextNow(dailyOrderId) {
         var id = parseInt(String(dailyOrderId || 0), 10);
-        if (id <= 0) return;
+        if (id <= 0 || goNextInFlight) return;
         var rest = getActiveStops().map(function (el) {
             return parseInt(el.getAttribute('data-daily-order-id') || '0', 10);
         }).filter(function (item) { return item > 0 && item !== id; });
         rest.unshift(id);
-        await submitRouteOrder(rest);
+        goNextInFlight = true;
+        try {
+            await submitRouteOrder(rest);
+        } catch (err) {
+            // The map sheet shows err.message as is; never let the browser's
+            // English "Failed to fetch" reach the driver.
+            throw new Error(routeErrorText(err, di.route_order_error));
+        } finally {
+            goNextInFlight = false;
+        }
     }
 
     async function saveRouteAdjust() {
@@ -1257,7 +1337,7 @@
             await submitRouteOrder(remainingAdjustIds());
             closeRouteAdjust(false);
         } catch (err) {
-            alert(err.message || di.route_order_error);
+            showSuccessToast(routeErrorText(err, di.route_order_error));
         } finally {
             routeAdjust.saving = false;
             if (saveBtn) {
@@ -1330,14 +1410,25 @@
                 return;
             }
             var stop = findRouteStop(dailyOrderId);
+            var undoAction = null;
             if (stop) {
                 stop.setAttribute('data-status', 'cancelled');
                 updateStopStatusBadge(stop, 'cancelled');
                 rebuildStopContactActions(stop);
                 moveStopToPastList(stop);
+                var undoName = stop.getAttribute('data-customer-name') || '';
+                var undone = false;
+                undoAction = {
+                    label: di.undo || di.unskip_stop,
+                    run: function () {
+                        if (undone) return;
+                        undone = true;
+                        submitUnskipStop(dailyOrderId, undoName, { skipConfirm: true });
+                    }
+                };
             }
             refreshRouteUi();
-            showSuccessToast(message || di.skip_success);
+            showSuccessToast(message || di.skip_success, undoAction);
         },
         afterStopUnskipped: function (dailyOrderId, message) {
             if (document.getElementById('routePrepRoot')) {
@@ -1447,12 +1538,12 @@
         try {
             var body = 'action=skip_stop&daily_order_id=' + encodeURIComponent(String(skipModalState.dailyOrderId)) +
                 '&reason=' + encodeURIComponent(reason);
-            var response = await fetch('complete_delivery.php', {
+            var skipResult = await routeFetchJson('complete_delivery.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: body
             });
-            var data = await response.json();
+            var data = skipResult.data;
             if (!data || !data.success) {
                 throw new Error((data && (data.error || data.message)) || di.skip_error);
             }
@@ -1466,7 +1557,7 @@
                 confirmBtn.removeAttribute('aria-busy');
             }
             if (errorEl) {
-                errorEl.textContent = err.message || di.skip_error;
+                errorEl.textContent = routeErrorText(err, di.skip_error);
                 errorEl.hidden = false;
             }
         }
@@ -1772,11 +1863,13 @@
         });
     }
 
-    async function submitUnskipStop(dailyOrderId, customerName) {
+    async function submitUnskipStop(dailyOrderId, customerName, options) {
+        options = options || {};
         var orderId = parseInt(String(dailyOrderId || 0), 10);
         if (!orderId) return;
         var label = customerName ? '"' + customerName + '"' : di.this_stop;
-        if (!confirm(di.confirm_restore.replace(':label', label))) return;
+        // Undo from the skip toast is already the driver's second, deliberate tap.
+        if (!options.skipConfirm && !confirm(di.confirm_restore.replace(':label', label))) return;
 
         try {
             var body = new URLSearchParams();
@@ -1784,23 +1877,19 @@
             body.set('daily_order_id', String(orderId));
             var csrf = document.querySelector('meta[name="csrf-token"]');
             if (csrf && csrf.getAttribute('content')) body.set('csrf_token', csrf.getAttribute('content'));
-            var response = await fetch('complete_delivery.php', {
+            var result = await routeFetchJson('complete_delivery.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: body.toString()
             });
-            var data = null;
-            try {
-                data = await response.json();
-            } catch (parseErr) {
-                throw new Error(di.unskip_error);
-            }
+            var response = result.response;
+            var data = result.data;
             if (!response.ok || !data || !data.success) {
                 throw new Error((data && (data.error || data.message)) || di.unskip_error);
             }
             window.DriverRoute.afterStopUnskipped(orderId, data.message);
         } catch (err) {
-            alert(err.message || di.unskip_error);
+            showSuccessToast(routeErrorText(err, di.unskip_error));
         }
     }
 
@@ -1964,6 +2053,7 @@
         modal.setAttribute('aria-hidden', 'true');
         document.body.classList.remove('fail-stop-modal-open');
         failModalState.submitting = false;
+        disarmNotOnRouteChip();
         if (!opts.fromPop) popLayerIfOurs('problem');
     }
 
@@ -2005,12 +2095,12 @@
             if (csrf && csrf.getAttribute('content')) {
                 body.set('csrf_token', csrf.getAttribute('content'));
             }
-            var response = await fetch('complete_delivery.php', {
+            var failResult = await routeFetchJson('complete_delivery.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: body.toString()
             });
-            var data = await response.json();
+            var data = failResult.data;
             if (!data || !data.success) {
                 throw new Error((data && (data.error || data.message)) || di.fail_error);
             }
@@ -2022,7 +2112,7 @@
             failModalState.submitting = false;
             if (confirmBtn) confirmBtn.disabled = false;
             if (errorEl) {
-                errorEl.textContent = err.message || di.fail_error;
+                errorEl.textContent = routeErrorText(err, di.fail_error);
                 errorEl.hidden = false;
             }
         }
@@ -2390,22 +2480,50 @@
     async function postStopAction(body, fallbackError) {
         var csrf = document.querySelector('meta[name="csrf-token"]');
         if (csrf && csrf.getAttribute('content')) body.set('csrf_token', csrf.getAttribute('content'));
-        var response = await fetch('complete_delivery.php', {
+        var result = await routeFetchJson('complete_delivery.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: body.toString(),
             credentials: 'same-origin'
         });
-        var data = null;
-        try {
-            data = await response.json();
-        } catch (parseErr) {
-            throw new Error(fallbackError);
-        }
+        var response = result.response;
+        var data = result.data;
         if (!response.ok || !data || !data.success) {
             throw new Error((data && (data.error || data.message)) || fallbackError);
         }
         return data;
+    }
+
+    // "No está en mi ruta hoy" takes the stop off the route and tells the
+    // office, so it takes two taps: the first arms the chip, the second sends.
+    // The chip disarms on its own after a few seconds or when the sheet shuts.
+    var NOT_ON_ROUTE_ARM_MS = 5000;
+
+    function disarmNotOnRouteChip() {
+        var chip = document.querySelector('[data-problem-action="not_on_route"]');
+        if (!chip) return;
+        clearTimeout(disarmNotOnRouteChip._timer);
+        if (chip.getAttribute('data-armed') !== '1') return;
+        chip.removeAttribute('data-armed');
+        chip.classList.remove('is-armed');
+        var original = chip.getAttribute('data-label');
+        if (original) chip.textContent = original;
+    }
+
+    function armNotOnRouteChip() {
+        var chip = document.querySelector('[data-problem-action="not_on_route"]');
+        if (!chip) return true;
+        if (chip.getAttribute('data-armed') === '1') {
+            disarmNotOnRouteChip();
+            return true;
+        }
+        if (!chip.getAttribute('data-label')) chip.setAttribute('data-label', chip.textContent || '');
+        chip.setAttribute('data-armed', '1');
+        chip.classList.add('is-armed');
+        chip.textContent = di.problem_not_on_route_confirm || di.skip_stop || chip.getAttribute('data-label');
+        clearTimeout(disarmNotOnRouteChip._timer);
+        disarmNotOnRouteChip._timer = setTimeout(disarmNotOnRouteChip, NOT_ON_ROUTE_ARM_MS);
+        return false;
     }
 
     async function runProblemAction(action) {
@@ -2420,6 +2538,11 @@
                 if (adjust) adjust.open = true;
             }
             return;
+        }
+        if (action === 'not_on_route') {
+            if (!armNotOnRouteChip()) return;
+        } else {
+            disarmNotOnRouteChip();
         }
         failModalState.submitting = true;
         try {
@@ -2440,7 +2563,7 @@
                 window.DriverRoute.afterOfficeFlag(orderId, flagged.message);
             }
         } catch (err) {
-            setProblemError(err.message || di.fail_error);
+            setProblemError(routeErrorText(err, action === 'not_on_route' ? di.skip_error : di.fail_error));
         } finally {
             failModalState.submitting = false;
         }
@@ -2620,13 +2743,15 @@
             body.set('driver_id', root.getAttribute('data-driver-id') || '0');
             body.set('date', root.getAttribute('data-date') || '');
             body.set('hash', snapshotState.hash);
-            var response = await fetch('complete_delivery.php', {
+            // Wait-limited, so a stalled poll cannot leave busy set and stop
+            // every later check.
+            var result = await routeFetchJson('complete_delivery.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: body.toString(),
                 credentials: 'same-origin'
             });
-            var data = await response.json();
+            var data = result ? result.data : null;
             if (!data || !data.success || data.unchanged) return;
             snapshotState.hash = String(data.hash || '');
             storeSnapshot(data);
@@ -2883,14 +3008,14 @@
             return;
         }
 
-        fetch('complete_delivery.php', {
+        // Wait-limited: on a stalled link the row is queued like an offline
+        // tap instead of staying locked.
+        routeFetchTimed('complete_delivery.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             credentials: 'same-origin',
             body: body
-        }).then(function (response) {
-            return readSweepJson(response);
-        }).then(function (data) {
+        }, readSweepJson).then(function (data) {
             if (!data || !data.success) {
                 var serverError = new Error((data && (data.error || data.message)) || di.could_not_complete_delivery || '');
                 serverError.sweepServer = true;
@@ -3316,8 +3441,14 @@
             if (goNextBtn) {
                 e.preventDefault();
                 e.stopPropagation();
+                if (goNextInFlight || goNextBtn.getAttribute('aria-busy') === 'true') return;
+                goNextBtn.disabled = true;
+                goNextBtn.setAttribute('aria-busy', 'true');
                 goNextNow(goNextBtn.getAttribute('data-daily-order-id')).catch(function (err) {
-                    alert(err.message || di.route_order_error);
+                    showSuccessToast(routeErrorText(err, di.route_order_error));
+                }).then(function () {
+                    goNextBtn.disabled = false;
+                    goNextBtn.removeAttribute('aria-busy');
                 });
                 return;
             }

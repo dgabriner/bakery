@@ -49,12 +49,30 @@ function bakery_baker_nav_workspace_date(?string $requestedDate, ?string $today 
     return bakery_staff_selected_date($requestedDate, bakery_baker_home_delivery_date($today));
 }
 
+/**
+ * Weekday plus date for baker aria text. English stays "Sat, Oct 17"; Spanish reads "Sáb, 17 oct".
+ */
+function bakery_baker_aria_date(string $date): string
+{
+    $ts = strtotime($date);
+    if ($ts === false) {
+        return $date;
+    }
+    if (!function_exists('bakery_locale') || bakery_locale() !== 'es'
+        || !function_exists('bakery_day_names') || !function_exists('bakery_localized_compact_date')) {
+        return date('D, M j', $ts);
+    }
+    $short = bakery_day_names(true);
+    $weekday = (string)($short[(int)date('N', $ts)] ?? date('D', $ts));
+    return $weekday . ', ' . bakery_localized_compact_date(new DateTimeImmutable(date('Y-m-d', $ts)));
+}
+
 function bakery_baker_delivery_aria(string $deliveryDate): string
 {
     if (!function_exists('bakery_production_cadence_bake_date_for_delivery')) {
         require_once __DIR__ . '/production_cadence.php';
     }
-    $deliveryLabel = date('D, M j', strtotime($deliveryDate));
+    $deliveryLabel = bakery_baker_aria_date($deliveryDate);
     $bakeDate = bakery_production_cadence_bake_date_for_delivery(
         BAKERY_PRODUCTION_CADENCE_DAILY,
         $deliveryDate
@@ -64,7 +82,7 @@ function bakery_baker_delivery_aria(string $deliveryDate): string
     }
     return bakery_t('nav.baker_delivery_aria', [
         'delivery' => $deliveryLabel,
-        'bake' => date('D, M j', strtotime($bakeDate)),
+        'bake' => bakery_baker_aria_date($bakeDate),
     ]);
 }
 

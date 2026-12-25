@@ -606,6 +606,13 @@ function bakery_customer_record_state_label($state) {
         'empty_daily' => 'Daily order empty',
         'paused' => 'Standing paused this week',
     ];
+    if (function_exists('bakery_t')) {
+        $key = 'customer_record.state_' . (string)$state;
+        $text = (string)bakery_t($key);
+        if ($text !== $key) {
+            return $text;
+        }
+    }
     return $labels[$state] ?? ucfirst(str_replace('_', ' ', (string)$state));
 }
 
@@ -622,6 +629,33 @@ function bakery_customer_record_state_class($state) {
         'paused' => 'state-muted',
     ];
     return $classes[$state] ?? 'state-muted';
+}
+
+/** Hint text in the page language; English fallback when i18n is not loaded (F42). */
+function bakery_customer_record_hint_t(string $key, array $params, string $fallback): string
+{
+    if (!function_exists('bakery_t')) {
+        return $fallback;
+    }
+    $text = (string)bakery_t($key, $params);
+    return $text === $key ? $fallback : $text;
+}
+
+/** "Dec 24, 2026" / "24 de diciembre de 2026" for the hints (compact "Dec 24" / "24 dic" without the year). */
+function bakery_customer_record_hint_date(string $date, bool $withYear): string
+{
+    $ts = strtotime($date);
+    if ($ts === false) {
+        return $date;
+    }
+    $dt = (new DateTimeImmutable())->setTimestamp($ts);
+    if ($withYear && function_exists('bakery_localized_date_label')) {
+        return bakery_localized_date_label($dt, true);
+    }
+    if (!$withYear && function_exists('bakery_localized_compact_date')) {
+        return bakery_localized_compact_date($dt);
+    }
+    return date($withYear ? 'M j, Y' : 'M j', $ts);
 }
 
 /**
@@ -643,23 +677,26 @@ function bakery_customer_record_hints(
     if ($zoneText === '' && $zoneId <= 0) {
         $hints[] = [
             'level' => 'warn',
-            'message' => 'No delivery zone assigned. Routing and daily order filters may be incomplete.',
+            'message' => bakery_customer_record_hint_t('customer_record.hint_no_zone', [], 'No delivery zone assigned. Routing and daily order filters may be incomplete.'),
         ];
     }
 
     $address = trim((string)($customer['address'] ?? ''));
     $phone = trim((string)($customer['phone'] ?? ''));
     if ($address === '' || $phone === '') {
-        $missing = [];
-        if ($address === '') {
-            $missing[] = 'address';
-        }
-        if ($phone === '') {
-            $missing[] = 'phone';
+        if ($address === '' && $phone === '') {
+            $missingKey = 'customer_record.hint_missing_address_phone';
+            $missingFallback = 'Missing driver contact info: address and phone.';
+        } elseif ($address === '') {
+            $missingKey = 'customer_record.hint_missing_address';
+            $missingFallback = 'Missing driver contact info: address.';
+        } else {
+            $missingKey = 'customer_record.hint_missing_phone';
+            $missingFallback = 'Missing driver contact info: phone.';
         }
         $hints[] = [
             'level' => 'warn',
-            'message' => 'Missing driver contact info: ' . implode(' and ', $missing) . '.',
+            'message' => bakery_customer_record_hint_t($missingKey, [], $missingFallback),
         ];
     }
 
@@ -667,17 +704,18 @@ function bakery_customer_record_hints(
         $reason = trim((string)($customer['inactive_reason'] ?? ''));
         $hints[] = [
             'level' => 'info',
-            'message' => 'Customer is inactive'
-                . ($reason !== '' ? ' (' . $reason . ')' : '')
-                . '. Standing data is shown for reference.',
+            'message' => $reason !== ''
+                ? bakery_customer_record_hint_t('customer_record.hint_inactive_reason', ['reason' => $reason], 'Customer is inactive (' . $reason . '). Standing data is shown for reference.')
+                : bakery_customer_record_hint_t('customer_record.hint_inactive', [], 'Customer is inactive. Standing data is shown for reference.'),
         ];
     }
 
     if (!empty($dateContext['paused'])) {
         $hints[] = [
             'level' => 'info',
-            'message' => 'Standing orders are paused for the week of '
-                . date('M j', strtotime($dateContext['week_start'] ?? $date)) . '.',
+            'message' => bakery_customer_record_hint_t('customer_record.hint_paused', [
+                'date' => bakery_customer_record_hint_date((string)($dateContext['week_start'] ?? $date), false),
+            ], 'Standing orders are paused for the week of ' . date('M j', strtotime($dateContext['week_start'] ?? $date)) . '.'),
         ];
     }
 
@@ -688,8 +726,9 @@ function bakery_customer_record_hints(
     if ($hasStandingToday && empty($dateContext['daily_order_id']) && $isFutureOrToday && empty($dateContext['paused'])) {
         $hints[] = [
             'level' => 'alert',
-            'message' => 'Standing demand exists for this weekday but no daily order is scheduled for '
-                . date('M j, Y', strtotime($date)) . '.',
+            'message' => bakery_customer_record_hint_t('customer_record.hint_no_daily_order', [
+                'date' => bakery_customer_record_hint_date((string)$date, true),
+            ], 'Standing demand exists for this weekday but no daily order is scheduled for ' . date('M j, Y', strtotime($date)) . '.'),
         ];
     }
 
@@ -699,11 +738,10 @@ function bakery_customer_record_hints(
         if ($standingRoute && !empty($standingRoute['driver_id']) && (!$datedRoute || empty($datedRoute['driver_id']))) {
             $hints[] = [
                 'level' => 'warn',
-                'message' => 'Daily order exists but no driver is assigned for '
-                    . date('M j, Y', strtotime($date))
-                    . ' (recurring route expects '
-                    . ($standingRoute['driver_name'] ?: 'a driver')
-                    . ').',
+                'message' => bakery_customer_record_hint_t('customer_record.hint_no_driver', [
+                    'date' => bakery_customer_record_hint_date((string)$date, true),
+                    'driver' => $standingRoute['driver_name'] ?: bakery_customer_record_hint_t('customer_record.hint_a_driver', [], 'a driver'),
+                ], 'Daily order exists but no driver is assigned for ' . date('M j, Y', strtotime($date)) . ' (recurring route expects ' . ($standingRoute['driver_name'] ?: 'a driver') . ').'),
             ];
         }
     }
@@ -711,7 +749,7 @@ function bakery_customer_record_hints(
     if (($dateContext['state'] ?? '') === 'changed' && !empty($dateContext['diff_lines'])) {
         $hints[] = [
             'level' => 'warn',
-            'message' => 'Selected date quantities differ from the normal standing schedule.',
+            'message' => bakery_customer_record_hint_t('customer_record.hint_qty_changed', [], 'Selected date quantities differ from the normal standing schedule.'),
         ];
     }
 
@@ -724,7 +762,7 @@ function bakery_customer_record_hints(
     if ($varianceCount >= 2) {
         $hints[] = [
             'level' => 'warn',
-            'message' => "Delivered quantities differed from ordered on {$varianceCount} of the most recent confirmed deliveries.",
+            'message' => bakery_customer_record_hint_t('customer_record.hint_variance', ['count' => $varianceCount], "Delivered quantities differed from ordered on {$varianceCount} of the most recent confirmed deliveries."),
         ];
     }
 
@@ -736,12 +774,12 @@ function bakery_customer_record_hints(
     }
     foreach ($deliveryDays as $day) {
         if (empty($standingRoutes[$day]['driver_id'])) {
-            $labels = bakery_customer_record_day_short_labels();
+            $labels = function_exists('bakery_day_names') ? bakery_day_names(false) : bakery_customer_record_day_short_labels();
             $hints[] = [
                 'level' => 'warn',
-                'message' => 'Standing orders on '
-                    . ($labels[$day] ?? 'weekday')
-                    . ' but no recurring route/driver assigned.',
+                'message' => bakery_customer_record_hint_t('customer_record.hint_no_route', [
+                    'day' => (string)($labels[$day] ?? $day),
+                ], 'Standing orders on ' . (string)($labels[$day] ?? 'weekday') . ' but no recurring route or driver assigned.'),
             ];
             break;
         }

@@ -1617,6 +1617,23 @@ function bakery_production_order_changes_summary(PDO $db, string $date, ?array $
 }
 
 /**
+ * Cycle chip label. English keeps "Wed 12/23"; Spanish reads "Mié 23/12".
+ */
+function bakery_production_cycle_day_label(string $date): string
+{
+    $ts = strtotime($date);
+    if ($ts === false) {
+        return $date;
+    }
+    if (!function_exists('bakery_locale') || bakery_locale() !== 'es' || !function_exists('bakery_day_names')) {
+        return date('D n/j', $ts);
+    }
+    $short = bakery_day_names(true);
+    $weekday = (string)($short[(int)date('N', $ts)] ?? date('D', $ts));
+    return $weekday . ' ' . date('j/n', $ts);
+}
+
+/**
  * Regular bake-cycle window around a delivery date (e.g. Friday's Sat/Sun/Mon cover window,
  * Tuesday's Wed/Thu/Fri Sour Flour window, or weekday bake -> next-day delivery).
  *
@@ -1764,7 +1781,7 @@ function bakery_production_cycle_window(
         $leftUnits = max(0, $targetUnits - $madeUnits);
         $days[] = [
             'date' => $coverDate,
-            'label' => date('D n/j', strtotime($coverDate)),
+            'label' => bakery_production_cycle_day_label($coverDate),
             'families' => array_keys($meta['families'] ?? []),
             'bake_dates' => array_keys($meta['bake_dates'] ?? []),
             'target_units' => $targetUnits,

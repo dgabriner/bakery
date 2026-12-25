@@ -684,6 +684,31 @@ function bakery_morning_brief_stops_text(array $driver): string
 }
 
 /**
+ * False only when an administrator's focused mode (Production, Delivery) would
+ * refuse this link (F04). Every other role, and Full mode, gets true.
+ */
+function bakery_morning_brief_link_ok(string $href): bool
+{
+    return !function_exists('bakery_admin_workspace_mode_allows_href')
+        || bakery_admin_workspace_mode_allows_href($href);
+}
+
+/**
+ * A brief row is a link when the viewer may open it, else a plain block.
+ */
+function bakery_morning_brief_row_tag(string $href): string
+{
+    return bakery_morning_brief_link_ok($href) ? 'a' : 'div';
+}
+
+function bakery_morning_brief_row_open(string $tag, string $class, string $attrs, string $href): string
+{
+    $h = 'bakery_morning_brief_h';
+    return '<' . $tag . ' class="' . $h($class) . '" ' . $attrs
+        . ($tag === 'a' ? ' href="' . $h($href) . '"' : '') . '>';
+}
+
+/**
  * @param array<string,mixed> $brief
  */
 function bakery_morning_brief_html(array $brief, bool $includeCss = true): string
@@ -700,7 +725,8 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
     $html .= '<p class="morning-brief__when">' . $h(bakery_morning_brief_t('morning_brief.yesterday', ['date' => $yesterdayLabel])) . '</p>';
 
     $stops = is_array($brief['stops'] ?? null) ? $brief['stops'] : [];
-    $html .= '<a class="morning-brief__row" data-brief-stops href="' . $h((string)($stops['href'] ?? '#')) . '">';
+    $stopsTag = bakery_morning_brief_row_tag((string)($stops['href'] ?? '#'));
+    $html .= bakery_morning_brief_row_open($stopsTag, 'morning-brief__row', 'data-brief-stops', (string)($stops['href'] ?? '#'));
     $html .= '<span>' . $h(bakery_morning_brief_t('morning_brief.stops')) . '</span>';
     $drivers = is_array($stops['drivers'] ?? null) ? $stops['drivers'] : [];
     if (empty($stops['available'])) {
@@ -719,12 +745,12 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
         }
         $html .= '</ul>';
     }
-    $html .= '</a>';
+    $html .= '</' . $stopsTag . '>';
 
     $cash = is_array($brief['cash'] ?? null) ? $brief['cash'] : [];
     $cashLabel = (string)($cash['label'] ?? 'recorded');
-    $html .= '<a class="morning-brief__row" data-brief-cash data-cash-label="' . $h($cashLabel) . '" href="'
-        . $h((string)($cash['href'] ?? '#')) . '">';
+    $cashTag = bakery_morning_brief_row_tag((string)($cash['href'] ?? '#'));
+    $html .= bakery_morning_brief_row_open($cashTag, 'morning-brief__row', 'data-brief-cash data-cash-label="' . $h($cashLabel) . '"', (string)($cash['href'] ?? '#'));
     $html .= '<span>' . $h(bakery_morning_brief_t('morning_brief.cash')) . '</span>';
     if (empty($cash['available'])) {
         $html .= '<strong>' . $h(bakery_morning_brief_t('ux.manager.unavailable')) . '</strong>';
@@ -736,7 +762,7 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
             . $h(bakery_morning_brief_t('morning_brief.cash_recorded', ['amount' => $amount]))
             . '</strong>';
     }
-    $html .= '</a>';
+    $html .= '</' . $cashTag . '>';
     $gaps = is_array($cash['gaps'] ?? null) ? $cash['gaps'] : [];
     if ($gaps !== []) {
         $bits = [];
@@ -750,15 +776,16 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
                     'turned_in' => number_format((float)$gap['turned_in'], 2, '.', ''),
                 ]);
         }
-        $html .= '<a class="morning-brief__row morning-brief__row--warn" data-brief-cash-gaps href="'
-            . $h((string)($cash['gaps_href'] ?? '#')) . '">';
+        $gapsTag = bakery_morning_brief_row_tag((string)($cash['gaps_href'] ?? '#'));
+        $html .= bakery_morning_brief_row_open($gapsTag, 'morning-brief__row morning-brief__row--warn', 'data-brief-cash-gaps', (string)($cash['gaps_href'] ?? '#'));
         $html .= '<span>' . $h(bakery_morning_brief_t('morning_brief.cash_gaps')) . '</span>';
         $html .= '<strong>' . $h(implode('; ', $bits)) . '</strong>';
-        $html .= '</a>';
+        $html .= '</' . $gapsTag . '>';
     }
 
     $clock = is_array($brief['clock'] ?? null) ? $brief['clock'] : [];
-    $html .= '<a class="morning-brief__row" data-brief-clock href="' . $h((string)($clock['href'] ?? '#')) . '">';
+    $clockTag = bakery_morning_brief_row_tag((string)($clock['href'] ?? '#'));
+    $html .= bakery_morning_brief_row_open($clockTag, 'morning-brief__row', 'data-brief-clock', (string)($clock['href'] ?? '#'));
     $html .= '<span>' . $h(bakery_morning_brief_t('morning_brief.clock')) . '</span>';
     if (empty($clock['available'])) {
         $html .= '<strong>' . $h(bakery_morning_brief_t('ux.manager.unavailable')) . '</strong>';
@@ -790,7 +817,7 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
             $html .= '</ul>';
         }
     }
-    $html .= '</a>';
+    $html .= '</' . $clockTag . '>';
 
     $lapsed = is_array($brief['lapsed'] ?? null) ? $brief['lapsed'] : [];
     $html .= '<div class="morning-brief__row" data-brief-lapsed data-lapsed-count="' . (int)($lapsed['count'] ?? 0) . '">';
@@ -812,8 +839,11 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
                 break;
             }
             $href = bakery_morning_brief_base() . 'customer_record.php?customer_id=' . (int)($store['customer_id'] ?? 0);
-            $html .= '<li data-lapsed-store="' . $h((string)($store['name'] ?? '')) . '"><a href="' . $h($href) . '">'
-                . $h((string)($store['name'] ?? '')) . '</a></li>';
+            $html .= '<li data-lapsed-store="' . $h((string)($store['name'] ?? '')) . '">'
+                . (bakery_morning_brief_link_ok($href)
+                    ? '<a href="' . $h($href) . '">' . $h((string)($store['name'] ?? '')) . '</a>'
+                    : $h((string)($store['name'] ?? '')))
+                . '</li>';
             $shown++;
         }
         $more = count($stores) - $shown;
@@ -827,8 +857,8 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
     $html .= '</div>';
 
     $bake = is_array($brief['bake'] ?? null) ? $brief['bake'] : [];
-    $html .= '<a class="morning-brief__row" data-brief-bake data-bake-state="' . $h((string)($bake['state'] ?? '')) . '" href="'
-        . $h((string)($bake['href'] ?? '#')) . '">';
+    $bakeTag = bakery_morning_brief_row_tag((string)($bake['href'] ?? '#'));
+    $html .= bakery_morning_brief_row_open($bakeTag, 'morning-brief__row', 'data-brief-bake data-bake-state="' . $h((string)($bake['state'] ?? '')) . '"', (string)($bake['href'] ?? '#'));
     $html .= '<span>' . $h(bakery_morning_brief_t('morning_brief.bake')) . '</span>';
     if (($bake['state'] ?? '') === 'recorded') {
         $html .= '<strong data-baked="' . (int)($bake['baked'] ?? 0) . '" data-ordered="' . (int)($bake['ordered'] ?? 0) . '">'
@@ -842,7 +872,7 @@ function bakery_morning_brief_html(array $brief, bool $includeCss = true): strin
     } else {
         $html .= '<strong>' . $h(bakery_morning_brief_t('ux.manager.unavailable')) . '</strong>';
     }
-    $html .= '</a>';
+    $html .= '</' . $bakeTag . '>';
     $html .= '</section>';
     return $html;
 }

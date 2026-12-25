@@ -44,7 +44,7 @@ if ($driver) {
              WHERE doa.driver_id = ?
                AND doa.delivery_date = ?
                AND do.order_date = ?
-             ORDER BY doa.route_order, c.name"
+             ORDER BY doa.route_order, c.zone, c.name"
         );
         $stmt->execute([$selectedDriverId, $selectedDate, $selectedDate]);
         $stops = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -70,15 +70,23 @@ if ($stops && function_exists('table_exists') && table_exists($db, 'driver_photo
     }
 }
 
+// Same queue numbers as My Route (driver.php): open stops count 1..N in
+// route order. Delivered, skipped, failed and office-flagged stops get no number.
+$closedStopStatuses = ['delivered', 'cancelled', 'failed', 'office_flag'];
 $completedCount = 0;
 $currentStopIndex = null;
+$visibleStopNumbers = [];
 foreach ($stops as $index => $stop) {
     $status = (string)($stop['delivery_status'] ?? 'pending');
     $isDone = in_array($status, ['delivered', 'cancelled'], true);
     if ($isDone) {
         $completedCount++;
-    } elseif ($currentStopIndex === null) {
-        $currentStopIndex = $index;
+    }
+    if (!in_array($status, $closedStopStatuses, true)) {
+        $visibleStopNumbers[$index] = count($visibleStopNumbers) + 1;
+        if ($currentStopIndex === null) {
+            $currentStopIndex = $index;
+        }
     }
 }
 
@@ -163,7 +171,7 @@ require_once 'includes/nav.php';
                         || !empty($arrivalPhotoCustomers[(int)($currentStop['customer_id'] ?? 0)]);
                 ?>
                 <span><?php bakery_te($currentCheckedIn ? 'driver.you_are_here' : 'driver.next_stop'); ?></span>
-                <span class="driver-current-stop-position"><?php echo htmlspecialchars(bakery_t('driver.stop_of', ['current' => $currentStopIndex + 1, 'total' => count($stops)]), ENT_QUOTES, 'UTF-8'); ?></span>
+                <span class="driver-current-stop-position"><?php echo htmlspecialchars(bakery_t('driver.stop_of', ['current' => $visibleStopNumbers[$currentStopIndex] ?? 1, 'total' => count($visibleStopNumbers)]), ENT_QUOTES, 'UTF-8'); ?></span>
             </div>
             <h2 id="driverCurrentStopTitle"><?php echo htmlspecialchars($currentStop['customer_name'], ENT_QUOTES, 'UTF-8'); ?></h2>
             <p><?php echo htmlspecialchars($currentStop['customer_address'] ?: bakery_t('driver.no_address'), ENT_QUOTES, 'UTF-8'); ?></p>
@@ -203,7 +211,7 @@ require_once 'includes/nav.php';
                 ?>
                 <li class="driver-stop-row<?php echo $isCurrent ? ' is-current' : ''; ?><?php echo $isDone ? ' is-complete' : ''; ?><?php echo $canOpenStop ? ' is-clickable' : ''; ?>">
                     <?php if ($canOpenStop): ?><a class="driver-stop-open" href="<?php echo htmlspecialchars($openHref, ENT_QUOTES, 'UTF-8'); ?>"><?php endif; ?>
-                    <span class="driver-stop-number" aria-hidden="true"><?php echo $isDone ? '✓' : (int)($stop['route_order'] ?: $index + 1); ?></span>
+                    <span class="driver-stop-number" aria-hidden="true"><?php echo isset($visibleStopNumbers[$index]) ? (int)$visibleStopNumbers[$index] : ($isDone ? '✓' : '&mdash;'); ?></span>
                     <div class="driver-stop-content">
                         <div class="driver-stop-title-row">
                             <h3><?php echo htmlspecialchars($stop['customer_name'], ENT_QUOTES, 'UTF-8'); ?></h3>

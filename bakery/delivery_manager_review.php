@@ -93,6 +93,12 @@ foreach ($report['needs'] as $need) {
         $needsOpen[] = $need;
     }
 }
+// The needs lists run newest first and can reach hundreds of rows. Show the
+// newest ones; "Show all" reloads with every row, so old phones stay quick.
+$needsLimit = 25;
+$needsAll = (string)($_GET['needs'] ?? '') === 'all';
+$needsOpenShown = $needsAll ? $needsOpen : array_slice($needsOpen, 0, $needsLimit);
+$needsPhotoShown = $needsAll ? $needsPhoto : array_slice($needsPhoto, 0, $needsLimit);
 
 $base = defined('BASE_URL') ? (string)BASE_URL : '';
 $page_title = bakery_t('page.delivery_manager_review');
@@ -905,7 +911,7 @@ $paintWallRow = static function (array $row) use ($h, $cell, $from, $to): void {
               </tr>
             </thead>
             <tbody>
-              <?php foreach ($needsOpen as $need): ?>
+              <?php foreach ($needsOpenShown as $need): ?>
                 <?php $needDate = (string)$need['date']; ?>
                 <tr>
                   <td data-label="<?php echo $t('col_date'); ?>"><?php echo $dateLabel($needDate); ?></td>
@@ -923,6 +929,10 @@ $paintWallRow = static function (array $row) use ($h, $cell, $from, $to): void {
             </tbody>
           </table>
         </div>
+        <?php if (count($needsOpenShown) < count($needsOpen)): ?>
+          <p class="delivery-review__muted"><?php echo $t('needs_more', ['shown' => count($needsOpenShown), 'count' => count($needsOpen)]); ?>
+            <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo $h(bakery_delivery_manager_review_href(['view' => 'drivers', 'from' => $from, 'to' => $to]) . '&needs=all#delivery-review-needs'); ?>"><?php echo $t('needs_show_all', ['count' => count($needsOpen)]); ?></a></p>
+        <?php endif; ?>
       <?php endif; ?>
 
       <h3 id="delivery-review-photos"><?php echo $t('needs_photo_title'); ?> <span class="delivery-review__count"><?php echo count($needsPhoto); ?></span></h3>
@@ -942,7 +952,7 @@ $paintWallRow = static function (array $row) use ($h, $cell, $from, $to): void {
               </tr>
             </thead>
             <tbody>
-              <?php foreach ($needsPhoto as $need): ?>
+              <?php foreach ($needsPhotoShown as $need): ?>
                 <?php $needDate = (string)$need['date']; ?>
                 <tr>
                   <td data-label="<?php echo $t('col_date'); ?>"><?php echo $dateLabel($needDate); ?></td>
@@ -962,6 +972,10 @@ $paintWallRow = static function (array $row) use ($h, $cell, $from, $to): void {
             </tbody>
           </table>
         </div>
+        <?php if (count($needsPhotoShown) < count($needsPhoto)): ?>
+          <p class="delivery-review__muted"><?php echo $t('needs_more', ['shown' => count($needsPhotoShown), 'count' => count($needsPhoto)]); ?>
+            <a class="sf-btn sf-btn--outline sf-btn--sm" href="<?php echo $h(bakery_delivery_manager_review_href(['view' => 'drivers', 'from' => $from, 'to' => $to]) . '&needs=all#delivery-review-photos'); ?>"><?php echo $t('needs_show_all', ['count' => count($needsPhoto)]); ?></a></p>
+        <?php endif; ?>
       <?php endif; ?>
     </section>
     <?php endif; ?>

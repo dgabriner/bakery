@@ -123,7 +123,13 @@
     margin-top: 4px;
 }
 
-.pack-btn:hover, .pack-btn:focus-visible {
+.pack-btn:hover {
+    background: var(--pack-accent-light);
+    border-color: var(--pack-accent);
+    outline: none;
+}
+
+.pack-btn:focus-visible {
     background: var(--pack-accent-light);
     border-color: var(--pack-accent);
     outline: none;
@@ -135,7 +141,12 @@
     color: #fff;
 }
 
-.pack-btn--primary:hover, .pack-btn--primary:focus-visible {
+.pack-btn--primary:hover {
+    background: #6d3d24;
+    color: #fff;
+}
+
+.pack-btn--primary:focus-visible {
     background: #6d3d24;
     color: #fff;
 }

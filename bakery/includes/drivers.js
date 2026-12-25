@@ -325,17 +325,22 @@
      * Put a customer on a driver's day (driverId 0 takes them off that day).
      * insertIndex places them at that stop number; otherwise the server keeps
      * the stop where it was for the same driver, or adds it at the end.
+     * restore marks an Undo: the server puts the route row back without
+     * seeding standing demand for that day.
      */
-    async function assign(customerId, driverId, day, insertIndex, targetList) {
-        if (state.readOnly || state.busy) return;
+    async function assign(customerId, driverId, day, insertIndex, targetList, restore) {
+        if (state.readOnly || state.busy) return false;
+        let ok = false;
         setBusy(true);
         try {
-            await post({
+            const fields = {
                 action: 'save_route',
                 driver_id: String(driverId),
                 customer_id: String(customerId),
                 day_of_week: String(day)
-            });
+            };
+            if (restore) fields.restore = '1';
+            await post(fields);
             if (driverId > 0 && targetList && insertIndex !== null && insertIndex !== undefined) {
                 const ids = cardsIn(targetList)
                     .map(card => Number(card.dataset.customerId))
@@ -349,12 +354,14 @@
                 });
             }
             showMessage(S.saved, 'success');
+            ok = true;
         } catch (error) {
             showMessage(error.message, 'error');
         } finally {
             await refreshBoard();
             setBusy(false);
         }
+        return ok;
     }
 
     async function refreshBoard() {
@@ -757,10 +764,61 @@
 
     // ---------------------------------------------------------------- remove and move
 
+    /**
+     * Take a store off a driver's day, then offer Undo. Undo puts it back on
+     * the same driver and day at the same stop number, through save_route and
+     * save_route_order like any other placement, marked restore so the day's
+     * standing demand is left as it was.
+     */
     function removeStop(card) {
         if (!laneIsEditable(card)) return;
         const cell = cellOf(card);
-        assign(card.dataset.customerId, 0, Number(cell.dataset.day));
+        const customerId = Number(card.dataset.customerId);
+        const driverId = Number(cell.dataset.driverId);
+        const day = Number(cell.dataset.day);
+        const index = cardsIn(card.parentElement).indexOf(card);
+        const name = card.dataset.customerName || '';
+        assign(customerId, 0, day).then(ok => {
+            if (!ok || !driverId) return;
+            showMessage(fmt(S.removedUndo, { name, day: dayNames[day] || day }), 'success', {
+                label: S.undo,
+                run: () => {
+                    const list = document.querySelector('.day-cell[data-driver-id="' + driverId + '"][data-day="' + day + '"] .customer-list');
+                    assign(customerId, driverId, day, list ? index : null, list, true);
+                }
+            });
+        });
+    }
+
+    // The x needs two taps: the first arms it and shows "Remove?", the second removes.
+    let armedDelete = null;
+    let armedTimer = null;
+    function disarmDelete() {
+        clearTimeout(armedTimer);
+        if (armedDelete) {
+            armedDelete.classList.remove('is-armed');
+            armedDelete.textContent = '\u00d7';
+            if (armedDelete.dataset.ariaIdle) armedDelete.setAttribute('aria-label', armedDelete.dataset.ariaIdle);
+        }
+        armedDelete = null;
+    }
+
+    function tapDelete(button) {
+        const card = button.closest('.assigned-customer');
+        if (!card || !laneIsEditable(card) || state.busy) return;
+        if (armedDelete === button) {
+            disarmDelete();
+            removeStop(card);
+            return;
+        }
+        disarmDelete();
+        armedDelete = button;
+        button.classList.add('is-armed');
+        button.textContent = S.removeArm || '\u00d7';
+        // aria-label wins over the text, so say the armed state there too.
+        button.dataset.ariaIdle = button.getAttribute('aria-label') || '';
+        if (S.removeArm) button.setAttribute('aria-label', S.removeArm + ' ' + (button.dataset.ariaIdle || ''));
+        armedTimer = setTimeout(disarmDelete, 4000);
     }
 
     function moveWithButton(button) {
@@ -983,11 +1041,13 @@
             return;
         }
 
-        if (target.closest('.delete-customer')) {
+        const deleteButton = target.closest('.delete-customer');
+        if (deleteButton) {
             event.preventDefault();
-            removeStop(target.closest('.assigned-customer'));
+            tapDelete(deleteButton);
             return;
         }
+        if (armedDelete) disarmDelete();
         const moveButton = target.closest('.route-move-btn');
         if (moveButton) {
             event.preventDefault();
@@ -1261,17 +1321,32 @@
     };
 
     let messageTimer = null;
-    function showMessage(message, type) {
+    function showMessage(message, type, action) {
         const bar = document.getElementById('messageBar');
         if (!bar) return;
         document.getElementById('messageText').textContent = message;
+        const oldAction = bar.querySelector('.message-action');
+        if (oldAction) oldAction.parentNode.removeChild(oldAction);
+        if (action && typeof action.run === 'function') {
+            const actionButton = document.createElement('button');
+            actionButton.type = 'button';
+            actionButton.className = 'message-action';
+            actionButton.textContent = action.label || '';
+            actionButton.addEventListener('click', () => {
+                clearTimeout(messageTimer);
+                bar.style.display = 'none';
+                if (actionButton.parentNode) actionButton.parentNode.removeChild(actionButton);
+                action.run();
+            });
+            bar.appendChild(actionButton);
+        }
         bar.className = 'message-bar ' + type;
         bar.style.display = 'block';
         if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
             window.BakeryUI.enhanceToast(bar);
         }
         clearTimeout(messageTimer);
-        messageTimer = setTimeout(() => { bar.style.display = 'none'; }, type === 'error' ? 6000 : 2500);
+        messageTimer = setTimeout(() => { bar.style.display = 'none'; }, action ? 10000 : (type === 'error' ? 6000 : 2500));
     }
 
     window.addEventListener('click', event => {

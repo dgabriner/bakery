@@ -37,7 +37,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     header('Location: customer_record.php?customer_id=' . $newId . '&created=1');
                     exit;
                 } catch (Exception $e) {
-                    $error = "Failed to create customer: " . bakery_error_message_for_user($e);
+                    $error = bakery_t('customers.error_create', ['error' => bakery_error_message_for_user($e)]);
                 }
                 break;
 
@@ -89,7 +89,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     header("Location: customers.php?success=updated");
                     exit;
                 } catch (Exception $e) {
-                    $error = "Failed to update customer: " . bakery_error_message_for_user($e);
+                    $error = bakery_t('customers.error_update', ['error' => bakery_error_message_for_user($e)]);
                 }
                 break;
 
@@ -100,7 +100,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     header("Location: customers.php?success=deleted");
                     exit;
                 } catch (Exception $e) {
-                    $error = "Failed to delete customer: " . bakery_error_message_for_user($e);
+                    $error = bakery_t('customers.error_delete', ['error' => bakery_error_message_for_user($e)]);
                 }
                 break;
 
@@ -119,7 +119,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     header("Location: customers.php?success=bulk_created");
                     exit;
                 } catch (Exception $e) {
-                    $error = "Failed to create customers: " . bakery_error_message_for_user($e);
+                    $error = bakery_t('customers.error_bulk_create', ['error' => bakery_error_message_for_user($e)]);
                 }
                 break;
 
@@ -181,16 +181,16 @@ $success_message = '';
 if (isset($_GET['success'])) {
     switch ($_GET['success']) {
         case 'created':
-            $success_message = 'Customer created successfully!';
+            $success_message = bakery_t('customers.msg_created');
             break;
         case 'updated':
-            $success_message = 'Customer updated successfully!';
+            $success_message = bakery_t('customers.msg_updated');
             break;
         case 'deleted':
-            $success_message = 'Customer deleted successfully!';
+            $success_message = bakery_t('customers.msg_deleted');
             break;
         case 'bulk_created':
-            $success_message = 'Customers created successfully!';
+            $success_message = bakery_t('customers.msg_bulk_created');
             break;
     }
 }
@@ -234,14 +234,14 @@ if (!$salesReadOnly) {
 ?>
 
 <div class="container container--wide customers-page">
-    <h1>👥 Customers Management</h1>
+    <h1>👥 <?php echo htmlspecialchars(bakery_t('page.customers'), ENT_QUOTES, 'UTF-8'); ?></h1>
     <?php if ($salesReadOnly): ?>
         <p><?php echo htmlspecialchars(bakery_t('customers.sales_readonly'), ENT_QUOTES, 'UTF-8'); ?></p>
     <?php endif; ?>
     
     <?php if (isset($error)): ?>
         <div class="error">
-            <strong>Error:</strong> <?php echo htmlspecialchars($error); ?>
+            <?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?>
         </div>
     <?php endif; ?>
 
@@ -255,22 +255,24 @@ if (!$salesReadOnly) {
     <div class="action-bar">
         <?php if (!$salesReadOnly): ?>
         <button class="btn-primary" onclick="showCustomerForm()">
-            <i class="icon">➕</i> Add New Customer
+            <i class="icon">➕</i> <?php echo htmlspecialchars(bakery_t('customers.add_new'), ENT_QUOTES, 'UTF-8'); ?>
         </button>
         <button class="btn-secondary" onclick="showBulkAddModal()">
-            <i class="icon">📋</i> Add Multiple Customers
+            <i class="icon">📋</i> <?php echo htmlspecialchars(bakery_t('customers.add_many'), ENT_QUOTES, 'UTF-8'); ?>
         </button>
         <button class="btn-info" onclick="toggleEditMode()">
-            <i class="icon">✏️</i> <span id="editModeText">Enable Quick Edit</span>
+            <i class="icon">✏️</i> <span id="editModeText"><?php echo htmlspecialchars(bakery_t('customers.quick_edit_on'), ENT_QUOTES, 'UTF-8'); ?></span>
         </button>
+        <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('account_health.php')): ?>
         <a class="btn-secondary" href="account_health.php"><?php echo htmlspecialchars(bakery_t('account_health.link'), ENT_QUOTES, 'UTF-8'); ?></a>
         <?php endif; ?>
+        <?php endif; ?>
         <input type="search" id="customerSearch" class="customer-search"
-               placeholder="Search by name, phone, email, zone, or address…"
+               placeholder="<?php echo htmlspecialchars(bakery_t('customers.search_placeholder'), ENT_QUOTES, 'UTF-8'); ?>"
                autocomplete="off"
                autofocus
                value="<?php echo htmlspecialchars(trim((string)($_GET['q'] ?? '')), ENT_QUOTES, 'UTF-8'); ?>"
-               aria-label="Search customers">
+               aria-label="<?php echo htmlspecialchars(bakery_t('customers.search_aria'), ENT_QUOTES, 'UTF-8'); ?>">
         <span id="customerSearchHint" class="customer-search-hint"><?php echo htmlspecialchars($customersUi['hint_idle'], ENT_QUOTES, 'UTF-8'); ?></span>
     </div>
 
@@ -292,8 +294,8 @@ if (!$salesReadOnly) {
     <!-- Add/Edit Customer Form (Hidden by default) -->
     <div id="customerForm" class="modal" style="display: none;">
         <div class="modal-content">
-            <span class="close" onclick="hideCustomerForm()">&times;</span>
-            <h2 id="formTitle">Add New Customer</h2>
+            <button type="button" class="close" onclick="hideCustomerForm()" aria-label="<?php bakery_te('common.close'); ?>">&times;</button>
+            <h2 id="formTitle"><?php bakery_te('customers.add_new'); ?></h2>
             <form id="customerFormElement" method="POST" onsubmit="return validateForm()">
                 <?php echo bakery_csrf_field(); ?>
                 <input type="hidden" name="action" value="create">
@@ -301,26 +303,26 @@ if (!$salesReadOnly) {
                 
                 <div class="form-row">
                     <div class="form-group">
-                        <label for="name">Name *</label>
+                        <label for="name"><?php bakery_te('customers.form_name_required'); ?></label>
                         <input type="text" id="name" name="name" required>
                     </div>
 
                     <div class="form-group">
-                        <label for="email">Email</label>
+                        <label for="email"><?php bakery_te('customers_list.email'); ?></label>
                         <input type="email" id="email" name="email">
                     </div>
                 </div>
 
                 <div class="form-row">
                     <div class="form-group">
-                        <label for="phone">Phone</label>
+                        <label for="phone"><?php bakery_te('customers_list.phone'); ?></label>
                         <input type="tel" id="phone" name="phone">
                     </div>
 
                     <div class="form-group">
-                        <label for="zone">🗺️ Zone</label>
+                        <label for="zone">🗺️ <?php bakery_te('customers_list.zone'); ?></label>
                         <select id="zone" name="zone">
-                            <option value="">Select Zone</option>
+                            <option value=""><?php bakery_te('customers.form_select_zone'); ?></option>
                             <?php foreach ($zones as $zone): ?>
                                 <option value="<?php echo htmlspecialchars($zone); ?>"><?php echo htmlspecialchars($zone); ?></option>
                             <?php endforeach; ?>
@@ -330,49 +332,49 @@ if (!$salesReadOnly) {
 
                 <div class="form-row">
                     <div class="form-group">
-                        <label for="address">Address</label>
+                        <label for="address"><?php bakery_te('customers_list.address'); ?></label>
                         <textarea id="address" name="address" rows="2"></textarea>
                     </div>
                 </div>
 
                 <div class="delivery-constraints">
-                    <h3>⏰ Delivery Time Constraints</h3>
+                    <h3>⏰ <?php bakery_te('customers.form_time_heading'); ?></h3>
                     <div class="form-row">
                         <div class="form-group">
-                            <label for="deliver_by">📅 Must Deliver By</label>
+                            <label for="deliver_by">📅 <?php bakery_te('customers.form_deliver_by'); ?></label>
                             <input type="time" id="deliver_by" name="deliver_by">
-                            <small class="help-text">Latest time for delivery (e.g., farmer's market deadline)</small>
+                            <small class="help-text"><?php bakery_te('customers.form_deliver_by_help'); ?></small>
                         </div>
 
                         <div class="form-group">
-                            <label for="deliver_after">🕐 Can Deliver After</label>
+                            <label for="deliver_after">🕐 <?php bakery_te('customers.form_deliver_after'); ?></label>
                             <input type="time" id="deliver_after" name="deliver_after">
-                            <small class="help-text">Earliest time for delivery (e.g., restaurant opens at 3 PM)</small>
+                            <small class="help-text"><?php bakery_te('customers.form_deliver_after_help'); ?></small>
                         </div>
                     </div>
                 </div>
 
                 <div class="pricing-constraints">
-                    <h3>Customer Portal</h3>
-                    <p class="help-text">Customers sign in at <a href="<?php echo htmlspecialchars(BASE_URL); ?>customer_login.php" target="_blank">customer portal</a> with their 4-digit passcode.</p>
+                    <h3><?php bakery_te('customers.form_portal_heading'); ?></h3>
+                    <p class="help-text"><?php echo str_replace(':link', '<a href="' . htmlspecialchars(BASE_URL, ENT_QUOTES, 'UTF-8') . 'customer_login.php" target="_blank" rel="noopener">' . htmlspecialchars(bakery_t('customers.form_portal_link'), ENT_QUOTES, 'UTF-8') . '</a>', htmlspecialchars(bakery_t('customers.form_portal_help'), ENT_QUOTES, 'UTF-8')); ?></p>
                     <div class="form-row">
                         <div class="form-group">
-                            <label for="portal_phone">Portal phone (login)</label>
-                            <input type="tel" id="portal_phone" name="portal_phone" placeholder="Store admin phone">
-                            <small class="help-text">Leave blank to use the customer phone above.</small>
+                            <label for="portal_phone"><?php bakery_te('customers.form_portal_phone'); ?></label>
+                            <input type="tel" id="portal_phone" name="portal_phone" placeholder="<?php bakery_te('customers.form_portal_phone_placeholder'); ?>">
+                            <small class="help-text"><?php bakery_te('customers.form_portal_phone_help'); ?></small>
                         </div>
                         <div class="form-group">
-                            <label for="portal_code">4-digit passcode</label>
+                            <label for="portal_code"><?php bakery_te('customers.form_portal_code'); ?></label>
                             <input type="tel" id="portal_code" name="portal_code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="1234">
                         </div>
                     </div>
                     <div class="form-row">
                         <div class="form-group">
-                            <label for="pricing_tier">Catalog pricing tier</label>
+                            <label for="pricing_tier"><?php bakery_te('customers.form_pricing_tier'); ?></label>
                             <select id="pricing_tier" name="pricing_tier">
-                                <option value="retail">Retail (standard product price)</option>
-                                <option value="wholesale">Wholesale (wholesale price when set)</option>
-                                <option value="custom">Custom (per-product overrides)</option>
+                                <option value="retail"><?php bakery_te('customers.form_tier_retail'); ?></option>
+                                <option value="wholesale"><?php bakery_te('customers.form_tier_wholesale'); ?></option>
+                                <option value="custom"><?php bakery_te('customers.form_tier_custom'); ?></option>
                             </select>
                         </div>
                         <div class="form-group">
@@ -384,38 +386,38 @@ if (!$salesReadOnly) {
                             </select>
                             <small class="help-text"><?php echo htmlspecialchars(bakery_t('customers.payment_terms_help')); ?></small>
                         </div>
-                        <div class="form-group" style="display:flex;align-items:flex-end;">
-                            <label style="display:flex;align-items:center;gap:8px;margin:0;">
-                                <input type="checkbox" id="portal_enabled" name="portal_enabled" value="1">
-                                Enable customer portal access
+                        <div class="form-group" style="display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;">
+                            <label style="display:flex;align-items:center;gap:8px;margin:0;min-height:44px;">
+                                <input type="checkbox" id="portal_enabled" name="portal_enabled" value="1" style="width:22px;height:22px;flex:0 0 auto;margin:0;">
+                                <?php bakery_te('customers.form_portal_enabled'); ?>
                             </label>
                         </div>
                     </div>
                     <div class="form-row">
-                        <div class="form-group" style="display:flex;align-items:flex-end;">
-                            <label style="display:flex;align-items:center;gap:8px;margin:0;">
-                                <input type="checkbox" id="sf_baker_enabled" name="sf_baker_enabled" value="1">
-                                Enable SF Baker module (baking journal in the portal)
+                        <div class="form-group" style="display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;">
+                            <label style="display:flex;align-items:center;gap:8px;margin:0;min-height:44px;">
+                                <input type="checkbox" id="sf_baker_enabled" name="sf_baker_enabled" value="1" style="width:22px;height:22px;flex:0 0 auto;margin:0;">
+                                <?php bakery_te('customers.form_sf_baker_enabled'); ?>
                             </label>
-                            <small class="help-text">Adds the SF Baker section (starters, formulas, batches) to this customer's portal.</small>
+                            <small class="help-text"><?php bakery_te('customers.form_sf_baker_help'); ?></small>
                         </div>
                     </div>
                 </div>
 
                 <div class="pricing-constraints">
-                    <h3>💰 Pan Dulce Pricing</h3>
+                    <h3>💰 <?php bakery_te('customers.form_pan_dulce_heading'); ?></h3>
                     <div class="form-row">
                         <div class="form-group">
-                            <label for="default_pan_dulce_price">🍞 Default Pan Dulce Price</label>
+                            <label for="default_pan_dulce_price">🍞 <?php bakery_te('customers.form_pan_dulce_price'); ?></label>
                             <input type="number" id="default_pan_dulce_price" name="default_pan_dulce_price" step="0.01" min="0" max="99.99">
-                            <small class="help-text">Custom price for all pan dulce products (leave empty for standard pricing)</small>
+                            <small class="help-text"><?php bakery_te('customers.form_pan_dulce_help'); ?></small>
                         </div>
                     </div>
                 </div>
 
                 <div class="form-actions">
-                    <button type="button" class="btn-secondary" onclick="hideCustomerForm()">Cancel</button>
-                    <button type="submit" class="btn-primary">Save Customer</button>
+                    <button type="button" class="btn btn-secondary" onclick="hideCustomerForm()"><?php bakery_te('common.cancel'); ?></button>
+                    <button type="submit" class="btn btn-primary"><?php bakery_te('customers.form_save'); ?></button>
                 </div>
             </form>
         </div>
@@ -424,22 +426,22 @@ if (!$salesReadOnly) {
     <!-- Bulk Add Modal -->
     <div id="bulkAddModal" class="modal" style="display: none;">
         <div class="modal-content">
-            <span class="close" onclick="hideBulkAddModal()">&times;</span>
-            <h2>Add Multiple Customers</h2>
-            <p class="help-text">Enter one customer name per line. Other details can be added later.</p>
+            <button type="button" class="close" onclick="hideBulkAddModal()" aria-label="<?php bakery_te('common.close'); ?>">&times;</button>
+            <h2><?php bakery_te('customers.bulk_title'); ?></h2>
+            <p class="help-text"><?php bakery_te('customers.bulk_help'); ?></p>
             <form id="bulkAddForm" method="POST" onsubmit="return submitBulkAdd(event)">
                 <?php echo bakery_csrf_field(); ?>
                 <input type="hidden" name="action" value="bulk_create">
                 
                 <div class="form-group">
-                    <label for="bulkNames">Customer Names *</label>
+                    <label for="bulkNames"><?php bakery_te('customers.bulk_names_label'); ?></label>
                     <textarea id="bulkNames" name="bulkNames" rows="10" required 
-                        placeholder="John Doe&#13;&#10;Jane Smith&#13;&#10;Robert Johnson"></textarea>
+                        placeholder="<?php echo str_replace("\n", '&#10;', htmlspecialchars(bakery_t('customers.bulk_names_placeholder'), ENT_QUOTES, 'UTF-8')); ?>"></textarea>
                 </div>
 
                 <div class="form-actions">
-                    <button type="button" class="btn-secondary" onclick="hideBulkAddModal()">Cancel</button>
-                    <button type="submit" class="btn-primary">Add Customers</button>
+                    <button type="button" class="btn btn-secondary" onclick="hideBulkAddModal()"><?php bakery_te('common.cancel'); ?></button>
+                    <button type="submit" class="btn btn-primary"><?php bakery_te('customers.bulk_submit'); ?></button>
                 </div>
             </form>
         </div>
@@ -449,7 +451,7 @@ if (!$salesReadOnly) {
     <!-- Customers Table -->
     <div class="table-responsive customers-table-wrap">
         <div class="mobile-table-header">
-            <div class="mobile-scroll-hint">← Scroll to see all columns →</div>
+            <div class="mobile-scroll-hint"><?php echo htmlspecialchars(bakery_t('customers.scroll_hint'), ENT_QUOTES, 'UTF-8'); ?></div>
         </div>
         <table class="table-hover" id="customersTable">
             <thead>
@@ -503,19 +505,19 @@ if (!$salesReadOnly) {
                 ?>
                     <tr class="<?php echo trim($rowClass); ?>" data-customer-id="<?php echo (int)$customer['id']; ?>" data-search="<?php echo htmlspecialchars($searchBlob, ENT_QUOTES, 'UTF-8'); ?>" data-active="<?php echo $isActive ? '1' : '0'; ?>" data-archived="<?php echo $isArchived ? '1' : '0'; ?>"<?php echo $isArchived !== $customersArchivedChipOn ? ' hidden' : ''; ?> data-cod="<?php echo $isCod ? '1' : '0'; ?>" data-has-balance="<?php echo $salesReadOnly ? '0' : ($hasBalance ? '1' : '0'); ?>">
                         <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?>" data-field="name" data-label="<?php echo htmlspecialchars($customersUi['name'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortName, ENT_QUOTES, 'UTF-8'); ?>"><a class="customer-name-link" href="customer_record.php?customer_id=<?php echo (int)$customer['id']; ?>"><?php echo htmlspecialchars($customer['name']); ?></a></td>
-                        <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?>" data-field="email" data-label="<?php echo htmlspecialchars($customersUi['email'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortEmail, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($customer['email'] ?? ''); ?></td>
-                        <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?>" data-field="phone" data-label="<?php echo htmlspecialchars($customersUi['phone'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortPhone, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($customer['phone'] ?? ''); ?></td>
-                        <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?>" data-field="address" data-label="<?php echo htmlspecialchars($customersUi['address'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortAddress, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($customer['address'] ?? ''); ?></td>
+                        <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?><?php echo trim((string)($customer['email'] ?? '')) === '' ? ' is-empty' : ''; ?>" data-field="email" data-label="<?php echo htmlspecialchars($customersUi['email'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortEmail, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($customer['email'] ?? ''); ?></td>
+                        <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?><?php echo trim((string)($customer['phone'] ?? '')) === '' ? ' is-empty' : ''; ?>" data-field="phone" data-label="<?php echo htmlspecialchars($customersUi['phone'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortPhone, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($customer['phone'] ?? ''); ?></td>
+                        <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?><?php echo trim((string)($customer['address'] ?? '')) === '' ? ' is-empty' : ''; ?>" data-field="address" data-label="<?php echo htmlspecialchars($customersUi['address'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortAddress, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($customer['address'] ?? ''); ?></td>
                         <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?> zone-field" data-field="zone" data-label="<?php echo htmlspecialchars($customersUi['zone'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortZone, ENT_QUOTES, 'UTF-8'); ?>">
                             <?php if ($customer['zone']): ?>
                                 <span class="zone-badge zone-<?php echo strtolower(str_replace([' ', '/'], ['-', '-'], $customer['zone'])); ?>">
                                     <?php echo htmlspecialchars($customer['zone']); ?>
                                 </span>
                             <?php else: ?>
-                                <span class="text-muted">No zone</span>
+                                <span class="text-muted"><?php echo htmlspecialchars(bakery_t('customers.no_zone'), ENT_QUOTES, 'UTF-8'); ?></span>
                             <?php endif; ?>
                         </td>
-                        <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?> time-field" data-field="deliver_by" data-label="<?php echo htmlspecialchars($customersUi['deliver_by'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortBy, ENT_QUOTES, 'UTF-8'); ?>">
+                        <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?> time-field<?php echo empty($customer['deliver_by']) ? ' is-empty' : ''; ?>" data-field="deliver_by" data-label="<?php echo htmlspecialchars($customersUi['deliver_by'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortBy, ENT_QUOTES, 'UTF-8'); ?>">
                             <?php 
                             if ($customer['deliver_by']) {
                                 $time = new DateTime($customer['deliver_by']);
@@ -524,14 +526,14 @@ if (!$salesReadOnly) {
                                     echo '<input type="time" class="time-input" style="display:none;" value="' . $customer['deliver_by'] . '">';
                                 }
                             } else {
-                                echo '<span class="time-display text-muted">No constraint</span>';
+                                echo '<span class="time-display text-muted">' . htmlspecialchars(bakery_t('customers.no_constraint'), ENT_QUOTES, 'UTF-8') . '</span>';
                                 if (!$salesReadOnly) {
                                     echo '<input type="time" class="time-input" style="display:none;" value="">';
                                 }
                             }
                             ?>
                         </td>
-                        <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?> time-field" data-field="deliver_after" data-label="<?php echo htmlspecialchars($customersUi['deliver_after'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortAfter, ENT_QUOTES, 'UTF-8'); ?>">
+                        <td class="<?php echo $salesReadOnly ? '' : 'editable'; ?> time-field<?php echo empty($customer['deliver_after']) ? ' is-empty' : ''; ?>" data-field="deliver_after" data-label="<?php echo htmlspecialchars($customersUi['deliver_after'], ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sortAfter, ENT_QUOTES, 'UTF-8'); ?>">
                             <?php 
                             if ($customer['deliver_after']) {
                                 $time = new DateTime($customer['deliver_after']);
@@ -540,7 +542,7 @@ if (!$salesReadOnly) {
                                     echo '<input type="time" class="time-input" style="display:none;" value="' . $customer['deliver_after'] . '">';
                                 }
                             } else {
-                                echo '<span class="time-display text-muted">No constraint</span>';
+                                echo '<span class="time-display text-muted">' . htmlspecialchars(bakery_t('customers.no_constraint'), ENT_QUOTES, 'UTF-8') . '</span>';
                                 if (!$salesReadOnly) {
                                     echo '<input type="time" class="time-input" style="display:none;" value="">';
                                 }
@@ -554,7 +556,7 @@ if (!$salesReadOnly) {
                                 echo '<span class="price-display">$' . number_format($customer['default_pan_dulce_price'], 2) . '</span>';
                                 echo '<input type="number" class="price-input" style="display:none;" step="0.01" min="0" max="99.99" value="' . $customer['default_pan_dulce_price'] . '">';
                             } else {
-                                echo '<span class="price-display text-muted">Standard pricing</span>';
+                                echo '<span class="price-display text-muted">' . htmlspecialchars(bakery_t('customers.standard_pricing'), ENT_QUOTES, 'UTF-8') . '</span>';
                                 echo '<input type="number" class="price-input" style="display:none;" step="0.01" min="0" max="99.99" value="">';
                             }
                             ?>
@@ -564,13 +566,13 @@ if (!$salesReadOnly) {
                             <a class="btn-icon" href="customer_record.php?customer_id=<?php echo (int)$customer['id']; ?>" title="<?php echo htmlspecialchars(bakery_t('customers.sales_view'), ENT_QUOTES, 'UTF-8'); ?>">👤</a>
                             <?php if (!$salesReadOnly): ?>
                             <button type="button" class="btn-icon" data-open-store-photo data-customer-id="<?php echo (int)$customer['id']; ?>" data-customer-name="<?php echo htmlspecialchars($customer['name'], ENT_QUOTES, 'UTF-8'); ?>" title="<?php echo htmlspecialchars(bakery_t('store_photo.take_for_store', ['store' => $customer['name']]), ENT_QUOTES, 'UTF-8'); ?>">&#128247;</button>
-                            <button class="btn-icon" onclick="editCustomer(<?php echo htmlspecialchars(json_encode($customer)); ?>)" title="Edit Customer">
+                            <button class="btn-icon" onclick="editCustomer(<?php echo htmlspecialchars(json_encode($customer)); ?>)" title="<?php echo htmlspecialchars(bakery_t('customers.edit_title'), ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php echo htmlspecialchars(bakery_t('customers.edit_title'), ENT_QUOTES, 'UTF-8'); ?>">
                                 ✏️
                             </button>
-                            <button class="btn-icon" onclick="copyCustomer(<?php echo htmlspecialchars(json_encode($customer)); ?>)" title="Copy Customer">
+                            <button class="btn-icon" onclick="copyCustomer(<?php echo htmlspecialchars(json_encode($customer)); ?>)" title="<?php echo htmlspecialchars(bakery_t('customers.copy_title'), ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php echo htmlspecialchars(bakery_t('customers.copy_title'), ENT_QUOTES, 'UTF-8'); ?>">
                                 📋
                             </button>
-                            <button class="btn-icon" onclick="deleteCustomer(<?php echo (int)$customer['id']; ?>, <?php echo bakery_json_for_attr($customer['name']); ?>)" title="Delete Customer">
+                            <button class="btn-icon" onclick="deleteCustomer(<?php echo (int)$customer['id']; ?>, <?php echo bakery_json_for_attr($customer['name']); ?>)" title="<?php echo htmlspecialchars(bakery_t('customers.delete_title'), ENT_QUOTES, 'UTF-8'); ?>" aria-label="<?php echo htmlspecialchars(bakery_t('customers.delete_title'), ENT_QUOTES, 'UTF-8'); ?>">
                                 🗑️
                             </button>
                             <?php endif; ?>
@@ -590,15 +592,15 @@ if (!$salesReadOnly) {
     <!-- Delete Confirmation Modal -->
     <div id="deleteModal" class="modal" style="display: none;">
         <div class="modal-content">
-            <h2>Confirm Deletion</h2>
-            <p>Are you sure you want to delete customer: <strong id="deleteCustomerName"></strong>?</p>
+            <h2><?php bakery_te('customers.delete_confirm_title'); ?></h2>
+            <p><?php bakery_te('customers.delete_confirm_before'); ?> <strong id="deleteCustomerName"></strong><?php bakery_te('customers.delete_confirm_after'); ?></p>
             <form method="POST">
                 <?php echo bakery_csrf_field(); ?>
                 <input type="hidden" name="action" value="delete">
                 <input type="hidden" name="id" id="deleteCustomerId">
                 <div class="form-actions">
-                    <button type="button" class="btn-secondary" onclick="hideDeleteModal()">Cancel</button>
-                    <button type="submit" class="btn-danger">Delete Customer</button>
+                    <button type="button" class="btn btn-secondary" onclick="hideDeleteModal()"><?php bakery_te('common.cancel'); ?></button>
+                    <button type="submit" class="btn btn-danger"><?php bakery_te('customers.delete_submit'); ?></button>
                 </div>
             </form>
         </div>
@@ -609,6 +611,31 @@ if (!$salesReadOnly) {
     <script>
         let editMode = false;
         const zones = <?php echo json_encode($zones); ?>;
+        var customersText = <?php echo json_encode([
+            'noZone' => bakery_t('customers.no_zone'),
+            'noConstraint' => bakery_t('customers.no_constraint'),
+            'standardPricing' => bakery_t('customers.standard_pricing'),
+            'quickEditOn' => bakery_t('customers.quick_edit_on'),
+            'quickEditOff' => bakery_t('customers.quick_edit_off'),
+            'quickEditEnabled' => bakery_t('customers.quick_edit_enabled_msg'),
+            'quickEditDisabled' => bakery_t('customers.quick_edit_disabled_msg'),
+            'zoneSaved' => bakery_t('customers.zone_saved'),
+            'zoneFailed' => bakery_t('customers.zone_failed'),
+            'timeSaved' => bakery_t('customers.time_saved'),
+            'timeFailed' => bakery_t('customers.time_failed'),
+            'fieldSaved' => bakery_t('customers.field_saved'),
+            'fieldFailed' => bakery_t('customers.field_failed'),
+            'priceSaved' => bakery_t('customers.price_saved'),
+            'priceFailed' => bakery_t('customers.price_failed'),
+            'formAdd' => bakery_t('customers.add_new'),
+            'formEdit' => bakery_t('customers.form_edit_title'),
+            'formCopy' => bakery_t('customers.form_copy_title'),
+            'copySuffix' => bakery_t('customers.form_copy_suffix'),
+            'nameMissing' => bakery_t('customers.form_name_missing'),
+            'timeOrder' => bakery_t('customers.form_time_order'),
+            'bulkEmpty' => bakery_t('customers.bulk_empty'),
+            'bulkFailed' => bakery_t('customers.bulk_failed'),
+        ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
         const customersListText = <?php echo json_encode($customersUi, JSON_UNESCAPED_UNICODE); ?>;
 
         (function () {
@@ -787,7 +814,7 @@ if (!$salesReadOnly) {
 
         function showCustomerForm() {
             document.getElementById('customerForm').style.display = 'block';
-            document.getElementById('formTitle').textContent = 'Add New Customer';
+            document.getElementById('formTitle').textContent = customersText.formAdd;
             document.getElementById('customerFormElement').reset();
             document.getElementById('customerFormElement').action.value = 'create';
             document.getElementById('name').focus();
@@ -798,7 +825,7 @@ if (!$salesReadOnly) {
         }
 
         function editCustomer(customer) {
-            document.getElementById('formTitle').textContent = 'Edit Customer';
+            document.getElementById('formTitle').textContent = customersText.formEdit;
             document.getElementById('customerFormElement').action.value = 'update';
             document.getElementById('customerFormElement').id.value = customer.id;
             document.getElementById('name').value = customer.name || '';
@@ -820,10 +847,10 @@ if (!$salesReadOnly) {
         }
 
         function copyCustomer(customer) {
-            document.getElementById('formTitle').textContent = 'Copy Customer (New)';
+            document.getElementById('formTitle').textContent = customersText.formCopy;
             document.getElementById('customerFormElement').action.value = 'create';
             document.getElementById('customerFormElement').id.value = '';
-            document.getElementById('name').value = customer.name + ' (Copy)';
+            document.getElementById('name').value = customer.name + customersText.copySuffix;
             document.getElementById('email').value = customer.email || '';
             document.getElementById('phone').value = customer.phone || '';
             document.getElementById('address').value = customer.address || '';
@@ -858,14 +885,14 @@ if (!$salesReadOnly) {
             const deliverAfter = document.getElementById('deliver_after').value;
             
             if (!name) {
-                showMessage('Please enter a customer name', 'error');
+                showMessage(customersText.nameMissing, 'error');
                 return false;
             }
 
             // Validate time constraints
             if (deliverBy && deliverAfter) {
                 if (deliverAfter >= deliverBy) {
-                    showMessage('Delivery "after" time must be earlier than "by" time', 'error');
+                    showMessage(customersText.timeOrder, 'error');
                     return false;
                 }
             }
@@ -879,14 +906,14 @@ if (!$salesReadOnly) {
             const table = document.getElementById('customersTable');
             
             if (editMode) {
-                editModeText.textContent = 'Disable Quick Edit';
+                editModeText.textContent = customersText.quickEditOff;
                 table.classList.add('edit-mode');
-                showMessage('Quick edit mode enabled. Click on any field to edit directly.', 'success');
+                showMessage(customersText.quickEditEnabled, 'success');
                 enableQuickEdit();
             } else {
-                editModeText.textContent = 'Enable Quick Edit';
+                editModeText.textContent = customersText.quickEditOn;
                 table.classList.remove('edit-mode');
-                showMessage('Quick edit mode disabled.', 'info');
+                showMessage(customersText.quickEditDisabled, 'info');
                 disableQuickEdit();
             }
         }
@@ -941,7 +968,7 @@ if (!$salesReadOnly) {
                 // Add empty option
                 const emptyOption = document.createElement('option');
                 emptyOption.value = '';
-                emptyOption.textContent = 'No zone';
+                emptyOption.textContent = customersText.noZone;
                 select.appendChild(emptyOption);
                 
                 // Add zone options
@@ -949,7 +976,7 @@ if (!$salesReadOnly) {
                     const option = document.createElement('option');
                     option.value = zone;
                     option.textContent = zone;
-                    if (zone === currentValue || (currentValue === 'No zone' && zone === '')) {
+                    if (zone === currentValue || (currentValue === customersText.noZone && zone === '')) {
                         option.selected = true;
                     }
                     select.appendChild(option);
@@ -1084,16 +1111,16 @@ if (!$salesReadOnly) {
         }
 
         function finishZoneEdit(cell, customerId, field, newValue, originalValue) {
-            if (newValue !== originalValue && newValue !== (originalValue === 'No zone' ? '' : originalValue)) {
+            if (newValue !== originalValue && newValue !== (originalValue === customersText.noZone ? '' : originalValue)) {
                 // Save to database
                 saveFieldValue(customerId, field, newValue)
                     .then(success => {
                         if (success) {
                             updateZoneDisplay(cell, newValue);
-                            showMessage('Zone updated successfully', 'success');
+                            showMessage(customersText.zoneSaved, 'success');
                         } else {
                             cancelCellEdit(cell, originalValue);
-                            showMessage('Failed to update zone', 'error');
+                            showMessage(customersText.zoneFailed, 'error');
                         }
                     });
             } else {
@@ -1114,7 +1141,11 @@ if (!$salesReadOnly) {
                 const zoneClass = 'zone-' + value.toLowerCase().replace(/[\s\/]/g, '-');
                 cell.innerHTML = `<span class="zone-badge ${zoneClass}">${value}</span>`;
             } else {
-                cell.innerHTML = '<span class="text-muted">No zone</span>';
+                cell.innerHTML = '';
+                var noZoneSpan = document.createElement('span');
+                noZoneSpan.className = 'text-muted';
+                noZoneSpan.textContent = customersText.noZone;
+                cell.appendChild(noZoneSpan);
             }
         }
 
@@ -1129,12 +1160,13 @@ if (!$salesReadOnly) {
                         if (success) {
                             timeInput.value = newValue;
                             customersRememberSort(cell, newValue);
+                            cell.classList.toggle('is-empty', !newValue);
                             updateTimeDisplay(timeDisplay, newValue);
-                            showMessage('Time constraint updated successfully', 'success');
+                            showMessage(customersText.timeSaved, 'success');
                         } else {
                             timeInput.value = originalValue;
                             updateTimeDisplay(timeDisplay, originalValue);
-                            showMessage('Failed to update time constraint', 'error');
+                            showMessage(customersText.timeFailed, 'error');
                         }
                     });
             } else {
@@ -1152,7 +1184,7 @@ if (!$salesReadOnly) {
                 timeDisplay.textContent = window.bakeryLocaleTime ? window.bakeryLocaleTime(time) : time.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
                 timeDisplay.className = 'time-display';
             } else {
-                timeDisplay.textContent = 'No constraint';
+                timeDisplay.textContent = customersText.noConstraint;
                 timeDisplay.className = 'time-display text-muted';
             }
         }
@@ -1165,10 +1197,11 @@ if (!$salesReadOnly) {
                         if (success) {
                             cell.textContent = newValue || (field === 'email' ? '' : '');
                             customersRememberSort(cell, newValue);
-                            showMessage('Field updated successfully', 'success');
+                            cell.classList.toggle('is-empty', !String(newValue || '').trim());
+                            showMessage(customersText.fieldSaved, 'success');
                         } else {
                             cell.textContent = originalValue;
-                            showMessage('Failed to update field', 'error');
+                            showMessage(customersText.fieldFailed, 'error');
                         }
                     });
             } else {
@@ -1201,11 +1234,11 @@ if (!$salesReadOnly) {
                             priceInput.value = newValue;
                             customersRememberSort(cell, newValue);
                             updatePriceDisplay(priceDisplay, newValue);
-                            showMessage('Pan dulce price updated successfully', 'success');
+                            showMessage(customersText.priceSaved, 'success');
                         } else {
                             priceInput.value = originalValue;
                             updatePriceDisplay(priceDisplay, originalValue);
-                            showMessage('Failed to update pan dulce price', 'error');
+                            showMessage(customersText.priceFailed, 'error');
                         }
                     });
             } else {
@@ -1224,11 +1257,11 @@ if (!$salesReadOnly) {
                     priceDisplay.textContent = '$' + price.toFixed(2);
                     priceDisplay.className = 'price-display';
                 } else {
-                    priceDisplay.textContent = 'Standard pricing';
+                    priceDisplay.textContent = customersText.standardPricing;
                     priceDisplay.className = 'price-display text-muted';
                 }
             } else {
-                priceDisplay.textContent = 'Standard pricing';
+                priceDisplay.textContent = customersText.standardPricing;
                 priceDisplay.className = 'price-display text-muted';
             }
         }
@@ -1302,7 +1335,15 @@ if (!$salesReadOnly) {
             const names = document.getElementById('bulkNames').value.trim().split('\n').filter(name => name.trim());
             
             if (names.length === 0) {
-                showMessage('Please enter at least one customer name', 'error');
+                // The page message sits behind this modal, so say it on the box itself.
+                const bulkBox = document.getElementById('bulkNames');
+                if (bulkBox.setCustomValidity && bulkBox.reportValidity) {
+                    bulkBox.setCustomValidity(customersText.bulkEmpty);
+                    bulkBox.reportValidity();
+                    bulkBox.oninput = function () { bulkBox.setCustomValidity(''); };
+                } else {
+                    showMessage(customersText.bulkEmpty, 'error');
+                }
                 return false;
             }
             
@@ -1316,7 +1357,7 @@ if (!$salesReadOnly) {
             }).then(() => {
                 window.location.reload();
             }).catch(error => {
-                showMessage('Error creating customers: ' + error.message, 'error');
+                showMessage(customersText.bulkFailed.replace(':error', function () { return error.message; }), 'error');
             });
             
             return false;
@@ -1440,11 +1481,49 @@ if (!$salesReadOnly) {
             background-color: #fbf8f4;
         }
 
+        /* Header buttons: phone-size touch targets */
+        .action-bar .btn-primary,
+        .action-bar .btn-secondary,
+        .action-bar .btn-info {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 44px;
+            padding: 10px 16px;
+            font-size: 1rem;
+            box-sizing: border-box;
+        }
+
+        .action-bar .icon {
+            margin-right: 6px;
+            font-style: normal;
+        }
+
+        /* Phone cards: icons wrap instead of pushing the page sideways,
+           and empty contact/time rows are hidden (shown again in Quick Edit). */
+        @media (max-width: 480px) {
+            #customersTable tbody td.actions {
+                flex-wrap: wrap;
+            }
+            #customersTable:not(.edit-mode) tbody td.is-empty {
+                display: none;
+            }
+        }
+        @container customers-table (width < 40rem) {
+            #customersTable tbody td.actions {
+                flex-wrap: wrap;
+            }
+            #customersTable:not(.edit-mode) tbody td.is-empty {
+                display: none;
+            }
+        }
+
         /* Modal Styles */
         .modal {
             display: none;
             position: fixed;
-            z-index: 1000;
+            /* Above the sticky phone nav (1100), below its More sheet (1200). */
+            z-index: 1150;
             left: 0;
             top: 0;
             width: 100%;
@@ -1468,13 +1547,35 @@ if (!$salesReadOnly) {
 
         .close {
             color: #b3a99f;
-            float: right;
             font-size: 28px;
             font-weight: bold;
+            line-height: 1;
             cursor: pointer;
             position: absolute;
-            right: 20px;
-            top: 15px;
+            right: 8px;
+            top: 8px;
+            width: 44px;
+            height: 44px;
+            min-width: var(--sf-touch-min, 44px);
+            min-height: var(--sf-touch-min, 44px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            margin: 0;
+            border: 0;
+            border-radius: 8px;
+            background: transparent;
+            font-family: inherit;
+        }
+
+        .modal-content > h2 {
+            padding-right: 44px;
+        }
+
+        .modal .form-actions .btn {
+            white-space: normal;
+            text-align: center;
         }
 
         .close:hover {
@@ -1648,6 +1749,29 @@ if (!$salesReadOnly) {
             .action-bar {
                 flex-direction: column;
                 align-items: stretch;
+            }
+
+            /* Large system fonts: labels and the search hint wrap inside the
+               screen instead of widening the bar. */
+            .action-bar > * {
+                min-width: 0;
+                max-width: 100%;
+            }
+
+            .action-bar .btn-primary,
+            .action-bar .btn-secondary,
+            .action-bar .btn-info {
+                white-space: normal;
+                text-align: center;
+            }
+
+            .customer-search {
+                min-width: 0;
+                max-width: none;
+            }
+
+            .customer-search-hint {
+                white-space: normal;
             }
             
             .btn-primary, .btn-secondary, .btn-info {

@@ -421,12 +421,16 @@ async function removeCustomer(customerId, customerRow) {
             if (zoneSection) {
                 const remainingRows = zoneSection.querySelectorAll('.customer-row');
                 const zoneHeader = zoneSection.querySelector('.zone-header');
-                const countSpan = zoneHeader?.querySelector('span:last-child');
+                // No optional chaining: Chrome before 80 cannot parse it.
+                const countSpan = zoneHeader ? zoneHeader.querySelector('span:last-child') : null;
 
                 if (remainingRows.length === 0) {
                     zoneSection.remove();
                 } else if (countSpan) {
-                    countSpan.textContent = `(${remainingRows.length} customers)`;
+                    const template = remainingRows.length === 1
+                        ? (countSpan.getAttribute('data-count-one') || '(:count customer)')
+                        : (countSpan.getAttribute('data-count-many') || '(:count customers)');
+                    countSpan.textContent = template.split(':count').join(String(remainingRows.length));
                 }
             }
 

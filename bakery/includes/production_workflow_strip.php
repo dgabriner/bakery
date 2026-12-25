@@ -3,6 +3,9 @@
  * Shared kitchen workflow strip for Production Center, Daily Production, Pack List.
  * Stage labels, states, and summaries match Daily Run. The strip does not build
  * invoice or close-the-day, and the kitchen strip does not build the command center.
+ * Summaries and action labels use Daily Run's own catalog keys (daily_run.sum.*,
+ * daily_run.act_*) and bakery_daily_run_count_text(), so they read the same in
+ * every language. Change the wording there, not here.
  */
 
 require_once __DIR__ . '/daily_run.php';
@@ -89,40 +92,36 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
     ];
     if ($demandError) {
         $demandStage['ui_state'] = 'unavailable';
-        $demandStage['summary'] = 'Demand data unavailable';
+        $demandStage['summary'] = bakery_ops_label('ops.ex.demand_unavailable.title', 'Demand data unavailable');
     } elseif ($demandReview === null) {
         $demandStage['ui_state'] = 'unavailable';
-        $demandStage['summary'] = 'Daily orders not installed';
+        $demandStage['summary'] = bakery_t('daily_run.sum.orders_not_installed');
     } else {
         $ds = $demandReview['summary'];
         $emptyStopFlags = bakery_demand_review_empty_stop_flags($demandReview['customers'] ?? []);
         $attentionCount = (int)$ds['missing_daily'] + (int)$emptyStopFlags['count'];
         if ((int)$ds['expected_customers'] === 0 && (int)$ds['customers_with_daily'] === 0) {
             $demandStage['ui_state'] = 'empty';
-            $demandStage['summary'] = 'No demand on file for this date';
+            $demandStage['summary'] = bakery_t('daily_run.sum.no_demand');
         } elseif ($attentionCount > 0) {
             $demandStage['ui_state'] = 'needs_attention';
             $parts = [];
             if ((int)$ds['missing_daily'] > 0) {
-                $parts[] = (int)$ds['missing_daily'] . ' missing dated order'
-                    . ((int)$ds['missing_daily'] === 1 ? '' : 's');
+                $parts[] = bakery_daily_run_count_text('daily_run.sum.missing_dated', (int)$ds['missing_daily']);
             }
             if ((int)$emptyStopFlags['count'] > 0) {
-                $parts[] = (int)$emptyStopFlags['count'] . ' empty dated order'
-                    . ((int)$emptyStopFlags['count'] === 1 ? '' : 's');
+                $parts[] = bakery_daily_run_count_text('daily_run.sum.empty_dated', (int)$emptyStopFlags['count']);
             }
             $demandStage['summary'] = implode(' · ', $parts);
         } elseif ((int)$ds['expected_customers'] > 0 && (int)$ds['customers_with_daily'] === 0) {
             $demandStage['ui_state'] = 'needs_attention';
-            $demandStage['summary'] = 'Standing demand exists but no dated orders yet';
+            $demandStage['summary'] = bakery_t('daily_run.sum.standing_no_dated');
         } else {
             $demandStage['ui_state'] = 'complete';
-            $demandStage['summary'] = (int)$ds['customers_with_daily'] . ' customer'
-                . ((int)$ds['customers_with_daily'] === 1 ? '' : 's')
-                . ' · ' . number_format((int)$ds['daily_units']) . ' units committed';
+            $demandStage['summary'] = bakery_daily_run_count_text('daily_run.sum.customers', (int)$ds['customers_with_daily'])
+                . ' · ' . bakery_daily_run_count_text('daily_run.sum.units_committed', (int)$ds['daily_units']);
             if ((int)$ds['changed'] > 0) {
-                $demandStage['summary'] .= ' · ' . (int)$ds['changed'] . ' intentional change'
-                    . ((int)$ds['changed'] === 1 ? '' : 's');
+                $demandStage['summary'] .= ' · ' . bakery_daily_run_count_text('daily_run.sum.intentional', (int)$ds['changed']);
             }
         }
 
@@ -131,14 +130,12 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
             $confirmable = bakery_demand_is_confirmable($ds);
             if ($confirmState['confirmation'] !== null
                 && $confirmState['changed_since']['count'] > 0) {
-                $demandStage['summary'] .= ' · ' . $confirmState['changed_since']['count']
-                    . ' change' . ($confirmState['changed_since']['count'] === 1 ? '' : 's')
-                    . ' since confirmation';
+                $demandStage['summary'] .= ' · ' . bakery_daily_run_count_text('daily_run.sum.since_confirm', (int)$confirmState['changed_since']['count']);
             }
             if ($confirmState['available'] && $demandStage['ui_state'] === 'complete' && $confirmable) {
                 if ($confirmState['confirmation'] === null) {
                     $demandStage['ui_state'] = 'needs_attention';
-                    $demandStage['summary'] .= ' · awaiting manager confirmation';
+                    $demandStage['summary'] .= ' · ' . bakery_t('daily_run.sum.awaiting_confirm');
                     $demandStage['action_label'] = bakery_t('ux.stage.confirm_demand');
                     $demandStage['href'] = $links['daily_run'] . '#confirm_demand';
                 } elseif ((int)$confirmState['changed_since']['count'] > 0) {
@@ -157,7 +154,7 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
         'label' => bakery_t('daily_run.commit_plan'),
         'ui_state' => 'not_started',
         'summary' => '',
-        'action_label' => 'Finish Production Plan',
+        'action_label' => bakery_t('daily_run.act_finish_plan'),
         'href' => $links['production_center'],
     ];
     $productsWithPlan = 0;
@@ -165,10 +162,10 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
     $missingPlanProducts = 0;
     if ($productCount === 0) {
         $planStage['ui_state'] = 'empty';
-        $planStage['summary'] = 'No production demand yet';
+        $planStage['summary'] = bakery_t('daily_run.sum.no_production_demand');
     } elseif (!table_exists($db, 'production_plan_items')) {
         $planStage['ui_state'] = 'unavailable';
-        $planStage['summary'] = 'Production Center plans not installed';
+        $planStage['summary'] = bakery_t('daily_run.sum.plans_not_installed');
     } else {
         try {
             $productIds = array_keys($requiredByProduct);
@@ -194,10 +191,10 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
             }
             $coverageBits = [];
             if ($missingPlanProducts > 0) {
-                $coverageBits[] = $missingPlanProducts . ' without saved target';
+                $coverageBits[] = bakery_t('daily_run.sum.without_target', ['count' => $missingPlanProducts]);
             }
             if ($planShortProducts > 0) {
-                $coverageBits[] = $planShortProducts . ' under-planned';
+                $coverageBits[] = bakery_t('daily_run.sum.under_planned', ['count' => $planShortProducts]);
             }
             $commitState = function_exists('bakery_production_plan_state')
                 ? bakery_production_plan_state($db, $date)
@@ -209,7 +206,7 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
                     $planStage['ui_state'] = 'needs_attention';
                     $planStage['action_label'] = bakery_t('daily_run.commit_plan');
                     $planStage['href'] = $links['daily_run'] . '#production_plan';
-                    $summaryBits = ['awaiting manager commit'];
+                    $summaryBits = [bakery_t('daily_run.sum.awaiting_commit')];
                     if ($coverageBits !== []) {
                         $summaryBits = array_merge($coverageBits, $summaryBits);
                     }
@@ -218,16 +215,12 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
                     $planStage['ui_state'] = 'needs_attention';
                     $planStage['action_label'] = bakery_t('daily_run.commit_plan_again');
                     $planStage['href'] = $links['daily_run'] . '#production_plan';
-                    $planStage['summary'] = 'Committed · ' . $driftCount . ' demand change'
-                        . ($driftCount === 1 ? '' : 's')
-                        . ' since commit. Baker numbers are unchanged';
+                    $planStage['summary'] = bakery_daily_run_count_text('daily_run.sum.drift', $driftCount);
                 } else {
                     $planStage['ui_state'] = 'complete';
-                    $planStage['summary'] = (int)$commitRow['products_count'] . ' product'
-                        . ((int)$commitRow['products_count'] === 1 ? '' : 's')
-                        . ' · ' . number_format((int)$commitRow['units_count'])
-                        . ' units committed to the baker';
-                    $planStage['action_label'] = 'Open Production Center';
+                    $planStage['summary'] = bakery_daily_run_count_text('daily_run.sum.products', (int)$commitRow['products_count'])
+                        . ' · ' . bakery_daily_run_count_text('daily_run.sum.units_to_baker', (int)$commitRow['units_count']);
+                    $planStage['action_label'] = bakery_t('daily_run.act_open_production_center');
                     $planStage['href'] = $links['production_center'];
                 }
             } elseif ($missingPlanProducts > 0 || $planShortProducts > 0) {
@@ -235,17 +228,16 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
                 $planStage['summary'] = implode(' · ', $coverageBits);
             } elseif ($productsWithPlan === $productCount) {
                 $planStage['ui_state'] = 'complete';
-                $planStage['summary'] = $productCount . ' product'
-                    . ($productCount === 1 ? '' : 's')
-                    . ' · saved targets cover demand';
+                $planStage['summary'] = bakery_daily_run_count_text('daily_run.sum.products', $productCount)
+                    . ' · ' . bakery_t('daily_run.sum.targets_cover');
             } else {
                 $planStage['ui_state'] = 'in_progress';
-                $planStage['summary'] = $productsWithPlan . ' of ' . $productCount . ' products covered';
+                $planStage['summary'] = bakery_t('daily_run.sum.products_covered', ['done' => $productsWithPlan, 'total' => $productCount]);
             }
         } catch (Throwable $e) {
             error_log('production strip plan: ' . $e->getMessage());
             $planStage['ui_state'] = 'unavailable';
-            $planStage['summary'] = 'Production plan lookup failed';
+            $planStage['summary'] = bakery_t('daily_run.sum.plan_lookup_failed');
         }
     }
 
@@ -266,7 +258,7 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
         'label' => bakery_t('ux.stage.produce'),
         'ui_state' => 'not_started',
         'summary' => '',
-        'action_label' => 'Open Daily Production',
+        'action_label' => bakery_t('daily_run.act_open_production'),
         'href' => $links['production'],
     ];
     $completeProducts = 0;
@@ -275,10 +267,10 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
     $unitsMade = 0;
     if ($produceProductCount === 0) {
         $produceStage['ui_state'] = 'empty';
-        $produceStage['summary'] = 'Nothing to produce';
+        $produceStage['summary'] = bakery_t('daily_run.sum.nothing_to_produce');
     } elseif (!$inventoryReady) {
         $produceStage['ui_state'] = 'unavailable';
-        $produceStage['summary'] = 'Finished-goods inventory not installed';
+        $produceStage['summary'] = bakery_t('daily_run.sum.fg_not_installed');
     } else {
         try {
             $productIds = array_keys($produceByProduct);
@@ -310,26 +302,29 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
                 } else {
                     $produceStage['ui_state'] = 'not_started';
                 }
-                $produceStage['summary'] = $completeProducts . '/' . $produceProductCount . ' products complete';
+                $produceStage['summary'] = bakery_t('daily_run.sum.products_complete', [
+                    'done' => $completeProducts,
+                    'total' => $produceProductCount,
+                ]);
                 if ($produceAgainstCommit) {
-                    $produceStage['summary'] .= ' · vs committed bake';
+                    $produceStage['summary'] .= ' · ' . bakery_t('daily_run.sum.vs_committed');
                 }
                 if ($pendingProducts > 0) {
-                    $produceStage['summary'] .= ' · ' . $pendingProducts . ' not started';
+                    $produceStage['summary'] .= ' · ' . bakery_t('daily_run.sum.not_started', ['count' => $pendingProducts]);
                 }
                 if ($partialProducts > 0) {
-                    $produceStage['summary'] .= ' · ' . $partialProducts . ' in progress';
+                    $produceStage['summary'] .= ' · ' . bakery_t('daily_run.sum.in_progress', ['count' => $partialProducts]);
                 }
             } else {
                 $produceStage['ui_state'] = 'complete';
-                $produceStage['summary'] = 'All ' . $produceProductCount . ' products recorded · '
-                    . number_format($unitsMade) . ' units'
-                    . ($produceAgainstCommit ? ' · vs committed bake' : '');
+                $produceStage['summary'] = bakery_daily_run_count_text('daily_run.sum.all_recorded', $produceProductCount)
+                    . ' · ' . bakery_daily_run_count_text('daily_run.sum.units', $unitsMade)
+                    . ($produceAgainstCommit ? ' · ' . bakery_t('daily_run.sum.vs_committed') : '');
             }
         } catch (Throwable $e) {
             error_log('production strip produce: ' . $e->getMessage());
             $produceStage['ui_state'] = 'unavailable';
-            $produceStage['summary'] = 'Production data unavailable';
+            $produceStage['summary'] = bakery_t('daily_run.sum.produce_unavailable');
         }
     }
 
@@ -338,7 +333,7 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
         'label' => bakery_t('ux.stage.pack'),
         'ui_state' => 'not_started',
         'summary' => '',
-        'action_label' => 'Open Pack List',
+        'action_label' => bakery_t('daily_run.act_open_pack'),
         'href' => $links['pack'],
     ];
     $packLines = 0;
@@ -387,24 +382,24 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
         }
         if ($packLines === 0 && $packUnits === 0) {
             $packStage['ui_state'] = 'empty';
-            $packStage['summary'] = 'Nothing to pack';
+            $packStage['summary'] = bakery_t('daily_run.sum.nothing_to_pack');
         } elseif ($stockShortProducts > 0) {
             $packStage['ui_state'] = 'needs_attention';
-            $packStage['summary'] = $packLines . ' lines · ' . $stockShortProducts . ' product'
-                . ($stockShortProducts === 1 ? '' : 's') . ' short on finished goods';
+            $packStage['summary'] = bakery_daily_run_count_text('daily_run.sum.lines', $packLines)
+                . ' · ' . bakery_daily_run_count_text('daily_run.sum.fg_short', $stockShortProducts);
         } elseif ($completeProducts < $productCount && $productCount > 0) {
             $packStage['ui_state'] = 'in_progress';
-            $packStage['summary'] = number_format($packUnits) . ' units to pack · production incomplete';
+            $packStage['summary'] = bakery_daily_run_count_text('daily_run.sum.units_to_pack', $packUnits)
+                . ' · ' . bakery_t('daily_run.sum.production_incomplete');
         } else {
             $packStage['ui_state'] = 'complete';
-            $packStage['summary'] = $packLines . ' line'
-                . ($packLines === 1 ? '' : 's')
-                . ' · ' . number_format($packUnits) . ' units ready to pack';
+            $packStage['summary'] = bakery_daily_run_count_text('daily_run.sum.lines', $packLines)
+                . ' · ' . bakery_daily_run_count_text('daily_run.sum.units_ready', $packUnits);
         }
     } catch (Throwable $e) {
         error_log('production strip pack: ' . $e->getMessage());
         $packStage['ui_state'] = 'unavailable';
-        $packStage['summary'] = 'Pack data unavailable';
+        $packStage['summary'] = bakery_t('daily_run.sum.pack_unavailable');
     }
 
     $stages = [
@@ -428,7 +423,7 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
         'label' => bakery_t('ux.stage.assign_load'),
         'ui_state' => 'not_started',
         'summary' => '',
-        'action_label' => 'Open Driver Assignment',
+        'action_label' => bakery_t('daily_run.act_open_assignment'),
         'href' => $links['driver_assignment'],
     ];
     $unassignedValue = bakery_daily_run_cc_value($ccStages, 'delivery', 'unassigned');
@@ -443,23 +438,22 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
     $dailyOrderCount = $dailyOrderCountValue ?? 0;
     if (($ccStages['delivery']['state'] ?? '') === 'unknown' || ($ccStages['load']['state'] ?? '') === 'unknown') {
         $dispatchStage['ui_state'] = 'unavailable';
-        $dispatchStage['summary'] = 'Dispatch data unavailable';
+        $dispatchStage['summary'] = bakery_t('daily_run.sum.dispatch_unavailable');
     } elseif ($dailyOrderCount === 0) {
         $dispatchStage['ui_state'] = 'empty';
-        $dispatchStage['summary'] = 'No orders to assign';
+        $dispatchStage['summary'] = bakery_t('daily_run.sum.no_orders_to_assign');
     } elseif ($unassigned > 0 || $incompleteLoads > 0) {
         $dispatchStage['ui_state'] = 'needs_attention';
         $parts = [];
         if ($unassigned > 0) {
-            $parts[] = $unassigned . ' unassigned';
+            $parts[] = bakery_t('daily_run.sum.unassigned', ['count' => $unassigned]);
         }
         if ($incompleteLoads > 0) {
-            $parts[] = $incompleteLoads . ' load'
-                . ($incompleteLoads === 1 ? '' : 's') . ' incomplete';
+            $parts[] = bakery_daily_run_count_text('daily_run.sum.loads_incomplete', (int)$incompleteLoads);
         }
         $dispatchStage['summary'] = implode(' · ', $parts);
         if ($unassigned > 0) {
-            $dispatchStage['action_label'] = 'Open Driver Assignment';
+            $dispatchStage['action_label'] = bakery_t('daily_run.act_open_assignment');
             $dispatchStage['href'] = $links['driver_assignment'];
         } else {
             $loadParams = ['attention' => 'incomplete'];
@@ -467,22 +461,21 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
             if ($focusDriverId > 0) {
                 $loadParams['driver_id'] = $focusDriverId;
             }
-            $dispatchStage['action_label'] = 'Open Driver Pickup Loads';
+            $dispatchStage['action_label'] = bakery_t('daily_run.act_open_pickup');
             $dispatchStage['href'] = bakery_ops_link_driver_load($date, $loadParams, 'daily_run');
         }
     } elseif ($inTransit > 0) {
         $dispatchStage['ui_state'] = 'in_progress';
-        $dispatchStage['summary'] = $driversWithWork . ' driver'
-            . ($driversWithWork === 1 ? '' : 's') . ' · ' . $inTransit . ' in transit';
-        $dispatchStage['action_label'] = 'Open Driver Pickup Loads';
+        $dispatchStage['summary'] = bakery_daily_run_count_text('daily_run.sum.drivers', (int)$driversWithWork)
+            . ' · ' . bakery_t('daily_run.sum.in_transit', ['count' => $inTransit]);
+        $dispatchStage['action_label'] = bakery_t('daily_run.act_open_pickup');
         $dispatchStage['href'] = $links['driver_load'];
     } elseif ($driversWithWork > 0 && $incompleteLoads === 0 && $unassigned === 0) {
         $dispatchStage['ui_state'] = 'complete';
-        $dispatchStage['summary'] = $driversWithWork . ' driver'
-            . ($driversWithWork === 1 ? '' : 's') . ' assigned and loaded';
+        $dispatchStage['summary'] = bakery_daily_run_count_text('daily_run.sum.drivers_loaded', (int)$driversWithWork);
     } else {
         $dispatchStage['ui_state'] = 'not_started';
-        $dispatchStage['summary'] = 'Assignments not started';
+        $dispatchStage['summary'] = bakery_t('daily_run.sum.assign_not_started');
     }
     $routeLosses = [];
     try {
@@ -500,7 +493,7 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
         'label' => bakery_t('ux.stage.deliver'),
         'ui_state' => 'not_started',
         'summary' => '',
-        'action_label' => 'Open My Route',
+        'action_label' => bakery_t('daily_run.act_open_route'),
         'href' => $links['driver_route'],
     ];
     $pendingValue = bakery_daily_run_cc_value($ccStages, 'delivery', 'pending');
@@ -528,45 +521,46 @@ function bakery_production_workflow_stages(PDO $db, string $date, bool $full): a
     }
     if (($ccStages['delivery']['state'] ?? '') === 'unknown') {
         $deliverStage['ui_state'] = 'unavailable';
-        $deliverStage['summary'] = 'Delivery data unavailable';
+        $deliverStage['summary'] = bakery_t('daily_run.sum.delivery_unavailable');
     } elseif ($dailyOrderCount === 0 && $deliveredStops === 0) {
         $deliverStage['ui_state'] = 'empty';
-        $deliverStage['summary'] = 'No deliveries';
+        $deliverStage['summary'] = bakery_t('daily_run.sum.no_deliveries');
     } elseif ($failed > 0 || $unassigned > 0) {
         $deliverStage['ui_state'] = 'needs_attention';
-        $deliverStage['summary'] = $ccStages['delivery']['summary'] ?? 'Delivery exceptions';
+        $deliverStage['summary'] = $ccStages['delivery']['summary'] ?? bakery_t('daily_run.sum.delivery_exceptions');
     } elseif ($pending > 0 || $inTransit > 0) {
         $deliverStage['ui_state'] = 'in_progress';
-        $deliverStage['summary'] = ($pending + $inTransit) . ' open · ' . $deliveredStops . ' delivered';
+        $deliverStage['summary'] = bakery_t('daily_run.sum.open_delivered', [
+            'open' => $pending + $inTransit,
+            'delivered' => $deliveredStops,
+        ]);
     } elseif ($closeoutReady && $routesOpen > 0) {
         $deliverStage['ui_state'] = 'needs_attention';
-        $deliverStage['summary'] = $routesOpen . ' route'
-            . ($routesOpen === 1 ? '' : 's') . ' still need closeout';
-        $deliverStage['action_label'] = 'Open Route Closeout';
+        $deliverStage['summary'] = bakery_daily_run_count_text('daily_run.sum.routes_need_closeout', $routesOpen);
+        $deliverStage['action_label'] = bakery_t('daily_run.act_open_closeout');
         $deliverStage['href'] = bakery_ops_link_route_closeout($date, ['attention' => 'open'], 'daily_run');
     } elseif ($qtyVariance > 0 || $unconfirmed > 0) {
         $deliverStage['ui_state'] = 'needs_attention';
         $parts = [];
         if ($qtyVariance > 0) {
-            $parts[] = $qtyVariance . ' qty variance';
+            $parts[] = bakery_t('daily_run.sum.qty_variance', ['count' => $qtyVariance]);
         }
         if ($unconfirmed > 0) {
-            $parts[] = $unconfirmed . ' unconfirmed';
+            $parts[] = bakery_t('daily_run.sum.unconfirmed', ['count' => $unconfirmed]);
         }
         $deliverStage['summary'] = implode(' · ', $parts);
-        $deliverStage['action_label'] = 'Review in Billing Center';
+        $deliverStage['action_label'] = bakery_t('daily_run.act_review_billing');
         $deliverStage['href'] = $links['invoice'];
     } elseif ($deliveredStops > 0 && $pending === 0 && $inTransit === 0
         && (!$closeoutReady || $routesOpen === 0)) {
         $deliverStage['ui_state'] = 'complete';
-        $deliverStage['summary'] = $deliveredStops . ' stop'
-            . ($deliveredStops === 1 ? '' : 's') . ' delivered'
-            . ($closeoutReady && $routesClosed > 0
-                ? ' · ' . $routesClosed . ' route' . ($routesClosed === 1 ? '' : 's') . ' closed'
-                : ' and reconciled');
+        $deliverStage['summary'] = ($closeoutReady && $routesClosed > 0)
+            ? bakery_daily_run_count_text('daily_run.sum.stops_delivered', (int)$deliveredStops)
+                . ' · ' . bakery_daily_run_count_text('daily_run.sum.routes_closed', $routesClosed)
+            : bakery_daily_run_count_text('daily_run.sum.stops_reconciled', (int)$deliveredStops);
     } else {
         $deliverStage['ui_state'] = 'not_started';
-        $deliverStage['summary'] = 'Delivery not started';
+        $deliverStage['summary'] = bakery_t('daily_run.sum.delivery_not_started');
     }
 
     $stages[] = bakery_production_workflow_strip_stage($dispatchStage);
@@ -635,6 +629,12 @@ function bakery_production_workflow_strip_html(array $stages, array $options = [
             $inner .= '<span class="pw-strip__summary">' . htmlspecialchars($summary, ENT_QUOTES, 'UTF-8') . '</span>';
         }
         $html .= '<li class="' . htmlspecialchars($classes, ENT_QUOTES, 'UTF-8') . '">';
+        // A focused admin mode (Production, Delivery) refuses some steps. Show
+        // them as plain text instead of a link that bounces back home.
+        if ($href !== '' && function_exists('bakery_admin_workspace_mode_allows_href')
+            && !bakery_admin_workspace_mode_allows_href($href)) {
+            $href = '';
+        }
         if ($href !== '' && !$isCurrent) {
             $html .= '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '">' . $inner . '</a>';
         } else {

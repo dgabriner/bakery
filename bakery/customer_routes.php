@@ -170,6 +170,7 @@ require_once 'includes/nav.php';
     <?php if (empty($customersByZone)): ?>
         <div class="alert alert-info">No customers found.</div>
     <?php else: ?>
+        <?php ob_start(); // F86: one space between tags in the zone grids (no <pre>, <textarea> or <script> here) ?>
         <?php foreach ($customersByZone as $zoneName => $zoneCustomers):
             $zoneClass = customerRoutesZoneClass($zoneName);
             $zoneIcons = [
@@ -212,15 +213,8 @@ require_once 'includes/nav.php';
                                     $hasDriver = $assignment !== null;
                                 ?>
                                     <div class="day-col day-slot" data-day="<?php echo $dayNum; ?>">
-                                        <button type="button"
-                                                class="day-assignment <?php echo $hasDriver ? 'assigned' : 'unassigned'; ?>"
-                                                style="<?php echo $hasDriver ? 'background:' . htmlspecialchars($assignment['driver_color']) . ';' : ''; ?>"
-                                                data-customer-id="<?php echo $customer['id']; ?>"
-                                                data-customer-name="<?php echo htmlspecialchars($customer['name']); ?>"
-                                                data-day="<?php echo $dayNum; ?>"
-                                                data-day-name="<?php echo $dayName; ?>"
-                                                data-driver-id="<?php echo $hasDriver ? (int)$assignment['driver_id'] : 0; ?>"
-                                                title="<?php echo $dayName . ': ' . ($hasDriver ? htmlspecialchars($assignment['driver_name']) : 'Click to assign driver'); ?>">
+                                        <?php /* One line: this button repeats 7 times per customer, and the old multi-line indentation was about half the page's bytes. */ ?>
+                                        <button type="button" class="day-assignment <?php echo $hasDriver ? 'assigned' : 'unassigned'; ?>" style="<?php echo $hasDriver ? 'background:' . htmlspecialchars($assignment['driver_color']) . ';' : ''; ?>" data-customer-id="<?php echo $customer['id']; ?>" data-customer-name="<?php echo htmlspecialchars($customer['name']); ?>" data-day="<?php echo $dayNum; ?>" data-day-name="<?php echo $dayName; ?>" data-driver-id="<?php echo $hasDriver ? (int)$assignment['driver_id'] : 0; ?>" title="<?php echo $dayName . ': ' . ($hasDriver ? htmlspecialchars($assignment['driver_name']) : 'Click to assign driver'); ?>">
                                             <?php if ($hasDriver): ?>
                                                 <span class="driver-initial"><?php echo htmlspecialchars($assignment['driver_initial']); ?></span>
                                                 <span class="driver-name"><?php echo htmlspecialchars($assignment['driver_name']); ?></span>
@@ -236,6 +230,11 @@ require_once 'includes/nav.php';
                 </div>
             </div>
         <?php endforeach; ?>
+        <?php
+        $routesGridHtml = (string)ob_get_clean();
+        $routesGridSmall = preg_replace('/>\s+</', '> <', $routesGridHtml);
+        echo is_string($routesGridSmall) ? $routesGridSmall : $routesGridHtml;
+        ?>
     <?php endif; ?>
 </div>
 
@@ -426,6 +425,10 @@ require_once 'includes/nav.php';
 .modal {
     display: none;
     position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     z-index: 1000;
     background: rgba(0,0,0,0.5);
@@ -555,7 +558,10 @@ window.selectDriverInModal = async function(driverId) {
     }
 
     const csrfToken = (window.bakeryCsrfToken && window.bakeryCsrfToken())
-        || document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+        || (function () {
+            var meta = document.querySelector('meta[name="csrf-token"]');
+            return meta ? meta.getAttribute('content') : '';
+        })()
         || '';
 
     try {

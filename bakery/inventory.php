@@ -93,7 +93,9 @@ $dayLabel = bakery_finished_goods_day_label($selectedDate);
         <h2 id="inventory-shelf-heading"><?php bakery_finished_goods_te('inventory.shelf_heading'); ?></h2>
         <?php if (!$hasMakeAhead): ?>
             <p class="inventory-empty"><?php bakery_finished_goods_te('inventory.shelf_empty'); ?>
+                <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('products.php')): ?>
                 <a href="products.php"><?php bakery_finished_goods_te('inventory.shelf_empty_link'); ?></a>
+                <?php endif; ?>
             </p>
         <?php elseif (!$shelf): ?>
             <p class="inventory-empty"><?php bakery_finished_goods_te('inventory.shelf_none_today'); ?></p>

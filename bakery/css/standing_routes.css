@@ -138,10 +138,10 @@
     width: 100%;
     min-height: 38px;
     padding: 6px 22px 6px 8px;
-    border: 1px solid color-mix(in srgb, var(--d) 35%, var(--sf-border));
+    border: 1px solid var(--sf-border, #e6dccb);
     border-left: 5px solid var(--d);
     border-radius: var(--sf-radius-sm);
-    background-color: color-mix(in srgb, var(--d) 9%, #fff);
+    background-color: #fff;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23574234' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 7px center;
@@ -152,6 +152,15 @@
     font-weight: 650;
     text-overflow: ellipsis;
     cursor: pointer;
+}
+/* Tint only where color-mix exists; older phones keep the plain pill above. */
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+    .sr-pill {
+        border-top-color: color-mix(in srgb, var(--d) 35%, var(--sf-border));
+        border-right-color: color-mix(in srgb, var(--d) 35%, var(--sf-border));
+        border-bottom-color: color-mix(in srgb, var(--d) 35%, var(--sf-border));
+        background-color: color-mix(in srgb, var(--d) 9%, #fff);
+    }
 }
 .sr-pill.sr-d0 {
     border: 1px dashed var(--sf-border-strong);
@@ -873,7 +882,10 @@
     opacity: 0.5;
     cursor: pointer;
 }
-.srb-stop:hover .srb-x,
+.srb-stop:hover .srb-x {
+    opacity: 1;
+}
+
 .srb-x:focus-visible {
     opacity: 1;
 }
@@ -1016,5 +1028,35 @@
     .srb-toolbar {
         flex-direction: column;
         align-items: stretch;
+    }
+    /* Thumb-size targets on phones. */
+    .sr-btn,
+    .sr-apply {
+        min-height: 44px;
+        padding: 6px 14px;
+    }
+    .sr-store-name {
+        display: flex;
+        align-items: center;
+        min-height: 40px;
+        padding: 4px 0;
+    }
+    .sr-how summary,
+    .srb-pool summary {
+        padding: 11px 0;
+    }
+    .srb-chip {
+        min-height: 40px;
+    }
+    /* Board stop cards are about 90px wide on a phone: keep the x narrow and
+       make it and the name tall, so the name keeps its width and both are thumb-size. */
+    .srb-stop-name {
+        min-height: 40px;
+        padding: 5px 2px 5px 6px;
+    }
+    .srb-x {
+        width: 28px;
+        min-height: 40px;
+        align-self: stretch;
     }
 }

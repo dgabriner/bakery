@@ -205,33 +205,45 @@ function bakery_sales_board_load(PDO $db, string $today): ?array
     $reps = [];
     $signupReady = function_exists('table_exists') && table_exists($db, 'lead_signups');
     $kindSelect = $hasKind ? ', a.kind' : ', NULL AS kind';
+    // One packed UNION ALL keeps this to one round trip, but the four tables do
+    // not share a collation on every install (Live has leads/customers as
+    // utf8mb4_general_ci, users/roles/lead_activity as utf8mb4_unicode_ci), and
+    // MySQL rejects a UNION column that mixes two implicit collations (1271).
+    // Pin every text column to one explicit collation so the branches always agree.
+    $txt = static function (string $expr): string {
+        return 'CONVERT(' . $expr . ' USING utf8mb4) COLLATE utf8mb4_unicode_ci';
+    };
+    // t1 on sign-up rows: 1 when the store was archived, so it stops waiting for a confirm.
+    $signupArchived = ($signupReady && function_exists('column_exists') && column_exists($db, 'customers', 'archived_at'))
+        ? '(c.archived_at IS NOT NULL)'
+        : 'NULL';
     $signupSql = $signupReady
-        ? "SELECT 'signup' AS src, s.id AS id, COALESCE(c.name, l.customer_name) AS name,
+        ? "SELECT 'signup' AS src, s.id AS id, " . $txt('COALESCE(c.name, l.customer_name)') . " AS name,
                   s.lead_id AS n1, s.customer_id AS n2,
                   (s.opened_at IS NOT NULL) AS n3, (s.completed_at IS NOT NULL) AS n4,
-                  s.completed_at AS d1, s.confirmed_at AS d2, s.opened_at AS d3, l.external_id AS d4,
-                  NULL AS t1, NULL AS t2, NULL AS t3, NULL AS t4, NULL AS t5, NULL AS t6, NULL AS t7
+                  s.completed_at AS d1, s.confirmed_at AS d2, s.opened_at AS d3, " . $txt('l.external_id') . " AS d4,
+                  " . $signupArchived . " AS t1, NULL AS t2, NULL AS t3, NULL AS t4, NULL AS t5, NULL AS t6, NULL AS t7
            FROM lead_signups s
            JOIN leads l ON l.id = s.lead_id
            LEFT JOIN customers c ON c.id = s.customer_id"
         : "SELECT 'signup' AS src, NULL, NULL, NULL, NULL, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
            WHERE 0";
     $packed = $db->query(
-        "SELECT 'rep' AS src, u.id AS id, u.display_name AS name, NULL AS n1, NULL AS n2, NULL AS n3, NULL AS n4,
+        "SELECT 'rep' AS src, u.id AS id, " . $txt('u.display_name') . " AS name, NULL AS n1, NULL AS n2, NULL AS n3, NULL AS n4,
                 NULL AS d1, NULL AS d2, NULL AS d3, NULL AS d4, NULL AS t1, NULL AS t2, NULL AS t3, NULL AS t4, NULL AS t5, NULL AS t6, NULL AS t7
          FROM users u INNER JOIN roles r ON r.id = u.role_id
          WHERE r.slug = 'sales' AND u.is_active = 1
          UNION ALL
-         SELECT 'act', a.lead_id, sr.slug, a.user_id, NULL, NULL, NULL,
-                a.activity_date, a.stage_from, a.stage_to, a.note, a.note, NULL, NULL, NULL, NULL, (" . bakery_sales_touch_where_sql('a', $db) . "), " . ($hasKind ? 'a.kind' : 'NULL') . "
+         SELECT 'act', a.lead_id, " . $txt('sr.slug') . ", a.user_id, NULL, NULL, NULL,
+                a.activity_date, " . $txt('a.stage_from') . ", " . $txt('a.stage_to') . ", " . $txt('a.note') . ", " . $txt('a.note') . ", NULL, NULL, NULL, NULL, (" . bakery_sales_touch_where_sql('a', $db) . "), " . ($hasKind ? $txt('a.kind') : 'NULL') . "
          FROM lead_activity a
          LEFT JOIN users su ON su.id = a.user_id
          LEFT JOIN roles sr ON sr.id = su.role_id
          UNION ALL
          " . $signupSql . "
          UNION ALL
-         SELECT 'lead', l.id, l.customer_name, l.priority, l.stage, l.zone_id, l.fit_score,
-                l.next_action_date, l.external_id, l.phone, l.contact_channel, l.route_fit, l.next_action, l.address, l.customer_id, NULL, NULL, NULL
+         SELECT 'lead', l.id, " . $txt('l.customer_name') . ", " . $txt('l.priority') . ", " . $txt('l.stage') . ", l.zone_id, l.fit_score,
+                l.next_action_date, " . $txt('l.external_id') . ", " . $txt('l.phone') . ", " . $txt('l.contact_channel') . ", " . $txt('l.route_fit') . ", " . $txt('l.next_action') . ", " . $txt('l.address') . ", l.customer_id, NULL, NULL, NULL
          FROM leads l"
     )->fetchAll(PDO::FETCH_ASSOC) ?: [];
     $activityRows = [];
@@ -361,7 +373,7 @@ function bakery_sales_board_load(PDO $db, string $today): ?array
                 $signup['confirmed']++;
             }
             $completedAt = trim((string)($signupRow['d1'] ?? ''));
-            if ($completedAt !== '' && $confirmedAt === '') {
+            if ($completedAt !== '' && $confirmedAt === '' && empty($signupRow['t1'])) {
                 $signupsWaiting[] = [
                     'id' => (int)($signupRow['id'] ?? 0),
                     'lead_id' => (int)($signupRow['n1'] ?? 0),
@@ -509,7 +521,7 @@ function bakery_sales_board_html(array $board): string
 
     $signup = isset($board['signup']) && is_array($board['signup']) ? $board['signup'] : [];
     if (!empty($signup['ready'])) {
-        $html .= '<p data-sales-board-signup="1">' . $h($t('sales_board.signup_all_time')) . ' ' . $h($t('sales_board.signup_funnel', [
+        $html .= '<p data-sales-board-signup="1">' . $h($t('sales_board.signup_funnel', [
             'made' => (string)(int)($signup['made'] ?? 0),
             'opened' => (string)(int)($signup['opened'] ?? 0),
             'signed' => (string)(int)($signup['signed_up'] ?? 0),

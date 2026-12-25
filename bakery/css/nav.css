@@ -69,15 +69,30 @@
   padding: 0.3rem 0.7rem;
 }
 
-.bakery-nav__mode-btn:hover,
+/* :focus-visible sits in its own rules: an old phone that does not know it
+   drops the whole selector list, and the active state with it (F103). */
+.bakery-nav__mode-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  outline: none;
+}
+
 .bakery-nav__mode-btn:focus-visible {
   background: rgba(255, 255, 255, 0.16);
   color: #fff;
   outline: none;
 }
 
+/* The underline survives forced dark mode, where the fill colors get inverted. */
 .bakery-nav__mode-btn--active,
-.bakery-nav__mode-btn--active:hover,
+.bakery-nav__mode-btn--active:hover {
+  background: var(--sf-nav-highlight, #f3d8a1);
+  color: var(--sf-brand, #442617);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
 .bakery-nav__mode-btn--active:focus-visible {
   background: var(--sf-nav-highlight, #f3d8a1);
   color: var(--sf-brand, #442617);
@@ -103,7 +118,11 @@
   padding: var(--sf-space-2) 0.65rem;
 }
 
-.bakery-nav__menu-toggle:hover,
+.bakery-nav__menu-toggle:hover {
+  background: rgba(255, 255, 255, 0.18);
+  outline: none;
+}
+
 .bakery-nav__menu-toggle:focus-visible {
   background: rgba(255, 255, 255, 0.18);
   outline: none;
@@ -172,7 +191,6 @@
 }
 
 .bakery-nav__manager-shortcut:hover,
-.bakery-nav__manager-shortcut:focus-visible,
 .bakery-nav__manager-shortcut--active {
   background: #693b23;
   border-color: #85cba5;
@@ -180,9 +198,15 @@
   outline: none;
 }
 
+.bakery-nav__manager-shortcut:focus-visible {
+  background: #693b23;
+  border-color: #85cba5;
+  color: #fff;
+  outline: none;
+}
+
 .bakery-nav__route-shortcut--active,
-.bakery-nav__route-shortcut--active:hover,
-.bakery-nav__route-shortcut--active:focus-visible {
+.bakery-nav__route-shortcut--active:hover {
   background: #fff;
   border-color: #fff;
   color: #472818;
@@ -194,15 +218,26 @@
 }
 
 .bakery-nav__route-shortcut:hover,
-.bakery-nav__route-shortcut:focus-visible,
 .bakery-nav__billing-shortcut:hover,
-.bakery-nav__billing-shortcut:focus-visible,
 .bakery-nav__billing-shortcut--active,
 .bakery-nav__staff-shortcut:hover,
-.bakery-nav__staff-shortcut:focus-visible,
 .bakery-nav__staff-shortcut--active {
   background: var(--sf-accent-hover);
   outline: none;
+}
+
+.bakery-nav__route-shortcut:focus-visible,
+.bakery-nav__billing-shortcut:focus-visible,
+.bakery-nav__staff-shortcut:focus-visible {
+  background: var(--sf-accent-hover);
+  outline: none;
+}
+
+/* After the hover rule, so an active shortcut stays white under the pointer. */
+.bakery-nav__route-shortcut--active:focus-visible {
+  background: #fff;
+  border-color: #fff;
+  color: #472818;
 }
 
 /* ── Staff alerts bell ─────────────────────────────────────────────────── */
@@ -234,7 +269,11 @@
   display: none !important;
 }
 
-.bakery-nav__alerts-toggle:hover,
+.bakery-nav__alerts-toggle:hover {
+  background: rgba(255, 255, 255, 0.22);
+  outline: none;
+}
+
 .bakery-nav__alerts-toggle:focus-visible {
   background: rgba(255, 255, 255, 0.22);
   outline: none;
@@ -332,7 +371,11 @@
   text-decoration: none;
 }
 
-.bakery-nav__alerts-link:hover,
+.bakery-nav__alerts-link:hover {
+  background: #f0f8f4;
+  outline: none;
+}
+
 .bakery-nav__alerts-link:focus-visible {
   background: #f0f8f4;
   outline: none;
@@ -398,7 +441,11 @@
   text-decoration: none;
 }
 
-.bakery-nav__alerts-footer:hover,
+.bakery-nav__alerts-footer:hover {
+  background: #e0f2e8;
+  outline: none;
+}
+
 .bakery-nav__alerts-footer:focus-visible {
   background: #e0f2e8;
   outline: none;
@@ -506,7 +553,12 @@
 }
 
 .bakery-nav__group[open] summary,
-.bakery-nav__group summary:hover,
+.bakery-nav__group summary:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.18);
+  outline: none;
+}
+
 .bakery-nav__group summary:focus-visible {
   background: rgba(255, 255, 255, 0.11);
   border-color: rgba(255, 255, 255, 0.18);
@@ -634,7 +686,11 @@
   background: #1e5b8e;
 }
 
-.bakery-nav--ops .bakery-nav__item:hover,
+.bakery-nav--ops .bakery-nav__item:hover {
+  filter: brightness(0.97);
+  outline: none;
+}
+
 .bakery-nav--ops .bakery-nav__item:focus-visible {
   filter: brightness(0.97);
   outline: none;
@@ -687,7 +743,11 @@
   white-space: nowrap;
 }
 
-.bakery-nav__direct:hover,
+.bakery-nav__direct:hover {
+  background: rgba(255, 255, 255, 0.12);
+  outline: none;
+}
+
 .bakery-nav__direct:focus-visible {
   background: rgba(255, 255, 255, 0.12);
   outline: none;
@@ -840,7 +900,12 @@
   white-space: nowrap;
 }
 
-.bakery-nav__logout-btn:hover,
+.bakery-nav__logout-btn:hover {
+  background: rgba(163, 57, 47, 0.88);
+  border-color: var(--sf-danger);
+  outline: none;
+}
+
 .bakery-nav__logout-btn:focus-visible {
   background: rgba(163, 57, 47, 0.88);
   border-color: var(--sf-danger);
@@ -860,6 +925,10 @@
   border: 0;
   cursor: pointer;
   display: none;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   position: fixed;
   z-index: 1090;
@@ -1007,7 +1076,11 @@
     flex-direction: column;
     left: 0;
     max-height: min(78vh, 640px);
-    overflow: hidden;
+    /* The whole drawer scrolls as one list (F03). The groups used to be the only
+       scroller, squeezed under the account block, and their first rows were cut off. */
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     padding: 0 0 env(safe-area-inset-bottom, 0px);
     position: fixed;
     right: 0;
@@ -1025,8 +1098,9 @@
 
   .bakery-nav:not(.bakery-nav--focused) .bakery-nav__account {
     align-items: center;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
     display: flex;
+    flex: 0 0 auto;
     flex-wrap: wrap;
     gap: var(--sf-space-2);
     justify-content: space-between;
@@ -1064,14 +1138,14 @@
   }
 
   .bakery-nav:not(.bakery-nav--focused) .bakery-nav__groups {
+    /* flex-start: the bar's flex-end pushed overflow above the scroll origin. */
+    align-items: stretch;
     display: flex;
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     flex-direction: column;
     flex-wrap: nowrap;
     gap: 0;
-    min-height: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
+    justify-content: flex-start;
     padding: 4px 0 10px;
     width: 100%;
   }
@@ -1218,8 +1292,9 @@
     padding-bottom: calc(62px + env(safe-area-inset-bottom, 0px));
   }
 
-  /* The manager alert bell floats above the bottom bar (min-height 44px plus an
-     8px gap). Reserve that strip so it never covers a tap target at scroll end. */
+  /* Extra room above the manager bottom bar at scroll end. The alert bell now
+     rides inside the bar (below), so this strip is spare space, kept because
+     the driver docks and tests read the same variable. */
   body.workspace-manager {
     --sf-manager-bar-h: calc(64px + env(safe-area-inset-bottom, 0px));
     --sf-manager-bell-reserve: 56px;
@@ -1290,11 +1365,52 @@
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 
+  /* The manager bell rides in the bottom bar, after the tabs. Floating above
+     the bar it was a white icon on the cream page (nearly invisible) and sat
+     on search buttons and row words while scrolling. With no alerts the bell
+     is hidden and the tabs take the whole row again. */
+  .bakery-nav--manager .bakery-nav__inner {
+    flex-wrap: nowrap;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
+  .bakery-nav--manager .bakery-nav__groups {
+    flex: 1 1 auto;
+    gap: 2px;
+    min-width: 0;
+    width: auto;
+  }
+
+  /* The bell takes ~46px of the row, so the six tabs are ~49px at 360px.
+     Keep the short labels inside their pills ("Routes", "Missed", "Horno")
+     at a 1.3 phone font: tighter side padding, a font that follows the
+     screen width with a rem floor, and breaks between words only. */
+  .bakery-nav--manager .bakery-nav__groups .bakery-nav__direct {
+    font-size: 0.72rem;
+    font-size: clamp(0.58rem, 3.3vw, 0.74rem);
+    line-height: 1.15;
+    min-width: 0;
+    padding-left: 2px;
+    padding-right: 2px;
+    white-space: normal;
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: none;
+  }
+
   .bakery-nav--manager .bakery-nav__alerts {
-    position: absolute;
-    right: 8px;
-    bottom: calc(100% + 8px);
-    z-index: 2;
+    align-self: center;
+    flex: 0 0 auto;
+    position: relative;
+  }
+
+  .bakery-nav--manager .bakery-nav__alerts-toggle {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.45);
+    margin-left: 2px;
+    min-width: 44px;
+    padding: 4px;
   }
 
   .bakery-nav--focused .bakery-nav__alerts-panel {
@@ -1631,7 +1747,15 @@
     min-height: 48px;
     padding: 4px 2px;
     white-space: normal;
-    overflow-wrap: anywhere;
+    /* Break between words only: "Problema" split as "Problem / a" at a large font (F65). */
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: none;
+  }
+
+  .bakery-nav--driver.bakery-nav--focused .bakery-nav__direct {
+    font-size: 0.64rem;
+    font-size: clamp(0.58rem, 2.9vw, 0.68rem);
   }
 }
 
@@ -1663,6 +1787,11 @@
 .bakery-lang-switch--nav .bakery-lang-switch__btn--active {
   background: #fff;
   color: var(--sf-text, #35231a);
+  /* Still readable when forced dark mode inverts the white fill. */
+  font-weight: 800;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 
 .bakery-lang-switch--inline {
@@ -1689,6 +1818,19 @@
   font-weight: 600;
 }
 
+/* Phones and touch screens: the in-page switch (pack list, sign-in) gets full
+   44px tap targets. */
+@media (max-width: 720px), (pointer: coarse) {
+  .bakery-lang-switch--inline .bakery-lang-switch__btn {
+    align-items: center;
+    display: inline-flex;
+    justify-content: center;
+    min-height: 44px;
+    min-height: var(--sf-touch-min, 44px);
+    padding: 6px 14px;
+  }
+}
+
 .bakery-nav__account .bakery-lang-switch--nav {
   margin-right: 4px;
 }
@@ -1709,12 +1851,13 @@
   color: var(--sf-text, #35231a);
 }
 
+/* No scrolling strip: the More sheet (language, Log out) has to open below
+   the bar, and a scroll box would clip it. The links shrink instead. */
 .bakery-nav--sales .bakery-nav__groups {
   display: flex;
   flex-wrap: nowrap;
   gap: 0.4rem;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  overflow: visible;
 }
 
 .bakery-nav--sales .bakery-nav__direct {
@@ -1764,6 +1907,7 @@
 /* Driver More sheet: never taller than the screen. It scrolls from the top, so the first item stays visible. */
 .bakery-nav--driver .bakery-nav__more-sheet {
   max-height: 70vh;
+  max-height: min(75vh, calc(100vh - 150px));
   max-height: min(75dvh, calc(100dvh - 150px));
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -2040,7 +2184,12 @@ body.bakery-nav-more-open .sf-quick-photo-fab {
 .bakery-nav__find-result--moderate { border-left-color: #d98249; }
 .bakery-nav__find-result--occasional { border-left-color: #1e5b8e; }
 
-.bakery-nav__find-result:hover,
+.bakery-nav__find-result:hover {
+  background: #efe5d3;
+  outline: 2px solid #b9773f;
+  outline-offset: -2px;
+}
+
 .bakery-nav__find-result:focus-visible {
   background: #efe5d3;
   outline: 2px solid #b9773f;
@@ -2100,20 +2249,25 @@ body.bakery-nav-more-open .sf-quick-photo-fab {
     color: var(--sf-nav-text-muted, #d4ecdf);
   }
 
-  .bakery-nav--finding .bakery-nav__find {
+  /* (0,4,0) beats the drawer's '.bakery-nav:not(.bakery-nav--focused) .bakery-nav__find'
+     flex:0 0 auto, so the matches get a bounded height and scroll (F28). */
+  .bakery-nav:not(.bakery-nav--focused).bakery-nav--finding .bakery-nav__find {
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
     min-height: 0;
   }
 
-  .bakery-nav--finding .bakery-nav__find-results {
+  .bakery-nav:not(.bakery-nav--focused).bakery-nav--finding .bakery-nav__find-results {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
   }
 
   .bakery-nav--finding .bakery-nav__groups,
+  .bakery-nav--finding .bakery-nav__account,
   .bakery-nav--finding .bakery-nav__usage-legend-slot--drawer {
     display: none !important;
   }
@@ -2124,6 +2278,14 @@ body.bakery-nav-more-open .sf-quick-photo-fab {
     height: min(720px, calc(100vh - var(--sf-nav-bottom, 64px) - 8px));
     height: min(720px, calc(100dvh - var(--sf-nav-bottom, 64px) - 8px));
     max-height: none;
+  }
+
+  /* No svh/dvh (Chrome < 108, iOS < 15.4): the line above has var() in it, so an
+     older phone drops it at compute time instead of falling back. Same size in vh (F02). */
+  @supports not (height: 1dvh) {
+      .bakery-nav:not(.bakery-nav--focused) .bakery-nav__drawer {
+          height: min(720px, calc(100vh - var(--sf-nav-bottom, 64px) - 8px));
+      }
   }
 }
 
@@ -2201,5 +2363,433 @@ body.bakery-nav-more-open .sf-quick-photo-fab {
     justify-content: center;
     padding: 6px 8px;
     text-align: center;
+  }
+}
+
+/* ── Role audit fixes (nav group) ─────────────────────────────────────── */
+
+/* Focused admin modes (Production, Routes): the mode's own screens. Inline on a
+   computer or tablet; a second, sideways-scrolling row of the bar on a phone (F27). */
+.bakery-nav__mode-shortcuts {
+  display: contents;
+}
+
+/* Drawer account block (now under the page list): readable labels and a real
+   button for Drive as / Open route (F60). */
+.bakery-nav__craft a {
+  align-items: center;
+  color: var(--sf-nav-text, #f4fbf8);
+  display: inline-flex;
+  font-weight: 700;
+}
+
+.bakery-nav__craft label {
+  color: #e6d3c2;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.bakery-nav__craft select {
+  border-radius: 10px;
+  font: inherit;
+  font-size: 0.9rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.bakery-nav__craft button {
+  appearance: none;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  border-radius: var(--sf-radius-sm, 8px);
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 750;
+  padding: 8px 14px;
+}
+
+/* Baker bar: My day, Orders, the clock, More (F19, F21). One row; the stage
+   tabs live at the top of Baker Day; language and Log out sit in More. */
+.bakery-nav--craft-baker .bakery-nav__more,
+.bakery-nav--sales .bakery-nav__more {
+  min-width: 0;
+  position: relative;
+}
+
+.bakery-nav--craft-baker .bakery-nav__more-toggle,
+.bakery-nav--sales .bakery-nav__more-toggle {
+  cursor: pointer;
+  list-style: none;
+  width: 100%;
+}
+
+.bakery-nav--craft-baker .bakery-nav__more-toggle::-webkit-details-marker,
+.bakery-nav--sales .bakery-nav__more-toggle::-webkit-details-marker {
+  display: none;
+}
+
+.bakery-nav--craft-baker .bakery-nav__more--active .bakery-nav__more-toggle,
+.bakery-nav--craft-baker .bakery-nav__more[open] .bakery-nav__more-toggle,
+.bakery-nav--sales .bakery-nav__more--active .bakery-nav__more-toggle,
+.bakery-nav--sales .bakery-nav__more[open] .bakery-nav__more-toggle {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.bakery-nav--craft-baker .bakery-nav__more-sheet,
+.bakery-nav--sales .bakery-nav__more-sheet {
+  background: #472818;
+  border-radius: 14px;
+  box-shadow: 0 12px 28px rgba(33, 19, 11, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 220px;
+  padding: 12px;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 1200;
+}
+
+.bakery-nav--craft-baker .bakery-nav__more-link,
+.bakery-nav--craft-baker .bakery-nav__more-sheet .bakery-nav__logout-btn,
+.bakery-nav--sales .bakery-nav__more-link,
+.bakery-nav--sales .bakery-nav__more-sheet .bakery-nav__logout-btn {
+  align-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  color: #f4fbf8;
+  display: flex;
+  font-size: 0.95rem;
+  font-weight: 750;
+  justify-content: center;
+  min-height: 48px;
+  padding: 8px 10px;
+  text-decoration: none;
+  width: 100%;
+}
+
+.bakery-nav--craft-baker .bakery-nav__more-link--active,
+.bakery-nav--sales .bakery-nav__more-link--active {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.bakery-nav--craft-baker .bakery-nav__more-sheet .bakery-nav__logout,
+.bakery-nav--sales .bakery-nav__more-sheet .bakery-nav__logout {
+  display: flex;
+  width: 100%;
+}
+
+/* In the sheet, Log out reads in full ("Cerrar sesión"), never the short "Salir". */
+.bakery-nav--craft-baker .bakery-nav__more-sheet .bakery-nav__logout-btn .bakery-nav__label-full,
+.bakery-nav--sales .bakery-nav__more-sheet .bakery-nav__logout-btn .bakery-nav__label-full {
+  display: inline;
+}
+
+.bakery-nav--craft-baker .bakery-nav__more-sheet .bakery-nav__logout-btn .bakery-nav__label-short,
+.bakery-nav--sales .bakery-nav__more-sheet .bakery-nav__logout-btn .bakery-nav__label-short {
+  display: none;
+}
+
+.bakery-nav--craft-baker .bakery-nav__more-sheet .bakery-lang-switch,
+.bakery-nav--sales .bakery-nav__more-sheet .bakery-lang-switch {
+  display: flex;
+  min-height: 48px;
+  width: 100%;
+}
+
+.bakery-nav--craft-baker .bakery-nav__more-sheet .bakery-lang-switch__btn,
+.bakery-nav--sales .bakery-nav__more-sheet .bakery-lang-switch__btn {
+  align-items: center;
+  display: inline-flex;
+  flex: 1 1 auto;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 14px;
+}
+
+/* Clocked in: "Clock out" on top, the time in below, so the time never reads as
+   the time you left. */
+.bakery-nav--craft-baker .bakery-nav__clock-btn,
+.bakery-nav--baker .bakery-nav__clock-btn {
+  line-height: 1.15;
+  white-space: normal;
+}
+
+/* Never more than the two short lines, even if a label runs long (the full
+   sentence is in the button's title and aria-label). */
+.bakery-nav--craft-baker .bakery-nav__clock-btn {
+  max-height: 4.6em;
+  overflow: hidden;
+}
+
+.bakery-nav__clock-action,
+.bakery-nav__clock-since {
+  display: block;
+}
+
+.bakery-nav__clock-action {
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+/* Only the time ("10:02 a. m.") or the day, on one line: "Clock out" may take two
+   lines in Spanish, and the button never needs more than three. */
+.bakery-nav__clock-since {
+  font-size: 0.68rem;
+  font-weight: 650;
+  opacity: 0.9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px), ((pointer: coarse) and (max-height: 499px)) {
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode-shortcuts {
+    -webkit-overflow-scrolling: touch;
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    min-width: 0;
+    order: 5;
+    overflow-x: auto;
+    overflow-y: hidden;
+    /* Pull the compact row into the bar's padding: brand row + shortcut row
+       stay about 100px tall at 360px instead of 117px, with 44px targets. */
+    margin: -6px 0 -8px;
+    padding: 0;
+    scrollbar-width: none;
+  }
+
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode-shortcuts::-webkit-scrollbar {
+    display: none;
+  }
+
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode-shortcuts .bakery-nav__route-shortcut--compact {
+    align-items: center;
+    display: inline-flex;
+    flex: 1 0 auto;
+    font-size: 0.78rem;
+    justify-content: center;
+    line-height: 1.1;
+    margin-right: 6px;
+    /* Full 44px tap height; the row pulls into the bar padding instead. */
+    min-height: 44px;
+    min-height: var(--sf-touch-min, 44px);
+    padding: 2px 10px;
+    white-space: nowrap;
+  }
+
+  /* Bakery, the mode pills and Menu stay on one row at any phone font: the pills
+     give up width first and scroll sideways inside their own pill (F100). */
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode {
+    -webkit-overflow-scrolling: touch;
+    flex: 1 1 0;
+    max-width: -webkit-max-content;
+    max-width: max-content;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode::-webkit-scrollbar {
+    display: none;
+  }
+
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__menu-toggle {
+    flex: 0 0 auto;
+  }
+
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode-shortcuts .bakery-nav__route-shortcut--compact:last-child {
+    margin-right: 0;
+  }
+
+  /* The rows hide their scrollbar: shell.js marks the side that has more, and
+     that edge fades out, so a shortcut past the edge reads as "scroll for more".
+     Without mask support the row simply has no fade. */
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode-shortcuts.sf-row-more-end,
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode.sf-row-more-end {
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 36px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 36px), transparent 100%);
+  }
+
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode-shortcuts.sf-row-more-start,
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode.sf-row-more-start {
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 36px, #000 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 36px, #000 100%);
+  }
+
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode-shortcuts.sf-row-more-start.sf-row-more-end,
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__mode.sf-row-more-start.sf-row-more-end {
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 36px, #000 calc(100% - 36px), transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 36px, #000 calc(100% - 36px), transparent 100%);
+  }
+
+  /* Baker bar: four equal columns in one row (about 62px instead of 117px). */
+  .bakery-nav--craft-baker .bakery-nav__groups {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    grid-template-columns: none;
+  }
+
+  .bakery-nav--craft-baker .bakery-nav__clock {
+    display: flex;
+    min-width: 0;
+  }
+
+  .bakery-nav--craft-baker .bakery-nav__clock-btn {
+    border-radius: var(--sf-radius-md, 12px);
+    font-size: 0.74rem;
+    min-height: 50px;
+    padding: 4px 4px;
+    width: 100%;
+  }
+
+  .bakery-nav--craft-baker .bakery-nav__more-sheet {
+    bottom: calc(100% + 8px);
+    max-height: 70vh;
+    min-width: 240px;
+    overflow-y: auto;
+    top: auto;
+  }
+
+  /* Driver bar: an open punch from an earlier day shows a long sentence. Let it
+     shrink with an ellipsis so Tomorrow stays on screen (F69). */
+  .bakery-nav__driver-bar .bakery-nav__clock {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .bakery-nav__driver-bar .bakery-nav__clock-btn--in {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Earlier-day punch: short "Clock Out · 12/23" (full sentence in title and
+     aria-label), ringed in amber so it reads as something to fix. */
+  .bakery-nav__driver-bar .bakery-nav__clock-btn--stale {
+    box-shadow: inset 0 0 0 2px #f3b332;
+  }
+
+  .bakery-nav__driver-bar .bakery-nav__driver-name {
+    flex: 1 1 3.5rem;
+    min-width: 3.5rem;
+  }
+
+  /* Sales bar: three links with short labels, then More (language and Log
+     out), so Log out stays reachable at 360px (F82). */
+  .bakery-nav--sales .bakery-nav__direct .bakery-nav__label-full {
+    display: none;
+  }
+
+  .bakery-nav--sales .bakery-nav__direct .bakery-nav__label-short {
+    display: inline;
+  }
+
+  .bakery-nav--sales .bakery-nav__groups {
+    gap: 0.3rem;
+  }
+
+  .bakery-nav--sales .bakery-nav__direct {
+    font-size: 0.92rem;
+    padding: 0.5rem 0.5rem;
+  }
+}
+
+/* Sales bar at 400px and below: the three links share the row with More and
+   cut a long label with an ellipsis instead of pushing More off the right
+   edge at a large font (F82). */
+@media (max-width: 400px) {
+  /* Each link starts at its own label width and shares the spare room, so a
+     long one (Customers, Prospectos) keeps its whole word at a large font
+     instead of four equal tabs cutting it to "Cust...". */
+  .bakery-nav--sales .bakery-nav__direct {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding-left: 0.35rem;
+    padding-right: 0.35rem;
+  }
+
+  .bakery-nav--sales .bakery-nav__direct .bakery-nav__label-short {
+    align-self: stretch;
+    display: block;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .bakery-nav--sales .bakery-nav__more {
+    flex: 0 0 auto;
+  }
+
+  .bakery-nav--sales .bakery-nav__more-toggle {
+    flex: 0 0 auto;
+    width: auto;
+  }
+}
+
+/* Driver pages other than My Route show the driver bar as a second row: keep
+   the last card clear of it. Older phones without :has() keep the 92px. */
+@media (max-width: 720px) {
+  body.workspace-driver:has(.bakery-nav--driver:not(.bakery-nav--driver-route) .bakery-nav__driver-bar) {
+    padding-bottom: calc(132px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Owner phone at 360px: Bakery, the three mode buttons, the bell and Menu fit on
+   one row instead of pushing Menu to a second row (F100). */
+@media (max-width: 400px) {
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__inner {
+    gap: 6px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .bakery-nav__mode-btn {
+    font-size: 0.74rem;
+    padding: 0.3rem 0.45rem;
+  }
+
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__brand {
+    font-size: 0.85rem;
+    letter-spacing: 0.02em;
+  }
+
+  .bakery-nav:not(.bakery-nav--focused) .bakery-nav__menu-toggle {
+    padding-left: 0.55rem;
+    padding-right: 0.55rem;
+  }
+
+  /* Open, the toggle shows an X (its "Close" text stays for screen readers), so
+     it keeps its place on row one instead of wrapping under the drawer. */
+  .bakery-nav:not(.bakery-nav--focused).bakery-nav--menu-open .bakery-nav__menu-toggle::before {
+    content: "\2715";
+    font-size: 1.05rem;
+    line-height: 1;
+  }
+
+  .bakery-nav:not(.bakery-nav--focused).bakery-nav--menu-open .bakery-nav__menu-toggle-close {
+    border: 0;
+    clip: rect(0, 0, 0, 0);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
   }
 }

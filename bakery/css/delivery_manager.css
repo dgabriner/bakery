@@ -1297,11 +1297,34 @@
   }
 
   .dm-header {
-    padding: var(--sf-space-4);
+    padding: var(--sf-space-3) var(--sf-space-4);
+    gap: var(--sf-space-2);
   }
 
   .dm-page h1 {
     font-size: 1.35rem;
+  }
+
+  /* The title says what the page is. The long description pushed the tabs
+     below the first screen on a phone. */
+  .dm-lede {
+    display: none;
+  }
+
+  /* All five tabs stay in view: wrap to a second row instead of hiding
+     History and What we know off the right edge. The sticky bar would sit
+     under the sticky menu bar, so it scrolls with the page here. */
+  .dm-tabs {
+    position: static;
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .dm-tab {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0.4rem 0.6rem;
   }
 
   .dm-datebar__label {

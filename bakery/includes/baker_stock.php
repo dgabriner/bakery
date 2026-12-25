@@ -67,24 +67,49 @@ function bakery_baker_stock_render_panel(PDO $db, ?array $user, $bakerLineIds, s
     echo '<h2 class="bs-title">' . bakery_ui_h(bakery_t('baker_stock.tab')) . '</h2>';
     echo '<p class="bs-lead">' . bakery_ui_h(bakery_t('baker_stock.lead')) . '</p>';
 
-    echo '<div class="bs-soon" role="status">';
-    echo '<h3>' . bakery_ui_h(bakery_t('baker_stock.soon_title')) . '</h3>';
-    if ($soon === []) {
-        echo '<p class="bs-soon__empty">' . bakery_ui_h(bakery_t('baker_stock.soon_empty')) . '</p>';
-    } else {
-        echo '<ul class="bs-soon__list">';
-        foreach ($soon as $item) {
-            $reason = !empty($item['out'])
-                ? bakery_t('baker_stock.reason_out')
-                : (!empty($item['low']) ? bakery_t('baker_stock.reason_low') : bakery_t('baker_stock.reason_stale'));
-            echo '<li class="bs-soon__item' . (!empty($item['out']) ? ' is-out' : '') . '">';
-            echo '<strong>' . bakery_ui_h($item['display_name']) . '</strong> ';
-            echo '<span>' . bakery_ui_h($reason) . '</span>';
-            echo '</li>';
+    // Never-counted items are not "running low": they get one summary line,
+    // so the box only lists what is out, low, or counted long ago.
+    $soonListed = [];
+    $neverCounted = 0;
+    foreach ($soon as $item) {
+        if (empty($item['out']) && empty($item['low']) && trim((string)($item['counted_at'] ?? '')) === '') {
+            $neverCounted++;
+            continue;
         }
-        echo '</ul>';
+        $soonListed[] = $item;
     }
-    echo '</div>';
+    $soonVisible = 5;
+    if ($soonListed !== [] || $neverCounted === 0) {
+        echo '<div class="bs-soon" role="status">';
+        echo '<h3>' . bakery_ui_h(bakery_t('baker_stock.soon_title')) . '</h3>';
+        if ($soonListed === []) {
+            echo '<p class="bs-soon__empty">' . bakery_ui_h(bakery_t('baker_stock.soon_empty')) . '</p>';
+        } else {
+            echo '<ul class="bs-soon__list">';
+            foreach (array_slice($soonListed, 0, $soonVisible) as $item) {
+                bakery_baker_stock_render_soon_item($item);
+            }
+            echo '</ul>';
+            $soonRest = array_slice($soonListed, $soonVisible);
+            if ($soonRest !== []) {
+                echo '<details class="bs-soon__more"><summary>'
+                    . bakery_ui_h(bakery_t('planning_console.show_more', ['count' => count($soonRest)]))
+                    . '</summary><ul class="bs-soon__list">';
+                foreach ($soonRest as $item) {
+                    bakery_baker_stock_render_soon_item($item);
+                }
+                echo '</ul></details>';
+            }
+        }
+        echo '</div>';
+    }
+    if ($neverCounted > 0) {
+        echo '<p class="bs-never">' . bakery_ui_h(bakery_t_count(
+            'baker_stock.never_counted_one',
+            'baker_stock.never_counted_many',
+            $neverCounted
+        )) . '</p>';
+    }
 
     if ($rows === []) {
         echo '<p class="bs-empty">' . bakery_ui_h(bakery_t('baker_stock.empty')) . '</p>';
@@ -126,6 +151,20 @@ function bakery_baker_stock_render_panel(PDO $db, ?array $user, $bakerLineIds, s
     $js = function_exists('bakery_asset_href') ? bakery_asset_href('includes/baker_stock.js') : 'includes/baker_stock.js';
     echo '<script src="' . bakery_ui_h($js) . '"></script>';
     unset($userId);
+}
+
+/**
+ * @param array<string, mixed> $item
+ */
+function bakery_baker_stock_render_soon_item(array $item): void
+{
+    $reason = !empty($item['out'])
+        ? bakery_t('baker_stock.reason_out')
+        : (!empty($item['low']) ? bakery_t('baker_stock.reason_low') : bakery_t('baker_stock.reason_stale'));
+    echo '<li class="bs-soon__item' . (!empty($item['out']) ? ' is-out' : '') . '">';
+    echo '<strong>' . bakery_ui_h($item['display_name']) . '</strong> ';
+    echo '<span>' . bakery_ui_h($reason) . '</span>';
+    echo '</li>';
 }
 
 /**

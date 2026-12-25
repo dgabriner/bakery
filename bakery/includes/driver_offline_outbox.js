@@ -15,6 +15,12 @@
   var DB_VERSION = 1;
   var STORE = 'jobs';
   var MAX_ATTEMPTS = 8;
+  // A one-bar link can hold a request open for minutes without failing. Cut
+  // it off so the job goes back in the queue and the next flush retries it.
+  // Every retry carries the same client_request_id, so a request that did
+  // reach the server is answered from its stored result, never saved twice.
+  var CONFIRM_TIMEOUT_MS = 20000;
+  var PHOTO_TIMEOUT_MS = 90000;
 
   var dbPromise = null;
   var liveDb = null;
@@ -338,6 +344,39 @@
     }).catch(function () { /* ignore */ });
   }
 
+  // Resolves with the parsed JSON, or rejects on a network error or when the
+  // wait limit passes. Old WebViews without AbortController still stop
+  // waiting; their request is left to finish on its own.
+  function fetchJsonWithTimeout(url, options, ms) {
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    if (controller) options.signal = controller.signal;
+    var timer = null;
+    var work = fetch(url, options).then(function (response) {
+      return response.json();
+    });
+    var startedAt = Date.now();
+    var limit = new Promise(function (resolve, reject) {
+      timer = setTimeout(function () {
+        // A browser timer never fires early. One that does (a stubbed
+        // setTimeout that runs at once) is not a real wait.
+        if (Date.now() - startedAt < ms / 2) return;
+        if (controller) {
+          try { controller.abort(); } catch (abortErr) { /* already done */ }
+        }
+        var timeoutErr = new Error(i18n('connection_slow', 'request timed out'));
+        timeoutErr.name = 'AbortError';
+        reject(timeoutErr);
+      }, ms);
+    });
+    return Promise.race([work, limit]).then(function (value) {
+      clearTimeout(timer);
+      return value;
+    }, function (err) {
+      clearTimeout(timer);
+      throw err;
+    });
+  }
+
   function backoffMs(attempt) {
     return Math.min(30000, 800 * Math.pow(2, Math.max(0, attempt - 1)));
   }
@@ -350,8 +389,7 @@
       form.append(key, job.payload[key] == null ? '' : String(job.payload[key]));
     });
     form.append('client_request_id', job.id);
-    var response = await fetch('upload_driver_photo.php', { method: 'POST', body: form, credentials: 'same-origin' });
-    var data = await response.json();
+    var data = await fetchJsonWithTimeout('upload_driver_photo.php', { method: 'POST', body: form, credentials: 'same-origin' }, PHOTO_TIMEOUT_MS);
     if (!data || !data.success) {
       throw new Error((data && data.error) || 'photo upload failed');
     }
@@ -363,13 +401,12 @@
     if (body.indexOf('client_request_id=') === -1) {
       body += (body ? '&' : '') + 'client_request_id=' + encodeURIComponent(job.id);
     }
-    var response = await fetch('complete_delivery.php', {
+    var data = await fetchJsonWithTimeout('complete_delivery.php', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body,
       credentials: 'same-origin'
-    });
-    var data = await response.json();
+    }, CONFIRM_TIMEOUT_MS);
     if (!data || !data.success) {
       throw new Error((data && data.error) || 'confirm failed');
     }
@@ -437,6 +474,14 @@
     renderChips();
   }
 
+  // The first send runs behind the queued answer. The driver already sees
+  // "Queued"; waiting here kept the sheet stuck for a second wait limit when
+  // the link that just stalled stalled again.
+  function sendSoon(job) {
+    if (!global.navigator.onLine) return;
+    processJob(job).catch(function () { /* stays queued; the next flush retries */ });
+  }
+
   async function enqueuePhoto(fields) {
     var id = fields.id || newId('photo');
     var job = {
@@ -452,9 +497,7 @@
     };
     await putJob(job);
     emit('queued', { id: id, kind: 'photo', dailyOrderId: job.dailyOrderId });
-    if (global.navigator.onLine) {
-      try { await processJob(job); } catch (e) { /* stays queued */ }
-    }
+    sendSoon(job);
     return { id: id, queued: true };
   }
 
@@ -476,9 +519,7 @@
     };
     await putJob(job);
     emit('queued', { id: id, kind: 'confirm', dailyOrderId: job.dailyOrderId });
-    if (global.navigator.onLine) {
-      try { await processJob(job); } catch (e) { /* stays queued */ }
-    }
+    sendSoon(job);
     return { id: id, queued: true };
   }
 

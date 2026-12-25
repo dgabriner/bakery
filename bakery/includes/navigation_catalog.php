@@ -64,7 +64,6 @@ function bakery_navigation_catalog() {
                 ['href' => 'daily_run.php', 'label' => 'Daily Run', 'description' => 'Step-by-step operating checklist and end-of-day closeout for the selected date.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'daily_brief.php', 'label' => 'Daily Brief', 'description' => 'One-page shift handoff: changes, production, routes, and exceptions.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'text_comms.php', 'label' => 'Text Command Center', 'description' => 'See every customer, test, and general text: conversations, activity, delivery, and send from one command center.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
-                ['href' => 'text_comms.php?view=surveys', 'nav_key' => 'survey_center', 'label' => 'Survey Center', 'description' => 'Lock stores and set order for tomorrow. Manager HQ plus each driver.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'index.php', 'label' => 'Operations Dashboard', 'description' => 'Today\'s order, production, and delivery snapshot.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'time_clock.php', 'nav_key' => 'time_clock', 'label' => 'Time Clock', 'description' => 'Clock in and out. Managers see who is working and today\'s punches.', 'roles' => ['cashier', 'driver', 'driver_assistant', 'administrator', 'manager', 'baker'], 'usage' => 'everyday'],
                 ['href' => 'cashier_shop_photos.php', 'nav_key' => 'cashier_shop_photos', 'label' => 'Shop Photos', 'description' => 'Capture window display and tray photos for the selected day.', 'roles' => ['cashier', 'administrator', 'manager'], 'usage' => 'moderate'],
@@ -126,11 +125,11 @@ function bakery_navigation_catalog() {
                 ['href' => 'driver.php?change_driver=1', 'label' => 'My Route', 'description' => 'Choose a driver identity and work that driver\'s delivery route.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'driver_assignment.php', 'label' => 'Driver Assignment', 'description' => 'Assign delivery work to drivers for a selected date.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'text_comms.php?view=surveys', 'nav_key' => 'survey_center', 'label' => 'Survey Center', 'description' => 'Lock stores and set order for tomorrow. Manager HQ plus each driver.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
-                ['href' => 'drivers.php', 'label' => 'Driver Management', 'description' => 'Maintain driver records and their recurring routes.', 'roles' => ['administrator', 'manager'], 'usage' => 'moderate'],
+                ['href' => 'drivers.php', 'label_key' => 'nav.item.drivers_routes', 'label' => 'Driver Management', 'description' => 'Maintain driver records and their recurring routes.', 'roles' => ['administrator', 'manager'], 'usage' => 'moderate'],
                 ['href' => 'standing_routes.php', 'label' => 'Standing Routes', 'description' => 'Maintain the recurring customer-to-driver route plan.', 'roles' => ['administrator', 'manager'], 'usage' => 'moderate'],
                 ['href' => 'route_manager.php', 'label' => 'Route Manager', 'description' => 'Review route stops and track COD cash on hand and turn-in totals per driver.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'route_summary.php', 'label' => 'Route Summary', 'description' => 'See the day’s deliveries as photos, with customer, amount sold, and driver on each stop.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
-                ['href' => 'route_health.php', 'label' => 'Route health', 'description' => 'Delivered stops, missing After photos, repeat skips, clock-ins, and whether overnight orders were built.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
+                ['href' => 'route_health.php', 'label' => 'Route health', 'desc_key' => 'nav.item_desc.route_health_photos', 'description' => 'Delivered stops, missing delivery photos, repeat skips, clock-ins, and whether overnight orders were built.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'delivery_manager_review.php', 'label' => 'Delivery review', 'description' => 'Last two weeks by driver and by store: stops, After photos, and standing visits versus what was actually delivered.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'route_photo_journey.php', 'label' => 'Route photo journey', 'description' => 'Hours and photos for who actually delivered each stop, in delivery order.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
                 ['href' => 'driver_reports.php', 'label' => 'Driver reports', 'description' => 'End of day, one page per driver, and the plan for tomorrow. No amounts.', 'roles' => ['administrator', 'manager'], 'usage' => 'everyday'],
@@ -215,8 +214,10 @@ function bakery_navigation_translate_group(array $group) {
     foreach ($group['items'] as &$item) {
         $pageKey = bakery_navigation_item_page_key($item);
         if (function_exists('bakery_t')) {
-            $item['label'] = bakery_t('nav.item.' . $pageKey);
-            $item['description'] = bakery_t('nav.item_desc.' . $pageKey);
+            // label_key renames a menu row without changing its page key, which
+            // the usage log and Find a page still use.
+            $item['label'] = bakery_t(!empty($item['label_key']) ? (string)$item['label_key'] : 'nav.item.' . $pageKey);
+            $item['description'] = bakery_t(!empty($item['desc_key']) ? (string)$item['desc_key'] : 'nav.item_desc.' . $pageKey);
         }
         $item['usage'] = bakery_navigation_normalize_usage($item['usage'] ?? 'moderate');
     }

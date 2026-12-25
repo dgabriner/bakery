@@ -5,6 +5,25 @@ if (!defined('ACCESS_ALLOWED')) {
 
 // Get current page name to determine if tracking should be enabled
 $current_page = basename($_SERVER['PHP_SELF'], '.php');
+// time_clock.php sends a bar punch back with ?clock=in|out. nav.php shows the
+// toast once; drop the flag from the server's copy of this address first, so
+// no link built below (language switch, punch return) brings the toast back.
+if (!function_exists('bakery_shell_take_clock_flag')) {
+    function bakery_shell_take_clock_flag(): string {
+        static $flag = null;
+        if ($flag !== null) {
+            return $flag;
+        }
+        $flag = (string)($_GET['clock'] ?? '');
+        if (isset($_GET['clock'])) {
+            unset($_GET['clock']);
+            $uri = (string)preg_replace('/([?&])clock=[^&]*(?:&|$)/', '$1', (string)($_SERVER['REQUEST_URI'] ?? ''));
+            $_SERVER['REQUEST_URI'] = rtrim($uri, '?&');
+        }
+        return $flag;
+    }
+}
+bakery_shell_take_clock_flag();
 $authUser = function_exists('bakery_current_user') ? bakery_current_user() : null;
 $authRoleSlug = $authUser['role_slug'] ?? '';
 $isBakerUser = $authUser && $authRoleSlug === 'baker';
@@ -70,6 +89,16 @@ if ($authUser && in_array((string)$authRoleSlug, ['administrator', 'manager', 'd
     <script>/* Queue browser errors until the deferred shell.js reports them (at most 20). */window.__sfErrQ=[];window.addEventListener('error',function(e){var q=window.__sfErrQ;if(q&&q.length<20)q.push({t:'error',e:e});},true);window.addEventListener('unhandledrejection',function(e){var q=window.__sfErrQ;if(q&&q.length<20)q.push({t:'rejection',e:e});});</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="app-base-url" content="<?php echo htmlspecialchars(BASE_URL, ENT_QUOTES, 'UTF-8'); ?>">
+    <?php
+    // Baker, driver and cashier screens are drawn light only. Samsung Internet
+    // and Chrome "auto-dark" invert them otherwise (amber active tabs went
+    // unreadable). Plain "light" does not opt out of that; "only light" does.
+    if (empty($pageColorScheme) && ($isBakerUser || $isDriverUser || $isCashierUser)) {
+        $pageColorScheme = 'only light';
+    } elseif (isset($pageColorScheme) && $pageColorScheme === 'light') {
+        $pageColorScheme = 'only light';
+    }
+    ?>
     <?php if (!empty($pageColorScheme)): ?>
     <meta name="color-scheme" content="<?php echo htmlspecialchars((string)$pageColorScheme, ENT_QUOTES, 'UTF-8'); ?>">
     <?php endif; ?>

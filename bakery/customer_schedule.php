@@ -155,7 +155,7 @@ try {
             $customerData[$customerId] = [
                 'id' => $row['id'],
                 'name' => $row['customer_name'],
-                'address' => $row['address'],
+                'address' => (string)($row['address'] ?? ''),
                 'zone' => $row['zone'] ?: 'No Zone',
                 'delivery_days' => []
             ];
@@ -293,7 +293,7 @@ require_once 'includes/nav.php';
                 <div class="zone-header zone-<?php echo strtolower(str_replace([' ', '/'], ['-', '-'], $zoneName)); ?>">
                     <span>🗺️</span>
                     <span><?php echo htmlspecialchars($zoneName); ?></span>
-                    <span>(<?php echo count($customers); ?> customers)</span>
+                    <span class="zone-count" data-count-one="<?php echo htmlspecialchars(bakery_t('customer_schedule.zone_count_one'), ENT_QUOTES, 'UTF-8'); ?>" data-count-many="<?php echo htmlspecialchars(bakery_t('customer_schedule.zone_count_many'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars(bakery_t_count('customer_schedule.zone_count_one', 'customer_schedule.zone_count_many', count($customers)), ENT_QUOTES, 'UTF-8'); ?></span>
                 </div>
                 
                 <!-- Zone Schedule Table -->
@@ -312,25 +312,25 @@ require_once 'includes/nav.php';
                     <?php foreach ($customers as $customer): ?>
                         <div class="customer-row clickable-customer" 
                              data-customer-id="<?php echo $customer['id']; ?>"
-                             data-customer-name="<?php echo htmlspecialchars($customer['name']); ?>"
+                             data-customer-name="<?php echo htmlspecialchars((string)($customer['name'] ?? '')); ?>"
                              data-current-zone="<?php echo htmlspecialchars($zoneName === 'No Zone' ? '' : $zoneName); ?>">
                             <div class="customer-info">
                                 <div class="customer-name-row">
                                     <div class="customer-name">
-                                        <a class="customer-hub-link" href="customer_record.php?customer_id=<?php echo (int)$customer['id']; ?>" onclick="event.stopPropagation()"><?php echo htmlspecialchars($customer['name']); ?></a>
+                                        <a class="customer-hub-link" href="customer_record.php?customer_id=<?php echo (int)$customer['id']; ?>" onclick="event.stopPropagation()"><?php echo htmlspecialchars((string)($customer['name'] ?? '')); ?></a>
                                     </div>
                                     <?php if (empty($customer['delivery_days'])): ?>
                                         <button type="button"
                                                 class="btn-remove-customer"
                                                 title="Remove customer (no route assignments)"
                                                 data-customer-id="<?php echo $customer['id']; ?>"
-                                                data-customer-name="<?php echo htmlspecialchars($customer['name']); ?>"
+                                                data-customer-name="<?php echo htmlspecialchars((string)($customer['name'] ?? '')); ?>"
                                                 onclick="confirmRemoveCustomer(event, this)">
                                             Remove
                                         </button>
                                     <?php endif; ?>
                                 </div>
-                                <div class="customer-address"><?php echo htmlspecialchars($customer['address']); ?></div>
+                                <div class="customer-address"><?php echo htmlspecialchars((string)($customer['address'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></div>
                                 <div class="zone-edit-hint">Click to change zone</div>
                             </div>
                             <?php foreach ($days as $dayNum => $dayName): ?>

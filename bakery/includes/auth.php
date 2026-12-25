@@ -285,9 +285,15 @@ function bakery_role_uses_dedicated_home(string $role): bool {
 /**
  * Roles that are 403 on index.php unless redirected first.
  * Drivers are allowed on index and redirected by the page itself.
+ * Any other focused role that index.php refuses (bakers) goes to its own
+ * home, so the site root or an old bookmark never shows a dead end.
  */
 function bakery_ops_index_bypass_home(string $role): ?string {
     if ($role === 'cashier' || $role === 'sales') {
+        return bakery_role_home($role);
+    }
+    if ($role !== '' && bakery_role_uses_dedicated_home($role)
+        && !in_array($role, bakery_navigation_roles_for_script('index.php'), true)) {
         return bakery_role_home($role);
     }
     return null;
@@ -778,8 +784,23 @@ function bakery_wants_json() {
     ];
     $script = basename($uri);
     $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-    // A browser opening this URL should get a page or a redirect. POST stays JSON.
-    if ($script === 'complete_delivery.php' && ($method === 'GET' || $method === 'HEAD')) {
+    // A browser opening one of these URLs should get a page or a redirect
+    // (login, role home, workspace home). POST stays JSON, and so does an
+    // XHR or an explicit Accept: application/json (checked above).
+    $browserPageScripts = [
+        'complete_delivery.php',
+        'route_manager.php',
+        'drivers.php',
+        'standing_routes.php',
+        'customer_schedule.php',
+        'customer_routes.php',
+        'customer_overview.php',
+        'driver_overview.php',
+    ];
+    if (($method === 'GET' || $method === 'HEAD')
+        && in_array($script, $browserPageScripts, true)
+        && !(function_exists('is_ajax_request') && is_ajax_request())
+    ) {
         return false;
     }
     if ($script === 'daily_orders.php' && $method === 'POST') {
@@ -1528,10 +1549,57 @@ function bakery_require_role($roles) {
             echo json_encode(['success' => false, 'error' => 'Insufficient permissions']);
             exit;
         }
-        header('Content-Type: text/plain; charset=utf-8');
-        echo "Forbidden: your role cannot access this resource.\n";
+        bakery_render_forbidden_page();
         exit;
     }
+}
+
+/**
+ * Browser answer for a 403: a short page in the user's language with one
+ * button back to their own home. API and fetch callers never get here.
+ */
+function bakery_render_forbidden_page(): void {
+    $user = function_exists('bakery_current_user') ? bakery_current_user() : null;
+    $role = (string)($user['role_slug'] ?? '');
+    $home = $role !== '' ? bakery_role_home($role) : 'index.php';
+    if ($role === 'administrator' && function_exists('bakery_admin_workspace_mode_home') && function_exists('bakery_admin_workspace_mode')) {
+        $home = bakery_admin_workspace_mode_home(bakery_admin_workspace_mode());
+    }
+    $base = defined('BASE_URL') ? BASE_URL : '/';
+    $t = static function (string $key, string $fallback): string {
+        if (!function_exists('bakery_t')) {
+            return $fallback;
+        }
+        $text = bakery_t($key);
+        return $text === $key ? $fallback : $text;
+    };
+    $h = static function (string $s): string {
+        return htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+    };
+    $locale = function_exists('bakery_locale') ? bakery_locale() : 'en';
+    $title = $t('auth.forbidden_title', 'This page is not for your account');
+    $body = $t('auth.forbidden_body', 'Your account cannot open this page.');
+    $button = $t('auth.forbidden_home', 'Go to my home screen');
+    if (!headers_sent()) {
+        header('Content-Type: text/html; charset=utf-8');
+        header('Cache-Control: no-store');
+    }
+    echo '<!DOCTYPE html><html lang="' . $h($locale) . '"><head><meta charset="UTF-8">'
+        . '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+        . '<title>' . $h($title) . '</title>'
+        . '<style>'
+        . 'body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f7f3ec;color:#2b2118;}'
+        . 'main{max-width:28rem;margin:0 auto;padding:3rem 1.25rem;}'
+        . 'h1{font-size:1.4rem;line-height:1.3;margin:0 0 .75rem;}'
+        . 'p{font-size:1.05rem;line-height:1.5;margin:0 0 1.5rem;}'
+        . 'a.home{display:block;box-sizing:border-box;min-height:48px;padding:.85rem 1rem;border-radius:10px;'
+        . 'background:#7a4a1e;color:#fff;font-size:1.1rem;font-weight:600;text-align:center;text-decoration:none;}'
+        . 'a.home:focus{outline:3px solid #2b2118;outline-offset:2px;}'
+        . '</style></head><body><main>'
+        . '<h1>' . $h($title) . '</h1>'
+        . '<p>' . $h($body) . '</p>'
+        . '<a class="home" href="' . $h($base . $home) . '">' . $h($button) . '</a>'
+        . '</main></body></html>';
 }
 
 /**

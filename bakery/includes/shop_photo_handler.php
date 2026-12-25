@@ -139,9 +139,9 @@ class ShopPhotoHandler {
             }
 
             $sql = "
-                SELECT sp.*, u.name AS cashier_name
+                SELECT sp.*, COALESCE(u.display_name, '') AS cashier_name
                 FROM shop_photos sp
-                JOIN users u ON sp.cashier_user_id = u.id
+                LEFT JOIN users u ON sp.cashier_user_id = u.id
                 WHERE " . implode(' AND ', $where) . "
                 ORDER BY sp.photo_category, sp.created_at ASC
             ";

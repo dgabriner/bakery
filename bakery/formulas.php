@@ -1426,8 +1426,9 @@ document.querySelectorAll('[data-starter-template]').forEach(button => {
 document.querySelectorAll('.formula-copy-button').forEach(button => {
     button.addEventListener('click', async () => {
         const doughTypeId = button.dataset.doughTypeId;
-        const select = button.closest('.formula-copy-row')?.querySelector('.formula-copy-source');
-        const sourceId = select?.value || '';
+        const copyRow = button.closest('.formula-copy-row');
+        const select = copyRow ? copyRow.querySelector('.formula-copy-source') : null;
+        const sourceId = (select && select.value) || '';
         if (!sourceId) {
             showFormulaFeedback(doughTypeId, 'Choose a dough type to copy from.', true);
             return;
@@ -1496,7 +1497,8 @@ document.querySelectorAll('.remove-ingredient-form').forEach(form => {
             window.location.href = data.redirect || window.location.pathname + window.location.search;
         } catch (error) {
             button.disabled = false;
-            const doughTypeId = form.querySelector('input[name="dough_type_id"]')?.value;
+            const doughTypeInput = form.querySelector('input[name="dough_type_id"]');
+            const doughTypeId = doughTypeInput ? doughTypeInput.value : '';
             if (doughTypeId) {
                 showFormulaFeedback(doughTypeId, error.message, true);
             }

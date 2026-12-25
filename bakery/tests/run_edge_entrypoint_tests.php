@@ -72,6 +72,23 @@ $assert(bakery_wants_json() === true, 'any *_api.php script is treated as JSON')
 $_SERVER['SCRIPT_NAME'] = '/bakery/customers.php';
 $assert(bakery_wants_json() === false, 'ordinary pages are not JSON');
 
+// ---- F29: a browser opening route_manager.php gets a page, not raw JSON -------
+$wantsJsonServerBefore = $_SERVER;
+$_SERVER['SCRIPT_NAME'] = '/bakery/route_manager.php';
+$_SERVER['REQUEST_METHOD'] = 'GET';
+unset($_SERVER['HTTP_X_REQUESTED_WITH']);
+$_SERVER['HTTP_ACCEPT'] = 'text/html';
+$assert(bakery_wants_json() === false, 'a browser GET of route_manager.php is not JSON');
+$_SERVER['HTTP_ACCEPT'] = 'application/json';
+$assert(bakery_wants_json() === true, 'route_manager.php with Accept: application/json is JSON');
+$_SERVER['HTTP_ACCEPT'] = 'text/html';
+$_SERVER['HTTP_X_REQUESTED_WITH'] = 'XMLHttpRequest';
+$assert(bakery_wants_json() === true, 'an XHR to route_manager.php is JSON');
+unset($_SERVER['HTTP_X_REQUESTED_WITH']);
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$assert(bakery_wants_json() === true, 'a POST to route_manager.php is JSON');
+$_SERVER = $wantsJsonServerBefore;
+
 // ---- HTTP pass --------------------------------------------------------------------
 $port = 8096;
 $base = 'http://127.0.0.1:' . $port;

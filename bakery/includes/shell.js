@@ -110,11 +110,13 @@
     return el.getClientRects().length > 0;
   }
 
-  // Driver mode keeps its own Back handling (the driver train, #136): the
-  // driver bar, and the route page a manager opens with Open route. This
-  // stays out of the way there, so nobody has to press Back twice.
+  // Driver mode keeps its own Back handling (the driver train, #136) on the
+  // route page (driver.php, which a manager also opens with Open route). Only
+  // that page loads driver_route.js. The other pages under the driver bar
+  // (survey, Call HQ, time clock, pack list, stops, QR) are handled here, so
+  // Back closes their More sheet instead of leaving the page.
   function driverMode() {
-    return !!document.querySelector('.bakery-nav--driver, #driverRouteRoot');
+    return !!document.getElementById('driverRouteRoot');
   }
 
   function openOverlays() {
@@ -555,6 +557,19 @@
     form._sfUnlock = window.setTimeout(function () { unlockForm(form); }, 20000);
   }
 
+  // A form marked data-sf-confirm asks first (the bar's clock-out). This runs
+  // in the capture phase, before the lock below and any page script.
+  document.addEventListener('submit', function (event) {
+    var form = event.target;
+    if (!form || form.tagName !== 'FORM') return;
+    var question = form.getAttribute('data-sf-confirm');
+    if (!question) return;
+    if (!window.confirm(question)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+
   document.addEventListener('submit', function (event) {
     var form = event.target;
     if (!form || form.tagName !== 'FORM' || form.hasAttribute('data-sf-no-lock')) return;
@@ -621,6 +636,58 @@
   }
   document.addEventListener('DOMContentLoaded', setNavHeight);
   window.addEventListener('resize', setNavHeight);
+
+  // On a phone the mode pills and the mode's shortcut row scroll sideways inside
+  // the top bar. Start each one with the current mode / screen in view.
+  function revealActiveNavItems() {
+    var rows = document.querySelectorAll('.bakery-nav--ops .bakery-nav__mode, .bakery-nav--ops .bakery-nav__mode-shortcuts');
+    Array.prototype.forEach.call(rows, function (row) {
+      if (row.scrollWidth <= row.clientWidth + 1) return;
+      var active = row.querySelector('[aria-current="page"], [aria-pressed="true"]');
+      if (!active) return;
+      var r = active.getBoundingClientRect();
+      var box = row.getBoundingClientRect();
+      if (r.left >= box.left && r.right <= box.right) return;
+      row.scrollLeft += (r.left - box.left) - (box.width - r.width) / 2;
+    });
+  }
+  document.addEventListener('DOMContentLoaded', revealActiveNavItems);
+  // Web fonts can widen the row after first paint.
+  window.addEventListener('load', revealActiveNavItems);
+  // A rotation or a bigger font can push the active item off the row again.
+  // Phones also fire resize when the URL bar or keyboard changes the height;
+  // skip those so a row the user swiped sideways is not pulled back.
+  var revealNavTimer = null;
+  var revealNavWidth = window.innerWidth;
+  window.addEventListener('resize', function () {
+    if (window.innerWidth === revealNavWidth) return;
+    revealNavWidth = window.innerWidth;
+    clearTimeout(revealNavTimer);
+    revealNavTimer = setTimeout(revealActiveNavItems, 150);
+  });
+
+  // Those rows hide their scrollbar, so fade the edge that has more items past
+  // it: a shortcut that sits wholly off the row is otherwise impossible to guess.
+  function markNavRowEdges(row) {
+    var max = row.scrollWidth - row.clientWidth;
+    row.classList.toggle('sf-row-more-end', max > 1 && row.scrollLeft < max - 1);
+    row.classList.toggle('sf-row-more-start', max > 1 && row.scrollLeft > 1);
+  }
+  function markAllNavRowEdges() {
+    var rows = document.querySelectorAll('.bakery-nav--ops .bakery-nav__mode, .bakery-nav--ops .bakery-nav__mode-shortcuts');
+    Array.prototype.forEach.call(rows, function (row) {
+      markNavRowEdges(row);
+      if (row.getAttribute('data-sf-edges')) return;
+      row.setAttribute('data-sf-edges', '1');
+      row.addEventListener('scroll', function () { markNavRowEdges(row); }, false);
+    });
+  }
+  document.addEventListener('DOMContentLoaded', markAllNavRowEdges);
+  window.addEventListener('load', markAllNavRowEdges);
+  window.addEventListener('resize', markAllNavRowEdges);
+  if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+    document.fonts.ready.then(markAllNavRowEdges, function () {});
+  }
 
   // ---- Coming back with the Back button -----------------------------------
   // A page restored from the back-forward cache must not show an open sheet,
@@ -691,6 +758,10 @@
 
   function showShellToast(message) {
     if (!message || !isOpsWorkspace()) return;
+    renderShellToast(message);
+  }
+
+  function renderShellToast(message) {
     var routeToast = document.getElementById('routeSuccessToast');
     if (routeToast) {
       routeToast.textContent = message;
@@ -717,11 +788,31 @@
     if (window.BakeryUI && typeof window.BakeryUI.enhanceToast === 'function') {
       window.BakeryUI.enhanceToast(el);
     }
+    // Keep it above a bottom tab bar on phones.
+    var bottomBar = document.querySelector('.bakery-nav--focused');
+    if (bottomBar && window.getComputedStyle(bottomBar).position === 'fixed') {
+      el.style.bottom = (Math.round(bottomBar.getBoundingClientRect().height) + 12) + 'px';
+    }
     el.style.opacity = '1';
     window.setTimeout(function () {
       el.style.opacity = '0';
     }, 3200);
   }
+
+  // A punch from the bar comes back with ?clock=in|out (time_clock.php): say
+  // it happened, then drop the flag so a reload does not say it again.
+  document.addEventListener('DOMContentLoaded', function () {
+    var done = document.querySelector('[data-sf-clock-done]');
+    if (!done) return;
+    renderShellToast(done.getAttribute('data-sf-clock-done') || '');
+    if (window.history && window.history.replaceState) {
+      var search = String(window.location.search || '')
+        .replace(/([?&])clock=(in|out)(&|$)/, function (m, lead, v, tail) { return tail ? lead : ''; });
+      try {
+        window.history.replaceState(window.history.state, '', window.location.pathname + search + window.location.hash);
+      } catch (e) { /* the toast was the point */ }
+    }
+  });
 
   function beaconPayload(kind, message, stack, reference) {
     var buildMeta = document.querySelector('meta[name="app-build"]');

@@ -103,6 +103,18 @@ function bakery_admin_workspace_mode_pages(string $mode): array
         'planning_console.php',
         'daily_orders_api.php',
         'standing_orders_manager_api.php',
+        // The Daily Run spine is part of both jobs: Production confirms demand
+        // and commits the plan there, Delivery closes the day there.
+        'daily_run.php',
+        'daily_run_api.php',
+        // The floating Photo button is drawn on every staff page. These are its
+        // ping and save calls, so a photo taken in a focused mode still saves.
+        'driver_session_ping.php',
+        'upload_driver_photo.php',
+        'upload_shop_photo.php',
+        'driver_photo.php',
+        // The local "Sync to staging" control polls this on every page.
+        'auto_push_api.php',
     ];
     if ($mode === 'driver') {
         return array_values(array_unique(array_merge($shared, [
@@ -118,6 +130,8 @@ function bakery_admin_workspace_mode_pages(string $mode): array
             'route_closeout.php',
             'route_analysis.php',
             'daily_route.php',
+            // Driver Assignment opens the dated order for a stop.
+            'daily_orders.php',
             'driver_assignment.php',
             'standing_routes.php',
             'drivers.php',
@@ -153,6 +167,10 @@ function bakery_admin_workspace_mode_pages(string $mode): array
         'production_center.php',
         'product_manager_plan.php',
         'ingredient_requirements.php',
+        // Ingredient planning links to the recipe setup it reads.
+        'formulas.php',
+        'ingredients.php',
+        'dough_types.php',
         'baker_mix.php',
         'pack_list.php',
         'inventory.php',
@@ -170,6 +188,60 @@ function bakery_admin_workspace_mode_allows(string $mode, string $script): bool
     }
     $script = strtolower(basename($script));
     return in_array($script, bakery_admin_workspace_mode_pages($mode), true);
+}
+
+/**
+ * True when the current administrator mode opens this link. Use it before
+ * drawing a link, so a focused mode does not show a step it would refuse.
+ * Links to other sites, anchors and empty links count as allowed.
+ */
+function bakery_admin_workspace_mode_allows_href(string $href): bool
+{
+    $mode = bakery_admin_workspace_mode();
+    if ($mode === 'full') {
+        return true;
+    }
+    $href = trim($href);
+    if ($href === '' || $href[0] === '#') {
+        return true;
+    }
+    $parts = parse_url($href);
+    if (!is_array($parts)) {
+        return true;
+    }
+    if (isset($parts['host']) && strcasecmp((string)$parts['host'], (string)($_SERVER['HTTP_HOST'] ?? '')) !== 0) {
+        return true;
+    }
+    $path = (string)($parts['path'] ?? '');
+    if ($path === '' || substr(strtolower($path), -4) !== '.php') {
+        return true;
+    }
+    return bakery_admin_workspace_mode_allows($mode, $path);
+}
+
+/**
+ * Name for a mode on the switch, the menu and notices.
+ * Delivery mode uses the name of its home screen, so the pill, the menu
+ * and the page title say the same thing.
+ */
+function bakery_admin_workspace_mode_label(string $mode, bool $short = false): string
+{
+    $mode = bakery_admin_workspace_mode_normalize($mode);
+    $text = static function (string $key, string $fallback): string {
+        if (!function_exists('bakery_t')) {
+            return $fallback;
+        }
+        $value = bakery_t($key);
+        return $value === $key ? $fallback : $value;
+    };
+    if ($mode === 'driver') {
+        return $short
+            ? $text('mode.bar.delivery_manager', 'Delivery')
+            : $text('nav.item.delivery_manager', 'Delivery Manager');
+    }
+    return $short
+        ? $text('mode.' . $mode . '_short', ucfirst($mode))
+        : $text('mode.' . $mode, ucfirst($mode));
 }
 
 /**
@@ -402,6 +474,8 @@ function bakery_admin_workspace_mode_set(string $mode): void
 {
     $mode = bakery_admin_workspace_mode_normalize($mode);
     $_SESSION['admin_workspace_mode'] = $mode;
+    // A refused-screen note belongs to the mode that refused it.
+    unset($_SESSION['admin_workspace_mode_blocked']);
     if (PHP_SAPI === 'cli') {
         return;
     }
@@ -489,21 +563,138 @@ function bakery_admin_workspace_mode_enforce(string $script): void
         header('Location: ' . $base . 'text_comms.php?view=surveys');
         exit;
     }
+    $isPageOpen = bakery_admin_workspace_mode_request_is_page_open();
     if (bakery_admin_workspace_mode_allows($mode, $script)) {
+        if ($isPageOpen) {
+            // Pick up a "that screen is outside this mode" note now, while
+            // the session is still open, so the menu can show it once.
+            bakery_admin_workspace_mode_take_blocked();
+        }
         return;
     }
     $wantsJson = (function_exists('is_ajax_request') && is_ajax_request())
         || (function_exists('bakery_wants_json') && bakery_wants_json())
         || str_ends_with($script, '_api.php');
-    if ($wantsJson) {
+    // A browser opening a link gets the mode home and a note, never raw JSON.
+    if ($wantsJson && !($isPageOpen && !str_ends_with($script, '_api.php'))) {
         http_response_code(403);
         header('Content-Type: application/json');
         echo json_encode(['success' => false, 'error' => 'Switch workspace mode to open this screen']);
         exit;
     }
+    $query = '';
+    if (in_array($method, ['GET', 'HEAD'], true)) {
+        $query = (string)($_SERVER['QUERY_STRING'] ?? '');
+        if (strlen($query) > 1500) {
+            $query = '';
+        }
+    }
+    $_SESSION['admin_workspace_mode_blocked'] = [
+        'script' => $script,
+        'query' => $query,
+        'mode' => $mode,
+    ];
     $base = defined('BASE_URL') ? BASE_URL : '/';
     header('Location: ' . $base . bakery_admin_workspace_mode_home($mode));
     exit;
+}
+
+/**
+ * True for a browser opening a page (a link, a typed address, a reload),
+ * not a fetch from a page script.
+ *
+ * @param array<string,mixed>|null $server
+ */
+function bakery_admin_workspace_mode_request_is_page_open(?array $server = null): bool
+{
+    $server = $server ?? $_SERVER;
+    $method = strtoupper((string)($server['REQUEST_METHOD'] ?? 'GET'));
+    if (!in_array($method, ['GET', 'HEAD'], true)) {
+        return false;
+    }
+    if (strtolower((string)($server['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest') {
+        return false;
+    }
+    $fetchMode = strtolower((string)($server['HTTP_SEC_FETCH_MODE'] ?? ''));
+    if ($fetchMode !== '') {
+        return $fetchMode === 'navigate';
+    }
+    $accept = strtolower((string)($server['HTTP_ACCEPT'] ?? ''));
+    return strpos($accept, 'text/html') !== false && strpos($accept, 'application/json') === false;
+}
+
+/**
+ * The screen a focused mode just refused, once. Later calls in the same
+ * request return the same note.
+ *
+ * @return array{script:string,query:string,mode:string}|null
+ */
+function bakery_admin_workspace_mode_take_blocked(): ?array
+{
+    static $taken = false;
+    static $note = null;
+    if ($taken) {
+        return $note;
+    }
+    $taken = true;
+    $raw = $_SESSION['admin_workspace_mode_blocked'] ?? null;
+    unset($_SESSION['admin_workspace_mode_blocked']);
+    if (!is_array($raw)) {
+        return null;
+    }
+    $script = strtolower(basename((string)($raw['script'] ?? '')));
+    if ($script === '' || preg_match('/^[a-z0-9_]+\.php$/', $script) !== 1) {
+        return null;
+    }
+    $note = [
+        'script' => $script,
+        'query' => (string)($raw['query'] ?? ''),
+        'mode' => bakery_admin_workspace_mode_normalize((string)($raw['mode'] ?? '')),
+    ];
+    return $note;
+}
+
+/**
+ * One-time note after a focused mode refused a screen: says why, and offers
+ * to open that screen in Full Admin. Fixed to the bottom of the screen so it
+ * does not change the bar.
+ */
+function bakery_admin_workspace_mode_blocked_html(): string
+{
+    if (!bakery_admin_workspace_mode_is_admin() || !function_exists('bakery_t') || !function_exists('bakery_csrf_field')) {
+        return '';
+    }
+    $note = bakery_admin_workspace_mode_take_blocked();
+    if ($note === null) {
+        return '';
+    }
+    $mode = bakery_admin_workspace_mode();
+    if ($mode === 'full') {
+        return '';
+    }
+    $base = defined('BASE_URL') ? BASE_URL : '/';
+    $action = $base . $note['script'] . ($note['query'] !== '' ? '?' . $note['query'] : '');
+    $e = static function (string $value): string {
+        return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+    };
+    $message = bakery_t('mode.blocked_notice', ['mode' => bakery_admin_workspace_mode_label($mode)]);
+    $openLabel = bakery_t('mode.blocked_open_full', ['mode' => bakery_admin_workspace_mode_label('full')]);
+    $closeLabel = bakery_t('common.close');
+    $html = '<div class="bakery-nav__mode-blocked" role="status" data-mode-blocked'
+        . ' style="position:fixed;z-index:1000;left:12px;right:12px;bottom:12px;bottom:calc(12px + env(safe-area-inset-bottom, 0px));'
+        . 'max-width:34rem;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;'
+        . 'padding:12px 14px;border-radius:12px;border:2px solid #f3d8a1;background:#2b150c;color:#fff;'
+        . 'box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:15px;line-height:1.35;">';
+    $html .= '<span style="flex:1 1 12rem;margin:0 8px 8px 0;font-weight:650;">' . $e($message) . '</span>';
+    $html .= '<form method="post" action="' . $e($action) . '" style="margin:0 8px 0 0;">' . bakery_csrf_field()
+        . '<button type="submit" name="bakery_admin_mode" value="full"'
+        . ' style="min-height:44px;padding:8px 14px;border-radius:10px;border:2px solid #fff;background:#f3d8a1;color:#2b150c;font:inherit;font-weight:750;cursor:pointer;">'
+        . $e($openLabel) . '</button></form>';
+    $html .= '<button type="button" onclick="this.parentNode.parentNode.removeChild(this.parentNode)"'
+        . ' style="min-height:44px;min-width:44px;padding:8px 12px;border-radius:10px;border:2px solid #f3d8a1;background:transparent;color:#fff;font:inherit;font-weight:650;cursor:pointer;">'
+        . $e($closeLabel) . '</button>';
+    $html .= '</div>';
+    return $html;
 }
 
 /**
@@ -522,15 +713,24 @@ function bakery_admin_workspace_mode_switch_html(): string
     $html .= bakery_csrf_field();
     foreach (bakery_admin_workspace_modes() as $mode) {
         $active = $mode === $current;
+        $fullLabel = bakery_admin_workspace_mode_label($mode);
+        $shortLabel = bakery_admin_workspace_mode_label($mode, true);
+        // Forced dark (Samsung Internet, Chrome auto-dark) turns the light fill
+        // dark, so the active pill also gets a dark ring (inverted to light by forced dark) and an underline
+        // that stay visible either way.
+        $activeStyle = $active
+            ? ' style="box-shadow:inset 0 0 0 2px #442617;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px;"'
+            : '';
         $html .= '<button class="bakery-nav__mode-btn' . ($active ? ' bakery-nav__mode-btn--active' : '')
             . '" type="submit" name="bakery_admin_mode" value="' . htmlspecialchars($mode, ENT_QUOTES, 'UTF-8')
-            . '" title="' . htmlspecialchars(bakery_t('mode.' . $mode), ENT_QUOTES, 'UTF-8')
-            . '" aria-pressed="' . ($active ? 'true' : 'false') . '">';
-        $html .= '<span class="bakery-nav__label-full">' . htmlspecialchars(bakery_t('mode.' . $mode), ENT_QUOTES, 'UTF-8') . '</span>';
-        $html .= '<span class="bakery-nav__label-short">' . htmlspecialchars(bakery_t('mode.' . $mode . '_short'), ENT_QUOTES, 'UTF-8') . '</span>';
+            . '" title="' . htmlspecialchars($fullLabel, ENT_QUOTES, 'UTF-8')
+            . '" aria-pressed="' . ($active ? 'true' : 'false') . '"' . $activeStyle . '>';
+        $html .= '<span class="bakery-nav__label-full">' . htmlspecialchars($fullLabel, ENT_QUOTES, 'UTF-8') . '</span>';
+        $html .= '<span class="bakery-nav__label-short">' . htmlspecialchars($shortLabel, ENT_QUOTES, 'UTF-8') . '</span>';
         $html .= '</button>';
     }
     $html .= '</form>';
+    $html .= bakery_admin_workspace_mode_blocked_html();
     return $html;
 }
 
@@ -550,11 +750,13 @@ function bakery_admin_workspace_mode_shortcuts(string $mode): array
     if ($mode === 'driver') {
         return [
             ['href' => 'delivery_manager.php', 'label' => $label('nav.item.delivery_manager', 'Delivery Manager'), 'short' => $short('delivery_manager', 'Delivery'), 'page' => 'delivery_manager'],
-            ['href' => 'route_manager.php', 'label' => $label('nav.item.route_manager', 'Route Manager'), 'short' => $short('board', 'Board'), 'page' => 'route_manager'],
+            ['href' => 'route_manager.php', 'label' => $label('nav.item.route_manager', 'Route Manager'), 'short' => $short('routes_board', 'Routes'), 'page' => 'route_manager'],
             ['href' => 'driver_assignment.php', 'label' => $label('nav.item.driver_assignment', 'Driver Assignment'), 'short' => $short('assign', 'Assign'), 'page' => 'driver_assignment'],
             ['href' => 'route_health.php', 'label' => $label('nav.item.route_health', 'Route health'), 'short' => $short('health', 'Health'), 'page' => 'route_health'],
             ['href' => 'delivery_manager_review.php', 'label' => $label('nav.item.delivery_manager_review', 'Delivery review'), 'short' => $short('review', 'Review'), 'page' => 'delivery_manager_review'],
-            ['href' => 'driver.php?change_driver=1', 'label' => $label('nav.my_route', 'My Route'), 'short' => $label('nav.my_route_short', 'Route'), 'page' => 'driver'],
+            // Plain driver.php opens the remembered driver. "Change driver" is on
+            // the route screen when another route needs supervising.
+            ['href' => 'driver.php', 'label' => $label('nav.my_route', 'My Route'), 'short' => $label('nav.my_route_short', 'Route'), 'page' => 'driver'],
         ];
     }
     if ($mode === 'production') {

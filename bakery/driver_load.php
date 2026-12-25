@@ -588,18 +588,37 @@ try {
 } catch (Throwable $e) {
     error_log('driver_load exceptions: ' . $e->getMessage());
 }
+// F04: a focused admin mode keeps the chip but drops a link it would refuse.
+if (function_exists('bakery_admin_workspace_mode_allows_href')) {
+    foreach ($pageExceptions as $pageExceptionIndex => $pageException) {
+        if (is_array($pageException) && (string)($pageException['href'] ?? '') !== ''
+            && !bakery_admin_workspace_mode_allows_href((string)$pageException['href'])) {
+            $pageExceptions[$pageExceptionIndex]['href'] = '';
+        }
+    }
+}
 ?>
 <main class="load-page container">
     <?php echo bakery_ops_render_return_banner($returnTarget, $attentionLabel); ?>
     <div class="load-heading">
         <div>
-            <h1>Load &amp; Dispatch</h1>
+            <h1><?php bakery_te('driver_load.heading'); ?></h1>
             <p><?php bakery_te('driver_load.lead'); ?></p>
         </div>
+        <?php
+        // F04: Production mode refuses Driver Assignment and Route closeout, so it draws neither link.
+        $driverLoadAssignOk = !function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('driver_assignment.php');
+        ?>
         <div class="load-heading-actions">
-            <a class="btn btn-outline" href="inventory.php?date=<?php echo urlencode($selectedDate); ?>">Inventory board</a>
-            <a class="btn btn-outline" href="driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>">Driver assignment</a>
-            <a class="btn btn-primary" href="route_closeout.php?date=<?php echo urlencode($selectedDate); ?>">Route closeout</a>
+            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('inventory.php')): ?>
+            <a class="btn btn-outline" href="inventory.php?date=<?php echo urlencode($selectedDate); ?>"><?php bakery_te('page.inventory'); ?></a>
+            <?php endif; ?>
+            <?php if ($driverLoadAssignOk): ?>
+            <a class="btn btn-outline" href="driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>"><?php bakery_te('page.driver_assignment'); ?></a>
+            <?php endif; ?>
+            <?php if (!function_exists('bakery_admin_workspace_mode_allows_href') || bakery_admin_workspace_mode_allows_href('route_closeout.php')): ?>
+            <a class="btn btn-primary" href="route_closeout.php?date=<?php echo urlencode($selectedDate); ?>"><?php bakery_te('page.route_closeout'); ?></a>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -646,12 +665,12 @@ try {
     <form method="get" class="load-selector">
         <?php if ($pageReturnKey): ?><input type="hidden" name="return" value="<?php echo htmlspecialchars((string)$pageReturnKey); ?>"><?php endif; ?>
         <?php if ($attentionIncomplete): ?><input type="hidden" name="attention" value="incomplete"><?php endif; ?>
-        <label>Delivery day
+        <label><?php bakery_te('driver_load.delivery_day'); ?>
             <input type="date" name="date" value="<?php echo htmlspecialchars($selectedDate); ?>">
         </label>
-        <label>Focus driver
+        <label><?php bakery_te('driver_load.focus_driver'); ?>
             <select name="driver_id">
-                <option value="0" <?php echo $focusDriverId === 0 ? 'selected' : ''; ?>>All drivers with work</option>
+                <option value="0" <?php echo $focusDriverId === 0 ? 'selected' : ''; ?>><?php bakery_te('driver_load.all_drivers_with_work'); ?></option>
                 <?php foreach ($drivers as $driver): ?>
                     <option value="<?php echo (int)$driver['id']; ?>" <?php echo (int)$driver['id'] === $focusDriverId ? 'selected' : ''; ?>>
                         <?php echo htmlspecialchars($driver['name']); ?>
@@ -659,7 +678,7 @@ try {
                 <?php endforeach; ?>
             </select>
         </label>
-        <button class="btn btn-outline" type="submit">Show load board</button>
+        <button class="btn btn-outline" type="submit"><?php bakery_te('driver_load.show_board'); ?></button>
     </form>
 
     <?php if ($inventoryReady): ?>
@@ -718,19 +737,29 @@ try {
     <?php endif; ?>
 
     <?php if (!$driverSheets && $inventoryReady): ?>
+        <?php
+            $loadEmptyDate = DateTime::createFromFormat('!Y-m-d', (string)$selectedDate);
+            $loadEmptyDateLabel = $loadEmptyDate ? bakery_localized_date_label($loadEmptyDate, true) : (string)$selectedDate;
+        ?>
         <div class="load-empty">
             <?php if ($focusDriverId > 0): ?>
-                No assigned stops or pickup lines for this driver on <?php echo htmlspecialchars(date('M j, Y', strtotime($selectedDate))); ?>.
-                <a href="driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>">Assign orders</a>
-                or choose another driver.
+                <?php bakery_te('driver_load.empty_focus', ['date' => $loadEmptyDateLabel]); ?>
+                <?php if ($driverLoadAssignOk): ?><a href="driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>"><?php bakery_te('driver_load.empty_focus_next'); ?></a><?php else: ?><?php bakery_te('driver_load.empty_focus_next'); ?><?php endif; ?>
+                <?php bakery_te('driver_load.empty_focus_or'); ?>
             <?php else: ?>
-                No driver assignments or pickups for <?php echo htmlspecialchars(date('M j, Y', strtotime($selectedDate))); ?> yet.
-                Start from <a href="driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>">Driver assignment</a>,
-                then return here to load vans.
+                <?php bakery_te('driver_load.empty_all', ['date' => $loadEmptyDateLabel]); ?>
+                <?php bakery_te('driver_load.empty_all_start'); ?> <?php if ($driverLoadAssignOk): ?><a href="driver_assignment.php?date=<?php echo urlencode($selectedDate); ?>"><?php bakery_te('page.driver_assignment'); ?></a><?php else: ?><strong><?php bakery_te('page.driver_assignment'); ?></strong><?php endif; ?>,
+                <?php bakery_te('driver_load.empty_all_then'); ?>
             <?php endif; ?>
         </div>
     <?php endif; ?>
 
+    <?php
+    // F73: one space between tags instead of the indentation in the driver
+    // sheets (the bulk of this page). Renders the same: no <pre>, <textarea> or
+    // <script> inside. Less HTML for old phones to download and parse.
+    ob_start();
+    ?>
     <?php foreach ($driverSheets as $sheet):
         $readyKey = $sheet['readiness']['key'];
         ?>
@@ -764,7 +793,7 @@ try {
 
             <?php if ($sheet['stops']): ?>
             <details class="load-stops">
-                <summary>Assigned stops (<?php echo count($sheet['stops']); ?>)</summary>
+                <summary><?php bakery_te('driver_load.assigned_stops', ['count' => count($sheet['stops'])]); ?></summary>
                 <ol>
                     <?php foreach ($sheet['stops'] as $stop): ?>
                         <li>
@@ -785,13 +814,13 @@ try {
                 <input type="hidden" name="board_driver_id" value="<?php echo (int)$focusDriverId; ?>">
 
                 <?php if (!$sheet['products']): ?>
-                    <p class="load-empty-inline">No product lines on assigned orders for this driver.</p>
+                    <p class="load-empty-inline"><?php bakery_te('driver_load.no_lines'); ?></p>
                 <?php else: ?>
                 <div class="load-sheet-actions">
-                    <p class="load-sheet-help">Set each line’s pickup quantity, or use the shortcuts below.</p>
+                    <p class="load-sheet-help"><?php bakery_te('driver_load.sheet_help'); ?></p>
                     <div class="load-bulk-actions">
-                        <button type="button" class="btn btn-outline" data-load-all-need>Fill all to need</button>
-                        <button type="button" class="btn btn-outline" data-reset-all-saved>Reset all to saved</button>
+                        <button type="button" class="btn btn-outline" data-load-all-need><?php bakery_te('driver_load.fill_all_need'); ?></button>
+                        <button type="button" class="btn btn-outline" data-reset-all-saved><?php bakery_te('driver_load.reset_all_saved'); ?></button>
                     </div>
                 </div>
                 <div class="load-product-list" role="list">
@@ -809,12 +838,12 @@ try {
                         $pid = (int)$product['product_id'];
                         $status = $product['line_status'];
                         $statusLabel = [
-                            'ready' => 'Ready',
-                            'remaining' => 'Still needed',
-                            'shortage' => 'Stock short',
-                            'not_produced' => 'Not in production',
-                            'over' => 'Over need',
-                            'extra' => 'Extra on van',
+                            'ready' => bakery_t('driver_load.line_ready'),
+                            'remaining' => bakery_t('driver_load.line_still_needed'),
+                            'shortage' => bakery_t('driver_load.line_stock_short'),
+                            'not_produced' => bakery_t('driver_load.line_not_produced'),
+                            'over' => bakery_t('driver_load.line_over_need'),
+                            'extra' => bakery_t('driver_load.line_extra'),
                             'none' => '',
                         ][$status] ?? '';
                         ?>
@@ -834,25 +863,25 @@ try {
                             </div>
                             <div class="load-qty-grid">
                                 <div class="load-qty">
-                                    <span class="load-qty-label">Need</span>
+                                    <span class="load-qty-label"><?php bakery_te('driver_load.qty_need'); ?></span>
                                     <span class="load-qty-value"><?php echo number_format($product['required_quantity']); ?></span>
                                 </div>
                                 <div class="load-qty">
-                                    <span class="load-qty-label">Loaded</span>
+                                    <span class="load-qty-label"><?php bakery_te('driver_load.qty_loaded'); ?></span>
                                     <span class="load-qty-value" data-loaded-display><?php echo number_format($product['loaded_quantity']); ?></span>
                                 </div>
                                 <div class="load-qty <?php echo $product['remaining_quantity'] > 0 ? 'is-remain' : 'is-ok'; ?>">
-                                    <span class="load-qty-label">Remaining</span>
+                                    <span class="load-qty-label"><?php bakery_te('driver_load.qty_remaining'); ?></span>
                                     <span class="load-qty-value" data-remaining-display>
-                                        <?php echo $product['remaining_quantity'] > 0 ? number_format($product['remaining_quantity']) : '0 · Ready'; ?>
+                                        <?php echo $product['remaining_quantity'] > 0 ? number_format($product['remaining_quantity']) : htmlspecialchars(bakery_t('driver_load.zero_ready')); ?>
                                     </span>
                                 </div>
                                 <div class="load-qty">
-                                    <span class="load-qty-label">FG available</span>
-                                    <span class="load-qty-value" title="Finished-goods units free in warehouse right now"><?php echo number_format($product['available_quantity']); ?></span>
+                                    <span class="load-qty-label"><?php bakery_te('driver_load.qty_fg_available'); ?></span>
+                                    <span class="load-qty-value" title="<?php bakery_te('driver_load.qty_fg_available_title'); ?>"><?php echo number_format($product['available_quantity']); ?></span>
                                 </div>
                                 <div class="load-qty">
-                                    <span class="load-qty-label">Produced</span>
+                                    <span class="load-qty-label"><?php bakery_te('driver_load.qty_produced'); ?></span>
                                     <span class="load-qty-value"><?php echo number_format($product['produced_quantity']); ?></span>
                                 </div>
                             </div>
@@ -893,7 +922,7 @@ try {
                             <?php endif; ?>
                             <div class="load-pickup-row">
                                 <label class="load-pickup-label">
-                                    Pickup quantity
+                                    <?php bakery_te('driver_load.pickup_qty'); ?>
                                     <input type="number"
                                            min="0"
                                            step="1"
@@ -901,20 +930,20 @@ try {
                                            name="load[<?php echo $pid; ?>]"
                                            value="<?php echo (int)$product['default_pickup']; ?>"
                                            data-pickup-input
-                                           aria-label="Pickup quantity for <?php echo htmlspecialchars($product['name']); ?>">
+                                           aria-label="<?php bakery_te('driver_load.pickup_qty_for', ['name' => $product['name']]); ?>">
                                 </label>
                                 <input type="hidden" name="prev_load[<?php echo $pid; ?>]" value="<?php echo (int)$product['loaded_quantity']; ?>">
                                 <div class="load-pickup-actions">
                                     <?php if ((int)$product['required_quantity'] > 0): ?>
                                         <button type="button" class="btn btn-outline load-btn-need" data-fill-need
-                                            title="Set pickup to full order need (<?php echo (int)$product['required_quantity']; ?>)">
-                                            Fill to need
+                                            title="<?php bakery_te('driver_load.fill_to_need_title', ['count' => (int)$product['required_quantity']]); ?>">
+                                            <?php bakery_te('driver_load.fill_to_need'); ?>
                                         </button>
                                     <?php endif; ?>
                                     <?php if ($product['loaded_quantity'] > 0): ?>
-                                        <button type="button" class="btn btn-outline load-btn-keep" data-reset-loaded title="Reset to last saved pickup">Reset to saved</button>
+                                        <button type="button" class="btn btn-outline load-btn-keep" data-reset-loaded title="<?php bakery_te('driver_load.reset_saved_title'); ?>"><?php bakery_te('driver_load.reset_saved'); ?></button>
                                     <?php endif; ?>
-                                    <button type="button" class="btn btn-outline load-btn-clear" data-clear-pickup title="Set pickup to zero">Clear</button>
+                                    <button type="button" class="btn btn-outline load-btn-clear" data-clear-pickup title="<?php bakery_te('driver_load.clear_title'); ?>"><?php bakery_te('driver_load.clear'); ?></button>
                                 </div>
                             </div>
                             <p class="load-delta-hint" data-delta-hint hidden></p>
@@ -923,8 +952,8 @@ try {
                 </div>
                 <?php if ($optionalProducts): ?>
                 <details class="load-optional">
-                    <summary>Optional stock from finished goods (<?php echo count($optionalProducts); ?> product(s) available)</summary>
-                    <p class="load-optional-help">Not on this driver’s assigned orders. Enter a pickup quantity only for extras you want on the van; blank lines are not saved.</p>
+                    <summary><?php echo htmlspecialchars(bakery_t_count('driver_load.optional_summary_one', 'driver_load.optional_summary_many', count($optionalProducts))); ?></summary>
+                    <p class="load-optional-help"><?php bakery_te('driver_load.optional_help'); ?></p>
                     <div class="load-product-list">
                         <?php foreach ($optionalProducts as $product):
                             $pid = (int)$product['product_id'];
@@ -937,25 +966,25 @@ try {
                                      data-max="<?php echo (int)$product['max_loadable']; ?>">
                                 <div class="load-product-name">
                                     <strong><?php echo htmlspecialchars($product['name']); ?></strong>
-                                    <span class="load-line-badge">Optional</span>
+                                    <span class="load-line-badge"><?php bakery_te('driver_load.optional_badge'); ?></span>
                                 </div>
                                 <div class="load-qty-grid">
                                     <div class="load-qty">
-                                        <span class="load-qty-label">Need</span>
+                                        <span class="load-qty-label"><?php bakery_te('driver_load.qty_need'); ?></span>
                                         <span class="load-qty-value">0</span>
                                     </div>
                                     <div class="load-qty">
-                                        <span class="load-qty-label">Loaded</span>
+                                        <span class="load-qty-label"><?php bakery_te('driver_load.qty_loaded'); ?></span>
                                         <span class="load-qty-value">0</span>
                                     </div>
                                     <div class="load-qty">
-                                        <span class="load-qty-label">FG available</span>
+                                        <span class="load-qty-label"><?php bakery_te('driver_load.qty_fg_available'); ?></span>
                                         <span class="load-qty-value"><?php echo number_format($product['available_quantity']); ?></span>
                                     </div>
                                 </div>
                                 <div class="load-pickup-row">
                                     <label class="load-pickup-label">
-                                        Pickup quantity
+                                        <?php bakery_te('driver_load.pickup_qty'); ?>
                                         <input type="number"
                                                min="0"
                                                step="1"
@@ -965,7 +994,7 @@ try {
                                                data-pickup-input
                                                data-optional-input
                                                data-product-key="<?php echo $pid; ?>"
-                                               aria-label="Optional pickup for <?php echo htmlspecialchars($product['name']); ?>">
+                                               aria-label="<?php bakery_te('driver_load.optional_pickup_for', ['name' => $product['name']]); ?>">
                                     </label>
                                     <input type="hidden" value="0" data-optional-prev>
                                 </div>
@@ -977,16 +1006,21 @@ try {
                 <?php endif; ?>
                 <?php endif; ?>
 
-                <label class="load-notes">Load note (optional)
-                    <input name="notes" maxlength="500" value="<?php echo htmlspecialchars($sheet['notes']); ?>" placeholder="e.g. Added 2 extra country loaves; shorted baguettes pending bake">
+                <label class="load-notes"><?php bakery_te('driver_load.load_note'); ?>
+                    <input name="notes" maxlength="500" value="<?php echo htmlspecialchars($sheet['notes']); ?>" placeholder="<?php bakery_te('driver_load.load_note_placeholder'); ?>">
                 </label>
                 <div class="load-submit-row">
-                    <button class="btn btn-success" type="submit" data-save-btn>Save pickup</button>
-                    <span class="load-submit-help">Pickup quantities are saved as entered. Available finished-goods stock is reserved where possible; any excess is recorded as a confirmed load override.</span>
+                    <button class="btn btn-success" type="submit" data-save-btn><?php bakery_te('driver_load.save_pickup'); ?></button>
+                    <span class="load-submit-help"><?php bakery_te('driver_load.submit_help'); ?></span>
                 </div>
             </form>
         </section>
     <?php endforeach; ?>
+    <?php
+    $loadSheetsHtml = (string)ob_get_clean();
+    $loadSheetsSmall = preg_replace('/>\s+</', '> <', $loadSheetsHtml);
+    echo is_string($loadSheetsSmall) ? $loadSheetsSmall : $loadSheetsHtml;
+    ?>
 
     <?php if ($canBackfillProduction && $missingProductionTargets !== []):
         $missingNames = [];
@@ -1148,7 +1182,7 @@ try {
 
         var remaining = Math.max(0, need - pickup);
         if (remainingDisplay) {
-            remainingDisplay.textContent = remaining > 0 ? String(remaining) : '0 · Ready';
+            remainingDisplay.textContent = remaining > 0 ? String(remaining) : <?php echo json_encode(bakery_t('driver_load.zero_ready'), JSON_UNESCAPED_UNICODE); ?>;
             remainingDisplay.parentElement.classList.toggle('is-remain', remaining > 0);
             remainingDisplay.parentElement.classList.toggle('is-ok', remaining <= 0);
         }

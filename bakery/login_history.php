@@ -19,6 +19,31 @@ $loginHistoryAccess = bakery_login_history_access(
 );
 if (empty($loginHistoryAccess['allowed'])) {
     http_response_code(403);
+    $refusedRole = strtolower((string)(bakery_current_user()['role_slug'] ?? ''));
+    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'GET' && !is_ajax_request() && !bakery_wants_json()) {
+        // Browser GET: same refusal, shown in the app shell so it is localized and phone-sized.
+        $page_title = bakery_t('auth.forbidden_title');
+        require_once __DIR__ . '/includes/header.php';
+        require_once __DIR__ . '/includes/nav.php';
+        $refusedHome = $refusedRole !== '' ? bakery_role_home($refusedRole) : 'index.php';
+        ?>
+<link rel="stylesheet" href="<?php echo bakery_asset_href('css/login_history.css'); ?>">
+<main class="login-history-page">
+  <header class="login-history-hero">
+    <h1><?php bakery_te('auth.forbidden_title'); ?></h1>
+    <p class="login-history-lead"><?php bakery_te('auth.forbidden_body'); ?></p>
+  </header>
+  <p style="display:flex;flex-wrap:wrap;gap:.6rem;margin:0;">
+    <?php if ($refusedRole === 'manager'): ?>
+    <a class="sf-btn sf-btn--primary" style="white-space:normal;" href="<?php echo htmlspecialchars(bakery_login_history_url(['view' => 'client_errors'], [])); ?>"><?php bakery_te('login_history.view_client_errors'); ?></a>
+    <?php endif; ?>
+    <a class="sf-btn <?php echo $refusedRole === 'manager' ? 'sf-btn--outline' : 'sf-btn--primary'; ?>" style="white-space:normal;" href="<?php echo htmlspecialchars(BASE_URL . $refusedHome); ?>"><?php bakery_te('auth.forbidden_home'); ?></a>
+  </p>
+</main>
+<?php
+        require_once __DIR__ . '/includes/footer.php';
+        exit;
+    }
     header('Content-Type: text/plain; charset=utf-8');
     echo "Forbidden: your role cannot access this resource.\n";
     exit;
@@ -387,6 +412,7 @@ function bakery_login_history_render_person_card(array $personRow, bool $compact
     bakery_login_history_tab($filters, 'overview', bakery_t('login_history.view_overview'));
     bakery_login_history_tab($filters, 'time', bakery_t('login_history.view_time'));
     bakery_login_history_tab($filters, 'usage', bakery_t('login_history.view_usage'));
+    bakery_login_history_tab($filters, 'screens', bakery_t('login_history.view_screens'));
     bakery_login_history_tab($filters, 'live', bakery_t('login_history.view_live'));
     bakery_login_history_tab($filters, 'records', bakery_t('login_history.view_records'));
     bakery_login_history_tab($filters, 'client_errors', bakery_t('login_history.view_client_errors'));
@@ -968,6 +994,21 @@ function bakery_login_history_render_person_card(array $personRow, bool $compact
         <div class="login-history-empty"><?php bakery_te('login_history.no_paths'); ?></div>
       <?php endif; ?>
     </section>
+
+  <?php elseif ($view === 'screens'):
+    require_once __DIR__ . '/includes/ui_activity_report.php';
+    $screenReport = bakery_ui_report($db, [
+        'from' => (string)$filters['from'],
+        'until' => (string)$filters['until'],
+        'user_id' => (int)$filters['user_id'],
+        'role' => (string)$filters['role'],
+        'page' => (string)$filters['module'],
+        'people_only' => true,
+    ]);
+    bakery_ui_report_render($screenReport, static function (array $replace): string {
+        return bakery_login_history_url($replace);
+    });
+    ?>
 
   <?php elseif ($view === 'live'): ?>
     <?php if (!empty($data['roles'])): ?>
