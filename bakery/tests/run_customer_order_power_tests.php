@@ -70,7 +70,9 @@ $productId = (int)$product['id'];
 // Use Friday (5) for standing order tests.
 $friday = 5;
 $today = date('Y-m-d');
-$nextFriday = $today;
+// Changes close at noon the day before delivery, so start two days out: on a
+// Thursday afternoon or a Friday, this week's Friday is already closed.
+$nextFriday = date('Y-m-d', strtotime($today . ' +2 days'));
 while ((int)date('N', strtotime($nextFriday)) !== $friday) {
     $nextFriday = date('Y-m-d', strtotime($nextFriday . ' +1 day'));
 }
