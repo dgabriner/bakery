@@ -16,11 +16,21 @@
  *
  * Time-clock columns are Pacific DATETIME written by PHP. The pass pins the
  * connection to Pacific time, so NOW() compares with them directly.
+ *
+ * A missing punch or sign-in is never proof that someone did something wrong:
+ * phones are shared, punches fail to save without signal, some people are
+ * paid by the route and some have no login of their own. Notes say so.
+ *
+ * Route words follow includes/bakery_watcher_facts.php: today's stops count
+ * only working (non-archived) drivers; stops on an archived driver are read
+ * from the archive day on, the same day GW-2 treats as archived.
  */
 
 if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
+
+require_once __DIR__ . '/bakery_watcher_facts.php';
 
 /** @return array<string, array<string, mixed>> */
 function bakery_watcher_rules_people(): array
@@ -31,6 +41,7 @@ function bakery_watcher_rules_people(): array
     // POST calls that only read (lists, summaries, searches, map refreshes),
     // the same list system_refused_saves leaves out. They are not saves.
     $reads = "'route_snapshot','list','plan_search','get_delivery_summary','get_tracking_data','get_deliveries','driver_last_used'";
+    $human = bakery_watcher_sql_human_user('u');
 
     return [
         'people_working_now' => [
@@ -39,6 +50,9 @@ function bakery_watcher_rules_people(): array
             'severity' => 1,
             'version' => 1,
             'since' => '2026-12-25',
+            'evidence' => 'context',
+            'window' => 'now',
+            'group' => 'today_feed',
             'requires' => ['request_log', 'users', 'time_clock_punches'],
             'limit' => 10,
             'sql' => "WITH act AS (
@@ -94,14 +108,26 @@ function bakery_watcher_rules_people(): array
             'kind' => 'activity',
             'cadence' => 'hourly',
             'severity' => 1,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
-            'requires' => ['request_log', 'users', 'daily_order_assignments', 'daily_orders', 'customers', 'time_clock_punches',
-                'dated_route_removals'],
+            'changed' => 'Stops count only stores with bread on a working driver; delivered uses all three signals; portal counts real stores.',
+            'evidence' => 'context',
+            'window' => 'now',
+            'group' => 'today_feed',
+            'requires' => array_values(array_unique(array_merge(
+                ['request_log', 'users', 'daily_order_assignments', 'daily_orders', 'customers', 'time_clock_punches',
+                    'login_audit'],
+                bakery_watcher_facts_requires('driver_working', 'has_positive_qty', 'not_carry', 'removed_for_day',
+                    'delivered', 'real_customer', 'human_user')
+            ))),
             'limit' => 1,
-            // Stops are counted the way Delivery Manager counts them: the
-            // dated order for that day, open stores, minus stores taken off
-            // that day's route.
+            // Today's stops, as the Planning Console counts live stops: a
+            // non-cancelled stop on a working (non-archived) driver, for an
+            // open store with bread or a special order that day, not a carry
+            // copy and not taken off the route. A stop still parked on an
+            // archived driver is nobody's stop (people_driver_account_mismatch).
+            // Delivered is any of the three signals. Portal use counts real
+            // stores, not sign-in sessions.
             'sql' => "WITH p AS (SELECT :today AS d),
                 ppl AS (
                     SELECT COUNT(DISTINCT r.user_id) AS people,
@@ -111,31 +137,38 @@ function bakery_watcher_rules_people(): array
                         MIN(r.occurred_at) AS first_at, MAX(r.occurred_at) AS last_at
                     FROM p
                     JOIN request_log r ON r.occurred_at >= TIMESTAMP(p.d) AND r.occurred_at < TIMESTAMP(p.d) + INTERVAL 1 DAY
-                    JOIN users u ON u.id = r.user_id AND COALESCE(u.is_bot, 0) = 0
+                    JOIN users u ON u.id = r.user_id AND $human
                     WHERE r.actor = 'human' AND r.kind IN ('page', 'save', 'api')
                       AND r.page NOT IN ($noise) AND r.page NOT LIKE 'watcher%'
                 ),
-                st AS (
-                    SELECT COUNT(*) AS stops,
-                        COALESCE(SUM(a.delivery_status = 'delivered' OR o.delivery_confirmed_at IS NOT NULL), 0) AS done
+                sx AS (
+                    SELECT CASE WHEN " . bakery_watcher_sql_delivered('o', 'a') . " THEN 1 ELSE 0 END AS done
                     FROM p
-                    JOIN daily_order_assignments a ON a.delivery_date = p.d
+                    JOIN daily_order_assignments a ON a.delivery_date = p.d AND a.driver_id <> 0
+                        AND COALESCE(a.delivery_status, 'pending') <> 'cancelled'
+                    JOIN drivers sd ON sd.id = a.driver_id AND " . bakery_watcher_sql_driver_working('sd') . "
                     JOIN daily_orders o ON o.id = a.daily_order_id AND o.order_date = a.delivery_date
                     JOIN customers c ON c.id = o.customer_id AND c.is_active = 1
-                        AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
-                    WHERE a.delivery_status NOT IN ('cancelled', 'rescheduled')
-                      AND NOT EXISTS (SELECT 1 FROM dated_route_removals rm
-                                      WHERE rm.customer_id = o.customer_id AND rm.delivery_date = a.delivery_date)
+                        AND " . bakery_watcher_sql_real_customer('c') . "
+                    WHERE " . bakery_watcher_sql_has_positive_qty('o') . "
+                      AND " . bakery_watcher_sql_not_carry('o') . "
+                      AND NOT " . bakery_watcher_sql_removed_for_day('o') . "
+                ),
+                st AS (
+                    SELECT COUNT(*) AS stops, COALESCE(SUM(sx.done), 0) AS done FROM sx
                 ),
                 ck AS (
                     SELECT COUNT(DISTINCT t.user_id) AS clocked
                     FROM p
                     JOIN time_clock_punches t ON t.clock_in_at >= TIMESTAMP(p.d) AND t.clock_in_at < TIMESTAMP(p.d) + INTERVAL 1 DAY
+                    JOIN users u ON u.id = t.user_id AND $human
                 ),
                 po AS (
-                    SELECT COUNT(DISTINCT r.login_audit_id) AS portal
+                    SELECT COUNT(DISTINCT la.customer_id) AS portal
                     FROM p
                     JOIN request_log r ON r.occurred_at >= TIMESTAMP(p.d) AND r.occurred_at < TIMESTAMP(p.d) + INTERVAL 1 DAY
+                    JOIN login_audit la ON la.id = r.login_audit_id AND la.auth_type = 'customer'
+                    JOIN customers c ON c.id = la.customer_id AND " . bakery_watcher_sql_real_customer('c') . "
                     WHERE r.actor = 'customer'
                 )
                 SELECT ppl.people, ppl.drivers, ppl.office, ppl.shop, ppl.first_at, ppl.last_at,
@@ -172,8 +205,13 @@ function bakery_watcher_rules_people(): array
             'kind' => 'risk',
             'cadence' => 'daily',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Wording: names leave time, and gives the everyday reasons a clock-out is missed before blaming anyone.',
+            // The punches exist; what is missing is a clock-out or a manager's
+            // decision. It proves nothing about the hours actually worked.
+            'evidence' => 'missing',
+            'window' => 'this_week',
             'requires' => ['time_clock_punches', 'users', 'request_log'],
             'limit' => 8,
             // The time clock's own rules decide what payroll may count
@@ -188,7 +226,7 @@ function bakery_watcher_rules_people(): array
                         t.overridden_at, u.display_name,
                         (u.last_login_at >= NOW() - INTERVAL 45 DAY OR q.user_id IS NOT NULL) AS in_use
                      FROM time_clock_punches t
-                     JOIN users u ON u.id = t.user_id AND u.is_active = 1 AND COALESCE(u.is_bot, 0) = 0
+                     JOIN users u ON u.id = t.user_id AND u.is_active = 1 AND ' . bakery_watcher_sql_human_user('u') . '
                      LEFT JOIN (
                         SELECT DISTINCT user_id FROM request_log
                         WHERE occurred_at >= NOW() - INTERVAL 45 DAY AND user_id IS NOT NULL
@@ -262,14 +300,26 @@ function bakery_watcher_rules_people(): array
             'kind' => 'risk',
             'cadence' => 'daily',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Wording no longer reads as misconduct and lists the innocent reasons; keeps its notes when the request log is empty.',
+            // A missing punch is missing information, not proof that hours
+            // were worked unpaid or that anyone skipped a punch on purpose.
+            'evidence' => 'missing',
+            'window' => 'this_week',
             'requires' => ['request_log', 'time_clock_punches', 'users', 'roles'],
             'limit' => 8,
             // Drivers and shop staff punch themselves (includes/time_clock.php).
             // A "worked" day is 10 or more screens or saves; an open punch
-            // covers at most 14 hours.
-            'sql' => "WITH worked AS (
+            // covers at most 14 hours. Today is left out (the day is not over).
+            // src: with no staff activity logged at all for the 14 days the
+            // log itself is missing, so the rule throws "no source data" and
+            // the engine keeps the notes rather than clearing them.
+            'sql' => "WITH src AS (
+                    SELECT EXISTS (SELECT 1 FROM request_log s
+                                   WHERE s.occurred_at >= TIMESTAMP(:d14ago) AND s.occurred_at < TIMESTAMP(:today)
+                                     AND s.actor = 'human') AS has_log
+                ), worked AS (
                     SELECT r.user_id, DATE(r.occurred_at) AS d
                     FROM request_log r
                     WHERE r.occurred_at >= TIMESTAMP(:d14ago) AND r.occurred_at < TIMESTAMP(:today)
@@ -286,17 +336,29 @@ function bakery_watcher_rules_people(): array
                         WHERE p.user_id = w.user_id AND p.clock_in_at < w.d + INTERVAL 1 DAY
                           AND COALESCE(p.clock_out_at, LEAST(NOW(), p.clock_in_at + INTERVAL 14 HOUR)) >= w.d)
                 )
-                SELECT g.user_id, g.display_name, g.days_missed, g.last_worked,
+                SELECT src.has_log, g.user_id, g.display_name, g.driver_id, g.days_missed, g.last_worked,
                     DATE(COALESCE((SELECT MAX(p2.clock_in_at) FROM time_clock_punches p2 WHERE p2.user_id = g.user_id),
                         g.created_at)) AS last_punch
-                FROM (
-                    SELECT m.user_id, u.display_name, u.created_at, COUNT(*) AS days_missed, MAX(m.d) AS last_worked
+                FROM src
+                LEFT JOIN (
+                    SELECT m.user_id, u.display_name, u.driver_id, u.created_at, COUNT(*) AS days_missed, MAX(m.d) AS last_worked
                     FROM missed m
-                    JOIN users u ON u.id = m.user_id AND u.is_active = 1 AND COALESCE(u.is_bot, 0) = 0
-                    GROUP BY m.user_id, u.display_name, u.created_at
+                    JOIN users u ON u.id = m.user_id AND u.is_active = 1 AND $human
+                    GROUP BY m.user_id, u.display_name, u.driver_id, u.created_at
                     HAVING COUNT(*) >= 3
-                ) g",
+                ) g ON 1 = 1
+                ORDER BY g.user_id",
             'hit' => static function (array $r, array $ctx): ?array {
+                if ((int)$r['has_log'] !== 1) {
+                    throw new RuntimeException('no source data: request_log has no staff activity in the last 14 days');
+                }
+                if ($r['user_id'] === null) {
+                    return null;
+                }
+                $entities = ['user' => [(int)$r['user_id']]];
+                if ((int)($r['driver_id'] ?? 0) > 0) {
+                    $entities['driver'] = [(int)$r['driver_id']];
+                }
                 return [
                     'subject' => 'user:' . (int)$r['user_id'],
                     'params' => [
@@ -307,6 +369,7 @@ function bakery_watcher_rules_people(): array
                     ],
                     'link' => 'time_clock.php',
                     'score' => (int)$r['days_missed'],
+                    'entities' => $entities,
                 ];
             },
         ],
@@ -315,29 +378,37 @@ function bakery_watcher_rules_people(): array
             'kind' => 'risk',
             'cadence' => 'hourly',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Reads whole days (yesterday and today), so a sliding 24-hour cut no longer shrinks a burst and clears it early.',
+            'evidence' => 'verified',
+            'window' => 'now',
             'requires' => ['login_audit', 'users'],
             'limit' => 5,
             // One burst = one network on one day. The address is used only to
             // group inside SQL; the hit keeps a short hash for its subject.
+            // Whole bakery days: yesterday and today. A 24-hour sliding cut
+            // split yesterday's burst and could drop it below 5 tries halfway
+            // through, clearing the note before anyone read it.
             'sql' => "WITH b AS (
                     SELECT DATE(f.login_at) AS d, f.ip_address AS net,
                         MIN(f.login_at) AS first_at, MAX(f.login_at) AS last_at, COUNT(*) AS fails,
                         SUM(f.failure_reason = 'rate_limited') AS limited, SUM(f.user_id IS NULL) AS unknown_tries,
-                        GROUP_CONCAT(DISTINCT u.display_name ORDER BY u.display_name SEPARATOR '|') AS names
+                        GROUP_CONCAT(DISTINCT u.display_name ORDER BY u.display_name SEPARATOR '|') AS names,
+                        GROUP_CONCAT(DISTINCT f.user_id ORDER BY f.user_id SEPARATOR ',') AS user_ids
                     FROM login_audit f
                     LEFT JOIN users u ON u.id = f.user_id
-                    WHERE f.auth_type = 'staff' AND f.outcome = 'failure' AND f.login_at >= NOW() - INTERVAL 1 DAY
+                    WHERE f.auth_type = 'staff' AND f.outcome = 'failure' AND f.login_at >= TIMESTAMP(:yesterday)
                     GROUP BY DATE(f.login_at), f.ip_address
                     HAVING COUNT(*) >= 5 OR SUM(f.failure_reason = 'rate_limited') > 0
                 )
                 SELECT b.d, LEFT(SHA2(COALESCE(b.net, ''), 256), 10) AS src, b.first_at, b.last_at, b.fails,
-                    b.limited, b.unknown_tries, b.names,
+                    b.limited, b.unknown_tries, b.names, b.user_ids,
                     (SELECT COUNT(*) FROM login_audit s
                       WHERE s.auth_type = 'staff' AND s.outcome = 'success' AND s.ip_address = b.net
                         AND s.login_at >= b.first_at AND s.login_at < b.last_at + INTERVAL 2 HOUR) AS got_in
-                FROM b",
+                FROM b
+                ORDER BY b.d, src",
             'hit' => static function (array $r, array $ctx): ?array {
                 // Someone who typed a code wrong and then got in is not locked out.
                 if ((int)$r['got_in'] > 0) {
@@ -364,6 +435,8 @@ function bakery_watcher_rules_people(): array
                     'severity' => $limited > 0 ? 2 : 1,
                     'link' => 'login_history.php?from=' . $r['d'] . '&until=' . $r['d'],
                     'score' => (int)$r['fails'] + 5 * $limited,
+                    'entities' => ['user' => array_values(array_filter(array_map('intval',
+                        explode(',', (string)($r['user_ids'] ?? ''))))), 'day' => [(string)$r['d']]],
                 ];
             },
         ],
@@ -374,6 +447,10 @@ function bakery_watcher_rules_people(): array
             'severity' => 1,
             'version' => 1,
             'since' => '2026-12-25',
+            // The account is on, its code works and nobody signed in with it
+            // since that day: all read from the users and sign-in records.
+            'evidence' => 'verified',
+            'window' => 'anytime',
             'requires' => ['users', 'roles', 'login_audit', 'request_log', 'drivers', 'daily_order_assignments'],
             'limit' => 12,
             // users.last_login_at also moves on a trusted-device restore, which
@@ -381,7 +458,7 @@ function bakery_watcher_rules_people(): array
             // login linked to a driver who still has stops is left to
             // delivery_driver_not_signed_in: that driver needs signing in, not
             // switching off.
-            'sql' => "SELECT u.id AS user_id, u.display_name, ro.slug AS role,
+            'sql' => "SELECT u.id AS user_id, u.display_name, u.driver_id, ro.slug AS role,
                     DATE(GREATEST(COALESCE(u.last_login_at, u.created_at), COALESCE(la.last_ok, u.created_at))) AS last_used
                 FROM users u
                 LEFT JOIN roles ro ON ro.id = u.role_id
@@ -411,6 +488,9 @@ function bakery_watcher_rules_people(): array
                     'severity' => $powerful ? 2 : 1,
                     'link' => 'users.php?edit=' . (int)$r['user_id'],
                     'score' => ($role === 'administrator' ? 2000 : ($powerful ? 1000 : 0)) + $idleDays,
+                    'entities' => (int)($r['driver_id'] ?? 0) > 0
+                        ? ['user' => [(int)$r['user_id']], 'driver' => [(int)$r['driver_id']]]
+                        : ['user' => [(int)$r['user_id']]],
                 ];
             },
         ],
@@ -419,26 +499,46 @@ function bakery_watcher_rules_people(): array
             'kind' => 'question',
             'cadence' => 'weekly',
             'severity' => 1,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Keeps its notes when the request log has no staff activity for the 4 weeks.',
+            'evidence' => 'question',
+            'window' => 'anytime',
             'requires' => ['request_log', 'users'],
             'limit' => 6,
             // Screen opens only. A refused background call (for example the
             // route refresh on Complete Delivery) is a developer matter, not a
             // question about who may see a screen. One refusal is a stray tap
             // on an old link; it takes two in four weeks to ask.
-            'sql' => "SELECT r.role, r.page, COUNT(*) AS times, COUNT(DISTINCT r.user_id) AS people,
-                    SUBSTRING_INDEX(GROUP_CONCAT(r.user_id ORDER BY r.occurred_at DESC SEPARATOR '|'), '|', 1) AS user_id,
-                    MAX(r.occurred_at) AS last_at,
-                    SUBSTRING_INDEX(GROUP_CONCAT(u.display_name ORDER BY r.occurred_at DESC SEPARATOR '|'), '|', 1) AS display_name
-                FROM request_log r
-                JOIN users u ON u.id = r.user_id AND COALESCE(u.is_bot, 0) = 0 AND u.is_active = 1
-                WHERE r.occurred_at >= NOW() - INTERVAL 28 DAY AND r.status = 403
-                  AND r.method = 'GET' AND r.kind = 'page' AND r.actor = 'human'
-                  AND r.role <> 'administrator' AND r.page NOT IN ($noise)
-                GROUP BY r.role, r.page
-                HAVING COUNT(*) >= 2",
+            // src: an empty log for the 4 weeks is missing data, not "nobody
+            // was turned away", so the rule throws and the notes are kept.
+            'sql' => "SELECT src.has_log, g.role, g.page, g.times, g.people, g.user_id, g.user_ids, g.last_at, g.display_name
+                FROM (
+                    SELECT EXISTS (SELECT 1 FROM request_log s
+                                   WHERE s.occurred_at >= NOW() - INTERVAL 28 DAY AND s.actor = 'human') AS has_log
+                ) src
+                LEFT JOIN (
+                    SELECT r.role, r.page, COUNT(*) AS times, COUNT(DISTINCT r.user_id) AS people,
+                        SUBSTRING_INDEX(GROUP_CONCAT(r.user_id ORDER BY r.occurred_at DESC SEPARATOR '|'), '|', 1) AS user_id,
+                        GROUP_CONCAT(DISTINCT r.user_id ORDER BY r.user_id SEPARATOR ',') AS user_ids,
+                        MAX(r.occurred_at) AS last_at,
+                        SUBSTRING_INDEX(GROUP_CONCAT(u.display_name ORDER BY r.occurred_at DESC SEPARATOR '|'), '|', 1) AS display_name
+                    FROM request_log r
+                    JOIN users u ON u.id = r.user_id AND $human AND u.is_active = 1
+                    WHERE r.occurred_at >= NOW() - INTERVAL 28 DAY AND r.status = 403
+                      AND r.method = 'GET' AND r.kind = 'page' AND r.actor = 'human'
+                      AND r.role <> 'administrator' AND r.page NOT IN ($noise)
+                    GROUP BY r.role, r.page
+                    HAVING COUNT(*) >= 2
+                ) g ON 1 = 1
+                ORDER BY g.role, g.page",
             'hit' => static function (array $r, array $ctx): ?array {
+                if ((int)$r['has_log'] !== 1) {
+                    throw new RuntimeException('no source data: request_log has no staff activity in the last 28 days');
+                }
+                if ($r['page'] === null) {
+                    return null;
+                }
                 $name = bakery_watcher_people_name((string)$r['display_name']);
                 $others = (int)$r['people'] - 1;
                 return [
@@ -451,6 +551,8 @@ function bakery_watcher_rules_people(): array
                     ],
                     'link' => 'users.php?edit=' . (int)$r['user_id'],
                     'score' => (int)$r['times'],
+                    'entities' => ['user' => array_values(array_filter(array_map('intval',
+                        explode(',', (string)($r['user_ids'] ?? '')))))],
                 ];
             },
         ],
@@ -459,63 +561,138 @@ function bakery_watcher_rules_people(): array
             'kind' => 'question',
             'cadence' => 'daily',
             'severity' => 2,
-            'version' => 1,
+            'version' => 3,
             'since' => '2026-12-25',
-            'requires' => ['drivers', 'standing_routes', 'daily_order_assignments', 'daily_orders', 'customers'],
+            'changed' => 'A stop marked delivered before its own date stays upcoming and is counted apart; a stop the driver delivered before the archive is left out.',
+            // The stops and standing rows on an archived driver are read
+            // straight from the route tables. Not protected: the per-order
+            // safety check is delivery_unrouted_orders_upcoming, which counts
+            // these same upcoming orders as needing a driver (except one
+            // already marked delivered ahead of its date, which only this
+            // note keeps as upcoming).
+            'evidence' => 'verified',
+            'window' => 'before_routes',
+            'group' => 'standing_vs_routes',
+            'requires' => array_values(array_unique(array_merge(
+                ['drivers', 'standing_routes', 'daily_order_assignments', 'daily_orders', 'customers', 'daily_order_items'],
+                bakery_watcher_facts_requires('driver_working', 'wants_delivery', 'delivered', 'goods_qty', 'real_customer')
+            ))),
             'limit' => 6,
             // An archived driver who still owns standing-route stores or dated
             // stops in the 7-day horizon. An active driver who never signs in
             // is delivery_driver_not_signed_in, and a single unrouted order in
             // the next days is delivery_unrouted_orders_upcoming; this note is
             // about the driver record that keeps producing them.
+            // Archived-driver definitions (bakery_watcher_facts.php): a driver
+            // counts as archived from the archive day itself (GW-2), so stops
+            // from DATE(archived_at) on are on nobody's van. With no archive
+            // time only today onward is read. A stop counts when it is not
+            // cancelled and the store wants bread that day (goods or an open
+            // special order, no skip or pause).
+            // When a delivered signal was recorded matters (done_at: the
+            // confirmation, else the stop's own update, else the order's):
+            // - recorded before the stop's own date, it is not a delivery: the
+            //   stop stays upcoming while its date is ahead, and once its date
+            //   has passed it counts as "marked delivered early" (early);
+            // - recorded on or after the stop's date but before the archive
+            //   time, the driver delivered it while still working: history,
+            //   left out;
+            // - recorded on or after both, it went out under the archived name
+            //   (since_done).
+            // A stop is upcoming while its date is today or later and it has
+            // no on-time delivery; every other stop counts in since.
             'sql' => "WITH p AS (SELECT :today AS t),
-                dated AS (
-                    SELECT a.driver_id, c.name AS store,
-                        (a.delivery_date < p.t) AS past, (a.delivery_date >= p.t) AS ahead
+                pcs AS (
+                    SELECT i.daily_order_id, SUM(" . bakery_watcher_sql_goods_qty('i') . ") AS pcs
+                    FROM daily_order_items i
+                    JOIN daily_orders io ON io.id = i.daily_order_id
+                    WHERE io.order_date >= :today AND io.order_date < :d7ahead
+                      AND " . bakery_watcher_sql_goods_line('i') . "
+                    GROUP BY i.daily_order_id
+                ),
+                sig AS (
+                    SELECT a.driver_id, c.id AS customer_id, c.name AS store, d.archived_at, p.t,
+                        CASE WHEN " . bakery_watcher_sql_delivered('o', 'a') . "
+                            THEN COALESCE(o.delivery_confirmed_at,
+                                CASE WHEN a.delivery_status = 'delivered' THEN a.updated_at END, o.updated_at)
+                        END AS done_at,
+                        a.delivery_date, COALESCE(pcs.pcs, 0) AS pieces
                     FROM p
-                    JOIN drivers d ON d.archived = 1
+                    JOIN drivers d ON NOT (" . bakery_watcher_sql_driver_working('d') . ")
                     JOIN daily_order_assignments a ON a.driver_id = d.id
                         AND a.delivery_date >= COALESCE(DATE(d.archived_at), p.t)
                         AND a.delivery_date < p.t + INTERVAL 7 DAY
-                    JOIN daily_orders o ON o.id = a.daily_order_id
+                        AND COALESCE(a.delivery_status, 'pending') <> 'cancelled'
+                    JOIN daily_orders o ON o.id = a.daily_order_id AND o.order_date = a.delivery_date
                     JOIN customers c ON c.id = o.customer_id AND c.is_active = 1
-                        AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
-                    WHERE a.delivery_status NOT IN ('cancelled', 'rescheduled')
+                        AND " . bakery_watcher_sql_real_customer('c') . "
+                    LEFT JOIN pcs ON pcs.daily_order_id = o.id
+                    WHERE " . bakery_watcher_sql_wants_delivery('o') . "
+                ), timed AS (
+                    SELECT sig.*,
+                        CASE WHEN done_at IS NOT NULL AND DATE(done_at) >= delivery_date THEN 1 ELSE 0 END AS on_time,
+                        CASE WHEN done_at IS NOT NULL AND DATE(done_at) < delivery_date THEN 1 ELSE 0 END AS early
+                    FROM sig
+                ), dated AS (
+                    SELECT driver_id, customer_id, store, delivery_date, pieces, on_time, early,
+                        CASE WHEN delivery_date >= t AND on_time = 0 THEN 0 ELSE 1 END AS past
+                    FROM timed
+                    WHERE NOT (on_time = 1 AND archived_at IS NOT NULL AND done_at < archived_at)
                 ), standing AS (
-                    SELECT sr.driver_id, c.name AS store
+                    SELECT sr.driver_id, c.id AS customer_id, c.name AS store
                     FROM standing_routes sr
-                    JOIN drivers d ON d.id = sr.driver_id AND d.archived = 1
+                    JOIN drivers d ON d.id = sr.driver_id AND NOT (" . bakery_watcher_sql_driver_working('d') . ")
                     JOIN customers c ON c.id = sr.customer_id AND c.is_active = 1 AND c.archived_at IS NULL
-                        AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
+                        AND " . bakery_watcher_sql_real_customer('c') . "
                 ), allx AS (
-                    SELECT driver_id, store, past, ahead, 0 AS weekly FROM dated
+                    SELECT driver_id, customer_id, store, past, past * on_time AS past_done, past * early AS past_early,
+                        1 - past AS ahead,
+                        CASE WHEN past = 0 THEN pieces ELSE 0 END AS ahead_pieces,
+                        CASE WHEN past = 0 THEN delivery_date END AS ahead_day, 0 AS weekly
+                    FROM dated
                     UNION ALL
-                    SELECT driver_id, store, 0, 0, 1 FROM standing
+                    SELECT driver_id, customer_id, store, 0, 0, 0, 0, 0, NULL, 1 FROM standing
                 )
                 SELECT d.id AS driver_id, d.name, DATE(d.archived_at) AS archived_day,
-                    SUM(x.past) AS since_archive, SUM(x.ahead) AS upcoming, SUM(x.weekly) AS standing,
-                    COUNT(DISTINCT x.store) AS store_count,
-                    GROUP_CONCAT(DISTINCT x.store ORDER BY x.store SEPARATOR '|') AS stores
+                    SUM(x.past) AS since_archive, SUM(x.past_done) AS since_done, SUM(x.past_early) AS since_early,
+                    SUM(x.ahead) AS upcoming, SUM(x.ahead_pieces) AS upcoming_pieces, MIN(x.ahead_day) AS first_ahead,
+                    SUM(x.weekly) AS standing, COUNT(DISTINCT x.store) AS store_count,
+                    GROUP_CONCAT(DISTINCT x.store ORDER BY x.store SEPARATOR '|') AS stores,
+                    GROUP_CONCAT(DISTINCT x.customer_id ORDER BY x.customer_id SEPARATOR ',') AS customer_ids
                 FROM allx x
                 JOIN drivers d ON d.id = x.driver_id
-                GROUP BY d.id, d.name, d.archived_at",
+                GROUP BY d.id, d.name, d.archived_at
+                ORDER BY d.id",
             'hit' => static function (array $r, array $ctx): ?array {
                 $names = array_values(array_filter(array_map('trim', explode('|', (string)$r['stores'])), 'strlen'));
                 $more = count($names) - 3;
                 $stores = implode(', ', array_slice($names, 0, 3)) . ($more > 0 ? ' +' . $more : '');
-                return [
+                $upcoming = (int)$r['upcoming'];
+                $hit = [
                     'subject' => 'driver:' . (int)$r['driver_id'],
                     'params' => [
                         'driver' => bakery_watcher_people_name((string)$r['name']),
                         'archived_day' => $r['archived_day'] !== null ? (string)$r['archived_day'] : '—',
                         'standing' => bakery_watcher_num($r['standing']),
-                        'upcoming' => bakery_watcher_num($r['upcoming']),
+                        'upcoming' => bakery_watcher_num($upcoming),
                         'since' => bakery_watcher_num($r['since_archive']),
+                        'since_done' => bakery_watcher_num($r['since_done']),
+                        'since_early' => bakery_watcher_num($r['since_early']),
                         'stores' => $stores === '' ? '—' : $stores,
                     ],
                     'link' => 'standing_routes.php?driver_id=' . (int)$r['driver_id'],
-                    'score' => (int)$r['upcoming'] * 3 + (int)$r['standing'] * 2 + (int)$r['since_archive'],
+                    'score' => $upcoming * 3 + (int)$r['standing'] * 2 + (int)$r['since_archive'],
+                    'entities' => [
+                        'driver' => [(int)$r['driver_id']],
+                        'customer' => array_values(array_filter(array_map('intval',
+                            explode(',', (string)($r['customer_ids'] ?? ''))))),
+                    ],
                 ];
+                if ($upcoming > 0) {
+                    $hit['act_by'] = (string)$r['first_ahead'];
+                    $hit['pieces'] = (int)$r['upcoming_pieces'];
+                }
+                return $hit;
             },
         ],
     ];

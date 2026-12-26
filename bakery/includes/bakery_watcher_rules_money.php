@@ -22,6 +22,19 @@
  * - COD turn-ins and "mark invoiced" are steps the floor stopped recording
  *   (bakery_operating_floor_untracked_types), so nothing here asks for them.
  * - Synthetic customers (sfb_origin) never count.
+ * - A missing record is not a missing payment. Rules about an unconfirmed
+ *   stop or unrecorded cash are evidence 'missing'; booked value on them is
+ *   an upper bound, never a loss. Only a bill that disagrees with its own
+ *   lines, or cash that disagrees with its bill, is 'verified'.
+ * - Who drove a stop comes from the assignment on the order's own date
+ *   (unique per order and date). The legacy daily_orders.driver_id can be
+ *   stale and never decides routing or names a driver here.
+ * - Shared definitions (delivered, carried, skipped or paused store, working
+ *   driver) come from bakery_watcher_facts.php.
+ * - A look-back whose source has no rows for its period throws
+ *   'no source data', so the engine keeps the old notes instead of clearing
+ *   them. Those queries end in `src LEFT JOIN (findings) f ON 1 = 1`: one
+ *   empty row means "looked, found nothing".
  *
  * Every date parameter appears once per statement (native prepares), so
  * each query starts from a one-row CTE `p` that holds the dates it needs.
@@ -30,6 +43,63 @@
 
 if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
+}
+
+require_once __DIR__ . '/bakery_watcher_facts.php';
+
+/**
+ * A rule's tables plus the tables the facts it uses read.
+ *
+ * @param list<string> $tables
+ * @return list<string>
+ */
+function bakery_watcher_money_requires(array $tables, string ...$facts): array
+{
+    return array_values(array_unique(array_merge($tables, bakery_watcher_facts_requires(...$facts))));
+}
+
+/**
+ * For a row of a `src LEFT JOIN findings` query: throws when the source had
+ * no rows for the period (the engine keeps the old notes), and returns false
+ * for the single empty row that means nothing was found.
+ *
+ * @param array<string, mixed> $r
+ */
+function bakery_watcher_money_found(array $r, string $source, string $keyColumn): bool
+{
+    if ((int)($r['src_n'] ?? 0) <= 0) {
+        throw new RuntimeException('no source data: ' . $source);
+    }
+    return isset($r[$keyColumn]) && $r[$keyColumn] !== null && $r[$keyColumn] !== '';
+}
+
+/** First name of a driver, or #id, or a dash. */
+function bakery_watcher_money_driver($name, $id): string
+{
+    $name = trim((string)($name ?? ''));
+    if ($name !== '') {
+        return (string)strtok($name, ' ');
+    }
+    return (int)$id > 0 ? '#' . (int)$id : '—';
+}
+
+/**
+ * entities for a hit: drops empty ids.
+ *
+ * @param array<string, mixed> $ids
+ * @return array<string, int|string>
+ */
+function bakery_watcher_money_entities(array $ids): array
+{
+    $out = [];
+    foreach ($ids as $type => $id) {
+        if (is_string($id) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $id)) {
+            $out[$type] = $id;
+        } elseif ((int)$id > 0) {
+            $out[$type] = (int)$id;
+        }
+    }
+    return $out;
 }
 
 /** Money with a sign for differences: +$74.90 or -$5.61. */
@@ -49,30 +119,68 @@ function bakery_watcher_money_time($ts): string
     return $t === false ? '—' : date('G:i', $t);
 }
 
+/**
+ * Not a carry copy: the same definition as bakery_watcher_sql_not_carry()
+ * (route_carry_forwards target, status active, outcome carried or restored),
+ * written as an uncorrelated NOT IN. route_carry_forwards has no index on
+ * target_daily_order_id, so the correlated NOT EXISTS took 0.3-0.6 s per
+ * rule over weeks of orders on the laptop; the NOT IN list is built once.
+ */
+function bakery_watcher_money_not_carry(string $orderAlias): string
+{
+    $o = bakery_watcher_facts_alias($orderAlias);
+    return "{$o}.id NOT IN (SELECT wf_cf.target_daily_order_id FROM route_carry_forwards wf_cf
+                         WHERE wf_cf.target_daily_order_id IS NOT NULL AND wf_cf.status = 'active'
+                           AND wf_cf.outcome IN ('carried', 'restored'))";
+}
+
 /** @return array<string, array<string, mixed>> */
 function bakery_watcher_rules_money(): array
 {
+    // Shared definitions (bakery_watcher_facts.php), built once per load.
+    $absentDo = bakery_watcher_sql_customer_absent('do.customer_id', 'do.order_date');
+    $absentD = bakery_watcher_sql_customer_absent('d.customer_id', 'd.order_date');
+    $removedDo = bakery_watcher_sql_removed_for_day('do');
+    $carriedFromDo = bakery_watcher_sql_carried_from('do');
+    $notCarryDo = bakery_watcher_money_not_carry('do');
+    $notCarryO = bakery_watcher_money_not_carry('o');
+    $realC = bakery_watcher_sql_real_customer('c');
+    $routedWorkingDo = bakery_watcher_sql_routed_working('do');
+    $needsDriverDo = bakery_watcher_sql_needs_driver('do');
+    $hasQtyDo = bakery_watcher_sql_has_positive_qty('do');
+
     return [
 
         /*
-         * Per bill-paying (invoice / signature) store: routed stops since its
-         * last confirmed stop that were never confirmed, so the app has no
-         * bill for them. Cash stores belong to money_cod_stops_unrecorded, so
-         * a store is never counted twice. Confirmation is same-day or never,
-         * so a streak does not fix itself. Carried-forward, removed and
-         * skipped stops are left out.
+         * Per bill-paying (invoice / signature) store: stops on a driver's
+         * list since its last confirmed stop that were never confirmed, so the
+         * app holds no bill for them. That is missing information, not proof
+         * the bread was unpaid: the booked value is an upper bound. Cash
+         * stores belong to money_cod_stops_unrecorded, so a store is never
+         * counted twice. Confirmation is same-day or never, so a streak does
+         * not fix itself. Stops carried forward, removed for the day, skipped
+         * (cancelled) or at a store that skipped or paused that day are left
+         * out. The driver is the one on the stop's own date.
          */
         'money_unconfirmed_past_stops' => [
             'kind' => 'risk',
             'cadence' => 'daily',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
-            'requires' => ['daily_orders', 'daily_order_items', 'daily_order_assignments', 'customers', 'drivers',
-                'products', 'dough_types', 'product_lines', 'driver_photos', 'dated_route_removals',
-                'customer_delivery_skips', 'route_carry_forwards'],
+            'changed' => 'Driver from the dated assignment only; range and week pauses and the carry outcome list count; no bill is missing information, not a loss.',
+            'evidence' => 'missing',
+            'window' => 'before_billing',
+            'group' => 'unclosed_stops',
+            'requires' => bakery_watcher_money_requires(['daily_orders', 'daily_order_items', 'daily_order_assignments',
+                'customers', 'drivers', 'products', 'dough_types', 'product_lines', 'driver_photos'],
+                'customer_absent', 'removed_for_day', 'carried_from'),
             'limit' => 8,
             'sql' => "WITH p AS (SELECT CAST(:today AS DATE) AS t, CAST(:d28ago AS DATE) AS f, CAST(:d90ago AS DATE) AS h),
+                src AS (
+                    SELECT COUNT(*) AS src_n FROM daily_orders o0 CROSS JOIN p
+                    WHERE o0.order_date >= p.f AND o0.order_date < p.t
+                ),
                 lc AS (
                     SELECT o.customer_id, MAX(o.order_date) AS last_confirmed
                     FROM daily_orders o CROSS JOIN p
@@ -82,13 +190,14 @@ function bakery_watcher_rules_money(): array
                 x AS (
                     SELECT i.daily_order_id,
                            SUM(CASE WHEN i.is_no_charge = 1 OR i.is_store_credit = 1 THEN 0
-                                    ELSE COALESCE(i.unit_price, 0) * i.quantity END) AS booked
+                                    ELSE COALESCE(i.unit_price, 0) * i.quantity END) AS booked,
+                           SUM(CASE WHEN i.is_store_credit = 0 AND i.quantity > 0 THEN i.quantity ELSE 0 END) AS pieces
                     FROM daily_order_items i
                     JOIN daily_orders d0 ON d0.id = i.daily_order_id
                     CROSS JOIN p
                     WHERE d0.order_date >= p.f AND d0.order_date < p.t AND d0.delivery_confirmed_at IS NULL
                     GROUP BY i.daily_order_id
-                    HAVING SUM(CASE WHEN i.is_store_credit = 0 THEN i.quantity ELSE 0 END) > 0
+                    HAVING SUM(CASE WHEN i.is_store_credit = 0 AND i.quantity > 0 THEN i.quantity ELSE 0 END) > 0
                 ),
                 ph AS (
                     SELECT DISTINCT dp.customer_id, dp.delivery_date
@@ -96,21 +205,19 @@ function bakery_watcher_rules_money(): array
                     WHERE dp.delivery_date >= p.f AND dp.delivery_date < p.t
                 ),
                 s AS (
-                    SELECT do.customer_id, do.order_date, x.booked, lc.last_confirmed,
-                           COALESCE(a.driver_id, do.driver_id) AS driver_id,
+                    SELECT do.customer_id, do.order_date, x.booked, x.pieces, lc.last_confirmed, a.driver_id,
                            ph.customer_id IS NOT NULL AS has_photo
                     FROM daily_orders do
                     CROSS JOIN p
                     JOIN x ON x.daily_order_id = do.id
                     JOIN customers cs ON cs.id = do.customer_id
-                    LEFT JOIN daily_order_assignments a ON a.daily_order_id = do.id
+                    JOIN daily_order_assignments a ON a.daily_order_id = do.id AND a.delivery_date = do.order_date
+                        AND a.driver_id <> 0 AND COALESCE(a.delivery_status, 'pending') NOT IN ('failed', 'cancelled')
                     LEFT JOIN lc ON lc.customer_id = do.customer_id
                     LEFT JOIN ph ON ph.customer_id = do.customer_id AND ph.delivery_date = do.order_date
                     WHERE do.order_date >= p.f AND do.order_date < p.t
                       AND do.delivery_confirmed_at IS NULL
                       AND do.status NOT IN ('delivered', 'invoiced')
-                      AND COALESCE(a.driver_id, do.driver_id) IS NOT NULL
-                      AND COALESCE(a.delivery_status, '') NOT IN ('failed', 'cancelled')
                       AND do.order_date > COALESCE(lc.last_confirmed, '1900-01-01')
                       AND (cs.payment_terms IN ('invoice', 'check')
                            OR (COALESCE(cs.payment_collection, 'cod') <> 'cod'
@@ -119,30 +226,32 @@ function bakery_watcher_rules_money(): array
                                                JOIN dough_types pdt ON pdt.id = pp.dough_type_id
                                                JOIN product_lines ppl ON ppl.id = pdt.product_line_id
                                                WHERE pi.daily_order_id = do.id AND ppl.name = 'Pan Dulce')))
-                      AND NOT EXISTS (SELECT 1 FROM dated_route_removals rm
-                                      WHERE rm.customer_id = do.customer_id AND rm.delivery_date = do.order_date)
-                      AND NOT EXISTS (SELECT 1 FROM customer_delivery_skips sk
-                                      WHERE sk.customer_id = do.customer_id AND sk.skip_date = do.order_date)
-                      AND NOT EXISTS (SELECT 1 FROM route_carry_forwards rcf
-                                      WHERE rcf.customer_id = do.customer_id AND rcf.source_date = do.order_date
-                                        AND rcf.status = 'active')
+                      AND NOT {$removedDo}
+                      AND NOT {$absentDo}
+                      AND NOT {$carriedFromDo}
                 ),
                 g AS (
                     SELECT s.customer_id, MAX(s.last_confirmed) AS last_confirmed, COUNT(*) AS stops,
                            MIN(s.order_date) AS first_open, MAX(s.order_date) AS last_open,
-                           ROUND(SUM(s.booked)) AS booked, SUM(s.has_photo) AS photo_stops,
+                           ROUND(SUM(s.booked)) AS booked, SUM(s.pieces) AS pieces, SUM(s.has_photo) AS photo_stops,
                            CAST(SUBSTRING_INDEX(GROUP_CONCAT(s.driver_id ORDER BY s.order_date DESC), ',', 1) AS UNSIGNED) AS driver_id
                     FROM s
                     GROUP BY s.customer_id
                     HAVING COUNT(*) >= 5 AND SUM(s.booked) >= 100
+                ),
+                f AS (
+                    SELECT g.*, c.name AS store, d.name AS driver
+                    FROM g
+                    JOIN customers c ON c.id = g.customer_id
+                    LEFT JOIN drivers d ON d.id = g.driver_id
+                    WHERE c.is_active = 1 AND c.archived_at IS NULL AND {$realC}
                 )
-                SELECT g.*, c.name AS store, d.name AS driver
-                FROM g
-                JOIN customers c ON c.id = g.customer_id
-                LEFT JOIN drivers d ON d.id = g.driver_id
-                WHERE c.is_active = 1 AND c.archived_at IS NULL AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
-                ORDER BY g.booked DESC",
+                SELECT src.src_n, f.* FROM src LEFT JOIN f ON 1 = 1
+                ORDER BY f.booked DESC, f.customer_id",
             'hit' => static function (array $r, array $ctx): ?array {
+                if (!bakery_watcher_money_found($r, 'daily_orders in the last 28 days', 'customer_id')) {
+                    return null;
+                }
                 $booked = (float)$r['booked'];
                 $stops = (int)$r['stops'];
                 return [
@@ -153,7 +262,7 @@ function bakery_watcher_rules_money(): array
                         'first_day' => (string)$r['first_open'],
                         'booked' => bakery_watcher_money(round($booked)),
                         'photo_n' => bakery_watcher_num($r['photo_stops']),
-                        'driver' => trim((string)($r['driver'] ?? '')) !== '' ? strtok(trim((string)$r['driver']), ' ') : '#' . (int)$r['driver_id'],
+                        'driver' => bakery_watcher_money_driver($r['driver'] ?? '', $r['driver_id']),
                     ],
                     // Never urgent here: the same stops already raise the driver's
                     // open-stops note in the delivery area, and the owner may bill
@@ -161,6 +270,10 @@ function bakery_watcher_rules_money(): array
                     'severity' => 2,
                     'link' => 'customer_record.php?customer_id=' . (int)$r['customer_id'],
                     'score' => $booked,
+                    // Booked value of the stops with no bill: an upper bound.
+                    'amount' => round($booked, 2),
+                    'pieces' => (int)$r['pieces'],
+                    'entities' => bakery_watcher_money_entities(['customer' => $r['customer_id'], 'driver' => $r['driver_id']]),
                 ];
             },
         ],
@@ -171,18 +284,28 @@ function bakery_watcher_rules_money(): array
          * a new order only updates its numbers. Before #220, pieces left above
          * the order sat on no priced line and drivers collected cash for them
          * (one store, Oct-Dec): cash that matches bill + those pieces at
-         * the stop's own piece price is not a mismatch.
+         * the stop's own piece price is not a mismatch. Both numbers are on
+         * the record, so the difference is verified; its reason is the
+         * question.
          */
         'money_cash_vs_billed_mismatch' => [
             'kind' => 'question',
             'cadence' => 'daily',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Driver from the dated assignment only, never the legacy order column.',
+            'evidence' => 'verified',
+            'window' => 'this_week',
+            'group' => 'payment_trail',
             'requires' => ['daily_orders', 'daily_order_items', 'daily_order_assignments', 'customers', 'drivers',
                 'products', 'dough_types', 'product_lines'],
             'limit' => 8,
             'sql' => "WITH p AS (SELECT CAST(:today AS DATE) AS t, CAST(:d28ago AS DATE) AS f),
+                src AS (
+                    SELECT COUNT(*) AS src_n FROM daily_orders o0 CROSS JOIN p
+                    WHERE o0.order_date >= p.f AND o0.order_date < p.t AND o0.delivery_confirmed_at IS NOT NULL
+                ),
                 px AS (
                     SELECT i.daily_order_id,
                            SUM(i.quantity * i.unit_price) / NULLIF(SUM(i.quantity), 0) AS piece_px
@@ -197,7 +320,7 @@ function bakery_watcher_rules_money(): array
                     GROUP BY i.daily_order_id
                 ),
                 s AS (
-                    SELECT do.id, do.order_date, do.customer_id, COALESCE(a.driver_id, do.driver_id) AS driver_id,
+                    SELECT do.id, do.order_date, do.customer_id, a.driver_id,
                            CASE WHEN c.payment_terms IN ('invoice', 'check') THEN 'signature'
                                 WHEN EXISTS (SELECT 1 FROM daily_order_items pi
                                              JOIN products pp ON pp.id = pi.product_id
@@ -210,8 +333,8 @@ function bakery_watcher_rules_money(): array
                              + COALESCE(do.unallocated_delivered_pieces, 0) * COALESCE(px.piece_px, 0) AS expected
                     FROM daily_orders do
                     CROSS JOIN p
-                    JOIN customers c ON c.id = do.customer_id AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
-                    LEFT JOIN daily_order_assignments a ON a.daily_order_id = do.id
+                    JOIN customers c ON c.id = do.customer_id AND {$realC}
+                    LEFT JOIN daily_order_assignments a ON a.daily_order_id = do.id AND a.delivery_date = do.order_date
                     LEFT JOIN px ON px.daily_order_id = do.id
                     WHERE do.order_date >= p.f AND do.order_date < p.t
                       AND do.delivery_confirmed_at IS NOT NULL
@@ -229,15 +352,20 @@ function bakery_watcher_rules_money(): array
                            ROUND(SUM(m.cash - m.billed), 2) AS diff_total,
                            CAST(SUBSTRING_INDEX(GROUP_CONCAT(m.id ORDER BY m.order_date DESC), ',', 1) AS UNSIGNED) AS last_order_id
                     FROM m GROUP BY m.customer_id
+                ),
+                f AS (
+                    SELECT g.*, c.name AS store, m.billed AS last_billed, m.cash AS last_cash, d.name AS driver, m.driver_id
+                    FROM g
+                    JOIN m ON m.id = g.last_order_id
+                    JOIN customers c ON c.id = g.customer_id
+                    LEFT JOIN drivers d ON d.id = m.driver_id
                 )
-                SELECT g.*, c.name AS store, m.billed AS last_billed, m.cash AS last_cash, d.name AS driver, m.driver_id
-                FROM g
-                JOIN m ON m.id = g.last_order_id
-                JOIN customers c ON c.id = g.customer_id
-                LEFT JOIN drivers d ON d.id = m.driver_id
-                ORDER BY ABS(g.diff_total) DESC",
+                SELECT src.src_n, f.* FROM src LEFT JOIN f ON 1 = 1
+                ORDER BY ABS(f.diff_total) DESC, f.customer_id",
             'hit' => static function (array $r, array $ctx): ?array {
-                $driver = trim((string)($r['driver'] ?? ''));
+                if (!bakery_watcher_money_found($r, 'confirmed stops in the last 28 days', 'customer_id')) {
+                    return null;
+                }
                 return [
                     'subject' => 'customer:' . (int)$r['customer_id'],
                     'params' => [
@@ -248,10 +376,14 @@ function bakery_watcher_rules_money(): array
                         'bill' => bakery_watcher_money($r['last_billed']),
                         'cash' => bakery_watcher_money($r['last_cash']),
                         'diff_total' => bakery_watcher_money_signed($r['diff_total']),
-                        'driver' => $driver !== '' ? strtok($driver, ' ') : '—',
+                        'driver' => bakery_watcher_money_driver($r['driver'] ?? '', 0),
                     ],
                     'link' => 'billing_center.php?panel=cod&cod_date=' . rawurlencode((string)$r['last_day']),
                     'score' => abs((float)$r['diff_total']),
+                    // Size of the recorded difference, cash against bills.
+                    'amount' => round(abs((float)$r['diff_total']), 2),
+                    'entities' => bakery_watcher_money_entities(['customer' => $r['customer_id'],
+                        'driver' => $r['driver_id'] ?? 0, 'order' => $r['last_order_id']]),
                 ];
             },
         ],
@@ -259,19 +391,30 @@ function bakery_watcher_rules_money(): array
         /*
          * Per driver, weekly: cash stops in the last 2 weeks where no cash was
          * ever recorded (stop never confirmed, or confirmed at $0 on a bill).
-         * Not about turn-ins, which the team stopped recording.
+         * A missing record, not proof the cash is missing. Not about
+         * turn-ins, which the team stopped recording. The driver is the one on
+         * the stop's own date; stops carried forward, removed, skipped or at a
+         * store that skipped or paused that day are left out.
          */
         'money_cod_stops_unrecorded' => [
             'kind' => 'risk',
             'cadence' => 'weekly',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
-            'requires' => ['daily_orders', 'daily_order_items', 'daily_order_assignments', 'customers', 'drivers',
-                'products', 'dough_types', 'product_lines', 'dated_route_removals', 'customer_delivery_skips',
-                'route_carry_forwards'],
+            'changed' => 'Driver from the dated assignment only; range and week pauses and the carry outcome list count; worded as a missing record.',
+            'evidence' => 'missing',
+            'window' => 'this_week',
+            'group' => 'unclosed_stops',
+            'requires' => bakery_watcher_money_requires(['daily_orders', 'daily_order_items', 'daily_order_assignments',
+                'customers', 'drivers', 'products', 'dough_types', 'product_lines'],
+                'customer_absent', 'removed_for_day', 'carried_from'),
             'limit' => 6,
             'sql' => "WITH p AS (SELECT CAST(:today AS DATE) AS t, CAST(:d14ago AS DATE) AS f),
+                src AS (
+                    SELECT COUNT(*) AS src_n FROM daily_orders o0 CROSS JOIN p
+                    WHERE o0.order_date >= p.f AND o0.order_date < p.t
+                ),
                 x AS (
                     SELECT i.daily_order_id,
                            SUM(CASE WHEN i.is_no_charge = 1 OR i.is_store_credit = 1 THEN 0
@@ -288,45 +431,45 @@ function bakery_watcher_rules_money(): array
                     HAVING SUM(CASE WHEN i.is_store_credit = 0 THEN i.quantity ELSE 0 END) > 0
                 ),
                 s AS (
-                    SELECT COALESCE(a.driver_id, do.driver_id) AS driver_id, do.customer_id, do.order_date, x.booked,
+                    SELECT a.driver_id, do.customer_id, do.order_date, x.booked,
                            (do.delivery_confirmed_at IS NULL
                             OR (COALESCE(do.amount_collected, 0) = 0 AND COALESCE(do.delivery_order_total, 0) > 0)) AS no_cash
                     FROM daily_orders do
                     CROSS JOIN p
                     JOIN x ON x.daily_order_id = do.id
                     JOIN customers c ON c.id = do.customer_id
-                    LEFT JOIN daily_order_assignments a ON a.daily_order_id = do.id
+                    JOIN daily_order_assignments a ON a.daily_order_id = do.id AND a.delivery_date = do.order_date
+                        AND a.driver_id <> 0 AND COALESCE(a.delivery_status, 'pending') NOT IN ('failed', 'cancelled')
                     WHERE do.order_date >= p.f AND do.order_date < p.t
-                      AND c.archived_at IS NULL AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
+                      AND c.archived_at IS NULL AND {$realC}
                       AND c.payment_terms NOT IN ('invoice', 'check')
                       AND (x.has_pan = 1 OR COALESCE(c.payment_collection, 'cod') = 'cod')
                       AND COALESCE(do.square_invoice_id, '') = ''
                       AND do.cod_square_override_reason IS NULL
-                      AND COALESCE(a.driver_id, do.driver_id) IS NOT NULL
-                      AND COALESCE(a.delivery_status, '') NOT IN ('failed', 'cancelled')
-                      AND NOT EXISTS (SELECT 1 FROM dated_route_removals rm
-                                      WHERE rm.customer_id = do.customer_id AND rm.delivery_date = do.order_date)
-                      AND NOT EXISTS (SELECT 1 FROM customer_delivery_skips sk
-                                      WHERE sk.customer_id = do.customer_id AND sk.skip_date = do.order_date)
-                      AND NOT EXISTS (SELECT 1 FROM route_carry_forwards rcf
-                                      WHERE rcf.customer_id = do.customer_id AND rcf.source_date = do.order_date
-                                        AND rcf.status = 'active')
+                      AND NOT {$removedDo}
+                      AND NOT {$absentDo}
+                      AND NOT {$carriedFromDo}
+                ),
+                f AS (
+                    SELECT s.driver_id, d.name AS driver, SUM(s.no_cash) AS no_cash_stops, SUM(1 - s.no_cash) AS cash_stops,
+                           COUNT(DISTINCT CASE WHEN s.no_cash = 1 THEN s.customer_id END) AS stores,
+                           ROUND(SUM(CASE WHEN s.no_cash = 1 THEN s.booked ELSE 0 END)) AS booked,
+                           MAX(CASE WHEN s.no_cash = 1 THEN s.order_date END) AS last_day
+                    FROM s
+                    LEFT JOIN drivers d ON d.id = s.driver_id
+                    GROUP BY s.driver_id, d.name
+                    HAVING SUM(s.no_cash) >= 3 AND SUM(CASE WHEN s.no_cash = 1 THEN s.booked ELSE 0 END) >= 100
                 )
-                SELECT s.driver_id, d.name AS driver, SUM(s.no_cash) AS no_cash_stops, SUM(1 - s.no_cash) AS cash_stops,
-                       COUNT(DISTINCT CASE WHEN s.no_cash = 1 THEN s.customer_id END) AS stores,
-                       ROUND(SUM(CASE WHEN s.no_cash = 1 THEN s.booked ELSE 0 END)) AS booked,
-                       MAX(CASE WHEN s.no_cash = 1 THEN s.order_date END) AS last_day
-                FROM s
-                LEFT JOIN drivers d ON d.id = s.driver_id
-                GROUP BY s.driver_id, d.name
-                HAVING SUM(s.no_cash) >= 3 AND SUM(CASE WHEN s.no_cash = 1 THEN s.booked ELSE 0 END) >= 100
-                ORDER BY booked DESC",
+                SELECT src.src_n, f.* FROM src LEFT JOIN f ON 1 = 1
+                ORDER BY f.booked DESC, f.driver_id",
             'hit' => static function (array $r, array $ctx): ?array {
-                $driver = trim((string)($r['driver'] ?? ''));
+                if (!bakery_watcher_money_found($r, 'daily_orders in the last 14 days', 'driver_id')) {
+                    return null;
+                }
                 return [
                     'subject' => 'driver:' . (int)$r['driver_id'],
                     'params' => [
-                        'driver' => $driver !== '' ? strtok($driver, ' ') : '#' . (int)$r['driver_id'],
+                        'driver' => bakery_watcher_money_driver($r['driver'] ?? '', $r['driver_id']),
                         'stops_n' => bakery_watcher_num($r['no_cash_stops']),
                         'stores_n' => bakery_watcher_num($r['stores']),
                         'booked' => bakery_watcher_money($r['booked']),
@@ -334,6 +477,8 @@ function bakery_watcher_rules_money(): array
                     ],
                     'link' => 'route_summary.php?date=' . rawurlencode((string)$r['last_day']) . '&driver_id=' . (int)$r['driver_id'],
                     'score' => (float)$r['booked'],
+                    // Booked value of the cash stops with no cash recorded: an upper bound.
+                    'amount' => round((float)$r['booked'], 2),
                 ];
             },
         ],
@@ -344,7 +489,8 @@ function bakery_watcher_rules_money(): array
          * was an August trial and "mark invoiced" was never used, so the real
          * question is where invoice stores are billed. Also counts Square
          * invoices made in the Square dashboard (no delivery linked), which
-         * used to be a separate tip.
+         * used to be a separate tip. The amount is confirmed bills with no
+         * billing record here, not unpaid money.
          */
         'money_invoice_accounts_unbilled' => [
             'kind' => 'question',
@@ -352,6 +498,9 @@ function bakery_watcher_rules_money(): array
             'severity' => 2,
             'version' => 1,
             'since' => '2026-12-25',
+            'evidence' => 'question',
+            'window' => 'before_billing',
+            'group' => 'payment_trail',
             'requires' => ['daily_orders', 'customers', 'billing_exports', 'billing_export_invoices', 'square_webhook_events'],
             'limit' => 1,
             'sql' => "WITH p0 AS (SELECT CAST(:today AS DATE) AS t),
@@ -380,7 +529,7 @@ function bakery_watcher_rules_money(): array
                 CROSS JOIN be
                 CROSS JOIN sq
                 JOIN customers c ON c.id = do.customer_id AND c.payment_terms IN ('invoice', 'check')
-                    AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
+                    AND {$realC}
                 WHERE do.delivery_confirmed_at IS NOT NULL
                   AND do.delivery_confirmed_at > COALESCE(be.last_export_at, '1970-01-01')
                   AND do.order_date < p.mon
@@ -404,6 +553,8 @@ function bakery_watcher_rules_money(): array
                     ],
                     'link' => 'billing_center.php?panel=export',
                     'score' => (float)$r['total_amt'],
+                    // Confirmed bills (snapshot totals) with no billing record in the app.
+                    'amount' => round((float)$r['total_amt'], 2),
                 ];
             },
         ],
@@ -411,16 +562,19 @@ function bakery_watcher_rules_money(): array
         /*
          * One-time owner decision: pieces delivered above the order from
          * 10-14 to 12-18 went on no priced line (fixed by #220). Valued at
-         * each stop's own booked piece price, never the catalog. Stops where
-         * the driver already collected cash above the bill (one store)
-         * were paid for those pieces and are left out.
+         * each stop's own booked piece price, never the catalog, so the value
+         * is an estimate. Stops where the driver already collected cash above
+         * the bill (one store) were paid for those pieces and are left out.
          */
         'money_overorder_gap_history' => [
             'kind' => 'question',
             'cadence' => 'weekly',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Name says the pieces were left off the bills, not that they went unpaid.',
+            'evidence' => 'estimate',
+            'window' => 'anytime',
             'requires' => ['daily_orders', 'daily_order_items', 'customers', 'products'],
             'limit' => 1,
             'sql' => "WITH s AS (
@@ -432,7 +586,7 @@ function bakery_watcher_rules_money(): array
                              / NULLIF(SUM(CASE WHEN i.is_no_charge = 0 AND i.is_store_credit = 0 AND COALESCE(pr.counted_separately, 0) = 0
                                     THEN i.quantity ELSE 0 END), 0) AS avg_px
                     FROM daily_orders do
-                    JOIN customers c ON c.id = do.customer_id AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
+                    JOIN customers c ON c.id = do.customer_id AND {$realC}
                     JOIN daily_order_items i ON i.daily_order_id = do.id
                     LEFT JOIN products pr ON pr.id = i.product_id
                     WHERE do.delivery_confirmed_at IS NOT NULL AND do.unallocated_delivered_pieces > 0
@@ -444,7 +598,7 @@ function bakery_watcher_rules_money(): array
                 ),
                 top3 AS (
                     SELECT GROUP_CONCAT(t.name ORDER BY t.v DESC SEPARATOR ', ') AS names
-                    FROM (SELECT c.name, st.v FROM st JOIN customers c ON c.id = st.customer_id ORDER BY st.v DESC LIMIT 3) t
+                    FROM (SELECT c.name, st.v FROM st JOIN customers c ON c.id = st.customer_id ORDER BY st.v DESC, st.customer_id LIMIT 3) t
                 )
                 SELECT COUNT(*) AS stops, COUNT(DISTINCT s.customer_id) AS stores, SUM(s.unalloc) AS pieces,
                        ROUND(SUM(s.unalloc * COALESCE(s.avg_px, 0))) AS value, SUM(s.unalloc >= 0.5 * s.ordered) AS big,
@@ -466,6 +620,9 @@ function bakery_watcher_rules_money(): array
                     ],
                     'link' => 'billing_center.php?panel=customer',
                     'score' => (float)$r['value'],
+                    // Extra pieces at each stop's own booked piece price: an estimate.
+                    'amount' => round((float)$r['value'], 2),
+                    'pieces' => (int)$r['pieces'],
                 ];
             },
         ],
@@ -474,17 +631,26 @@ function bakery_watcher_rules_money(): array
          * Regression guard for #220 and the header fix: a stop confirmed in
          * the last 7 days (and after the fix reached Live on 2026-12-21) whose
          * bill differs from its chargeable lines, or whose delivered pieces
-         * are not all on priced lines. Should never fire.
+         * are not all on priced lines. Should never fire. A week with no
+         * confirmed stop checks nothing, so it keeps its notes.
          */
         'money_invoice_integrity_guard' => [
             'kind' => 'risk',
             'cadence' => 'daily',
             'severity' => 3,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'A week with no confirmed stop keeps the old notes instead of clearing them.',
+            'evidence' => 'verified',
+            'window' => 'before_billing',
+            'protected' => true,
             'requires' => ['daily_orders', 'daily_order_items', 'customers', 'products'],
             'limit' => 6,
             'sql' => "WITH p AS (SELECT CAST(:d7ago AS DATE) AS f),
+                src AS (
+                    SELECT COUNT(*) AS src_n FROM daily_orders o0 CROSS JOIN p
+                    WHERE o0.order_date >= p.f AND o0.delivery_confirmed_at >= '2026-12-22 00:00:00'
+                ),
                 x AS (
                     SELECT i.daily_order_id,
                            ROUND(SUM(CASE WHEN i.is_no_charge = 1 THEN 0
@@ -499,21 +665,28 @@ function bakery_watcher_rules_money(): array
                     LEFT JOIN products pr ON pr.id = i.product_id
                     WHERE d0.order_date >= p.f AND d0.delivery_confirmed_at >= '2026-12-22 00:00:00'
                     GROUP BY i.daily_order_id
+                ),
+                f AS (
+                    SELECT do.id AS order_id, do.order_date, do.customer_id, c.name AS store,
+                           COALESCE(do.delivery_order_total, 0) AS stored_total, x.line_amt,
+                           COALESCE(do.delivered_pieces, 0) AS delivered_pieces, x.line_pcs, do.unallocated_delivered_pieces AS unalloc
+                    FROM daily_orders do
+                    JOIN x ON x.daily_order_id = do.id
+                    JOIN customers c ON c.id = do.customer_id
+                    WHERE {$realC}
+                      AND (ABS(COALESCE(do.delivery_order_total, 0) - x.line_amt) >= 0.01
+                           OR do.unallocated_delivered_pieces > 0
+                           OR (do.delivered_pieces IS NOT NULL AND x.line_pcs + do.unallocated_delivered_pieces <> do.delivered_pieces))
                 )
-                SELECT do.id AS order_id, do.order_date, do.customer_id, c.name AS store,
-                       COALESCE(do.delivery_order_total, 0) AS stored_total, x.line_amt,
-                       COALESCE(do.delivered_pieces, 0) AS delivered_pieces, x.line_pcs, do.unallocated_delivered_pieces AS unalloc
-                FROM daily_orders do
-                JOIN x ON x.daily_order_id = do.id
-                JOIN customers c ON c.id = do.customer_id
-                WHERE COALESCE(c.sfb_origin, 'human') <> 'synthetic'
-                  AND (ABS(COALESCE(do.delivery_order_total, 0) - x.line_amt) >= 0.01
-                       OR do.unallocated_delivered_pieces > 0
-                       OR (do.delivered_pieces IS NOT NULL AND x.line_pcs + do.unallocated_delivered_pieces <> do.delivered_pieces))
-                ORDER BY do.order_date DESC",
+                SELECT src.src_n, f.* FROM src LEFT JOIN f ON 1 = 1
+                ORDER BY f.order_date DESC, f.order_id",
             'hit' => static function (array $r, array $ctx): ?array {
+                if (!bakery_watcher_money_found($r, 'stops confirmed in the last 7 days', 'order_id')) {
+                    return null;
+                }
                 $off = (int)$r['delivered_pieces'] - (int)$r['line_pcs'];
-                return [
+                $gap = abs((float)$r['stored_total'] - (float)$r['line_amt']);
+                $hit = [
                     'subject' => 'order:' . (int)$r['order_id'],
                     'params' => [
                         'store' => (string)$r['store'],
@@ -525,34 +698,53 @@ function bakery_watcher_rules_money(): array
                         'unpriced_n' => bakery_watcher_num(max(0, $off)),
                     ],
                     'link' => 'billing_center.php?panel=mismatch',
-                    'score' => abs((float)$r['stored_total'] - (float)$r['line_amt']) + abs($off),
+                    'score' => $gap + abs($off),
+                    'entities' => bakery_watcher_money_entities(['customer' => $r['customer_id'], 'order' => $r['order_id']]),
                 ];
+                if ($gap >= 0.01) {
+                    // Bill minus its own lines: a recorded discrepancy.
+                    $hit['amount'] = round($gap, 2);
+                }
+                if ($off > 0) {
+                    $hit['pieces'] = $off;
+                }
+                return $hit;
             },
         ],
 
         /*
          * Barras / bolillos (counted apart) ordered but mostly not recorded on
-         * confirmed stops, worth $20 or more per store over 2 weeks. Estimated
-         * pre-#220 splits are left out.
+         * confirmed stops, worth $20 or more per store over 2 weeks. The bill
+         * follows the recorded count, so these pieces are not on it; whether
+         * they were left is the open question. Estimated pre-#220 splits are
+         * left out. Before 2026-12-21 the stop's header pieces included the
+         * counted-apart items, so they are taken out of "other pieces left".
          */
         'money_counted_apart_short' => [
             'kind' => 'risk',
             'cadence' => 'daily',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Driver from the dated assignment; header pieces before Dec 21 no longer count barras twice; says the bill left them out, not that money was lost.',
+            'evidence' => 'missing',
+            'window' => 'before_billing',
             'requires' => ['daily_orders', 'daily_order_items', 'daily_order_assignments', 'customers', 'drivers', 'products'],
             'limit' => 6,
             'sql' => "WITH p AS (SELECT CAST(:today AS DATE) AS t, CAST(:d14ago AS DATE) AS f),
+                src AS (
+                    SELECT COUNT(*) AS src_n FROM daily_orders o0 CROSS JOIN p
+                    WHERE o0.order_date >= p.f AND o0.order_date < p.t AND o0.delivery_confirmed_at IS NOT NULL
+                ),
                 l AS (
-                    SELECT do.id AS order_id, do.order_date, do.customer_id, COALESCE(a.driver_id, do.driver_id) AS driver_id,
+                    SELECT do.id AS order_id, do.order_date, do.customer_id, a.driver_id,
                            pr.name AS product, i.quantity AS ordered, COALESCE(i.delivered_quantity, 0) AS delivered,
                            i.unit_price, (i.quantity - COALESCE(i.delivered_quantity, 0)) * i.unit_price AS not_billed
                     FROM daily_order_items i
                     JOIN daily_orders do ON do.id = i.daily_order_id
                     CROSS JOIN p
                     JOIN products pr ON pr.id = i.product_id AND pr.counted_separately = 1
-                    LEFT JOIN daily_order_assignments a ON a.daily_order_id = do.id
+                    LEFT JOIN daily_order_assignments a ON a.daily_order_id = do.id AND a.delivery_date = do.order_date
                     WHERE do.order_date >= p.f AND do.order_date < p.t
                       AND do.delivery_confirmed_at IS NOT NULL
                       AND i.delivered_quantity_estimated = 0
@@ -560,15 +752,21 @@ function bakery_watcher_rules_money(): array
                       AND COALESCE(i.delivered_quantity, 0) < i.quantity * 0.5
                 ),
                 main AS (
-                    SELECT i.daily_order_id, SUM(i.quantity) AS main_ordered
+                    SELECT i.daily_order_id,
+                           SUM(CASE WHEN COALESCE(pr.counted_separately, 0) = 0 AND i.is_store_credit = 0 AND i.is_no_charge = 0
+                                    THEN i.quantity ELSE 0 END) AS main_ordered,
+                           SUM(CASE WHEN pr.counted_separately = 1 AND i.is_store_credit = 0
+                                    THEN COALESCE(i.delivered_quantity, 0) ELSE 0 END) AS apart_left
                     FROM daily_order_items i
                     JOIN (SELECT DISTINCT order_id FROM l) lo ON lo.order_id = i.daily_order_id
-                    JOIN products pr ON pr.id = i.product_id
-                    WHERE COALESCE(pr.counted_separately, 0) = 0 AND i.is_store_credit = 0 AND i.is_no_charge = 0
+                    LEFT JOIN products pr ON pr.id = i.product_id
                     GROUP BY i.daily_order_id
                 ),
                 o AS (
-                    SELECT DISTINCT l.order_id, COALESCE(m.main_ordered, 0) AS main_ordered, COALESCE(do.delivered_pieces, 0) AS main_left
+                    SELECT DISTINCT l.order_id, COALESCE(m.main_ordered, 0) AS main_ordered,
+                           CASE WHEN do.order_date < '2026-12-21'
+                                THEN GREATEST(0, COALESCE(do.delivered_pieces, 0) - COALESCE(m.apart_left, 0))
+                                ELSE COALESCE(do.delivered_pieces, 0) END AS main_left
                     FROM l JOIN daily_orders do ON do.id = l.order_id LEFT JOIN main m ON m.daily_order_id = l.order_id
                 ),
                 g AS (
@@ -584,16 +782,21 @@ function bakery_watcher_rules_money(): array
                     SELECT l2.customer_id, SUM(o.main_ordered) AS main_ordered, SUM(o.main_left) AS main_left
                     FROM (SELECT DISTINCT customer_id, order_id FROM l) l2 JOIN o ON o.order_id = l2.order_id
                     GROUP BY l2.customer_id
+                ),
+                f AS (
+                    SELECT g.*, om.main_ordered, om.main_left, c.name AS store, d.name AS driver
+                    FROM g
+                    JOIN om ON om.customer_id = g.customer_id
+                    JOIN customers c ON c.id = g.customer_id
+                    LEFT JOIN drivers d ON d.id = g.driver_id
+                    WHERE {$realC}
                 )
-                SELECT g.*, om.main_ordered, om.main_left, c.name AS store, d.name AS driver
-                FROM g
-                JOIN om ON om.customer_id = g.customer_id
-                JOIN customers c ON c.id = g.customer_id
-                LEFT JOIN drivers d ON d.id = g.driver_id
-                WHERE COALESCE(c.sfb_origin, 'human') <> 'synthetic'
-                ORDER BY g.not_billed DESC",
+                SELECT src.src_n, f.* FROM src LEFT JOIN f ON 1 = 1
+                ORDER BY f.not_billed DESC, f.customer_id",
             'hit' => static function (array $r, array $ctx): ?array {
-                $driver = trim((string)($r['driver'] ?? ''));
+                if (!bakery_watcher_money_found($r, 'confirmed stops in the last 14 days', 'customer_id')) {
+                    return null;
+                }
                 return [
                     'subject' => 'customer:' . (int)$r['customer_id'],
                     'params' => [
@@ -607,10 +810,14 @@ function bakery_watcher_rules_money(): array
                         'price' => bakery_watcher_money($r['price']),
                         'main_left' => bakery_watcher_num($r['main_left']),
                         'main_ordered' => bakery_watcher_num($r['main_ordered']),
-                        'driver' => $driver !== '' ? strtok($driver, ' ') : '—',
+                        'driver' => bakery_watcher_money_driver($r['driver'] ?? '', 0),
                     ],
                     'link' => 'customer_record.php?customer_id=' . (int)$r['customer_id'],
                     'score' => (float)$r['not_billed'],
+                    // Ordered minus recorded, at the booked line price.
+                    'amount' => round((float)$r['not_billed'], 2),
+                    'pieces' => max(0, (int)$r['ordered'] - (int)$r['delivered']),
+                    'entities' => bakery_watcher_money_entities(['customer' => $r['customer_id'], 'driver' => $r['driver_id']]),
                 ];
             },
         ],
@@ -618,15 +825,19 @@ function bakery_watcher_rules_money(): array
         /*
          * Products sitting on orders at $0 that are not marked No charge or a
          * store credit, last 4 weeks through next week. One question per
-         * product; it stays quiet until the lines change.
+         * product; it stays quiet until the lines change. Carry copies are
+         * left out so a line is not counted twice.
          */
         'money_unpriced_lines' => [
             'kind' => 'question',
             'cadence' => 'daily',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
-            'requires' => ['daily_orders', 'daily_order_items', 'customers', 'products'],
+            'changed' => 'Carry copies no longer count twice; says a $0 line may be a mistake, not that it is one.',
+            'evidence' => 'question',
+            'window' => 'before_routes',
+            'requires' => bakery_watcher_money_requires(['daily_orders', 'daily_order_items', 'customers', 'products'], 'not_carry'),
             'limit' => 8,
             'sql' => "WITH p AS (SELECT CAST(:d28ago AS DATE) AS f, CAST(:today AS DATE) AS t, CAST(:d7ahead AS DATE) AS e),
                 l AS (
@@ -638,19 +849,21 @@ function bakery_watcher_rules_money(): array
                     WHERE o.order_date >= p.f AND o.order_date <= p.e
                       AND i.quantity > 0 AND COALESCE(i.unit_price, 0) = 0
                       AND i.is_no_charge = 0 AND i.is_store_credit = 0
+                      AND {$notCarryO}
                 )
                 SELECT l.product_id, pr.name AS product, COUNT(*) AS lines_n, COUNT(DISTINCT l.customer_id) AS stores,
                        SUM(l.quantity) AS pieces, MIN(l.order_date) AS first_day, SUM(l.upcoming) AS upcoming_n,
+                       MIN(CASE WHEN l.upcoming = 1 THEN l.order_date END) AS next_day,
                        SUBSTRING_INDEX(GROUP_CONCAT(DISTINCT cu.name ORDER BY cu.name SEPARATOR ', '), ', ', 4) AS store_list
                 FROM l
                 JOIN customers cu ON cu.id = l.customer_id
                 JOIN products pr ON pr.id = l.product_id
                 WHERE cu.is_active = 1 AND cu.archived_at IS NULL AND COALESCE(cu.sfb_origin, 'human') <> 'synthetic'
                 GROUP BY l.product_id, pr.name
-                ORDER BY pieces DESC",
+                ORDER BY pieces DESC, l.product_id",
             'hit' => static function (array $r, array $ctx): ?array {
                 $upcoming = (int)$r['upcoming_n'];
-                return [
+                $hit = [
                     'subject' => 'product:' . (int)$r['product_id'],
                     'params' => [
                         'product' => (string)$r['product'],
@@ -664,53 +877,81 @@ function bakery_watcher_rules_money(): array
                     'severity' => $upcoming > 0 ? 2 : 1,
                     'link' => 'products.php',
                     'score' => (float)$r['pieces'],
+                    'pieces' => (int)$r['pieces'],
                 ];
+                if ($upcoming > 0 && !empty($r['next_day'])) {
+                    // The next delivery that would go out at $0.
+                    $hit['act_by'] = (string)$r['next_day'];
+                }
+                return $hit;
             },
         ],
 
         /*
          * Stores whose booked piece price sits below the most common booked
          * price for the same products (from booked lines, never the catalog),
-         * shown as a yearly dollar effect. Rounded so the note only changes
-         * when the deal really moves.
+         * shown as a yearly dollar effect. Each product is netted per store,
+         * so a product priced above the usual offsets one below it. Rounded
+         * so the note only changes when the deal really moves.
          */
         'money_below_typical_price' => [
             'kind' => 'idea',
             'cadence' => 'weekly',
             'severity' => 1,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Nets products priced above the usual against those below; says most common price, not what most stores pay.',
+            'evidence' => 'opportunity',
+            'window' => 'anytime',
             'requires' => ['daily_orders', 'daily_order_items', 'customers'],
             'limit' => 5,
             'sql' => "WITH p AS (SELECT CAST(:d28ago AS DATE) AS f, CAST(:today AS DATE) AS t),
+                src AS (
+                    SELECT COUNT(*) AS src_n FROM daily_orders o0 CROSS JOIN p
+                    WHERE o0.delivery_confirmed_at IS NOT NULL AND o0.order_date >= p.f AND o0.order_date < p.t
+                ),
                 l AS (
                     SELECT do.customer_id, i.product_id, i.unit_price, COALESCE(i.delivered_quantity, i.quantity) AS q
                     FROM daily_order_items i
                     JOIN daily_orders do ON do.id = i.daily_order_id
                     CROSS JOIN p
-                    JOIN customers c ON c.id = do.customer_id AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
+                    JOIN customers c ON c.id = do.customer_id AND {$realC}
                         AND COALESCE(c.pricing_tier, 'retail') <> 'wholesale'
                     WHERE do.delivery_confirmed_at IS NOT NULL AND do.order_date >= p.f AND do.order_date < p.t
                       AND i.is_no_charge = 0 AND i.is_store_credit = 0 AND i.unit_price > 0
+                      AND COALESCE(i.delivered_quantity, i.quantity) > 0
                 ),
                 pm AS (
                     SELECT product_id, unit_price,
                            ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY SUM(q) DESC, unit_price DESC) AS rn
                     FROM l GROUP BY product_id, unit_price
                 ),
-                typ AS (SELECT product_id, unit_price AS typical FROM pm WHERE rn = 1)
-                SELECT l.customer_id, c.name AS store, SUM(l.q) AS pieces,
-                       ROUND(SUM(l.q * l.unit_price) / SUM(l.q), 2) AS avg_paid,
-                       ROUND(SUM(l.q * t.typical) / SUM(l.q), 2) AS avg_typical,
-                       ROUND(SUM(l.q * (t.typical - l.unit_price)), 2) AS gap
-                FROM l
-                JOIN typ t ON t.product_id = l.product_id
-                JOIN customers c ON c.id = l.customer_id
-                WHERE l.unit_price < t.typical - 0.005 AND c.is_active = 1 AND c.archived_at IS NULL
-                GROUP BY l.customer_id, c.name
-                HAVING SUM(l.q * (t.typical - l.unit_price)) >= 25
-                ORDER BY gap DESC",
+                typ AS (SELECT product_id, unit_price AS typical FROM pm WHERE rn = 1),
+                cp AS (
+                    SELECT l.customer_id, l.product_id, SUM(l.q) AS q, SUM(l.q * l.unit_price) AS paid,
+                           SUM(l.q) * MAX(t.typical) AS at_typical
+                    FROM l
+                    JOIN typ t ON t.product_id = l.product_id
+                    GROUP BY l.customer_id, l.product_id
+                    HAVING ABS(SUM(l.q * l.unit_price) - SUM(l.q) * MAX(t.typical)) >= 0.01
+                ),
+                f AS (
+                    SELECT cp.customer_id, c.name AS store, SUM(cp.q) AS pieces,
+                           ROUND(SUM(cp.paid) / SUM(cp.q), 2) AS avg_paid,
+                           ROUND(SUM(cp.at_typical) / SUM(cp.q), 2) AS avg_typical,
+                           ROUND(SUM(cp.at_typical - cp.paid), 2) AS gap
+                    FROM cp
+                    JOIN customers c ON c.id = cp.customer_id
+                    WHERE c.is_active = 1 AND c.archived_at IS NULL
+                    GROUP BY cp.customer_id, c.name
+                    HAVING SUM(cp.at_typical - cp.paid) >= 25
+                )
+                SELECT src.src_n, f.* FROM src LEFT JOIN f ON 1 = 1
+                ORDER BY f.gap DESC, f.customer_id",
             'hit' => static function (array $r, array $ctx): ?array {
+                if (!bakery_watcher_money_found($r, 'confirmed stops in the last 28 days', 'customer_id')) {
+                    return null;
+                }
                 $gap = (float)$r['gap'];
                 $yearly = round($gap * 365 / 28, -1);
                 return [
@@ -725,6 +966,8 @@ function bakery_watcher_rules_money(): array
                     ],
                     'link' => 'pan_dulce_pricing.php',
                     'score' => $yearly,
+                    // Measured 4-week difference at booked prices, not the yearly projection.
+                    'amount' => round($gap, 2),
                 ];
             },
         ],
@@ -734,16 +977,20 @@ function bakery_watcher_rules_money(): array
          * that its open orders for the coming week do not carry, because the
          * orders were priced before the change. Follows the price resolver:
          * store product prices and the wholesale tier win, counted-apart
-         * items are excluded.
+         * items are excluded. Days the store skipped or paused are left out:
+         * they will not be billed.
          */
         'money_store_price_not_on_open_orders' => [
             'kind' => 'risk',
             'cadence' => 'daily',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
-            'requires' => ['daily_orders', 'daily_order_items', 'customers', 'products', 'dough_types', 'product_lines',
-                'customer_product_prices'],
+            'changed' => 'Leaves out skipped or paused days and stores with no tier; says the orders bill at the old price.',
+            'evidence' => 'verified',
+            'window' => 'before_routes',
+            'requires' => bakery_watcher_money_requires(['daily_orders', 'daily_order_items', 'customers', 'products',
+                'dough_types', 'product_lines', 'customer_product_prices'], 'customer_absent'),
             'limit' => 8,
             'sql' => "WITH p AS (SELECT CAST(:today AS DATE) AS t, CAST(:d7ahead AS DATE) AS e)
                 SELECT d.customer_id, c.name AS store, c.default_pan_dulce_price AS store_price,
@@ -761,15 +1008,16 @@ function bakery_watcher_rules_money(): array
                 LEFT JOIN customer_product_prices cpp ON cpp.customer_id = d.customer_id AND cpp.product_id = i.product_id
                 WHERE d.order_date >= p.t AND d.order_date <= p.e
                   AND d.delivery_confirmed_at IS NULL AND d.status NOT IN ('delivered', 'invoiced')
-                  AND c.is_active = 1 AND c.archived_at IS NULL AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
-                  AND c.default_pan_dulce_price > 0 AND c.pricing_tier <> 'wholesale'
+                  AND c.is_active = 1 AND c.archived_at IS NULL AND {$realC}
+                  AND c.default_pan_dulce_price > 0 AND COALESCE(c.pricing_tier, 'retail') <> 'wholesale'
                   AND cpp.product_id IS NULL
                   AND COALESCE(pr.counted_separately, 0) = 0
                   AND i.quantity > 0
                   AND ABS(i.unit_price - c.default_pan_dulce_price) > 0.005
+                  AND NOT {$absentD}
                 GROUP BY d.customer_id, c.name, c.default_pan_dulce_price
                 HAVING ABS(SUM(i.quantity * (i.unit_price - c.default_pan_dulce_price))) >= 5
-                ORDER BY ABS(SUM(i.quantity * (i.unit_price - c.default_pan_dulce_price))) DESC",
+                ORDER BY ABS(SUM(i.quantity * (i.unit_price - c.default_pan_dulce_price))) DESC, d.customer_id",
             'hit' => static function (array $r, array $ctx): ?array {
                 return [
                     'subject' => 'customer:' . (int)$r['customer_id'],
@@ -785,6 +1033,10 @@ function bakery_watcher_rules_money(): array
                     ],
                     'link' => 'daily_orders.php?date=' . rawurlencode((string)$r['first_day']),
                     'score' => abs((float)$r['diff']),
+                    // Booked line prices against the store's agreed price, on open orders.
+                    'amount' => round(abs((float)$r['diff']), 2),
+                    'pieces' => (int)$r['pieces'],
+                    'act_by' => (string)$r['first_day'],
                 ];
             },
         ],
@@ -797,8 +1049,12 @@ function bakery_watcher_rules_money(): array
             'kind' => 'risk',
             'cadence' => 'daily',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Says the bill is off by the amount, not that the store paid it.',
+            'evidence' => 'verified',
+            'window' => 'before_billing',
+            'protected' => true,
             'requires' => ['daily_orders', 'daily_order_items', 'customers'],
             'limit' => 6,
             'sql' => "WITH p AS (SELECT CAST(:d90ago AS DATE) AS f)
@@ -810,9 +1066,9 @@ function bakery_watcher_rules_money(): array
                 JOIN daily_order_items i ON i.daily_order_id = do.id AND i.is_store_credit = 1
                 JOIN customers c ON c.id = do.customer_id
                 WHERE do.order_date >= p.f
-                  AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
+                  AND {$realC}
                   AND (i.line_total >= 0 OR i.quantity <= 0 OR i.quantity <> COALESCE(do.credits_taken_back, 0))
-                ORDER BY do.order_date DESC",
+                ORDER BY do.order_date DESC, do.id",
             'hit' => static function (array $r, array $ctx): ?array {
                 $expected = -abs((int)$r['taken_back'] * (float)$r['unit_price']);
                 $error = abs((float)$r['line_total'] - $expected);
@@ -833,6 +1089,9 @@ function bakery_watcher_rules_money(): array
                     'link' => 'billing_center.php?panel=customer&customer_id=' . (int)$r['customer_id']
                         . '&start_date=' . rawurlencode((string)$r['order_date']) . '&end_date=' . rawurlencode((string)$r['order_date']),
                     'score' => $error,
+                    // The credit line against the credits taken back at its own price.
+                    'amount' => round($error, 2),
+                    'entities' => bakery_watcher_money_entities(['customer' => $r['customer_id'], 'order' => $r['order_id']]),
                 ];
             },
         ],
@@ -841,17 +1100,28 @@ function bakery_watcher_rules_money(): array
          * Door credits bigger than everything left on the store's two
          * previous visits with bread (confirmed pieces, or the order when the
          * stop was not confirmed). Empty dated rows are skipped, so a weekly
-         * store is compared with its real last deliveries.
+         * store is compared with its real last deliveries. A confirmed carry
+         * copy is a real visit (bread left, credits taken); an unconfirmed
+         * copy, or an unconfirmed stop whose goods were carried forward, left
+         * nothing and is not a visit. Bread from an older visit can explain
+         * part of a credit, so the dollars above what was left are an estimate.
          */
         'money_credits_exceed_drops' => [
             'kind' => 'risk',
             'cadence' => 'daily',
             'severity' => 2,
-            'version' => 1,
+            'version' => 3,
             'since' => '2026-12-25',
-            'requires' => ['daily_orders', 'daily_order_items', 'customers'],
+            'changed' => 'Confirmed carry copies are visits again; unconfirmed copies and carried-forward stops are not.',
+            'evidence' => 'estimate',
+            'window' => 'before_billing',
+            'requires' => bakery_watcher_money_requires(['daily_orders', 'daily_order_items', 'customers'], 'not_carry', 'carried_from'),
             'limit' => 6,
             'sql' => "WITH p AS (SELECT CAST(:d56ago AS DATE) AS f, CAST(:d28ago AS DATE) AS g, CAST(:today AS DATE) AS t),
+                src AS (
+                    SELECT COUNT(*) AS src_n FROM daily_orders o0 CROSS JOIN p
+                    WHERE o0.order_date >= p.g AND o0.order_date < p.t AND o0.delivery_confirmed_at IS NOT NULL
+                ),
                 it AS (
                     SELECT i.daily_order_id,
                            SUM(CASE WHEN i.is_store_credit = 0 THEN i.quantity ELSE 0 END) AS ordered_pcs,
@@ -869,27 +1139,36 @@ function bakery_watcher_rules_money(): array
                                 ELSE COALESCE(it.ordered_pcs, 0) END AS left_or_ordered
                     FROM daily_orders do
                     CROSS JOIN p
-                    JOIN customers c ON c.id = do.customer_id AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
+                    JOIN customers c ON c.id = do.customer_id AND {$realC}
                     LEFT JOIN it ON it.daily_order_id = do.id
                     WHERE do.order_date >= p.f AND do.order_date < p.t
                       AND (do.delivery_confirmed_at IS NOT NULL OR COALESCE(it.ordered_pcs, 0) > 0)
+                      AND (do.delivery_confirmed_at IS NOT NULL OR ({$notCarryDo} AND NOT {$carriedFromDo}))
                 ),
                 v AS (
                     SELECT o.*, LAG(o.order_date, 2) OVER w AS prev2_date,
                            COALESCE(LAG(o.left_or_ordered, 1) OVER w, 0) + COALESCE(LAG(o.left_or_ordered, 2) OVER w, 0) AS prev2_left
                     FROM o
                     WINDOW w AS (PARTITION BY o.customer_id ORDER BY o.order_date, o.id)
+                ),
+                f AS (
+                    SELECT v.customer_id, c.name AS store, COUNT(*) AS stops, SUM(v.ctb) AS credits, SUM(v.prev2_left) AS prev2_left,
+                           ROUND(SUM(v.credit_usd), 2) AS usd,
+                           ROUND(SUM(v.credit_usd * (v.ctb - v.prev2_left) / v.ctb), 2) AS excess_usd,
+                           MIN(v.order_date) AS first_day, MAX(v.order_date) AS last_day
+                    FROM v
+                    CROSS JOIN p
+                    JOIN customers c ON c.id = v.customer_id
+                    WHERE v.order_date >= p.g AND v.delivery_confirmed_at IS NOT NULL AND v.prev2_date IS NOT NULL
+                      AND v.ctb >= 10 AND v.ctb > v.prev2_left
+                    GROUP BY v.customer_id, c.name
                 )
-                SELECT v.customer_id, c.name AS store, COUNT(*) AS stops, SUM(v.ctb) AS credits, SUM(v.prev2_left) AS prev2_left,
-                       ROUND(SUM(v.credit_usd), 2) AS usd, MIN(v.order_date) AS first_day, MAX(v.order_date) AS last_day
-                FROM v
-                CROSS JOIN p
-                JOIN customers c ON c.id = v.customer_id
-                WHERE v.order_date >= p.g AND v.delivery_confirmed_at IS NOT NULL AND v.prev2_date IS NOT NULL
-                  AND v.ctb >= 10 AND v.ctb > v.prev2_left
-                GROUP BY v.customer_id, c.name
-                ORDER BY credits DESC",
+                SELECT src.src_n, f.* FROM src LEFT JOIN f ON 1 = 1
+                ORDER BY f.credits DESC, f.customer_id",
             'hit' => static function (array $r, array $ctx): ?array {
+                if (!bakery_watcher_money_found($r, 'confirmed stops in the last 28 days', 'customer_id')) {
+                    return null;
+                }
                 return [
                     'subject' => 'customer:' . (int)$r['customer_id'],
                     'params' => [
@@ -898,10 +1177,12 @@ function bakery_watcher_rules_money(): array
                         'stops_n' => bakery_watcher_num($r['stops']),
                         'first_day' => (string)$r['first_day'],
                         'prev_n' => bakery_watcher_num($r['prev2_left']),
-                        'money_back' => bakery_watcher_money($r['usd']),
+                        'money_back' => bakery_watcher_money($r['excess_usd']),
                     ],
                     'link' => 'customer_record.php?customer_id=' . (int)$r['customer_id'],
                     'score' => (float)$r['credits'],
+                    // The share of the credit dollars above the pieces left: an estimate.
+                    'amount' => round(max(0.0, (float)$r['excess_usd']), 2),
                 ];
             },
         ],
@@ -909,22 +1190,38 @@ function bakery_watcher_rules_money(): array
         /*
          * Square's payment messages refused by the app in the last 24 hours
          * (403 bad signature, 503 not set up). Silence is normal here: the
-         * shop often goes days without Square activity.
+         * shop often goes days without Square activity. If the request log
+         * itself is empty for the day, nothing can be checked and the old
+         * note stays.
          */
         'money_square_webhook_health' => [
             'kind' => 'risk',
             'cadence' => 'hourly',
             'severity' => 3,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'An empty request log keeps the old note instead of clearing it.',
+            'evidence' => 'verified',
+            'window' => 'now',
+            'protected' => true,
             'requires' => ['request_log'],
             'limit' => 1,
-            'sql' => "SELECT COUNT(*) AS calls, SUM(r.status >= 400) AS failed, SUM(r.status = 403) AS bad_signature,
-                       SUM(r.status = 503) AS not_configured, MAX(CASE WHEN r.status >= 400 THEN r.occurred_at END) AS last_failed_at
-                FROM request_log r
-                WHERE r.page = 'square_webhook' AND r.occurred_at >= NOW() - INTERVAL 24 HOUR
-                HAVING SUM(r.status >= 400) > 0",
+            'sql' => "WITH src AS (
+                    SELECT COUNT(*) AS src_n
+                    FROM (SELECT 1 AS one FROM request_log r0 WHERE r0.occurred_at >= NOW() - INTERVAL 24 HOUR LIMIT 1) t
+                ),
+                w AS (
+                    SELECT COUNT(*) AS calls, COALESCE(SUM(r.status >= 400), 0) AS failed,
+                           COALESCE(SUM(r.status = 403), 0) AS bad_signature, COALESCE(SUM(r.status = 503), 0) AS not_configured,
+                           MAX(CASE WHEN r.status >= 400 THEN r.occurred_at END) AS last_failed_at
+                    FROM request_log r
+                    WHERE r.page = 'square_webhook' AND r.occurred_at >= NOW() - INTERVAL 24 HOUR
+                )
+                SELECT src.src_n, w.* FROM src CROSS JOIN w",
             'hit' => static function (array $r, array $ctx): ?array {
+                if (!bakery_watcher_money_found($r, 'request_log in the last 24 hours', 'calls') || (int)$r['failed'] <= 0) {
+                    return null;
+                }
                 return [
                     'subject' => 'square_webhook',
                     'params' => [
@@ -941,17 +1238,28 @@ function bakery_watcher_rules_money(): array
 
         /*
          * Activity, weekly: last full week (Mon-Sun) billed against the four
-         * weeks before, with the routed confirmation rate. Snapshot bills
-         * only; the value of open routed stops is estimated at the usual
-         * bill-to-booked fill, never from the catalog.
+         * weeks before, with the confirmation rate of stops that were on a
+         * driver's list that day (historical: a driver archived since still
+         * drove them). Snapshot bills only; the value of open stops is
+         * estimated at the usual bill-to-booked fill, never from the catalog.
+         * A carry copy that was confirmed is a real delivery with a real bill
+         * (its missed source stop never billed), so it counts in billed, cash,
+         * fill and the confirmation rate. An unconfirmed carry copy only
+         * repeats the missed source stop and is left out. A source stop whose
+         * goods were carried forward is handled (closeout), so its booked
+         * value is not open money.
          */
         'money_weekly_revenue' => [
             'kind' => 'activity',
             'cadence' => 'weekly',
             'severity' => 1,
-            'version' => 1,
+            'version' => 3,
             'since' => '2026-12-25',
-            'requires' => ['daily_orders', 'daily_order_items', 'daily_order_assignments', 'customers'],
+            'changed' => 'Confirmed carry copies count again; only unconfirmed copies and carried-forward stops leave the counts.',
+            'evidence' => 'context',
+            'window' => 'this_week',
+            'requires' => bakery_watcher_money_requires(['daily_orders', 'daily_order_items', 'daily_order_assignments', 'customers'],
+                'not_carry', 'carried_from'),
             'limit' => 1,
             'sql' => "WITH p0 AS (SELECT CAST(:today AS DATE) AS t),
                 p AS (SELECT t - INTERVAL WEEKDAY(t) DAY AS mon FROM p0),
@@ -968,20 +1276,22 @@ function bakery_watcher_rules_money(): array
                 ),
                 s AS (
                     SELECT FLOOR(DATEDIFF(p.mon - INTERVAL 1 DAY, do.order_date) / 7) AS wk,
-                           COALESCE(a.driver_id, do.driver_id) IS NOT NULL AS routed,
+                           a.id IS NOT NULL AS routed,
                            do.delivery_confirmed_at IS NOT NULL AS confirmed,
                            CASE WHEN do.delivery_confirmed_at IS NOT NULL THEN COALESCE(do.delivery_order_total, 0) ELSE 0 END AS billed,
                            CASE WHEN do.delivery_confirmed_at IS NOT NULL THEN x.booked ELSE 0 END AS booked_conf,
-                           CASE WHEN do.delivery_confirmed_at IS NULL AND COALESCE(a.driver_id, do.driver_id) IS NOT NULL
+                           CASE WHEN do.delivery_confirmed_at IS NULL AND a.id IS NOT NULL AND NOT {$carriedFromDo}
                                 THEN x.booked ELSE 0 END AS open_booked,
                            CASE WHEN do.delivery_confirmed_at IS NOT NULL THEN COALESCE(do.amount_collected, 0) ELSE 0 END AS cash
                     FROM daily_orders do
                     CROSS JOIN p
                     JOIN x ON x.daily_order_id = do.id
-                    JOIN customers c ON c.id = do.customer_id AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
-                    LEFT JOIN daily_order_assignments a ON a.daily_order_id = do.id
+                    JOIN customers c ON c.id = do.customer_id AND {$realC}
+                    LEFT JOIN daily_order_assignments a ON a.daily_order_id = do.id AND a.delivery_date = do.order_date
+                        AND a.driver_id <> 0 AND COALESCE(a.delivery_status, 'pending') <> 'cancelled'
                     WHERE do.order_date >= p.mon - INTERVAL 35 DAY AND do.order_date < p.mon
-                      AND COALESCE(a.delivery_status, '') NOT IN ('failed', 'cancelled')
+                      AND COALESCE(a.delivery_status, '') <> 'failed'
+                      AND (do.delivery_confirmed_at IS NOT NULL OR {$notCarryDo})
                 )
                 SELECT MAX(p.mon) - INTERVAL 7 DAY AS week_start,
                        SUM(CASE WHEN s.wk = 0 THEN s.routed ELSE 0 END) AS routed,
@@ -1029,17 +1339,26 @@ function bakery_watcher_rules_money(): array
 
         /*
          * Activity, live: today's money so far, from snapshot bills and the
-         * cash drivers recorded, plus what the open routed stops are booked
-         * at. Always FYI: a driver who has confirmed nothing is raised per
-         * driver by delivery_today_progress, so this note does not repeat it.
+         * cash drivers recorded, plus what the open stops on working drivers
+         * are booked at. Routed means a working driver has the stop today
+         * (a stop left on an archived driver is not routed: GW-2/GW-3);
+         * "no driver" is the shared needs-driver definition, so removed,
+         * skipped and paused stores are not counted as gaps. Always FYI: a
+         * driver who has confirmed nothing is raised per driver by
+         * delivery_today_progress, so this note does not repeat it.
          */
         'money_today' => [
             'kind' => 'activity',
             'cadence' => 'live',
             'severity' => 1,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
-            'requires' => ['daily_orders', 'daily_order_items', 'daily_order_assignments', 'customers'],
+            'changed' => 'Routed means a working driver today; orders on an archived driver now count as having no driver.',
+            'evidence' => 'context',
+            'window' => 'now',
+            'group' => 'today_feed',
+            'requires' => bakery_watcher_money_requires(['daily_orders', 'daily_order_items', 'daily_order_assignments', 'customers'],
+                'routed_working', 'needs_driver', 'has_positive_qty'),
             'limit' => 1,
             'sql' => "WITH p AS (SELECT CAST(:today AS DATE) AS t),
                 x AS (
@@ -1051,27 +1370,28 @@ function bakery_watcher_rules_money(): array
                     CROSS JOIN p
                     WHERE d0.order_date = p.t
                     GROUP BY i.daily_order_id
-                    HAVING SUM(CASE WHEN i.is_store_credit = 0 AND i.quantity > 0 THEN i.quantity ELSE 0 END) > 0
                 ),
                 s AS (
-                    SELECT do.id, COALESCE(a.driver_id, do.driver_id) AS driver_id, do.delivery_confirmed_at,
-                           a.delivery_status, do.delivery_order_total, do.amount_collected, x.booked
+                    SELECT do.id, do.delivery_confirmed_at, do.delivery_order_total, do.amount_collected,
+                           COALESCE(x.booked, 0) AS booked, a.delivery_status,
+                           {$routedWorkingDo} AS routed,
+                           {$needsDriverDo} AS unrouted
                     FROM daily_orders do
                     CROSS JOIN p
-                    JOIN x ON x.daily_order_id = do.id
-                    JOIN customers c ON c.id = do.customer_id AND c.archived_at IS NULL
-                        AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
-                    LEFT JOIN daily_order_assignments a ON a.daily_order_id = do.id
+                    JOIN customers c ON c.id = do.customer_id AND c.archived_at IS NULL AND {$realC}
+                    LEFT JOIN x ON x.daily_order_id = do.id
+                    LEFT JOIN daily_order_assignments a ON a.daily_order_id = do.id AND a.delivery_date = do.order_date
                     WHERE do.order_date = p.t
+                      AND (do.delivery_confirmed_at IS NOT NULL OR {$hasQtyDo})
                 )
                 SELECT COUNT(*) AS stops,
-                       SUM(s.driver_id IS NOT NULL) AS routed,
+                       SUM(s.routed) AS routed,
                        SUM(s.delivery_confirmed_at IS NOT NULL) AS confirmed,
-                       SUM(s.delivery_confirmed_at IS NULL AND s.driver_id IS NOT NULL
-                           AND COALESCE(s.delivery_status, '') NOT IN ('failed', 'cancelled')) AS routed_open,
-                       ROUND(SUM(CASE WHEN s.delivery_confirmed_at IS NULL AND s.driver_id IS NOT NULL
-                           AND COALESCE(s.delivery_status, '') NOT IN ('failed', 'cancelled') THEN s.booked ELSE 0 END)) AS open_booked,
-                       SUM(s.driver_id IS NULL) AS unrouted,
+                       SUM(s.routed = 1 AND s.delivery_confirmed_at IS NULL
+                           AND COALESCE(s.delivery_status, '') <> 'failed') AS routed_open,
+                       ROUND(SUM(CASE WHEN s.routed = 1 AND s.delivery_confirmed_at IS NULL
+                           AND COALESCE(s.delivery_status, '') <> 'failed' THEN s.booked ELSE 0 END)) AS open_booked,
+                       SUM(s.unrouted) AS unrouted,
                        ROUND(SUM(CASE WHEN s.delivery_confirmed_at IS NOT NULL THEN COALESCE(s.delivery_order_total, 0) ELSE 0 END), 2) AS billed,
                        ROUND(SUM(CASE WHEN s.delivery_confirmed_at IS NOT NULL THEN COALESCE(s.amount_collected, 0) ELSE 0 END), 2) AS cash,
                        MAX(s.delivery_confirmed_at) AS last_confirm_at
@@ -1080,7 +1400,7 @@ function bakery_watcher_rules_money(): array
             'hit' => static function (array $r, array $ctx): ?array {
                 $routed = (int)$r['routed'];
                 $confirmed = (int)$r['confirmed'];
-                if ($routed === 0 && $confirmed === 0) {
+                if ($routed === 0 && $confirmed === 0 && (int)$r['unrouted'] === 0) {
                     return null;
                 }
                 $today = (string)$ctx['params']['today'];
@@ -1099,6 +1419,7 @@ function bakery_watcher_rules_money(): array
                     'severity' => 1,
                     'link' => 'route_manager.php?date=' . rawurlencode($today),
                     'score' => (float)$confirmed,
+                    'act_by' => $today,
                 ];
             },
         ],

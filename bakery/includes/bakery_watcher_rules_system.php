@@ -13,10 +13,66 @@
  * Time: the pass pins the connection to Pacific time, so NOW(), DATE(ts) and
  * TIME(ts) read in bakery time. Build times come from the cron_run metadata
  * (written in Pacific time by PHP) where it matters.
+ *
+ * Stops, deliveries and goods use the shared definitions in
+ * bakery_watcher_facts.php. A routine whose source recorded nothing for its
+ * period throws 'no source data: ...' so the engine keeps its notes instead
+ * of calling them resolved.
  */
 
 if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
+}
+
+require_once __DIR__ . '/bakery_watcher_facts.php';
+
+/**
+ * Rows of one of this file's SQL statements, with the named date parameters
+ * bound the way the engine binds them. Used by 'run' routines that must look
+ * at the result (or at their source) before deciding what it means.
+ *
+ * @return list<array<string, mixed>>
+ */
+function bakery_watcher_system_rows(PDO $db, array $ctx, string $sql): array
+{
+    [$positional, $values] = bakery_watcher_positional_sql($sql, $ctx['params']);
+    $stmt = $db->prepare($positional);
+    $stmt->execute($values);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** The engine keeps a routine's notes when its exception starts with this. */
+const BAKERY_WATCHER_SYSTEM_NODATA = 'no source data: ';
+
+/**
+ * A 'run' function for an SQL routine that must not clear its notes when its
+ * source recorded nothing. With $sourceSql, that statement's first row must
+ * have n > 0 (the source has rows for the period); without it, the routine's
+ * own SQL must return at least one row. Otherwise it throws 'no source data'
+ * and the engine keeps the routine's notes as they are.
+ */
+function bakery_watcher_system_runner(string $sql, callable $hit, string $nodata, ?string $sourceSql = null): Closure
+{
+    return static function (PDO $db, array $ctx) use ($sql, $hit, $nodata, $sourceSql): array {
+        if ($sourceSql !== null) {
+            $src = bakery_watcher_system_rows($db, $ctx, $sourceSql);
+            if ((int)($src[0]['n'] ?? 0) === 0) {
+                throw new RuntimeException(BAKERY_WATCHER_SYSTEM_NODATA . $nodata);
+            }
+        }
+        $rows = bakery_watcher_system_rows($db, $ctx, $sql);
+        if ($sourceSql === null && $rows === []) {
+            throw new RuntimeException(BAKERY_WATCHER_SYSTEM_NODATA . $nodata);
+        }
+        $hits = [];
+        foreach ($rows as $row) {
+            $h = $hit($row, $ctx);
+            if ($h !== null) {
+                $hits[] = $h;
+            }
+        }
+        return $hits;
+    };
 }
 
 /** First name of a person, or the whole name of an agent (bot) account. */
@@ -129,6 +185,13 @@ function bakery_watcher_rules_system(): array
         return "'" . preg_replace('/[^a-z_]/', '', (string)$r) . "'";
     }, $beaconRoles));
 
+    // Shared definitions (bakery_watcher_facts.php).
+    $realC = bakery_watcher_sql_real_customer('c');
+    $hasQtyD = bakery_watcher_sql_has_positive_qty('d');
+    $hasQtyO = bakery_watcher_sql_has_positive_qty('o');
+    $deliveredOA = bakery_watcher_sql_delivered('o', 'a');
+    $workingDr = bakery_watcher_sql_driver_working('dr');
+
     // Role words for sentences, in both languages.
     $roleWords = [
         'cashier' => ['cashier', 'caja'],
@@ -206,6 +269,7 @@ function bakery_watcher_rules_system(): array
             'slow' => ['was slow', 'estuvo lenta', 1],
             'not_running' => ['did not run', 'no se ejecutó', 1],
             'blocked' => ['could not run because a table is missing', 'no pudo correr porque falta una tabla', 1],
+            'no_data' => ['found nothing recorded to check', 'no encontró nada registrado que revisar', 1],
         ];
         $v = $verdicts[$r['verdict']] ?? null;
         if ($v === null) {
@@ -230,41 +294,63 @@ function bakery_watcher_rules_system(): array
         ];
     };
 
-    return [
+    $rules = [
 
         /* Today's order build: when, who started it, and how far ahead orders exist. */
         'system_overnight_build_today' => [
             'kind' => 'activity',
             'cadence' => 'live',
             'severity' => 1,
-            'version' => 1,
+            'version' => 3,
             'since' => '2026-12-25',
-            'requires' => ['operational_events', 'daily_orders', 'daily_order_items', 'customers', 'users'],
+            'changed' => 'Orders for today count special orders and leave out door-credit-only orders; a build that did not record its through date uses the last day stores have orders; no build in 14 days keeps the note.',
+            'evidence' => 'context',
+            'window' => 'now',
+            'group' => 'today_feed',
+            'requires' => array_values(array_unique(array_merge(['operational_events', 'daily_orders', 'customers', 'users'],
+                bakery_watcher_facts_requires('has_positive_qty')))),
+            // 'run' is attached below: no build row at all means no source data.
             'sql' => "WITH b AS (
                     SELECT e.operational_date, e.actor_user_id,
                            JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.last_run_at')) AS run_at,
                            JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.source')) AS src,
-                           JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.through_date')) AS through_date,
+                           -- JSON null reads as the text 'null': keep only a real date.
+                           CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.through_date')) REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+                                THEN LEFT(JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.through_date')), 10) END AS through_date,
                            CAST(JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.orders_created')) AS SIGNED) AS orders_created,
                            ROW_NUMBER() OVER (ORDER BY e.occurred_at DESC) AS rn
                     FROM operational_events e
                     WHERE e.event_type = 'cron_run'
                       AND e.occurred_at >= NOW() - INTERVAL 14 DAY
                       AND JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.name')) = 'demand_scheduler'
-                      AND JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.outcome')) = 'ok')
-                SELECT b.operational_date AS build_day, b.run_at, b.src, b.through_date, b.orders_created,
-                       DATEDIFF(b.through_date, :today) AS days_left,
-                       DATEDIFF(:today, b.operational_date) AS days_since,
-                       u.display_name, COALESCE(u.is_bot, 0) AS is_bot,
-                       (SELECT COUNT(*) FROM daily_orders d
-                         JOIN customers c ON c.id = d.customer_id AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
-                         WHERE d.order_date = :today
-                           AND EXISTS (SELECT 1 FROM daily_order_items i WHERE i.daily_order_id = d.id AND i.quantity > 0)) AS orders_today
-                FROM b
-                LEFT JOIN users u ON u.id = b.actor_user_id
-                WHERE b.rn = 1",
+                      AND JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.outcome')) = 'ok'),
+                    -- Real stores whose order for today is not empty (goods or an open special order).
+                    t AS (
+                    SELECT COUNT(*) AS orders_today
+                    FROM daily_orders d
+                    JOIN customers c ON c.id = d.customer_id AND $realC
+                    WHERE d.order_date = :today AND $hasQtyD),
+                    -- The last day a real store has a non-empty order, for a build row that did not record its through date.
+                    h AS (
+                    SELECT MAX(d.order_date) AS last_order_day
+                    FROM daily_orders d
+                    JOIN customers c ON c.id = d.customer_id AND $realC
+                    WHERE d.order_date >= :today AND $hasQtyD),
+                    r AS (
+                    SELECT b.*, t.orders_today,
+                           COALESCE(b.through_date, h.last_order_day, DATE_SUB(:today, INTERVAL 1 DAY)) AS reach_day
+                    FROM b CROSS JOIN t CROSS JOIN h
+                    WHERE b.rn = 1)
+                SELECT r.operational_date AS build_day, r.run_at, r.src, r.reach_day AS through_date, r.orders_created,
+                       DATEDIFF(r.reach_day, :today) AS days_left,
+                       DATEDIFF(:today, r.operational_date) AS days_since,
+                       u.display_name, COALESCE(u.is_bot, 0) AS is_bot, r.orders_today
+                FROM r
+                LEFT JOIN users u ON u.id = r.actor_user_id",
             'hit' => static function (array $r, array $ctx): ?array {
                 $today = $ctx['params']['today'];
+                // The through date is the build's own, else the last day a store has an
+                // order, else yesterday (no order from today on): always a real date.
                 $daysLeft = (int)$r['days_left'];
                 $daysSince = (int)$r['days_since'];
                 $runAt = (string)$r['run_at'];
@@ -287,11 +373,15 @@ function bakery_watcher_rules_system(): array
                         'started_by_en' => $whoEn,
                         'started_by_es' => $whoEs,
                         'created' => bakery_watcher_num($r['orders_created']),
-                        'through_day' => (string)$r['through_date'],
+                        'through_day' => substr((string)$r['through_date'], 0, 10),
                         'ahead' => bakery_watcher_num(max(0, $daysLeft)),
                         'orders_now' => bakery_watcher_num($r['orders_today']),
                     ],
                     'severity' => $severity,
+                    // Orders running out, or no build for 2 days, is a recorded fact, not just the feed.
+                    'evidence' => $severity >= 2 ? 'verified' : 'context',
+                    'act_by' => $today,
+                    'entities' => ['day' => $today],
                     'link' => 'daily_orders.php?date=' . $today,
                     'score' => 10 - $daysLeft,
                 ];
@@ -303,8 +393,11 @@ function bakery_watcher_rules_system(): array
             'kind' => 'risk',
             'cadence' => 'daily',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'A day whose first build failed but a later one worked counts by the build that worked.',
+            'evidence' => 'verified',
+            'window' => 'this_week',
             'requires' => ['operational_events', 'users'],
             'sql' => "WITH RECURSIVE days AS (
                     SELECT CAST(:d14ago AS DATE) AS d
@@ -314,7 +407,9 @@ function bakery_watcher_rules_system(): array
                            JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.source')) AS src,
                            JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.outcome')) AS outcome,
                            SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.last_run_at')), 12, 8) AS run_time_pt,
-                           ROW_NUMBER() OVER (PARTITION BY e.operational_date ORDER BY e.occurred_at) AS rn
+                           ROW_NUMBER() OVER (PARTITION BY e.operational_date
+                               ORDER BY CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(e.metadata, '$.outcome')) = 'ok' THEN 0 ELSE 1 END,
+                                        e.occurred_at) AS rn
                     FROM operational_events e
                     WHERE e.event_type = 'cron_run'
                       AND e.occurred_at >= NOW() - INTERVAL 16 DAY
@@ -369,9 +464,14 @@ function bakery_watcher_rules_system(): array
             'kind' => 'risk',
             'cadence' => 'live',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
-            'requires' => ['request_log', 'daily_order_assignments', 'daily_orders', 'customers'],
+            'changed' => 'Stops are today\'s live stops on working drivers; delivered no longer counts failed stops.',
+            'evidence' => 'missing',
+            'window' => 'now',
+            'requires' => array_values(array_unique(array_merge(
+                ['request_log', 'daily_order_assignments', 'daily_orders', 'customers', 'drivers'],
+                bakery_watcher_facts_requires('has_positive_qty', 'delivered')))),
             'sql' => "SELECT
                     (SELECT COUNT(*) FROM request_log WHERE actor = 'human'
                         AND occurred_at >= NOW() - INTERVAL 3 HOUR AND occurred_at < NOW()) AS last_3h,
@@ -381,17 +481,21 @@ function bakery_watcher_rules_system(): array
                         AND occurred_at >= NOW() - INTERVAL 2 DAY - INTERVAL 3 HOUR AND occurred_at < NOW() - INTERVAL 2 DAY) AS same_2d,
                     (SELECT COUNT(*) FROM request_log WHERE actor = 'human'
                         AND occurred_at >= NOW() - INTERVAL 7 DAY - INTERVAL 3 HOUR AND occurred_at < NOW() - INTERVAL 7 DAY) AS same_7d,
-                    s.stops_today, s.delivered_today,
+                    s.stops_today, s.delivered_today, s.closed_today,
                     (SELECT DATE_FORMAT(MAX(occurred_at), '%H:%i') FROM request_log
                         WHERE actor = 'human' AND occurred_at >= TIMESTAMP(:today) AND occurred_at < NOW()) AS last_human_time
                 FROM (
                     SELECT COUNT(*) AS stops_today,
-                           SUM(a.delivery_status IN ('delivered', 'failed') OR o.delivery_confirmed_at IS NOT NULL
-                               OR o.status IN ('delivered', 'invoiced')) AS delivered_today
-                    FROM daily_order_assignments a
-                    JOIN daily_orders o ON o.id = a.daily_order_id
-                    JOIN customers c ON c.id = o.customer_id AND COALESCE(c.sfb_origin, 'human') <> 'synthetic'
-                    WHERE a.delivery_date = :today AND a.delivery_status NOT IN ('cancelled', 'rescheduled')) s",
+                           COALESCE(SUM(st.delivered), 0) AS delivered_today,
+                           COALESCE(SUM(st.delivered OR st.failed), 0) AS closed_today
+                    FROM (
+                        -- Live stops for today: not skipped, on a working driver, with something to drop.
+                        SELECT $deliveredOA AS delivered, a.delivery_status = 'failed' AS failed
+                        FROM daily_order_assignments a
+                        JOIN daily_orders o ON o.id = a.daily_order_id AND o.order_date = a.delivery_date
+                        JOIN customers c ON c.id = o.customer_id AND $realC
+                        JOIN drivers dr ON dr.id = a.driver_id AND $workingDr
+                        WHERE a.delivery_date = :today AND a.delivery_status <> 'cancelled' AND $hasQtyO) st) s",
             'hit' => static function (array $r, array $ctx): ?array {
                 $hour = (int)$ctx['params']['hour'];
                 if ($hour < 9 || $hour > 15) {
@@ -401,8 +505,8 @@ function bakery_watcher_rules_system(): array
                 if ((int)$r['last_3h'] > 0 || $usual < 10 || (int)$r['stops_today'] <= 0) {
                     return null;
                 }
-                // All of today's stops already delivered: an early finish, not a problem.
-                if ((int)$r['delivered_today'] >= (int)$r['stops_today']) {
+                // Every stop already closed (delivered or marked failed): an early finish, not a problem.
+                if ((int)$r['closed_today'] >= (int)$r['stops_today']) {
                     return null;
                 }
                 $today = $ctx['params']['today'];
@@ -415,8 +519,10 @@ function bakery_watcher_rules_system(): array
                         'last_seen' => $r['last_human_time'] !== null ? (string)$r['last_human_time'] : '—',
                     ],
                     'severity' => 2,
+                    'act_by' => $today,
+                    'entities' => ['day' => $today],
                     'link' => 'route_manager.php?date=' . $today,
-                    'score' => (int)$r['stops_today'] - (int)$r['delivered_today'],
+                    'score' => (int)$r['stops_today'] - (int)$r['closed_today'],
                 ];
             },
         ],
@@ -426,8 +532,11 @@ function bakery_watcher_rules_system(): array
             'kind' => 'risk',
             'cadence' => 'hourly',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Same check, grouped before the history lookups so it runs the same on MySQL 8.',
+            'evidence' => 'verified',
+            'window' => 'this_week',
             'requires' => ['client_errors', 'request_log', 'users'],
             'limit' => 6,
             'sql' => "WITH e AS (
@@ -443,23 +552,28 @@ function bakery_watcher_rules_system(): array
                            CONCAT('server ', COALESCE(error, CONCAT('http ', status)), IF(view_key IS NULL OR view_key = '', '', CONCAT(' (', view_key, ')'))),
                            user_id, occurred_at
                     FROM request_log
-                    WHERE occurred_at >= NOW() - INTERVAL 1 DAY AND (status >= 500 OR error IS NOT NULL) AND actor <> 'bot')
-                SELECT e.src, e.pg, e.sig, COUNT(*) AS hits, COUNT(DISTINCT e.user_id) AS people,
-                       MAX(e.at_) AS last_at,
-                       CASE WHEN e.src = 'browser' THEN
-                           (SELECT MIN(c.created_at) FROM client_errors c
-                             WHERE LEFT(REGEXP_REPLACE(c.message, 'Ref [A-Z0-9]{6} ', 'Ref * '), 120) = e.sig) END AS first_ever,
-                       CASE WHEN e.src = 'browser' THEN
-                           (SELECT COUNT(DISTINCT DATE(c.created_at)) FROM client_errors c
-                             WHERE c.created_at >= NOW() - INTERVAL 30 DAY
-                               AND LEFT(REGEXP_REPLACE(c.message, 'Ref [A-Z0-9]{6} ', 'Ref * '), 120) = e.sig)
-                       ELSE
-                           (SELECT COUNT(DISTINCT DATE(q.occurred_at)) FROM request_log q
-                             WHERE q.page = e.pg AND q.occurred_at >= NOW() - INTERVAL 30 DAY
-                               AND (q.status >= 500 OR q.error IS NOT NULL) AND q.actor <> 'bot') END AS days_30d
-                FROM e
-                GROUP BY e.src, e.pg, e.sig
-                HAVING COUNT(*) >= 3 OR e.src = 'server' OR first_ever >= NOW() - INTERVAL 1 DAY",
+                    WHERE occurred_at >= NOW() - INTERVAL 1 DAY AND (status >= 500 OR error IS NOT NULL) AND actor <> 'bot'),
+                g AS (
+                    SELECT e.src, e.pg, e.sig, COUNT(*) AS hits, COUNT(DISTINCT e.user_id) AS people, MAX(e.at_) AS last_at
+                    FROM e
+                    GROUP BY e.src, e.pg, e.sig),
+                h AS (
+                    SELECT g.*,
+                           CASE WHEN g.src = 'browser' THEN
+                               (SELECT MIN(c.created_at) FROM client_errors c
+                                 WHERE LEFT(REGEXP_REPLACE(c.message, 'Ref [A-Z0-9]{6} ', 'Ref * '), 120) = g.sig) END AS first_ever,
+                           CASE WHEN g.src = 'browser' THEN
+                               (SELECT COUNT(DISTINCT DATE(c.created_at)) FROM client_errors c
+                                 WHERE c.created_at >= NOW() - INTERVAL 30 DAY
+                                   AND LEFT(REGEXP_REPLACE(c.message, 'Ref [A-Z0-9]{6} ', 'Ref * '), 120) = g.sig)
+                           ELSE
+                               (SELECT COUNT(DISTINCT DATE(q.occurred_at)) FROM request_log q
+                                 WHERE q.page = g.pg AND q.occurred_at >= NOW() - INTERVAL 30 DAY
+                                   AND (q.status >= 500 OR q.error IS NOT NULL) AND q.actor <> 'bot') END AS days_30d
+                    FROM g)
+                SELECT h.* FROM h
+                WHERE h.hits >= 3 OR h.src = 'server' OR h.first_ever >= NOW() - INTERVAL 1 DAY
+                ORDER BY h.hits DESC, h.src, h.pg, h.sig",
             'hit' => static function (array $r, array $ctx): ?array {
                 $page = (string)$r['pg'];
                 $server = $r['src'] === 'server';
@@ -478,6 +592,8 @@ function bakery_watcher_rules_system(): array
                         'days_month' => bakery_watcher_num(max(1, (int)$r['days_30d'])),
                     ],
                     'severity' => $critical ? 3 : 2,
+                    // A failing delivery or clock-in screen matters for today's records.
+                    'act_by' => $critical ? $ctx['params']['today'] : null,
                     'link' => $server ? 'login_history.php?view=usage' : 'login_history.php?view=client_errors',
                     'score' => (int)$r['hits'] + ($critical ? 100 : 0),
                 ];
@@ -489,8 +605,11 @@ function bakery_watcher_rules_system(): array
             'kind' => 'risk',
             'cadence' => 'daily',
             'severity' => 1,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Needs at least one slow run (no more "0 of N were slow"); the text says server-wide slow moments are left out.',
+            'evidence' => 'verified',
+            'window' => 'this_week',
             'requires' => ['request_log', 'users'],
             'limit' => 6,
             'sql' => "WITH base AS (
@@ -517,7 +636,7 @@ function bakery_watcher_rules_system(): array
                        MAX(CASE WHEN nc >= 8 AND rc = n - nc + CEIL(nc * 0.9) THEN client_load_ms END) AS phone_p90_ms
                 FROM r
                 GROUP BY page, kind, vk
-                HAVING (MAX(n) >= 5 AND server_p90_ms >= 1000) OR slow_alone >= 2 OR phone_p90_ms >= 2500",
+                HAVING (MAX(n) >= 5 AND server_p90_ms >= 1000 AND slow_runs >= 1) OR slow_alone >= 2 OR phone_p90_ms >= 2500",
             'hit' => static function (array $r, array $ctx): ?array {
                 $p90 = (int)$r['server_p90_ms'];
                 $phone = (int)$r['phone_p90_ms'];
@@ -545,15 +664,21 @@ function bakery_watcher_rules_system(): array
             'kind' => 'risk',
             'cadence' => 'live',
             'severity' => 2,
-            'version' => 1,
+            'version' => 3,
             'since' => '2026-12-25',
+            'changed' => 'Waits 15 minutes after a refusal before speaking, counts only a later save (not a page reload) as going through, and says "since" instead of claiming a retry.',
+            'evidence' => 'verified',
+            'window' => 'now',
             'requires' => ['request_log', 'users'],
             'limit' => 6,
+            // Waits 15 minutes after the last refusal, so a quick sign-in and retry
+            // clears it first; then any later save on that screen (POST, same
+            // action) that went through counts. A page reload is not a save.
             'sql' => "SELECT g.*, u.display_name,
                        (SELECT COUNT(*) FROM request_log ok
-                         WHERE ok.occurred_at > g.last_at AND ok.occurred_at < g.last_at + INTERVAL 30 MINUTE
+                         WHERE ok.occurred_at > g.last_at AND ok.occurred_at <= NOW()
                            AND ok.user_id = g.user_id AND ok.page = g.page AND COALESCE(ok.view_key, '') = g.vk
-                           AND ok.status < 400) AS retried_ok
+                           AND ok.method = 'POST' AND ok.status < 400) AS retried_ok
                 FROM (
                     SELECT r.page, COALESCE(r.view_key, '') AS vk, r.user_id, r.status, COUNT(*) AS n, MAX(r.occurred_at) AS last_at
                     FROM request_log r
@@ -563,7 +688,8 @@ function bakery_watcher_rules_system(): array
                       AND COALESCE(r.view_key, '') NOT IN ('route_snapshot', 'list', 'plan_search', 'get_delivery_summary',
                           'get_tracking_data', 'get_deliveries', 'driver_last_used')
                     GROUP BY r.page, COALESCE(r.view_key, ''), r.user_id, r.status) g
-                JOIN users u ON u.id = g.user_id",
+                JOIN users u ON u.id = g.user_id
+                WHERE g.last_at <= NOW() - INTERVAL 15 MINUTE",
             'hit' => static function (array $r, array $ctx): ?array {
                 if ((int)$r['retried_ok'] > 0) {
                     return null;
@@ -582,6 +708,9 @@ function bakery_watcher_rules_system(): array
                         'when_day' => $day,
                     ],
                     'severity' => $delivery ? 3 : 2,
+                    // A refused delivery save is about that route day's records.
+                    'act_by' => $delivery ? $day : null,
+                    'entities' => ['user' => (int)$r['user_id'], 'day' => $day],
                     'link' => $delivery ? 'route_manager.php?date=' . $day : 'login_history.php?view=records',
                     'score' => (int)$r['n'] + ($delivery ? 100 : 0),
                 ];
@@ -593,17 +722,28 @@ function bakery_watcher_rules_system(): array
             'kind' => 'risk',
             'cadence' => 'daily',
             'severity' => 2,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'An empty migration ledger or an unreadable list of shipped updates keeps the notes instead of clearing them.',
+            'evidence' => 'verified',
+            'window' => 'now',
+            'protected' => true,
             'requires' => ['schema_migrations'],
             'run' => static function (PDO $db, array $ctx) use ($migrationHit): array {
                 require_once __DIR__ . '/schema_migration_numbers.php';
                 require_once __DIR__ . '/hosted_migration_runtime.php';
                 $applied = $db->query('SELECT id FROM schema_migrations')->fetchAll(PDO::FETCH_COLUMN);
                 $applied = array_map('strval', $applied ?: []);
+                if ($applied === []) {
+                    throw new RuntimeException(BAKERY_WATCHER_SYSTEM_NODATA . 'schema_migrations is empty');
+                }
                 $shipped = function_exists('bakery_hosted_migration_shipped_git_ids') ? bakery_hosted_migration_shipped_git_ids() : [];
                 if (function_exists('bakery_schema_migration_ids_from_dir') && is_dir(dirname(__DIR__) . '/database/schema')) {
                     $shipped = array_merge($shipped, bakery_schema_migration_ids_from_dir());
+                }
+                if ($shipped === []) {
+                    // Without the shipped list every update would look applied.
+                    throw new RuntimeException(BAKERY_WATCHER_SYSTEM_NODATA . 'no list of shipped schema updates');
                 }
                 // Before the ledger existed, and the historical duplicate numbers whose sibling is applied.
                 $skip = ['001_baseline' => true, '002_auth' => true, '007_baker_role' => true];
@@ -643,8 +783,11 @@ function bakery_watcher_rules_system(): array
             'kind' => 'idea',
             'cadence' => 'weekly',
             'severity' => 1,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'When no page opens were recorded at all in 60 days, it keeps its notes instead of calling every screen unused.',
+            'evidence' => 'opportunity',
+            'window' => 'anytime',
             'requires' => ['request_log', 'login_audit_activity', 'login_audit', 'users'],
             'limit' => 12,
             'run' => static function (PDO $db, array $ctx) use ($unusedMenuHit): array {
@@ -667,6 +810,10 @@ function bakery_watcher_rules_system(): array
                 $views = [];
                 foreach ($db->query($sql)->fetchAll(PDO::FETCH_ASSOC) as $row) {
                     $views[strtolower((string)$row['pg'])] = $row;
+                }
+                if ($views === []) {
+                    // No staff page opens recorded at all: the usage logs are empty, not the screens.
+                    throw new RuntimeException(BAKERY_WATCHER_SYSTEM_NODATA . 'no staff page opens recorded in 60 days');
                 }
                 $seen = [];
                 $hits = [];
@@ -703,8 +850,21 @@ function bakery_watcher_rules_system(): array
             'kind' => 'question',
             'cadence' => 'weekly',
             'severity' => 1,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Keeps its notes when the usage logs recorded nothing for the earlier 4 weeks or for the last week.',
+            'evidence' => 'question',
+            'window' => 'anytime',
+            // 'run' is attached below: both usage windows must have recorded page opens.
+            'source_sql' => "SELECT LEAST(
+                    (SELECT COUNT(*) FROM (SELECT 1 FROM login_audit_activity a
+                        WHERE a.event_type = 'page_view' AND a.actor_type = 'human'
+                          AND a.occurred_at >= NOW() - INTERVAL 56 DAY AND a.occurred_at < NOW() - INTERVAL 28 DAY LIMIT 1) x),
+                    (SELECT COUNT(*) FROM (SELECT 1 FROM request_log r
+                        WHERE r.kind = 'page' AND r.actor = 'human' AND r.occurred_at >= NOW() - INTERVAL 7 DAY LIMIT 1) y)
+                    + (SELECT COUNT(*) FROM (SELECT 1 FROM login_audit_activity a2
+                        WHERE a2.event_type = 'page_view' AND a2.actor_type = 'human'
+                          AND a2.occurred_at >= NOW() - INTERVAL 7 DAY LIMIT 1) z)) AS n",
             'requires' => ['login_audit_activity', 'login_audit', 'users', 'request_log'],
             'limit' => 6,
             'sql' => "WITH la AS (
@@ -762,12 +922,18 @@ function bakery_watcher_rules_system(): array
             'kind' => 'tip',
             'cadence' => 'weekly',
             'severity' => 1,
-            'version' => 1,
+            'version' => 3,
             'since' => '2026-12-25',
+            'changed' => 'The weak-signal share counts only opens whose phone reported its signal, and the why says when most opens did not report it.',
+            'evidence' => 'verified',
+            'window' => 'anytime',
             'requires' => ['request_log', 'users'],
             'limit' => 4,
+            // Signal type: the load beacon's reading, else the request's (as Login
+            // History reads it). iPhones report neither, so the share is taken over
+            // the opens with a known signal only.
             'sql' => "WITH t AS (
-                    SELECT r.user_id, r.role, r.page, r.client_load_ms, r.ect,
+                    SELECT r.user_id, r.role, r.page, r.client_load_ms, COALESCE(r.client_net, r.ect) AS net,
                            ROW_NUMBER() OVER (PARTITION BY r.user_id, r.page ORDER BY r.client_load_ms) AS rn,
                            COUNT(*) OVER (PARTITION BY r.user_id, r.page) AS cnt
                     FROM request_log r
@@ -779,17 +945,37 @@ function bakery_watcher_rules_system(): array
                     SELECT user_id, role, page, cnt,
                            MAX(CASE WHEN rn = CEIL(cnt * 0.5) THEN client_load_ms END) AS p50,
                            SUM(client_load_ms >= 3000) AS over_3s,
-                           ROUND(100 * SUM(ect IN ('2g', '3g', 'slow-2g')) / cnt) AS pct_slow_network
+                           SUM(net IS NOT NULL) AS known_net,
+                           COALESCE(SUM(net IN ('2g', '3g', 'slow-2g')), 0) AS weak_net
                     FROM t GROUP BY user_id, role, page, cnt HAVING cnt >= 10)
                 SELECT u.user_id, u.role, u.page, u.cnt, u.p50, u.over_3s, MIN(o.p50) AS best_same_role_p50,
-                       u.pct_slow_network, us.display_name
+                       u.known_net, u.weak_net, us.display_name
                 FROM u
                 JOIN u o ON o.page = u.page AND o.role = u.role AND o.user_id <> u.user_id
                 JOIN users us ON us.id = u.user_id
-                GROUP BY u.user_id, u.role, u.page, u.cnt, u.p50, u.over_3s, u.pct_slow_network, us.display_name
+                GROUP BY u.user_id, u.role, u.page, u.cnt, u.p50, u.over_3s, u.known_net, u.weak_net, us.display_name
                 HAVING u.p50 >= 1.8 * MIN(o.p50) AND (u.p50 >= 1500 OR u.over_3s * 10 >= u.cnt)",
             'hit' => static function (array $r, array $ctx): ?array {
                 $best = max(1, (int)$r['best_same_role_p50']);
+                $cnt = (int)$r['cnt'];
+                $known = (int)$r['known_net'];
+                $weak = (int)$r['weak_net'];
+                $share = $known > 0 ? bakery_watcher_pct($weak / $known) : '0%';
+                $knownN = bakery_watcher_num($known);
+                if ($known * 2 < $cnt) {
+                    // Most opens carry no signal reading: the data cannot tell coverage from the phone.
+                    $unknownN = bakery_watcher_num($cnt - $known);
+                    $signalEn = "The phone did not report its signal on $unknownN of these opens (iPhones never report it), so the data cannot tell weak coverage from a slow phone.";
+                    $signalEs = "El teléfono no informó su señal en $unknownN de estas aperturas (los iPhone nunca la informan), así que los datos no permiten distinguir entre mala cobertura y un teléfono lento.";
+                } elseif ($weak * 2 >= $known) {
+                    $signalEn = "Of the $knownN opens whose signal the phone reported, $share were on a weak 2G or 3G signal, so weak coverage where this person works is the likely cause.";
+                    $signalEs = "De las $knownN aperturas en que el teléfono informó su señal, el $share fue con señal débil de 2G o 3G, así que lo más probable es la cobertura donde trabaja esta persona.";
+                } else {
+                    $fewEn = $weak === 0 ? 'none were' : "only $share were";
+                    $fewEs = $weak === 0 ? 'ninguna fue' : "solo el $share fue";
+                    $signalEn = "Of the $knownN opens whose signal the phone reported, $fewEn on a weak 2G or 3G signal, so the phone itself (its age, memory or an old browser) is the more likely cause.";
+                    $signalEs = "De las $knownN aperturas en que el teléfono informó su señal, $fewEs con señal débil de 2G o 3G, así que lo más probable es el teléfono mismo (su antigüedad, su memoria o un navegador viejo).";
+                }
                 return [
                     'subject' => 'user:' . (int)$r['user_id'] . ':' . $r['page'],
                     'params' => [
@@ -800,9 +986,13 @@ function bakery_watcher_rules_system(): array
                         'median_secs' => bakery_watcher_system_secs($r['p50']),
                         'best_secs' => bakery_watcher_system_secs($best),
                         'ratio' => number_format((int)$r['p50'] / $best, 1),
-                        'weak_signal' => bakery_watcher_pct(((int)$r['pct_slow_network']) / 100),
+                        'weak_signal' => $share,
+                        'signal_opens' => $knownN,
+                        'signal_en' => $signalEn,
+                        'signal_es' => $signalEs,
                     ],
                     'severity' => 1,
+                    'entities' => ['user' => (int)$r['user_id']],
                     'score' => (int)$r['cnt'] * ((int)$r['p50'] - $best) / 1000,
                 ];
             },
@@ -813,8 +1003,11 @@ function bakery_watcher_rules_system(): array
             'kind' => 'improvement',
             'cadence' => 'weekly',
             'severity' => 1,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Counts staff only: a store opening its portal early no longer counts as staff waiting.',
+            'evidence' => 'opportunity',
+            'window' => 'anytime',
             'requires' => ['request_log', 'users', 'operational_events'],
             'sql' => "WITH firsts AS (
                     SELECT DATE(r.occurred_at) AS d,
@@ -822,7 +1015,7 @@ function bakery_watcher_rules_system(): array
                     FROM request_log r
                     JOIN users u ON u.id = r.user_id AND u.is_bot = 0
                     WHERE r.occurred_at >= TIMESTAMP(:d14ago) AND r.occurred_at < TIMESTAMP(:today)
-                      AND TIME(r.occurred_at) >= '03:00:00'
+                      AND TIME(r.occurred_at) >= '03:00:00' AND r.actor = 'human' AND r.role <> 'customer'
                     GROUP BY DATE(r.occurred_at)),
                 builds AS (
                     SELECT e.operational_date AS d, MIN(e.occurred_at) AS built_at
@@ -832,7 +1025,9 @@ function bakery_watcher_rules_system(): array
                     GROUP BY e.operational_date),
                 waits AS (
                     SELECT f.d, f.first_other, b.built_at, TIMESTAMPDIFF(MINUTE, f.first_other, b.built_at) AS wait_min,
-                           (SELECT r2.role FROM request_log r2 WHERE r2.occurred_at = f.first_other AND r2.user_id IS NOT NULL LIMIT 1) AS first_role
+                           (SELECT MIN(r2.role) FROM request_log r2
+                             WHERE r2.occurred_at = f.first_other AND r2.user_id IS NOT NULL AND r2.actor = 'human'
+                               AND r2.role NOT IN ($beaconIn) AND r2.role NOT IN ('', 'customer')) AS first_role
                     FROM firsts f JOIN builds b ON b.d = f.d
                     WHERE f.first_other IS NOT NULL AND TIMESTAMPDIFF(MINUTE, f.first_other, b.built_at) >= 60)
                 SELECT COUNT(*) AS days, ROUND(AVG(wait_min)) AS avg_wait_min, MAX(wait_min) AS max_wait_min,
@@ -867,22 +1062,28 @@ function bakery_watcher_rules_system(): array
             'kind' => 'question',
             'cadence' => 'weekly',
             'severity' => 1,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'The busiest person and their count now come from the same row, so a tie cannot pair one name with another count.',
+            'evidence' => 'question',
+            'window' => 'anytime',
             'requires' => ['manager_exception_work', 'request_log', 'users'],
-            'sql' => "SELECT
-                    (SELECT COUNT(*) FROM manager_exception_work w) AS work_touched,
-                    COUNT(*) AS bell_loads,
-                    COUNT(DISTINCT b.user_id) AS bell_people,
-                    (SELECT x.display_name FROM request_log r2 JOIN users x ON x.id = r2.user_id AND x.is_bot = 0
-                      WHERE r2.page = 'staff_alerts_api' AND r2.occurred_at >= NOW() - INTERVAL 30 DAY
-                      GROUP BY r2.user_id, x.display_name ORDER BY COUNT(*) DESC LIMIT 1) AS top_name,
-                    (SELECT COUNT(*) FROM request_log r3 JOIN users y ON y.id = r3.user_id AND y.is_bot = 0
-                      WHERE r3.page = 'staff_alerts_api' AND r3.occurred_at >= NOW() - INTERVAL 30 DAY
-                      GROUP BY r3.user_id ORDER BY COUNT(*) DESC LIMIT 1) AS top_loads
-                FROM request_log b
-                JOIN users u ON u.id = b.user_id AND u.is_bot = 0
-                WHERE b.page = 'staff_alerts_api' AND b.occurred_at >= NOW() - INTERVAL 30 DAY",
+            'sql' => "WITH per AS (
+                    SELECT b.user_id, COUNT(*) AS n
+                    FROM request_log b
+                    JOIN users u ON u.id = b.user_id AND u.is_bot = 0
+                    WHERE b.page = 'staff_alerts_api' AND b.occurred_at >= NOW() - INTERVAL 30 DAY
+                    GROUP BY b.user_id),
+                ranked AS (
+                    SELECT per.user_id, per.n, ROW_NUMBER() OVER (ORDER BY per.n DESC, per.user_id) AS rn
+                    FROM per),
+                tot AS (
+                    SELECT COALESCE(SUM(per.n), 0) AS bell_loads, COUNT(*) AS bell_people FROM per)
+                SELECT (SELECT COUNT(*) FROM manager_exception_work w) AS work_touched,
+                       tot.bell_loads, tot.bell_people, x.display_name AS top_name, t.n AS top_loads, t.user_id AS top_user_id
+                FROM tot
+                LEFT JOIN ranked t ON t.rn = 1
+                LEFT JOIN users x ON x.id = t.user_id",
             'hit' => static function (array $r, array $ctx): ?array {
                 $loads = (int)$r['bell_loads'];
                 if ((int)$r['work_touched'] > 0 || $loads < 50) {
@@ -910,6 +1111,9 @@ function bakery_watcher_rules_system(): array
             'severity' => 2,
             'version' => 1,
             'since' => '2026-12-25',
+            'evidence' => 'question',
+            'window' => 'this_week',
+            'group' => 'late_changes',
             'requires' => ['users', 'request_log', 'operational_events', 'field_audit', 'customers', 'roles'],
             'limit' => 4,
             'sql' => "SELECT u.id AS user_id, u.display_name, ro.name AS role_name,
@@ -959,6 +1163,7 @@ function bakery_watcher_rules_system(): array
                         'last_day' => (string)($r['last_day'] ?? $ctx['params']['today']),
                     ],
                     'severity' => $storeDays > 0 ? 2 : 1,
+                    'entities' => ['user' => (int)$r['user_id']],
                     'link' => 'operational_timeline.php?user_id=' . (int)$r['user_id'] . '&date_from=' . $ctx['params']['d14ago']
                         . '&date_until=' . $ctx['params']['today'],
                     'score' => $storeDays * 10 + $fields,
@@ -973,6 +1178,8 @@ function bakery_watcher_rules_system(): array
             'severity' => 1,
             'version' => 1,
             'since' => '2026-12-25',
+            'evidence' => 'verified',
+            'window' => 'anytime',
             'requires' => ['request_log', 'users'],
             'limit' => 4,
             'sql' => "SELECT g.*, u.display_name,
@@ -1003,6 +1210,7 @@ function bakery_watcher_rules_system(): array
                         'last_day' => (string)$r['last_day'],
                     ],
                     'severity' => 1,
+                    'entities' => ['user' => (int)$r['user_id']],
                     'link' => 'users.php',
                     'score' => (int)$r['n'],
                 ];
@@ -1014,37 +1222,42 @@ function bakery_watcher_rules_system(): array
             'kind' => 'improvement',
             'cadence' => 'daily',
             'severity' => 1,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'Runs that found no source data count as runs (a routine with only those is reported as finding nothing to check, not as not running); no journal at all keeps the notes.',
+            'evidence' => 'verified',
+            'window' => 'this_week',
             'requires' => ['watcher_rule_state', 'watcher_journal'],
             'limit' => 8,
             'run' => static function (PDO $db, array $ctx) use ($watcherHealthHit): array {
                 // 'checked' journal lines are pruned after 14 days, so look back 14.
+                // Only the columns of schema 140 are read, so this works before and after later Watcher updates.
                 $rows = $db->query(
                     "SELECT j.rule_id,
                             SUM(j.outcome IN ('checked', 'error')) AS runs,
                             SUM(j.outcome = 'error') AS errors,
+                            SUM(j.outcome = 'nodata') AS nodata,
                             SUM(j.outcome = 'skipped') AS skipped,
                             ROUND(AVG(CASE WHEN j.outcome IN ('checked', 'error') THEN j.ms END)) AS avg_ms,
                             MAX(j.occurred_at) AS last_run
                      FROM watcher_journal j
                      WHERE j.occurred_at >= NOW() - INTERVAL 14 DAY
-                       AND j.outcome IN ('checked', 'error', 'skipped')
+                       AND j.outcome IN ('checked', 'error', 'nodata', 'skipped')
                      GROUP BY j.rule_id"
                 )->fetchAll(PDO::FETCH_ASSOC);
+                // Did the Watcher run at all lately? If not, every rule would look idle: keep the notes as they are.
+                if ($rows === []) {
+                    throw new RuntimeException(BAKERY_WATCHER_SYSTEM_NODATA . 'no Watcher routine recorded a check in 14 days');
+                }
                 $byRule = [];
                 foreach ($rows as $row) {
                     $byRule[(string)$row['rule_id']] = $row;
                 }
                 $muted = [];
-                $firstRun = [];
-                foreach ($db->query('SELECT rule_id, muted, runs, last_error FROM watcher_rule_state')->fetchAll(PDO::FETCH_ASSOC) as $s) {
-                    $muted[(string)$s['rule_id']] = (int)$s['muted'] > 0;
-                    $firstRun[(string)$s['rule_id']] = (int)$s['runs'];
-                }
-                // Did the Watcher run at all lately? If not, every rule looks idle: say nothing.
-                if ($byRule === []) {
-                    return [];
+                $hasState = [];
+                foreach ($db->query('SELECT rule_id, muted FROM watcher_rule_state')->fetchAll(PDO::FETCH_ASSOC) as $st) {
+                    $muted[(string)$st['rule_id']] = (int)$st['muted'] > 0;
+                    $hasState[(string)$st['rule_id']] = true;
                 }
                 $hits = [];
                 foreach (bakery_watcher_rules() as $id => $rule) {
@@ -1053,17 +1266,23 @@ function bakery_watcher_rules_system(): array
                     }
                     $j = $byRule[$id] ?? null;
                     $budget = (int)($rule['budget_ms'] ?? ($rule['cadence'] === 'live' ? 100 : 200));
+                    $runs = (int)($j['runs'] ?? 0);
+                    $errors = (int)($j['errors'] ?? 0);
+                    $nodata = (int)($j['nodata'] ?? 0);
                     $verdict = null;
                     if ($j === null) {
                         // A brand-new rule has had no chance yet; a weekly one may be between runs.
-                        $verdict = isset($firstRun[$id]) ? 'not_running' : null;
-                    } elseif ((int)$j['runs'] === 0 && (int)$j['skipped'] > 0) {
+                        $verdict = isset($hasState[$id]) ? 'not_running' : null;
+                    } elseif ($runs === 0 && $nodata === 0 && (int)$j['skipped'] > 0) {
                         $verdict = 'blocked';
-                    } elseif (((int)$j['errors'] >= 3 && (int)$j['errors'] * 20 >= (int)$j['runs'])
-                        || ((int)$j['errors'] > 0 && (int)$j['errors'] === (int)$j['runs'])) {
+                    } elseif ($runs === 0 && $nodata >= 3) {
+                        // Every run in 14 days found its source empty: the routine is blind, not quiet.
+                        $verdict = 'no_data';
+                    } elseif (($errors >= 3 && $errors * 20 >= $runs + $nodata)
+                        || ($errors > 0 && $errors === $runs + $nodata)) {
                         // Three or more errors and at least 1 check in 20, or every check failed.
                         $verdict = 'erroring';
-                    } elseif ((int)$j['runs'] >= 3 && (int)$j['avg_ms'] > $budget) {
+                    } elseif ($runs >= 3 && (int)$j['avg_ms'] > $budget) {
                         $verdict = 'slow';
                     }
                     if ($verdict === null) {
@@ -1072,8 +1291,8 @@ function bakery_watcher_rules_system(): array
                     $hit = $watcherHealthHit([
                         'rule_id' => $id,
                         'verdict' => $verdict,
-                        'runs' => (int)($j['runs'] ?? 0),
-                        'errors' => (int)($j['errors'] ?? 0),
+                        'runs' => $runs + $nodata,
+                        'errors' => $errors,
                         'avg_ms' => (int)($j['avg_ms'] ?? 0),
                         'budget_ms' => $budget,
                     ], $ctx);
@@ -1086,4 +1305,14 @@ function bakery_watcher_rules_system(): array
             'hit' => $watcherHealthHit,
         ],
     ];
+
+    // Routines that must keep their notes when their source recorded nothing.
+    $rules['system_overnight_build_today']['run'] = bakery_watcher_system_runner(
+        $rules['system_overnight_build_today']['sql'], $rules['system_overnight_build_today']['hit'],
+        'no successful order build recorded in 14 days');
+    $rules['system_screen_dropped']['run'] = bakery_watcher_system_runner(
+        $rules['system_screen_dropped']['sql'], $rules['system_screen_dropped']['hit'],
+        'no staff page opens recorded 4 to 8 weeks ago or in the last 7 days', $rules['system_screen_dropped']['source_sql']);
+
+    return $rules;
 }

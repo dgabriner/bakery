@@ -58,13 +58,33 @@ if (!bakery_watcher_ready($db)) {
     }
 }
 $assert(bakery_watcher_ready($db), 'watcher tables exist (schema 140)');
+if (!bakery_watcher_has_memory($db)) {
+    // Schema 141 (watcher memory) on a disposable database built before it.
+    $sql141 = (string)file_get_contents($root . '/database/schema/141_watcher_memory.sql');
+    foreach (array_filter(array_map('trim', preg_split('/;\s*\n/', preg_replace('/^--.*$/m', '', $sql141)))) as $statement) {
+        try {
+            $db->exec($statement);
+        } catch (PDOException $e) {
+            // A column left by an earlier partial run.
+            if (stripos($e->getMessage(), 'Duplicate') === false) {
+                throw $e;
+            }
+        }
+    }
+    bakery_watcher_memory_forget();
+}
+$assert(bakery_watcher_has_memory($db), 'watcher memory exists (schema 141)');
+$schema141 = (string)file_get_contents($root . '/database/schema/141_watcher_memory.sql');
+$assert(!preg_match('/ADD\s+(COLUMN|INDEX|KEY)\s+IF\s+NOT\s+EXISTS/i', $schema141)
+    && !preg_match('/IF\s+NOT\s+EXISTS\s+`?\w+`?\s+(INT|BIGINT|VARCHAR|TEXT|TINYINT|SMALLINT|TIMESTAMP|DATE)/i', $schema141),
+    'schema 141 uses no MariaDB-only DDL');
 $schemaSql = (string)file_get_contents($root . '/database/schema/140_bakery_watcher.sql');
 $assert(!preg_match('/IF\s+NOT\s+EXISTS\s+`?\w+`?\s+(INT|BIGINT|VARCHAR|TEXT|TINYINT|SMALLINT|TIMESTAMP|DATE)/i', $schemaSql)
     && !preg_match('/ADD\s+(COLUMN|INDEX|KEY)\s+IF\s+NOT\s+EXISTS/i', $schemaSql),
     'schema 140 uses no MariaDB-only DDL');
 
 $reset = static function () use ($db): void {
-    foreach (['watcher_journal', 'watcher_runs', 'watcher_notes', 'watcher_rule_state'] as $t) {
+    foreach (['watcher_journal', 'watcher_runs', 'watcher_notes', 'watcher_rule_state', 'watcher_feedback', 'watcher_knowledge', 'watcher_user_state'] as $t) {
         $db->exec("DELETE FROM $t");
     }
 };
@@ -187,10 +207,29 @@ $assert_eq('We bake extra on Fridays', (string)$db->query("SELECT answer_text FR
 $assert(!bakery_watcher_note_action($db, $id1, 'delete_everything', 1), 'an unknown action is refused');
 $assert(!bakery_watcher_note_action($db, 999999999, 'done', 1), 'an unknown note is refused');
 
-// Auto-quiet from votes.
+// Auto-quiet from votes. Schema 141: only administrators' "wrong" votes count.
+$voteIds = [];
 for ($i = 0; $i < BAKERY_WATCHER_AUTO_MUTE_NOT_USEFUL; $i++) {
     $db->exec("INSERT INTO watcher_notes (rule_id, subject_key, domain, kind, status, feedback, feedback_at, last_seen_at)
-               VALUES ('test_limit', 'vote:$i', 'delivery', 'idea', 'dismissed', 'not_useful', NOW(), NOW())");
+               VALUES ('test_limit', 'vote:$i', 'delivery', 'idea', 'open', NULL, NULL, NOW())");
+    $voteIds[] = (int)$db->lastInsertId();
+}
+foreach ($voteIds as $vid) {
+    bakery_watcher_note_act($db, $vid, 'not_useful', 7, ['reason' => 'wrong'], 'manager');
+}
+bakery_watcher_tick($db, 'cli', ['only' => ['test_sql']]);
+$assert_eq(0, (int)$db->query("SELECT COALESCE(MAX(muted), 0) FROM watcher_rule_state WHERE rule_id = 'test_limit'")->fetchColumn(),
+    'five managers\' "wrong" votes do not quiet a routine for the owner');
+$db->exec("DELETE FROM watcher_feedback WHERE rule_id = 'test_limit'");
+foreach ($voteIds as $vid) {
+    $db->exec("UPDATE watcher_notes SET status = 'open' WHERE id = $vid");
+    bakery_watcher_note_act($db, $vid, 'not_useful', 1, ['reason' => 'known'], 'administrator');
+}
+bakery_watcher_tick($db, 'cli', ['only' => ['test_sql']]);
+$assert_eq(0, (int)$db->query("SELECT COALESCE(MAX(muted), 0) FROM watcher_rule_state WHERE rule_id = 'test_limit'")->fetchColumn(),
+    '"already known" votes do not quiet a routine: the finding was right');
+foreach ($voteIds as $vid) {
+    bakery_watcher_note_act($db, $vid, 'not_useful', 1, ['reason' => 'wrong'], 'administrator');
 }
 bakery_watcher_tick($db, 'cli', ['only' => ['test_sql']]);
 $assert_eq(2, (int)$db->query("SELECT muted FROM watcher_rule_state WHERE rule_id = 'test_limit'")->fetchColumn(),
@@ -380,6 +419,11 @@ foreach ($definitions as $id => $rule) {
                 "$id: every placeholder in its text is filled ({$hit['subject']})");
         }
     } catch (Throwable $e) {
+        if (stripos($e->getMessage(), BAKERY_WATCHER_NODATA_PREFIX) === 0) {
+            // An empty disposable database: the routine says so instead of clearing its notes.
+            $assert(true, "$id: reports no source data on an empty database");
+            continue;
+        }
         $assert(false, "$id: runs on bakerysf_test — " . $e->getMessage());
     }
 }
@@ -389,11 +433,13 @@ $page = (string)file_get_contents($root . '/watcher.php');
 $assert(strpos($page, 'bakery_require_role(bakery_watcher_roles())') !== false, 'the page is limited to the Watcher roles');
 $assert(strpos($page, 'bakery_require_csrf()') !== false, 'every POST checks CSRF');
 $assert_eq(['administrator', 'manager'], bakery_watcher_roles(), 'administrators and managers see the Watcher');
-$engine = (string)file_get_contents($root . '/includes/bakery_watcher.php');
+$engine = (string)file_get_contents($root . '/includes/bakery_watcher.php')
+    . (string)file_get_contents($root . '/includes/bakery_watcher_memory.php');
 // SQL keywords are upper case in this code; prose says "update" in lower case.
 preg_match_all('/\b(?:INSERT\s+INTO|(?<!KEY )UPDATE|DELETE\s+FROM)\s+([a-z_]+)/', $engine . $page, $m);
 $targets = array_values(array_unique(array_map('strtolower', $m[1])));
-$assert(array_diff($targets, ['watcher_notes', 'watcher_rule_state', 'watcher_runs', 'watcher_journal']) === [],
+$assert(array_diff($targets, ['watcher_notes', 'watcher_rule_state', 'watcher_runs', 'watcher_journal',
+    'watcher_feedback', 'watcher_knowledge', 'watcher_user_state']) === [],
     'the Watcher writes only its own tables (' . implode(', ', $targets) . ')');
 
 echo "\n$pass passed, $fail failed\n";

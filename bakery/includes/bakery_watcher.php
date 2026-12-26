@@ -43,7 +43,18 @@ const BAKERY_WATCHER_WEB_BUDGET_MS = 1500;
 const BAKERY_WATCHER_DEFAULT_LIMIT = 12;
 /** Owner feedback that quiets a rule: this many "not useful" with none useful. */
 const BAKERY_WATCHER_AUTO_MUTE_NOT_USEFUL = 5;
-const BAKERY_WATCHER_STATUSES = ['open', 'done', 'dismissed', 'snoozed', 'cleared'];
+/**
+ * open, snoozed: visible work. done: a person said it is handled (the Watcher
+ * still checks, and records when the condition is really gone). dismissed:
+ * not useful. cleared: the condition went away. held: still true, but past
+ * the routine's limit, so it waits out of sight without being called
+ * resolved. explained: an owner explanation the Watcher was taught covers it.
+ */
+const BAKERY_WATCHER_STATUSES = ['open', 'done', 'dismissed', 'snoozed', 'cleared', 'held', 'explained'];
+/** A rule that throws an exception starting with this found no source data: it keeps its notes. */
+const BAKERY_WATCHER_NODATA_PREFIX = 'no source data';
+
+require_once __DIR__ . '/bakery_watcher_memory.php';
 
 function bakery_watcher_ready(PDO $db): bool
 {
@@ -159,6 +170,13 @@ function bakery_watcher_normalize_rule(string $id, array $rule): array
     $rule['version'] = max(1, (int)($rule['version'] ?? 1));
     $rule['requires'] = array_values((array)($rule['requires'] ?? []));
     $rule['limit'] = max(1, (int)($rule['limit'] ?? BAKERY_WATCHER_DEFAULT_LIMIT));
+    $defaultEvidence = ['activity' => 'context', 'question' => 'question', 'idea' => 'opportunity',
+        'improvement' => 'opportunity', 'tip' => 'context'][$rule['kind']] ?? '';
+    $rule['evidence'] = in_array($rule['evidence'] ?? '', BAKERY_WATCHER_EVIDENCE, true) ? $rule['evidence'] : $defaultEvidence;
+    $rule['window'] = in_array($rule['window'] ?? '', BAKERY_WATCHER_WINDOWS, true)
+        ? $rule['window'] : ($rule['kind'] === 'activity' ? 'now' : 'anytime');
+    $rule['protected'] = !empty($rule['protected']);
+    $rule['group'] = in_array($rule['group'] ?? '', BAKERY_WATCHER_GROUPS, true) ? (string)$rule['group'] : '';
     return $rule;
 }
 
@@ -257,12 +275,19 @@ function bakery_watcher_run_rule(PDO $db, array $rule, array $ctx): array
             error_log('bakery watcher rule ' . ($rule['id'] ?? '?') . ': link refused');
             $link = '';
         }
+        $actBy = isset($hit['act_by']) ? substr(trim((string)$hit['act_by']), 0, 10) : '';
+        $evidence = (string)($hit['evidence'] ?? '');
         $hits[bakery_watcher_subject_key($subject)] = [
             'subject' => $subject,
             'params' => $params,
             'severity' => max(1, min(3, (int)($hit['severity'] ?? $rule['severity']))),
             'link' => $link === '' ? null : bakery_watcher_cut($link, 255),
             'score' => (float)($hit['score'] ?? 0),
+            'amount' => isset($hit['amount']) && is_numeric($hit['amount']) ? round((float)$hit['amount'], 2) : null,
+            'pieces' => isset($hit['pieces']) && is_numeric($hit['pieces']) ? (int)$hit['pieces'] : null,
+            'act_by' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $actBy) ? $actBy : null,
+            'evidence' => in_array($evidence, BAKERY_WATCHER_EVIDENCE, true) ? $evidence : (string)($rule['evidence'] ?? ''),
+            'entities' => is_array($hit['entities'] ?? null) ? bakery_watcher_entities_string($hit['entities']) : null,
         ];
     }
     return array_values($hits);
@@ -526,11 +551,24 @@ function bakery_watcher_tick_locked(PDO $db, string $trigger, array $options, ar
     }
     arsort($due);
 
-    $db->prepare('INSERT INTO watcher_runs (trigger_kind) VALUES (?)')->execute([substr($trigger, 0, 12)]);
+    $memory = bakery_watcher_has_memory($db);
+    if ($memory) {
+        // A pass that never finished (a timeout or a fatal error) is marked, so
+        // the health panel can say so instead of showing it as still running.
+        $db->exec("UPDATE watcher_runs SET status = 'stopped'
+                   WHERE finished_at IS NULL AND status IS NULL AND started_at < NOW() - INTERVAL 10 MINUTE");
+        $db->prepare('INSERT INTO watcher_runs (trigger_kind, rules_due) VALUES (?, ?)')
+            ->execute([substr($trigger, 0, 12), count($due)]);
+    } else {
+        $db->prepare('INSERT INTO watcher_runs (trigger_kind) VALUES (?)')->execute([substr($trigger, 0, 12)]);
+    }
     $runId = (int)$db->lastInsertId();
     $summary['ran'] = true;
     $summary['run_id'] = $runId;
+    $summary['nodata'] = 0;
     $summary['cleared'] += bakery_watcher_retire_removed_rules($db, $runId, array_keys($rules));
+    $knowledge = $memory ? bakery_watcher_load_knowledge($db, 'confirmed') : [];
+    $ctx['knowledge'] = $knowledge;
 
     foreach (array_keys($due) as $id) {
         if ($budgetMs > 0 && (microtime(true) - $start) * 1000 > $budgetMs) {
@@ -559,10 +597,10 @@ function bakery_watcher_tick_locked(PDO $db, string $trigger, array $options, ar
         try {
             $hits = bakery_watcher_run_rule($db, $rule, $ctx);
             $ms = (int)round((microtime(true) - $t0) * 1000);
-            $changes = bakery_watcher_apply_hits($db, $runId, $rule, $hits);
+            $changes = bakery_watcher_apply_hits($db, $runId, $rule, $hits, $knowledge);
             bakery_watcher_journal($db, $runId, $id, 'checked', count($hits), $ms, null,
                 bakery_watcher_check_detail(count($hits), $changes));
-            bakery_watcher_save_state($db, $rule, $ms, count($hits), null);
+            bakery_watcher_save_state($db, $rule, $ms, count($hits), null, $changes['shown'] ?? null);
             $summary['new'] += $changes['new'];
             $summary['changed'] += $changes['changed'];
             $summary['reopened'] += $changes['reopened'];
@@ -571,21 +609,34 @@ function bakery_watcher_tick_locked(PDO $db, string $trigger, array $options, ar
         } catch (Throwable $e) {
             $ms = (int)round((microtime(true) - $t0) * 1000);
             $message = bakery_watcher_cut((string)preg_replace('/\s+/', ' ', $e->getMessage()), 240);
-            error_log('bakery watcher rule ' . $id . ': ' . $e->getMessage());
+            // A routine whose source had no data keeps its notes: an empty
+            // source is not the same as "the problem went away".
+            $nodata = stripos($message, BAKERY_WATCHER_NODATA_PREFIX) === 0;
+            if (!$nodata) {
+                error_log('bakery watcher rule ' . $id . ': ' . $e->getMessage());
+            }
             try {
-                bakery_watcher_journal($db, $runId, $id, 'error', 0, $ms, null, $message);
-                bakery_watcher_save_state($db, $rule, $ms, 0, $message);
+                bakery_watcher_journal($db, $runId, $id, $nodata ? 'nodata' : 'error', 0, $ms, null, $message);
+                bakery_watcher_save_state($db, $rule, $ms, 0, $nodata ? null : $message, null, $nodata ? $message : null);
             } catch (Throwable $logError) {
                 error_log('bakery watcher journal: ' . $logError->getMessage());
             }
-            $summary['errors']++;
+            if ($nodata) {
+                $summary['nodata']++;
+                $summary['rules_run']++;
+            } else {
+                $summary['errors']++;
+            }
         }
     }
 
     $summary['ms'] = (int)round((microtime(true) - $start) * 1000);
+    $status = $summary['errors'] > 0 ? 'errors' : ($summary['rules_skipped'] > 0 ? 'partial' : 'complete');
+    $summary['status'] = $status;
     $db->prepare(
         'UPDATE watcher_runs SET finished_at = NOW(), rules_run = ?, rules_skipped = ?, notes_new = ?,
-            notes_changed = ?, notes_reopened = ?, notes_cleared = ?, errors = ?, total_ms = ? WHERE id = ?'
+            notes_changed = ?, notes_reopened = ?, notes_cleared = ?, errors = ?, total_ms = ?'
+            . ($memory ? ', status = ' . $db->quote($status) : '') . ' WHERE id = ?'
     )->execute([$summary['rules_run'], $summary['rules_skipped'], $summary['new'], $summary['changed'],
         $summary['reopened'], $summary['cleared'], $summary['errors'], $summary['ms'], $runId]);
 
@@ -607,59 +658,127 @@ function bakery_watcher_check_detail(int $hits, array $changes): string
     return $parts === [] ? ($hits > 0 ? 'unchanged' : 'nothing found') : implode(', ', $parts);
 }
 
-function bakery_watcher_journal(PDO $db, int $runId, string $ruleId, string $outcome, int $hits, int $ms, ?int $noteId, ?string $detail): void
+function bakery_watcher_journal(PDO $db, int $runId, string $ruleId, string $outcome, int $hits, int $ms, ?int $noteId,
+    ?string $detail, array $snapshot = []): void
 {
+    $detail = $detail === null ? null : bakery_watcher_cut($detail, 255);
+    if ($snapshot !== [] && bakery_watcher_has_memory($db)) {
+        // What the note said at this moment, so history never shows today's numbers for an old event.
+        $db->prepare(
+            'INSERT INTO watcher_journal (run_id, rule_id, outcome, hits, ms, note_id, detail, params_json, prev_params_json,
+                severity, rule_version, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([$runId, substr($ruleId, 0, 64), substr($outcome, 0, 10), $hits, $ms, $noteId, $detail,
+            $snapshot['params_json'] ?? null, $snapshot['prev_params_json'] ?? null,
+            isset($snapshot['severity']) ? (int)$snapshot['severity'] : null,
+            isset($snapshot['rule_version']) ? (int)$snapshot['rule_version'] : null,
+            isset($snapshot['user_id']) && (int)$snapshot['user_id'] > 0 ? (int)$snapshot['user_id'] : null]);
+        return;
+    }
     $db->prepare(
         'INSERT INTO watcher_journal (run_id, rule_id, outcome, hits, ms, note_id, detail) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    )->execute([$runId, substr($ruleId, 0, 64), substr($outcome, 0, 10), $hits, $ms, $noteId,
-        $detail === null ? null : bakery_watcher_cut($detail, 255)]);
+    )->execute([$runId, substr($ruleId, 0, 64), substr($outcome, 0, 10), $hits, $ms, $noteId, $detail]);
 }
 
-function bakery_watcher_save_state(PDO $db, array $rule, int $ms, int $hits, ?string $error): void
+/**
+ * Record one check. $error is a real failure; $nodata means the source had
+ * nothing to read (not counted as an error, notes kept). $shown is how many
+ * findings stayed visible after the routine's limit.
+ */
+function bakery_watcher_save_state(PDO $db, array $rule, int $ms, int $hits, ?string $error, ?int $shown = null,
+    ?string $nodata = null): void
 {
     $fired = $hits > 0 ? 1 : 0;
     $errored = $error !== null && strpos($error, 'missing table') !== 0 ? 1 : 0;
+    $memory = bakery_watcher_has_memory($db);
+    $extra = $memory ? ', last_shown = ?, last_nodata = ?, last_ok_at = IF(? IS NULL AND ? IS NULL, NOW(), last_ok_at)' : '';
+    $args = [$rule['version'], $ms, $hits, $error, $fired, $errored];
+    if ($memory) {
+        array_push($args, $shown, $nodata, $error, $nodata);
+    }
+    $args[] = $rule['id'];
     $update = $db->prepare(
         'UPDATE watcher_rule_state SET rule_version = ?, last_run_at = NOW(), last_ms = ?, last_hits = ?,
-            last_error = ?, runs = runs + 1, fires = fires + ?, errors = errors + ? WHERE rule_id = ?'
+            last_error = ?, runs = runs + 1, fires = fires + ?, errors = errors + ?' . $extra . ' WHERE rule_id = ?'
     );
-    $update->execute([$rule['version'], $ms, $hits, $error, $fired, $errored, $rule['id']]);
+    $update->execute($args);
     if ($update->rowCount() === 0) {
         try {
-            $db->prepare(
-                'INSERT INTO watcher_rule_state (rule_id, rule_version, last_run_at, last_ms, last_hits, last_error, runs, fires, errors)
-                 VALUES (?, ?, NOW(), ?, ?, ?, 1, ?, ?)'
-            )->execute([$rule['id'], $rule['version'], $ms, $hits, $error, $fired, $errored]);
+            if ($memory) {
+                $db->prepare(
+                    'INSERT INTO watcher_rule_state (rule_id, rule_version, last_run_at, last_ms, last_hits, last_error, runs, fires,
+                        errors, last_shown, last_nodata, last_ok_at)
+                     VALUES (?, ?, NOW(), ?, ?, ?, 1, ?, ?, ?, ?, IF(? IS NULL AND ? IS NULL, NOW(), NULL))'
+                )->execute([$rule['id'], $rule['version'], $ms, $hits, $error, $fired, $errored, $shown, $nodata, $error, $nodata]);
+            } else {
+                $db->prepare(
+                    'INSERT INTO watcher_rule_state (rule_id, rule_version, last_run_at, last_ms, last_hits, last_error, runs, fires, errors)
+                     VALUES (?, ?, NOW(), ?, ?, ?, 1, ?, ?)'
+                )->execute([$rule['id'], $rule['version'], $ms, $hits, $error, $fired, $errored]);
+            }
         } catch (PDOException $e) {
-            // A row with the same values already exists (rowCount 0 on no change).
+            // Another pass wrote the row first.
         }
     }
 }
 
 /**
+ * Which way a finding moved: up (more serious, more money or more pieces),
+ * down, or same (other numbers or names moved).
+ *
+ * @param array<string, mixed> $note existing row
+ * @param array<string, mixed> $hit
+ */
+function bakery_watcher_direction(array $note, array $hit): string
+{
+    $pairs = [[(int)$note['severity'], (int)$hit['severity']]];
+    if (array_key_exists('amount', $note) && $note['amount'] !== null && $hit['amount'] !== null) {
+        $pairs[] = [(float)$note['amount'], (float)$hit['amount']];
+    }
+    if (array_key_exists('pieces', $note) && $note['pieces'] !== null && $hit['pieces'] !== null) {
+        $pairs[] = [(int)$note['pieces'], (int)$hit['pieces']];
+    }
+    foreach ($pairs as [$old, $new]) {
+        if ($new > $old) {
+            return 'up';
+        }
+        if ($new < $old) {
+            return 'down';
+        }
+    }
+    return 'same';
+}
+
+/**
  * Merge one rule's hits into its notes. Returns counts of new, changed,
- * reopened and cleared notes.
+ * reopened and cleared notes, and how many stayed visible.
  *
  * - At most $rule['limit'] notes are visible (open or snoozed) per rule.
  *   Notes already visible keep their place while their condition lasts, so
  *   the list does not churn when scores wobble; new subjects fill free
- *   places, most severe and highest score first. A visible note pushed below
- *   the limit by more severe ones is cleared ("below limit").
- * - Done and dismissed notes never take a place.
+ *   places, most severe and highest score first. A visible note pushed past
+ *   the limit by more severe ones is "held": still true, out of sight, never
+ *   called resolved. It returns quietly when a place frees up.
+ * - Done and dismissed notes never take a place. When the condition of a
+ *   Done note goes away the Watcher records it (verified resolved); if it
+ *   comes back the note reopens.
  * - A snooze holds until its date even if the condition blinks off.
+ * - Owner knowledge ($knowledge, confirmed rows): a covered finding becomes
+ *   "explained" (protected routines are only annotated). It comes back when
+ *   the explanation ends, or when the finding gets more serious than it was
+ *   when the owner explained it.
  * - Every write is conditional on the status that was read, so an owner's
  *   click that lands during the pass is never overwritten.
+ * - The journal keeps each event's own numbers (schema 141).
  *
  * @param list<array<string, mixed>> $hits
+ * @param list<array<string, mixed>> $knowledge
  * @return array<string, int>
  */
-function bakery_watcher_apply_hits(PDO $db, int $runId, array $rule, array $hits): array
+function bakery_watcher_apply_hits(PDO $db, int $runId, array $rule, array $hits, array $knowledge = []): array
 {
-    $counts = ['new' => 0, 'changed' => 0, 'reopened' => 0, 'cleared' => 0];
-    $stmt = $db->prepare(
-        'SELECT id, subject_key, status, params_json, severity, cleared_at, snooze_until
-         FROM watcher_notes WHERE rule_id = ?'
-    );
+    $counts = ['new' => 0, 'changed' => 0, 'reopened' => 0, 'cleared' => 0, 'shown' => 0];
+    $memory = bakery_watcher_has_memory($db);
+    $stmt = $db->prepare('SELECT * FROM watcher_notes WHERE rule_id = ?');
     $stmt->execute([$rule['id']]);
     $existing = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -668,6 +787,17 @@ function bakery_watcher_apply_hits(PDO $db, int $runId, array $rule, array $hits
     $today = bakery_watcher_context()['params']['today'];
     $snoozeHolds = static function (array $note) use ($today): bool {
         return $note['snooze_until'] !== null && (string)$note['snooze_until'] > $today;
+    };
+    $isFeed = $rule['kind'] === 'activity';
+    $version = (int)$rule['version'];
+    $snap = static function (array $hit, string $json, ?string $prev = null) use ($version): array {
+        return ['params_json' => $json, 'prev_params_json' => $prev, 'severity' => $hit['severity'], 'rule_version' => $version];
+    };
+    $explainer = static function (array $note) use ($knowledge, $rule, $today): ?array {
+        if ($knowledge === [] || $rule['kind'] === 'activity') {
+            return null;
+        }
+        return bakery_watcher_match_knowledge($knowledge, $note, $rule, $today);
     };
 
     // Rank: severity, then notes that are already visible, then score.
@@ -684,31 +814,51 @@ function bakery_watcher_apply_hits(PDO $db, int $runId, array $rule, array $hits
     foreach ($hits as $hit) {
         $subject = $hit['subject'];
         $key = bakery_watcher_subject_key($subject);
-        $json = json_encode($hit['params'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $json = (string)json_encode($hit['params'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $note = $existing[$key] ?? null;
+        $probe = ['subject_key' => $subject, 'entities' => $hit['entities'] ?? null, 'evidence' => $hit['evidence'] ?? null];
+        $k = $explainer($probe);
+        $explain = $k !== null && empty($rule['protected']) && !bakery_watcher_knowledge_contradicted($k, $hit);
         if ($note === null) {
-            if ($shown >= $rule['limit']) {
+            if (!$explain && $shown >= $rule['limit']) {
                 continue;
             }
             $present[$key] = true;
-            $shown++;
-            $db->prepare(
-                'INSERT INTO watcher_notes (rule_id, subject_key, domain, kind, severity, params_json, link, status,
-                    first_seen_at, last_seen_at, changed_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, \'open\', NOW(), NOW(), NOW())'
-            )->execute([$rule['id'], $subject, $rule['domain'], $rule['kind'], $hit['severity'], $json, $hit['link']]);
+            $status = $explain ? 'explained' : 'open';
+            if (!$explain) {
+                $shown++;
+            }
+            if ($memory) {
+                $db->prepare(
+                    'INSERT INTO watcher_notes (rule_id, subject_key, domain, kind, severity, params_json, link, status,
+                        first_seen_at, last_seen_at, changed_at, evidence, amount, pieces, act_by, entities, knowledge_id,
+                        cleared_reason, rule_version)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW(), ?, ?, ?, ?, ?, ?, ?, ?)'
+                )->execute([$rule['id'], $subject, $rule['domain'], $rule['kind'], $hit['severity'], $json, $hit['link'], $status,
+                    $hit['evidence'] !== '' ? $hit['evidence'] : null, $hit['amount'], $hit['pieces'], $hit['act_by'],
+                    $hit['entities'], $k !== null ? (int)$k['id'] : null, $explain ? 'explained' : null, $version]);
+            } else {
+                $db->prepare(
+                    'INSERT INTO watcher_notes (rule_id, subject_key, domain, kind, severity, params_json, link, status,
+                        first_seen_at, last_seen_at, changed_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, \'open\', NOW(), NOW(), NOW())'
+                )->execute([$rule['id'], $subject, $rule['domain'], $rule['kind'], $hit['severity'], $json, $hit['link']]);
+            }
             $noteId = (int)$db->lastInsertId();
             $counts['new']++;
-            bakery_watcher_journal($db, $runId, $rule['id'], 'new', 1, 0, $noteId, $subject);
+            bakery_watcher_journal($db, $runId, $rule['id'], $explain ? 'explained' : 'new', 1, 0, $noteId, $subject,
+                $snap($hit, $json));
             continue;
         }
         $noteId = (int)$note['id'];
         $status = (string)$note['status'];
         $newStatus = $status;
         $outcome = null;
-        if ($status === 'cleared') {
+        $detail = $subject;
+        if ($status === 'cleared' || $status === 'held') {
             $newStatus = $snoozeHolds($note) ? 'snoozed' : 'open';
-            $outcome = $newStatus === 'open' ? 'reopened' : null;
+            // A held note was true all along: it comes back without "reopened".
+            $outcome = $status === 'cleared' && $newStatus === 'open' ? 'reopened' : null;
         } elseif ($status === 'done' && $note['cleared_at'] !== null) {
             // The owner fixed it, it went away, and now it is back.
             $newStatus = 'open';
@@ -716,10 +866,18 @@ function bakery_watcher_apply_hits(PDO $db, int $runId, array $rule, array $hits
         } elseif ($status === 'snoozed' && !$snoozeHolds($note)) {
             $newStatus = 'open';
             $outcome = 'reopened';
+        } elseif ($status === 'explained' && !$explain) {
+            $newStatus = 'open';
+            $outcome = 'reopened';
+            $detail = $k !== null ? 'evidence changed since the explanation' : 'explanation ended';
+        }
+        if ($explain && in_array($newStatus, ['open', 'snoozed'], true)) {
+            $newStatus = 'explained';
+            $outcome = $status === 'explained' ? null : 'explained';
         }
         $visible = in_array($newStatus, ['open', 'snoozed'], true);
         if ($visible && $shown >= $rule['limit']) {
-            // Below the limit this pass: leave it out, so it clears below if open.
+            // Past the limit this pass: leave it out, so it is held below.
             continue;
         }
         $present[$key] = true;
@@ -727,19 +885,27 @@ function bakery_watcher_apply_hits(PDO $db, int $runId, array $rule, array $hits
             $shown++;
         }
         $changed = $json !== (string)$note['params_json'] || (int)$note['severity'] !== $hit['severity'];
-        if ($outcome === null && $changed && in_array($status, ['open', 'snoozed'], true)) {
+        $direction = $changed ? bakery_watcher_direction($note, $hit) : 'same';
+        if ($outcome === null && $changed && in_array($status, ['open', 'snoozed'], true) && !$isFeed) {
             $outcome = 'changed';
+            $detail = $direction;
         }
+        $reopened = $outcome === 'reopened' ? 1 : 0;
+        $memSet = $memory ? ', evidence = ?, amount = ?, pieces = ?, act_by = ?, entities = ?, rule_version = ?,
+            knowledge_id = ?, cleared_reason = ?, reopen_count = reopen_count + ?, rev = rev + ?' : '';
+        $memArgs = $memory ? [$hit['evidence'] !== '' ? $hit['evidence'] : null, $hit['amount'], $hit['pieces'], $hit['act_by'],
+            $hit['entities'], $version, $k !== null ? (int)$k['id'] : ($newStatus === 'explained' ? $note['knowledge_id'] : null),
+            $newStatus === 'explained' ? 'explained' : null, $reopened, $newStatus !== $status ? 1 : 0] : [];
         $update = $db->prepare(
             'UPDATE watcher_notes SET params_json = ?, severity = ?, link = ?, status = ?, last_seen_at = NOW(),
-                seen_count = seen_count + 1, cleared_at = IF(? IN (\'open\', \'snoozed\'), NULL, cleared_at),
-                changed_at = IF(?, NOW(), changed_at), domain = ?, kind = ?
+                seen_count = seen_count + 1, cleared_at = IF(? IN (\'open\', \'snoozed\', \'explained\'), NULL, cleared_at),
+                changed_at = IF(?, NOW(), changed_at), domain = ?, kind = ?' . $memSet . '
              WHERE id = ? AND status = ?'
         );
-        $update->execute([$json, $hit['severity'], $hit['link'], $newStatus, $newStatus,
-            $outcome !== null ? 1 : 0, $rule['domain'], $rule['kind'], $noteId, $status]);
+        $update->execute(array_merge([$json, $hit['severity'], $hit['link'], $newStatus, $newStatus,
+            ($outcome !== null || $newStatus !== $status) ? 1 : 0, $rule['domain'], $rule['kind']], $memArgs, [$noteId, $status]));
         if ($update->rowCount() === 0) {
-            // The owner changed this note during the pass: keep their status,
+            // A person changed this note during the pass: keep their status,
             // refresh only the numbers.
             $db->prepare(
                 'UPDATE watcher_notes SET params_json = ?, severity = ?, link = ?, last_seen_at = NOW(),
@@ -748,8 +914,11 @@ function bakery_watcher_apply_hits(PDO $db, int $runId, array $rule, array $hits
             continue;
         }
         if ($outcome !== null) {
-            $counts[$outcome]++;
-            bakery_watcher_journal($db, $runId, $rule['id'], $outcome, 1, 0, $noteId, $subject);
+            if (isset($counts[$outcome])) {
+                $counts[$outcome]++;
+            }
+            bakery_watcher_journal($db, $runId, $rule['id'], $outcome, 1, 0, $noteId, $detail,
+                $snap($hit, $json, $outcome === 'changed' ? (string)$note['params_json'] : null));
         }
     }
 
@@ -758,29 +927,51 @@ function bakery_watcher_apply_hits(PDO $db, int $runId, array $rule, array $hits
         $hitKeys[bakery_watcher_subject_key($hit['subject'])] = true;
     }
     foreach ($existing as $key => $note) {
-        if (isset($present[$key]) || $note['cleared_at'] !== null) {
+        if (isset($present[$key])) {
             continue;
         }
         $status = (string)$note['status'];
-        if ($status === 'cleared') {
+        $stillTrue = isset($hitKeys[$key]);
+        if ($status === 'cleared' || $status === 'dismissed' || ($status === 'held' && $stillTrue)) {
             continue;
         }
-        // A snooze that still holds stays snoozed; it only records that the
-        // condition went away.
-        $newStatus = ($status === 'open' || ($status === 'snoozed' && !$snoozeHolds($note))) ? 'cleared' : $status;
+        if ($note['cleared_at'] !== null && $status !== 'held') {
+            continue;
+        }
+        if ($stillTrue && $memory) {
+            // Still true but past the limit: held, not resolved.
+            if ($status !== 'open' && !($status === 'snoozed' && !$snoozeHolds($note))) {
+                continue;
+            }
+            $update = $db->prepare(
+                'UPDATE watcher_notes SET status = ?, last_seen_at = NOW()' . ($memory ? ', cleared_reason = \'overflow\'' : '')
+                . ' WHERE id = ? AND status = ?'
+            );
+            $update->execute([$memory ? 'held' : 'cleared', (int)$note['id'], $status]);
+            continue;
+        }
+        // The condition went away. A snooze that still holds stays snoozed and
+        // only records that; a Done note records that the Watcher saw it go.
+        $newStatus = in_array($status, ['open', 'held', 'explained'], true) || ($status === 'snoozed' && !$snoozeHolds($note))
+            ? 'cleared' : $status;
         $update = $db->prepare(
-            'UPDATE watcher_notes SET status = ?, cleared_at = NOW(), changed_at = NOW() WHERE id = ? AND status = ?'
+            'UPDATE watcher_notes SET status = ?, cleared_at = NOW(), changed_at = NOW()'
+            . ($memory ? ', cleared_reason = \'gone\'' : '') . ' WHERE id = ? AND status = ?'
         );
         $update->execute([$newStatus, (int)$note['id'], $status]);
         if ($update->rowCount() === 0) {
             continue;
         }
-        if ($newStatus === 'cleared') {
+        if ($newStatus === 'cleared' && $status !== 'held') {
             $counts['cleared']++;
-            bakery_watcher_journal($db, $runId, $rule['id'], 'cleared', 0, 0, (int)$note['id'],
-                (string)$note['subject_key'] . (isset($hitKeys[$key]) ? ' (below limit)' : ''));
+            bakery_watcher_journal($db, $runId, $rule['id'], 'cleared', 0, 0, (int)$note['id'], (string)$note['subject_key'],
+                ['params_json' => $note['params_json'], 'severity' => $note['severity'], 'rule_version' => $version]);
+        } elseif ($status === 'done') {
+            bakery_watcher_journal($db, $runId, $rule['id'], 'resolved', 0, 0, (int)$note['id'], (string)$note['subject_key'],
+                ['params_json' => $note['params_json'], 'severity' => $note['severity'], 'rule_version' => $version]);
         }
     }
+    $counts['shown'] = $shown;
     return $counts;
 }
 
@@ -809,29 +1000,61 @@ function bakery_watcher_retire_removed_rules(PDO $db, int $runId, array $ruleIds
 }
 
 /**
- * The Watcher's own tuning: a rule the owner keeps calling "not useful" (and
- * never "useful") in the last 60 days goes quiet. muted = 2 marks an
- * automatic mute, which the Routines tab shows and the owner can undo.
+ * The Watcher's own tuning: a routine an administrator keeps calling wrong
+ * (and never useful) in the last 60 days goes quiet. muted = 2 marks an
+ * automatic mute, which the Routines tab shows with its reason and the owner
+ * can undo.
+ *
+ * - Only "wrong" counts (schema 141): "already known", "low priority",
+ *   "expected", "duplicate" and "no longer relevant" are not evidence that
+ *   the routine is broken.
+ * - Only administrators' votes count: a manager quieting a routine would
+ *   hide it from the owner too.
+ * - Protected routines (safety checks) are never quieted automatically.
+ * - Votes cast before the latest mute or unmute are spent.
  */
 function bakery_watcher_learn_from_feedback(PDO $db, int $runId): void
 {
-    $stmt = $db->prepare(
-        "SELECT n.rule_id, SUM(n.feedback = 'not_useful') AS no_votes, SUM(n.feedback = 'useful') AS yes_votes
-         FROM watcher_notes n
-         LEFT JOIN watcher_rule_state s ON s.rule_id = n.rule_id
-         WHERE n.feedback_at >= NOW() - INTERVAL 60 DAY AND COALESCE(s.muted, 0) = 0
-           -- Votes cast before the owner last muted or unmuted the rule are spent.
-           AND (s.muted_at IS NULL OR n.feedback_at > s.muted_at)
-         GROUP BY n.rule_id
-         HAVING no_votes >= ? AND yes_votes = 0"
-    );
+    $protected = [];
+    foreach (bakery_watcher_rules() as $id => $rule) {
+        if (!empty($rule['protected'])) {
+            $protected[$id] = true;
+        }
+    }
+    if (bakery_watcher_has_memory($db)) {
+        $stmt = $db->prepare(
+            "SELECT f.rule_id, COUNT(DISTINCT CASE WHEN f.action = 'not_useful' AND f.reason = 'wrong' THEN f.note_id END) AS no_votes,
+                    SUM(f.action = 'useful') AS yes_votes
+             FROM watcher_feedback f
+             LEFT JOIN watcher_rule_state s ON s.rule_id = f.rule_id
+             WHERE f.created_at >= NOW() - INTERVAL 60 DAY AND f.user_role = 'administrator' AND COALESCE(s.muted, 0) = 0
+               AND (s.muted_at IS NULL OR f.created_at > s.muted_at)
+             GROUP BY f.rule_id
+             HAVING no_votes >= ? AND yes_votes = 0"
+        );
+    } else {
+        $stmt = $db->prepare(
+            "SELECT n.rule_id, SUM(n.feedback = 'not_useful') AS no_votes, SUM(n.feedback = 'useful') AS yes_votes
+             FROM watcher_notes n
+             LEFT JOIN watcher_rule_state s ON s.rule_id = n.rule_id
+             WHERE n.feedback_at >= NOW() - INTERVAL 60 DAY AND COALESCE(s.muted, 0) = 0
+               -- Votes cast before the owner last muted or unmuted the rule are spent.
+               AND (s.muted_at IS NULL OR n.feedback_at > s.muted_at)
+             GROUP BY n.rule_id
+             HAVING no_votes >= ? AND yes_votes = 0"
+        );
+    }
     $stmt->execute([BAKERY_WATCHER_AUTO_MUTE_NOT_USEFUL]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $ruleId = (string)$row['rule_id'];
-        $db->prepare('UPDATE watcher_rule_state SET muted = 2, muted_at = NOW(), muted_by_user_id = NULL WHERE rule_id = ?')
+        if (isset($protected[$ruleId])) {
+            continue;
+        }
+        $db->prepare('INSERT INTO watcher_rule_state (rule_id, muted, muted_at, muted_by_user_id) VALUES (?, 2, NOW(), NULL)
+                      ON DUPLICATE KEY UPDATE muted = 2, muted_at = NOW(), muted_by_user_id = NULL')
             ->execute([$ruleId]);
         bakery_watcher_journal($db, $runId, $ruleId, 'muted', 0, 0, null,
-            'auto: ' . (int)$row['no_votes'] . ' not useful, 0 useful in 60 days');
+            'auto: ' . (int)$row['no_votes'] . ' wrong, 0 useful in 60 days');
     }
 }
 
@@ -853,70 +1076,273 @@ function bakery_watcher_prune(PDO $db): void
  * ------------------------------------------------------------------- */
 
 /**
- * Apply one owner action to a note. Returns false for an unknown note or
- * action.
+ * Apply one person's action to a note (the schema 140 call). Returns false
+ * for an unknown note or action.
  */
 function bakery_watcher_note_action(PDO $db, int $noteId, string $action, int $userId, string $answer = ''): bool
 {
-    $note = $db->prepare('SELECT id, status FROM watcher_notes WHERE id = ?');
-    $note->execute([$noteId]);
-    if (!$note->fetch(PDO::FETCH_ASSOC)) {
-        return false;
+    $input = $action === 'answer' ? ['answer' => $answer] : [];
+    return bakery_watcher_note_act($db, $noteId, $action, $userId, $input)['ok'];
+}
+
+/**
+ * Apply one person's action to a note.
+ *
+ * Actions: useful, useful_obs (right observation, weak suggestion), not_useful
+ * (input reason: wrong | known | low | expected | timing | threshold |
+ * duplicate | stale), done, snooze (input days: 1, 7 or 30), reopen, work
+ * (input state: acknowledged | investigating | waiting | '' to clear), answer
+ * (input choice, answer text, apply, until).
+ *
+ * With input rev (the rev the person saw), the action is refused with
+ * error "conflict" when someone else acted on the note since; the current
+ * note comes back so the screen can show what happened.
+ *
+ * "expected" reasons and answers record an owner explanation; it changes
+ * what the Watcher does only when an administrator confirms it (input apply).
+ *
+ * @param array<string, mixed> $input
+ * @return array{ok: bool, error?: string, note?: array<string, mixed>, knowledge_id?: int|null, status?: string}
+ */
+function bakery_watcher_note_act(PDO $db, int $noteId, string $action, int $userId, array $input = [], string $role = ''): array
+{
+    $memory = bakery_watcher_has_memory($db);
+    $stmt = $db->prepare('SELECT * FROM watcher_notes WHERE id = ?');
+    $stmt->execute([$noteId]);
+    $note = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$note) {
+        return ['ok' => false, 'error' => 'missing'];
     }
+    $rule = bakery_watcher_rules()[(string)$note['rule_id']] ?? null;
+    $isAdmin = $role === 'administrator';
     $set = [];
     $args = [];
+    $reason = null;
+    $feedbackAction = $action;
+    $knowledge = null;
     switch ($action) {
         case 'useful':
+        case 'useful_obs':
             $set[] = "feedback = 'useful'";
             break;
         case 'not_useful':
-            $set[] = "feedback = 'not_useful'";
-            $set[] = "status = 'dismissed'";
+            $reason = (string)($input['reason'] ?? '');
+            if ($memory && !in_array($reason, BAKERY_WATCHER_FEEDBACK_REASONS, true)) {
+                $reason = 'wrong';
+            }
+            if (!$memory) {
+                $reason = null;
+            }
+            switch ($reason) {
+                case 'known':
+                    // Correct and already known: keep it, mark someone on it.
+                    $set[] = "work_state = 'acknowledged'";
+                    $set[] = 'work_by_user_id = ?';
+                    $args[] = $userId ?: null;
+                    $set[] = 'work_at = NOW()';
+                    break;
+                case 'low':
+                    $set[] = "status = 'snoozed'";
+                    $set[] = 'snooze_until = ?';
+                    $args[] = bakery_watcher_day_offset(30);
+                    break;
+                case 'timing':
+                    $set[] = "status = 'snoozed'";
+                    $set[] = 'snooze_until = ?';
+                    $args[] = bakery_watcher_day_offset(1);
+                    break;
+                case 'expected':
+                    $knowledge = ['kind' => 'expected', 'note_text' => (string)($input['answer'] ?? '')];
+                    $set[] = "feedback = 'not_useful'";
+                    break;
+                default:
+                    // wrong, threshold, duplicate, stale, or no reason (schema 140)
+                    $set[] = "feedback = 'not_useful'";
+                    $set[] = "status = 'dismissed'";
+            }
             break;
         case 'done':
             $set[] = "status = 'done'";
             $set[] = 'cleared_at = NULL';
             break;
         case 'snooze':
+            $days = (int)($input['days'] ?? 7);
+            $days = in_array($days, BAKERY_WATCHER_SNOOZE_DAYS, true) ? $days : 7;
             $set[] = "status = 'snoozed'";
             $set[] = 'snooze_until = ?';
-            $args[] = bakery_watcher_context()['params']['d7ahead'];
+            $args[] = bakery_watcher_day_offset($days);
             break;
         case 'reopen':
             $set[] = "status = 'open'";
             $set[] = 'snooze_until = NULL';
             $set[] = 'cleared_at = NULL';
+            if ($memory) {
+                $set[] = 'cleared_reason = NULL';
+            }
+            break;
+        case 'work':
+            if (!$memory) {
+                return ['ok' => false, 'error' => 'invalid'];
+            }
+            $state = (string)($input['state'] ?? '');
+            if ($state !== '' && !in_array($state, BAKERY_WATCHER_WORK_STATES, true)) {
+                return ['ok' => false, 'error' => 'invalid'];
+            }
+            $set[] = 'work_state = ?';
+            $args[] = $state === '' ? null : $state;
+            $set[] = 'work_by_user_id = ?';
+            $args[] = $userId ?: null;
+            $set[] = 'work_at = NOW()';
+            $reason = $state === '' ? 'clear' : $state;
             break;
         case 'answer':
-            $answer = trim($answer);
-            if ($answer === '') {
-                return false;
+            $answer = trim((string)($input['answer'] ?? ''));
+            $choice = (string)($input['choice'] ?? '');
+            if ($choice !== '' && (!$memory || !in_array($choice, BAKERY_WATCHER_ANSWER_CHOICES, true))) {
+                return ['ok' => false, 'error' => 'invalid'];
             }
-            $set[] = 'answer_text = ?';
-            $args[] = function_exists('mb_substr') ? mb_substr($answer, 0, 1000) : substr($answer, 0, 1000);
+            if ($answer === '' && $choice === '') {
+                return ['ok' => false, 'error' => 'empty'];
+            }
+            if ($answer !== '') {
+                $set[] = 'answer_text = ?';
+                $args[] = function_exists('mb_substr') ? mb_substr($answer, 0, 1000) : substr($answer, 0, 1000);
+            }
             $set[] = "feedback = COALESCE(feedback, 'useful')";
+            if ($memory) {
+                if ($choice !== '') {
+                    $set[] = 'answer_choice = ?';
+                    $args[] = $choice;
+                }
+                $set[] = 'answered_params_json = params_json';
+                $reason = $choice !== '' ? $choice : 'text';
+                switch ($choice) {
+                    case 'expected':
+                    case 'exception':
+                        $knowledge = ['kind' => 'expected', 'note_text' => $answer];
+                        break;
+                    case 'outside':
+                        $knowledge = ['kind' => $rule !== null && ($rule['group'] === 'payment_trail' || $rule['domain'] === 'money')
+                            ? 'billed_outside' : 'expected', 'note_text' => $answer];
+                        break;
+                    case 'investigate':
+                        $set[] = "work_state = 'investigating'";
+                        $set[] = 'work_by_user_id = ?';
+                        $args[] = $userId ?: null;
+                        $set[] = 'work_at = NOW()';
+                        break;
+                    case 'need_info':
+                        $set[] = "work_state = 'waiting'";
+                        $set[] = 'work_by_user_id = ?';
+                        $args[] = $userId ?: null;
+                        $set[] = 'work_at = NOW()';
+                        break;
+                    case 'later':
+                        $set[] = "status = 'snoozed'";
+                        $set[] = 'snooze_until = ?';
+                        $args[] = bakery_watcher_day_offset(7);
+                        break;
+                }
+            }
             break;
         default:
-            return false;
+            return ['ok' => false, 'error' => 'invalid'];
     }
     $set[] = 'feedback_by_user_id = ?';
     $args[] = $userId > 0 ? $userId : null;
     $set[] = 'feedback_at = NOW()';
-    $args[] = $noteId;
-    $db->prepare('UPDATE watcher_notes SET ' . implode(', ', $set) . ' WHERE id = ?')->execute($args);
-    return true;
+    $where = 'id = ?';
+    $whereArgs = [$noteId];
+    if ($memory) {
+        $set[] = 'rev = rev + 1';
+        if (isset($input['rev']) && $input['rev'] !== '' && $input['rev'] !== null) {
+            $where .= ' AND rev = ?';
+            $whereArgs[] = (int)$input['rev'];
+        }
+    }
+    $update = $db->prepare('UPDATE watcher_notes SET ' . implode(', ', $set) . ' WHERE ' . $where);
+    $update->execute(array_merge($args, $whereArgs));
+    if ($update->rowCount() === 0 && count($whereArgs) > 1) {
+        $stmt->execute([$noteId]);
+        return ['ok' => false, 'error' => 'conflict', 'note' => $stmt->fetch(PDO::FETCH_ASSOC) ?: $note];
+    }
+    $knowledgeId = null;
+    if ($memory) {
+        $db->prepare('INSERT INTO watcher_feedback (note_id, rule_id, subject_key, user_id, user_role, action, reason, scope)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$noteId, (string)$note['rule_id'], (string)$note['subject_key'], $userId ?: null,
+                $role !== '' ? substr($role, 0, 24) : null, substr($feedbackAction, 0, 16), $reason, 'note']);
+        if ($knowledge !== null && $rule !== null) {
+            $apply = $isAdmin && !empty($input['apply']);
+            $until = trim((string)($input['until'] ?? ''));
+            $scope = bakery_watcher_default_scope($note, $knowledge['kind']);
+            $knowledgeId = bakery_watcher_knowledge_propose($db, $knowledge + $scope + [
+                'rule_id' => $knowledge['kind'] === 'expected' ? (string)$note['rule_id'] : '',
+                'valid_until' => $until,
+                'source_note_id' => $noteId,
+                'basis' => ['severity' => (int)$note['severity'], 'amount' => $note['amount'], 'pieces' => $note['pieces']],
+            ], $userId, $apply);
+        }
+        $db->prepare('INSERT INTO watcher_journal (run_id, rule_id, outcome, hits, ms, note_id, detail, user_id)
+                      VALUES (0, ?, ?, 0, 0, ?, ?, ?)')
+            ->execute([(string)$note['rule_id'], 'person', $noteId,
+                bakery_watcher_cut($action . ($reason !== null ? ':' . $reason : ''), 255), $userId ?: null]);
+    }
+    $stmt->execute([$noteId]);
+    $after = $stmt->fetch(PDO::FETCH_ASSOC) ?: $note;
+    return ['ok' => true, 'note' => $after, 'status' => (string)$after['status'], 'knowledge_id' => $knowledgeId];
 }
 
-/** Mute (1) or unmute (0) a rule by hand. */
-function bakery_watcher_rule_mute(PDO $db, string $ruleId, bool $mute, int $userId): bool
+/**
+ * Which record an explanation should cover by default: the store or driver
+ * the finding is about, or the finding itself.
+ *
+ * @return array{scope_type: string, scope_id: string}
+ */
+function bakery_watcher_default_scope(array $note, string $kind): array
 {
-    if (!isset(bakery_watcher_rules()[$ruleId])) {
+    $allowed = bakery_watcher_knowledge_kinds()[$kind]['scopes'] ?? ['subject'];
+    $entities = bakery_watcher_note_entities($note);
+    foreach (['customer', 'driver', 'product', 'user'] as $type) {
+        if (in_array($type, $allowed, true) && !empty($entities[$type]) && count($entities[$type]) === 1) {
+            return ['scope_type' => $type, 'scope_id' => (string)$entities[$type][0]];
+        }
+    }
+    if (in_array('subject', $allowed, true)) {
+        return ['scope_type' => 'subject', 'scope_id' => (string)$note['subject_key']];
+    }
+    return ['scope_type' => 'all', 'scope_id' => ''];
+}
+
+/** Y-m-d, $days after today in bakery time. */
+function bakery_watcher_day_offset(int $days): string
+{
+    $today = new DateTimeImmutable(bakery_watcher_context()['params']['today'], bakery_watcher_timezone());
+    return $today->modify(($days >= 0 ? '+' : '') . $days . ' days')->format('Y-m-d');
+}
+
+/**
+ * Mute (1) or unmute (0) a rule by hand. A protected routine is a safety
+ * check: muting it needs $confirmProtected.
+ */
+function bakery_watcher_rule_mute(PDO $db, string $ruleId, bool $mute, int $userId, bool $confirmProtected = false): bool
+{
+    $rule = bakery_watcher_rules()[$ruleId] ?? null;
+    if ($rule === null) {
+        return false;
+    }
+    if ($mute && !empty($rule['protected']) && !$confirmProtected) {
         return false;
     }
     $db->prepare(
         'INSERT INTO watcher_rule_state (rule_id, muted, muted_by_user_id, muted_at) VALUES (?, ?, ?, NOW())
          ON DUPLICATE KEY UPDATE muted = VALUES(muted), muted_by_user_id = VALUES(muted_by_user_id), muted_at = NOW()'
     )->execute([$ruleId, $mute ? 1 : 0, $userId > 0 ? $userId : null]);
+    if (bakery_watcher_has_memory($db)) {
+        $db->prepare('INSERT INTO watcher_journal (run_id, rule_id, outcome, hits, ms, note_id, detail, user_id)
+                      VALUES (0, ?, ?, 0, 0, NULL, ?, ?)')
+            ->execute([$ruleId, $mute ? 'muted' : 'unmuted', $mute ? 'by hand' : 'by hand', $userId ?: null]);
+    }
     return true;
 }
 
@@ -957,27 +1383,58 @@ function bakery_watcher_note_text(array $note): array
 }
 
 /**
+ * The one definition of what each list holds. The tab badges, the summary
+ * numbers and the lists all use it, so a number never disagrees with the
+ * list it opens.
+ *
+ * Views: now (live activity), ideas (open findings that are not questions),
+ * urgent (the open findings marked urgent), questions (open questions with
+ * no answer yet), answered, snoozed, waiting (someone is on it), explained
+ * (covered by an owner explanation), done (handled, dismissed or gone).
+ *
+ * @return string SQL condition on alias n
+ */
+function bakery_watcher_view_sql(string $view, bool $memory): string
+{
+    $answered = $memory ? '(n.answer_text IS NOT NULL OR n.answer_choice IS NOT NULL)' : 'n.answer_text IS NOT NULL';
+    switch ($view) {
+        case 'now':
+            return "n.kind = 'activity' AND n.status = 'open'";
+        case 'urgent':
+            return "n.kind NOT IN ('activity', 'question') AND n.status = 'open' AND n.severity = 3";
+        case 'questions':
+            return "n.kind = 'question' AND n.status = 'open' AND NOT $answered";
+        case 'answered':
+            return "n.kind = 'question' AND n.status = 'open' AND $answered";
+        case 'snoozed':
+            return "n.kind <> 'activity' AND n.status = 'snoozed'";
+        case 'waiting':
+            return $memory ? "n.kind <> 'activity' AND n.status = 'open' AND n.work_state IS NOT NULL" : '1 = 0';
+        case 'explained':
+            return "n.kind <> 'activity' AND n.status = 'explained'";
+        case 'done':
+            return "n.status IN ('done', 'dismissed', 'cleared') AND n.kind <> 'activity'";
+        case 'all_open':
+            return "n.kind <> 'activity' AND n.status = 'open'";
+        default:
+            return "n.kind NOT IN ('activity', 'question') AND n.status = 'open'";
+    }
+}
+
+/**
  * Notes for one tab.
+ *
+ * Filters: domain, kind, evidence, group, severity (3 = urgent), entity
+ * ("customer:12"), due (today | tomorrow | week), q (text search over the
+ * rendered words, in the reader's language).
  *
  * @return list<array<string, mixed>>
  */
 function bakery_watcher_load_notes(PDO $db, string $view, array $filters = [], int $limit = 200): array
 {
-    $where = [];
+    $memory = bakery_watcher_has_memory($db);
+    $where = ['(' . bakery_watcher_view_sql($view, $memory) . ')'];
     $args = [];
-    switch ($view) {
-        case 'now':
-            $where[] = "(n.kind = 'activity' AND n.status = 'open')";
-            break;
-        case 'questions':
-            $where[] = "n.kind = 'question' AND n.status IN ('open', 'snoozed')";
-            break;
-        case 'done':
-            $where[] = "n.status IN ('done', 'dismissed', 'cleared') AND n.kind <> 'activity'";
-            break;
-        default:
-            $where[] = "n.kind NOT IN ('activity', 'question') AND n.status = 'open'";
-    }
     [$ruleIn, $ruleArgs] = bakery_watcher_rule_in_clause();
     $where[] = 'n.rule_id IN (' . $ruleIn . ')';
     $args = array_merge($args, $ruleArgs);
@@ -989,21 +1446,73 @@ function bakery_watcher_load_notes(PDO $db, string $view, array $filters = [], i
         $where[] = 'n.kind = ?';
         $args[] = $filters['kind'];
     }
+    if (!empty($filters['severity']) && in_array((int)$filters['severity'], [1, 2, 3], true)) {
+        $where[] = 'n.severity = ?';
+        $args[] = (int)$filters['severity'];
+    }
+    if ($memory && !empty($filters['evidence']) && in_array($filters['evidence'], BAKERY_WATCHER_EVIDENCE, true)) {
+        $where[] = 'n.evidence = ?';
+        $args[] = $filters['evidence'];
+    }
+    if ($memory && !empty($filters['due'])) {
+        $today = bakery_watcher_context()['params']['today'];
+        $end = ['today' => 0, 'tomorrow' => 1, 'week' => 7][$filters['due']] ?? null;
+        if ($end !== null) {
+            $where[] = 'n.act_by BETWEEN ? AND ?';
+            $args[] = $filters['due'] === 'tomorrow' ? bakery_watcher_day_offset(1) : $today;
+            $args[] = bakery_watcher_day_offset($end);
+        }
+    }
     $order = $view === 'done' ? 'COALESCE(n.feedback_at, n.cleared_at, n.changed_at) DESC'
         : 'n.severity DESC, n.changed_at DESC';
     $sql = 'SELECT n.*, TIMESTAMPDIFF(MINUTE, n.first_seen_at, NOW()) AS age_min,
-                TIMESTAMPDIFF(MINUTE, n.changed_at, NOW()) AS changed_min
+                TIMESTAMPDIFF(MINUTE, n.changed_at, NOW()) AS changed_min,
+                TIMESTAMPDIFF(MINUTE, n.cleared_at, NOW()) AS cleared_min
             FROM watcher_notes n
             LEFT JOIN watcher_rule_state s ON s.rule_id = n.rule_id
             WHERE ' . implode(' AND ', $where) . ($view === 'done' ? '' : ' AND COALESCE(s.muted, 0) = 0') . '
-            ORDER BY ' . $order . ' LIMIT ' . max(1, min(500, $limit));
+            ORDER BY ' . $order . ' LIMIT ' . max(1, min(1000, $limit));
     $stmt = $db->prepare($sql);
     $stmt->execute($args);
+    $rules = bakery_watcher_rules();
+    $now = bakery_watcher_context()['now'];
+    $entity = trim((string)($filters['entity'] ?? ''));
+    $group = (string)($filters['group'] ?? '');
+    $q = trim((string)($filters['q'] ?? ''));
+    $q = function_exists('mb_strtolower') ? mb_strtolower($q, 'UTF-8') : strtolower($q);
     $rows = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        $rows[] = $row + bakery_watcher_note_text($row);
+        $rule = $rules[(string)$row['rule_id']] ?? null;
+        $row += bakery_watcher_note_text($row);
+        $row['group'] = $rule['group'] ?? '';
+        $row['window'] = $rule['window'] ?? 'anytime';
+        $row['protected'] = !empty($rule['protected']);
+        if (empty($row['evidence'])) {
+            $row['evidence'] = $rule['evidence'] ?? '';
+        }
+        if ($group !== '' && $row['group'] !== $group) {
+            continue;
+        }
+        if ($entity !== '' && preg_match('/^([a-z]+):(\S+)$/', $entity, $em)
+            && !in_array($em[2], bakery_watcher_note_entities($row)[$em[1]] ?? [], true)) {
+            continue;
+        }
+        if ($q !== '') {
+            $hay = $row['title'] . ' ' . $row['why'] . ' ' . $row['do'] . ' ' . $row['name'] . ' ' . (string)($row['answer_text'] ?? '');
+            $hay = function_exists('mb_strtolower') ? mb_strtolower($hay, 'UTF-8') : strtolower($hay);
+            if (strpos($hay, $q) === false) {
+                continue;
+            }
+        }
+        $p = bakery_watcher_priority($row, $rule, $now);
+        $row['priority'] = $p['score'];
+        $row['priority_reasons'] = $p['reasons'];
+        $rows[] = $row;
     }
-    return $rows;
+    if ($view !== 'done') {
+        usort($rows, static fn(array $a, array $b): int => [$b['priority'], (int)$b['severity']] <=> [$a['priority'], (int)$a['severity']]);
+    }
+    return array_slice($rows, 0, $limit);
 }
 
 /**
@@ -1021,36 +1530,60 @@ function bakery_watcher_rule_in_clause(): array
     return [implode(',', array_fill(0, count($ids), '?')), $ids];
 }
 
-/** Counts for the tab badges. @return array<string, int> */
+/**
+ * Counts for the tab badges and the summary numbers, from the same
+ * definitions as the lists (bakery_watcher_view_sql).
+ *
+ * @return array<string, int>
+ */
 function bakery_watcher_counts(PDO $db): array
 {
+    $memory = bakery_watcher_has_memory($db);
     [$ruleIn, $ruleArgs] = bakery_watcher_rule_in_clause();
+    $views = ['now' => 'now_count', 'ideas' => 'open_count', 'urgent' => 'urgent_count', 'questions' => 'question_count',
+        'answered' => 'answered_count', 'snoozed' => 'snoozed_count', 'waiting' => 'waiting_count',
+        'explained' => 'explained_count'];
+    $select = [];
+    foreach ($views as $view => $alias) {
+        $select[] = 'SUM(CASE WHEN ' . bakery_watcher_view_sql($view, $memory) . ' THEN 1 ELSE 0 END) AS ' . $alias;
+    }
     $stmt = $db->prepare(
-        "SELECT
-            SUM(n.kind = 'activity' AND n.status = 'open') AS now_count,
-            SUM(n.kind NOT IN ('activity', 'question') AND n.status = 'open') AS open_count,
-            SUM(n.kind NOT IN ('activity', 'question') AND n.status = 'open' AND n.severity = 3) AS urgent_count,
-            SUM(n.kind = 'question' AND n.status IN ('open', 'snoozed') AND n.answer_text IS NULL) AS question_count
+        'SELECT ' . implode(', ', $select) . '
          FROM watcher_notes n
          LEFT JOIN watcher_rule_state s ON s.rule_id = n.rule_id
-         WHERE COALESCE(s.muted, 0) = 0 AND n.rule_id IN (" . $ruleIn . ')'
+         WHERE COALESCE(s.muted, 0) = 0 AND n.rule_id IN (' . $ruleIn . ')'
     );
     $stmt->execute($ruleArgs);
     $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
-    return array_map('intval', $row + ['now_count' => 0, 'open_count' => 0, 'urgent_count' => 0, 'question_count' => 0]);
+    $out = [];
+    foreach ($views as $alias) {
+        $out[$alias] = (int)($row[$alias] ?? 0);
+    }
+    return $out;
 }
 
-/** @return list<array<string, mixed>> newest journal lines, joined to their notes */
-function bakery_watcher_load_journal(PDO $db, int $limit = 150, bool $includeQuiet = false, int $sinceId = 0): array
+/**
+ * Newest journal lines, joined to their notes. Each event shows the numbers
+ * it had at the time (schema 141); older lines without a snapshot fall back
+ * to the note's current numbers and say so (current_numbers = true).
+ *
+ * @return list<array<string, mixed>>
+ */
+function bakery_watcher_load_journal(PDO $db, int $limit = 150, bool $includeQuiet = false, int $sinceId = 0, ?int $noteId = null): array
 {
+    $memory = bakery_watcher_has_memory($db);
     // By default only what changed: a routine re-finding the same thing every
     // 5 minutes is not news. The toggle shows every check.
     $where = $includeQuiet ? '1 = 1' : "j.outcome <> 'checked'";
     if ($sinceId > 0) {
         $where .= ' AND j.id > ' . (int)$sinceId;
     }
+    if ($noteId !== null) {
+        $where .= ' AND j.note_id = ' . (int)$noteId;
+    }
     $stmt = $db->query(
-        'SELECT j.*, TIMESTAMPDIFF(MINUTE, j.occurred_at, NOW()) AS age_min, n.params_json, n.status AS note_status
+        'SELECT j.*, TIMESTAMPDIFF(MINUTE, j.occurred_at, NOW()) AS age_min, n.params_json AS note_params_json,
+                n.status AS note_status, n.kind AS note_kind
          FROM watcher_journal j
          LEFT JOIN watcher_notes n ON n.id = j.note_id
          WHERE ' . $where . '
@@ -1058,22 +1591,47 @@ function bakery_watcher_load_journal(PDO $db, int $limit = 150, bool $includeQui
     );
     $rows = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        if ($row['note_id'] !== null && $row['params_json'] !== null) {
-            $row += bakery_watcher_note_text(['rule_id' => $row['rule_id'], 'params_json' => $row['params_json']]);
+        $own = $memory ? ($row['params_json'] ?? null) : null;
+        $row['current_numbers'] = false;
+        if ($row['note_id'] !== null && ($own !== null || $row['note_params_json'] !== null) && $row['outcome'] !== 'person') {
+            if ($own === null) {
+                $row['current_numbers'] = true;
+            }
+            $row += bakery_watcher_note_text(['rule_id' => $row['rule_id'], 'params_json' => $own ?? $row['note_params_json']]);
+            if ($memory && $row['outcome'] === 'changed' && !empty($row['prev_params_json'])) {
+                $row['before'] = bakery_watcher_note_text(['rule_id' => $row['rule_id'], 'params_json' => $row['prev_params_json']])['title'];
+            }
         } else {
             $row['name'] = bakery_t('watcher.r.' . $row['rule_id'] . '.name');
+            if ($row['note_id'] !== null && $row['note_params_json'] !== null) {
+                $row['note_title'] = bakery_watcher_note_text(['rule_id' => $row['rule_id'], 'params_json' => $row['note_params_json']])['title'];
+            }
         }
         $rows[] = $row;
     }
     return $rows;
 }
 
-/** Id of the newest journal line that changed something (not a routine check). */
+/**
+ * Id of the newest journal line that changed a finding (not a routine check,
+ * and not the live activity feeds, whose numbers move all day).
+ */
 function bakery_watcher_latest_event_id(PDO $db): int
 {
-    return (int)$db->query(
-        "SELECT COALESCE(MAX(id), 0) FROM watcher_journal WHERE outcome IN ('new', 'changed', 'reopened', 'cleared', 'muted')"
-    )->fetchColumn();
+    $feeds = [];
+    foreach (bakery_watcher_rules() as $id => $rule) {
+        if ($rule['kind'] === 'activity') {
+            $feeds[] = $id;
+        }
+    }
+    $sql = "SELECT COALESCE(MAX(id), 0) FROM watcher_journal
+            WHERE outcome IN ('new', 'changed', 'reopened', 'cleared', 'muted', 'explained', 'resolved')";
+    if ($feeds !== []) {
+        $sql .= ' AND rule_id NOT IN (' . implode(',', array_fill(0, count($feeds), '?')) . ')';
+    }
+    $stmt = $db->prepare($sql);
+    $stmt->execute($feeds);
+    return (int)$stmt->fetchColumn();
 }
 
 /** @return list<array<string, mixed>> recent passes */
@@ -1093,16 +1651,27 @@ function bakery_watcher_load_runs(PDO $db, int $limit = 30): array
  */
 function bakery_watcher_rule_board(PDO $db): array
 {
+    $memory = bakery_watcher_has_memory($db);
     $states = bakery_watcher_load_states($db);
     $votes = [];
     foreach ($db->query(
-        "SELECT rule_id, COUNT(*) AS notes, SUM(status = 'open') AS open_notes,
+        "SELECT rule_id, COUNT(*) AS notes, SUM(status = 'open') AS open_notes, SUM(status = 'held') AS held_notes,
                 SUM(feedback = 'useful') AS useful, SUM(feedback = 'not_useful') AS not_useful,
                 SUM(status = 'done') AS done, SUM(answer_text IS NOT NULL) AS answers
          FROM watcher_notes GROUP BY rule_id"
     )->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $votes[(string)$row['rule_id']] = $row;
     }
+    $reasons = [];
+    if ($memory) {
+        foreach ($db->query(
+            "SELECT rule_id, reason, COUNT(*) AS n FROM watcher_feedback
+             WHERE action = 'not_useful' AND created_at >= NOW() - INTERVAL 60 DAY GROUP BY rule_id, reason"
+        )->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $reasons[(string)$row['rule_id']][(string)($row['reason'] ?? 'wrong')] = (int)$row['n'];
+        }
+    }
+    $health = bakery_watcher_health($db);
     $board = [];
     foreach (bakery_watcher_rules() as $id => $rule) {
         $state = $states[$id] ?? [];
@@ -1114,6 +1683,10 @@ function bakery_watcher_rule_board(PDO $db): array
             'kind' => $rule['kind'],
             'cadence' => $rule['cadence'],
             'version' => $rule['version'],
+            'evidence' => $rule['evidence'],
+            'window' => $rule['window'],
+            'group' => $rule['group'],
+            'protected' => !empty($rule['protected']),
             'since' => (string)($rule['since'] ?? ''),
             'changed' => (string)($rule['changed'] ?? ''),
             'muted' => (int)($state['muted'] ?? 0),
@@ -1122,12 +1695,17 @@ function bakery_watcher_rule_board(PDO $db): array
             'errors' => (int)($state['errors'] ?? 0),
             'last_ms' => (int)($state['last_ms'] ?? 0),
             'last_hits' => (int)($state['last_hits'] ?? 0),
+            'last_shown' => isset($state['last_shown']) ? (int)$state['last_shown'] : null,
             'last_error' => (string)($state['last_error'] ?? ''),
+            'last_nodata' => (string)($state['last_nodata'] ?? ''),
             'last_age_s' => $state['_last_age_s'] ?? null,
+            'health' => $health['rows'][$id]['state'] ?? 'never',
             'notes' => (int)($v['notes'] ?? 0),
             'open_notes' => (int)($v['open_notes'] ?? 0),
+            'held_notes' => (int)($v['held_notes'] ?? 0),
             'useful' => (int)($v['useful'] ?? 0),
             'not_useful' => (int)($v['not_useful'] ?? 0),
+            'reasons' => $reasons[$id] ?? [],
             'done' => (int)($v['done'] ?? 0),
             'answers' => (int)($v['answers'] ?? 0),
         ];
@@ -1136,26 +1714,37 @@ function bakery_watcher_rule_board(PDO $db): array
 }
 
 /**
- * Everything the laptop self-review routine reads, as one array: rules with
- * their scores, notes with their numbers, the owner's answers, and the
- * recent passes. LOCAL USE ONLY: params can hold store names and staff first
- * names, and answers are the owner's own words. Never paste an export into
- * the public repository, an issue or a PR; summarize with rule ids and counts.
+ * Everything the laptop self-review routine reads, as one array.
+ *
+ * By default the export is sanitized for review by an outside assistant:
+ * subjects (ids only), counts, timings, votes with reasons, and only the
+ * numeric and date params. Store and staff names, owner answers and owner
+ * explanation text are left out. Pass $private = true (CLI --export-private)
+ * for the full local copy; never paste that anywhere public.
  *
  * @return array<string, mixed>
  */
-function bakery_watcher_export(PDO $db, int $days = 30): array
+function bakery_watcher_export(PDO $db, int $days = 30, bool $private = false): array
 {
     $days = max(1, min(180, $days));
+    $memory = bakery_watcher_has_memory($db);
     $notes = $db->query(
-        'SELECT id, rule_id, subject_key, domain, kind, severity, params_json, status, first_seen_at, last_seen_at,
-                cleared_at, seen_count, feedback, answer_text, feedback_at
-         FROM watcher_notes
+        'SELECT * FROM watcher_notes
          WHERE last_seen_at >= NOW() - INTERVAL ' . $days . ' DAY OR feedback_at >= NOW() - INTERVAL ' . $days . ' DAY
          ORDER BY rule_id, severity DESC'
     )->fetchAll(PDO::FETCH_ASSOC);
     foreach ($notes as &$note) {
-        $note['params'] = json_decode((string)$note['params_json'], true);
+        $params = json_decode((string)$note['params_json'], true);
+        $params = is_array($params) ? $params : [];
+        if (!$private) {
+            $params = array_filter($params, static function ($v, $k): bool {
+                return is_int($v) || is_float($v) || (is_string($v) && (substr((string)$k, -4) === '_day'
+                    || preg_match('/^-?[\d,.$%]+$/', $v)));
+            }, ARRAY_FILTER_USE_BOTH);
+            $note['answered'] = !empty($note['answer_text']) || !empty($note['answer_choice'] ?? null);
+            unset($note['answer_text'], $note['answered_params_json']);
+        }
+        $note['params'] = $params;
         unset($note['params_json']);
     }
     unset($note);
@@ -1167,13 +1756,34 @@ function bakery_watcher_export(PDO $db, int $days = 30): array
         "SELECT rule_id, ROUND(AVG(ms)) AS avg_ms, MAX(ms) AS max_ms, COUNT(*) AS checks FROM watcher_journal
          WHERE outcome = 'checked' AND occurred_at >= NOW() - INTERVAL 14 DAY GROUP BY rule_id ORDER BY avg_ms DESC"
     )->fetchAll(PDO::FETCH_ASSOC);
-    return [
+    $out = [
         'exported_at' => bakery_watcher_context()['now']->format(DATE_ATOM),
         'days' => $days,
+        'sanitized' => !$private,
         'rules' => bakery_watcher_rule_board($db),
         'notes' => $notes,
         'errors' => $errors,
         'rule_timing' => $slow,
         'runs' => bakery_watcher_load_runs($db, 50),
+        'health' => array_diff_key(bakery_watcher_health($db), ['last_pass' => true]),
     ];
+    if ($memory) {
+        $out['feedback'] = $db->query(
+            'SELECT rule_id, action, reason, user_role, COUNT(*) AS n FROM watcher_feedback
+             WHERE created_at >= NOW() - INTERVAL ' . $days . ' DAY GROUP BY rule_id, action, reason, user_role'
+        )->fetchAll(PDO::FETCH_ASSOC);
+        $knowledge = bakery_watcher_load_knowledge($db);
+        if (!$private) {
+            foreach ($knowledge as &$k) {
+                $k['has_text'] = !empty($k['note_text']);
+                unset($k['note_text'], $k['basis_json']);
+                if ($k['scope_type'] === 'subject') {
+                    $k['scope_id'] = (string)preg_replace('/[^a-z0-9:_-]/i', '', (string)$k['scope_id']);
+                }
+            }
+            unset($k);
+        }
+        $out['knowledge'] = $knowledge;
+    }
+    return $out;
 }
