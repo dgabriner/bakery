@@ -1003,16 +1003,7 @@ function bakery_watcher_rules_orders(): array
             // weeks first) and none went on a route or was delivered. The builder makes these orders every week, so their pieces
             // sit in the bake plan. One question per store, asked weekly.
             'sql' => "
-                WITH st AS (
-                  SELECT s.customer_id, CASE WHEN s.day_of_week = 0 THEN 7 ELSE s.day_of_week END AS dow, SUM(s.quantity) AS standing_units
-                  FROM standing_orders s
-                  JOIN customers cu ON cu.id = s.customer_id AND cu.is_active = 1 AND cu.archived_at IS NULL
-                       AND COALESCE(cu.sfb_origin, 'human') <> 'synthetic'
-                  WHERE s.quantity > 0
-                  GROUP BY s.customer_id, CASE WHEN s.day_of_week = 0 THEN 7 ELSE s.day_of_week END
-                  HAVING SUM(s.quantity) >= 10
-                ),
-                ord AS (
+                WITH ord AS (
                   SELECT o.id, o.customer_id, WEEKDAY(o.order_date) + 1 AS dow, o.status,
                          EXISTS (SELECT 1 FROM daily_order_assignments a WHERE a.daily_order_id = o.id
                                    AND a.delivery_status <> 'cancelled') AS routed,
@@ -1020,6 +1011,15 @@ function bakery_watcher_rules_orders(): array
                             AND i.quantity > 0 AND COALESCE(i.is_store_credit, 0) = 0) AS dollars
                   FROM daily_orders o
                   WHERE o.order_date >= :d28ago AND o.order_date < :today
+                ),
+                st AS (
+                  SELECT s.customer_id, CASE WHEN s.day_of_week = 0 THEN 7 ELSE s.day_of_week END AS dow, SUM(s.quantity) AS standing_units
+                  FROM standing_orders s
+                  JOIN customers cu ON cu.id = s.customer_id AND cu.is_active = 1 AND cu.archived_at IS NULL
+                       AND COALESCE(cu.sfb_origin, 'human') <> 'synthetic'
+                  WHERE s.quantity > 0
+                  GROUP BY s.customer_id, CASE WHEN s.day_of_week = 0 THEN 7 ELSE s.day_of_week END
+                  HAVING SUM(s.quantity) >= 10
                 ),
                 hist AS (
                   SELECT customer_id, dow, COUNT(*) AS dated_days, SUM(routed) AS routed_days,

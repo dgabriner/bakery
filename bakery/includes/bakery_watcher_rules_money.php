@@ -753,7 +753,7 @@ function bakery_watcher_rules_money(): array
                        MIN(d.order_date) AS first_day, MAX(d.order_date) AS last_day
                 FROM daily_orders d
                 CROSS JOIN p
-                JOIN daily_order_items i ON i.daily_order_id = d.id
+                JOIN daily_order_items i ON i.daily_order_id = d.id AND i.is_store_credit = 0 AND i.is_no_charge = 0
                 JOIN customers c ON c.id = d.customer_id
                 JOIN products pr ON pr.id = i.product_id
                 JOIN dough_types dt ON dt.id = pr.dough_type_id
@@ -765,7 +765,7 @@ function bakery_watcher_rules_money(): array
                   AND c.default_pan_dulce_price > 0 AND c.pricing_tier <> 'wholesale'
                   AND cpp.product_id IS NULL
                   AND COALESCE(pr.counted_separately, 0) = 0
-                  AND i.is_no_charge = 0 AND i.is_store_credit = 0 AND i.quantity > 0
+                  AND i.quantity > 0
                   AND ABS(i.unit_price - c.default_pan_dulce_price) > 0.005
                 GROUP BY d.customer_id, c.name, c.default_pan_dulce_price
                 HAVING ABS(SUM(i.quantity * (i.unit_price - c.default_pan_dulce_price))) >= 5
