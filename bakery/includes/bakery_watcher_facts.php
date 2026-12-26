@@ -208,9 +208,11 @@ function bakery_watcher_sql_goods_qty(string $lineAlias = 'i'): string
 function bakery_watcher_sql_has_goods(string $orderAlias = 'o'): string
 {
     $o = bakery_watcher_facts_alias($orderAlias);
-    return "EXISTS (SELECT 1 FROM daily_order_items wf_i
+    // A one-row index probe. MariaDB turns an EXISTS here into a build over the
+    // whole line table; this form stays a per-order lookup on both engines.
+    return "(SELECT 1 FROM daily_order_items wf_i
                     WHERE wf_i.daily_order_id = {$o}.id AND wf_i.quantity > 0
-                      AND COALESCE(wf_i.is_store_credit, 0) = 0)";
+                      AND COALESCE(wf_i.is_store_credit, 0) = 0 LIMIT 1) IS NOT NULL";
 }
 
 /**
@@ -515,8 +517,11 @@ function bakery_watcher_sql_delivered(string $orderAlias = 'o', ?string $assignm
 function bakery_watcher_sql_not_carry(string $orderAlias = 'o'): string
 {
     $o = bakery_watcher_facts_alias($orderAlias);
-    return "NOT EXISTS (SELECT 1 FROM route_carry_forwards wf_cf
-                        WHERE wf_cf.target_daily_order_id = {$o}.id AND wf_cf.status = 'active'
+    // Uncorrelated: route_carry_forwards.target_daily_order_id has no index, so a
+    // correlated NOT EXISTS scanned the table once per order. Exact, because
+    // daily_orders.id is never NULL and NULL targets are left out.
+    return "{$o}.id NOT IN (SELECT wf_cf.target_daily_order_id FROM route_carry_forwards wf_cf
+                        WHERE wf_cf.target_daily_order_id IS NOT NULL AND wf_cf.status = 'active'
                           AND wf_cf.outcome IN ('carried', 'restored'))";
 }
 

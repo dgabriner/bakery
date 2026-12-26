@@ -330,22 +330,7 @@ function watcher_entity_name(string $type, string $id): string
  */
 function watcher_due_bucket(array $note): string
 {
-    $actBy = substr((string)($note['act_by'] ?? ''), 0, 10);
-    if ($actBy === '') {
-        return '';
-    }
-    $today = bakery_watcher_context()['params']['today'];
-    $tomorrow = bakery_watcher_day_offset(1);
-    if ($actBy === $today || ($actBy < $today && ($note['window'] ?? '') === 'now')) {
-        return 'today';
-    }
-    if ($actBy === $tomorrow) {
-        return 'tomorrow';
-    }
-    if ($actBy > $tomorrow && $actBy <= bakery_watcher_day_offset(7)) {
-        return 'coming';
-    }
-    return '';
+    return bakery_watcher_due_bucket($note);
 }
 
 function watcher_is_opportunity(array $note): bool
@@ -629,6 +614,7 @@ function watcher_post_note(PDO $db, int $noteId, string $submitted, array $post,
             if ($page['is_admin'] && !empty($post['nu_apply'])) {
                 $input['apply'] = 1;
                 $input['until'] = is_string($post['nu_until'] ?? null) ? trim((string)$post['nu_until']) : '';
+                $input['scope'] = ($post['nu_scope'] ?? '') === 'entity' ? 'entity' : 'subject';
             }
             break;
         case 'answer':
@@ -641,6 +627,7 @@ function watcher_post_note(PDO $db, int $noteId, string $submitted, array $post,
             if ($page['is_admin'] && !empty($post['apply'])) {
                 $input['apply'] = 1;
                 $input['until'] = is_string($post['until'] ?? null) ? trim((string)$post['until']) : '';
+                $input['scope'] = ($post['scope'] ?? '') === 'entity' ? 'entity' : 'subject';
             }
             break;
     }
@@ -998,7 +985,7 @@ function watcher_render_choices(string $idPrefix, ?string $checked = null): void
 }
 
 /** Administrators may make an explanation apply to future checks right away. */
-function watcher_render_apply(string $idPrefix, string $applyName = 'apply', string $untilName = 'until'): void
+function watcher_render_apply(string $idPrefix, string $applyName = 'apply', string $untilName = 'until', string $scopeName = 'scope'): void
 {
     if (empty(watcher_page()['is_admin']) || empty(watcher_page()['memory'])) {
         return;
@@ -1009,6 +996,10 @@ function watcher_render_apply(string $idPrefix, string $applyName = 'apply', str
         . '-apply" name="' . watcher_h($applyName) . '" value="1"> ' . watcher_h(watcher_t('watcher.apply_future')) . '</label>';
     echo '<label class="wt-until" for="' . watcher_h($idPrefix) . '-until">' . watcher_h(watcher_t('watcher.apply_until'))
         . ' <input type="date" id="' . watcher_h($idPrefix) . '-until" name="' . watcher_h($untilName) . '" min="' . watcher_h($today) . '"></label>';
+    echo '<label class="wt-until" for="' . watcher_h($idPrefix) . '-scope">' . watcher_h(watcher_t('watcher.apply_scope'))
+        . ' <select id="' . watcher_h($idPrefix) . '-scope" name="' . watcher_h($scopeName) . '">'
+        . '<option value="subject">' . watcher_h(watcher_t('watcher.apply_scope.subject')) . '</option>'
+        . '<option value="entity">' . watcher_h(watcher_t('watcher.apply_scope.entity')) . '</option></select></label>';
     echo '<p class="wt-hint">' . watcher_h(watcher_t('watcher.apply_hint')) . '</p>';
     echo '</div>';
 }
@@ -1299,7 +1290,7 @@ function watcher_render_note(array $note, array $opt = []): void
                 echo '<p class="wt-hint">' . watcher_h(watcher_t('watcher.nu.scope')) . '</p>';
                 echo '<label class="wt-field" for="nun-' . $id . '">' . watcher_h(watcher_t('watcher.nu.note_label')) . '</label>';
                 echo '<textarea id="nun-' . $id . '" name="nu_note" rows="2" maxlength="1000" data-draft="nu:' . $id . '"></textarea>';
-                watcher_render_apply('n' . $id, 'nu_apply', 'nu_until');
+                watcher_render_apply('n' . $id, 'nu_apply', 'nu_until', 'nu_scope');
             }
             echo '<button type="submit" name="note_action" value="not_useful" class="wt-btn">' . watcher_h(watcher_t('watcher.nu.send')) . '</button>';
             echo '</div></details>';

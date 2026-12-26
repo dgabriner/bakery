@@ -20,6 +20,9 @@ if (!defined('ACCESS_ALLOWED')) {
     die('Direct access not permitted');
 }
 
+// bakery_watcher_money(), _num() and _day() live with the rule helpers.
+require_once __DIR__ . '/bakery_watcher_rules.php';
+
 /** What kind of claim a finding makes. */
 const BAKERY_WATCHER_EVIDENCE = ['verified', 'estimate', 'missing', 'opportunity', 'question', 'context'];
 /** When acting on a finding matters. */
@@ -209,6 +212,10 @@ function bakery_watcher_priority(array $note, ?array $rule, DateTimeImmutable $n
             $reasons[] = ['watcher.why_now.soon', ['days' => $days]];
         } elseif ($days >= 4 && $days <= 7) {
             $score += 5;
+        } elseif ($days < 0) {
+            // Overdue: never below the same finding with no date.
+            $score += ['now' => 20, 'before_routes' => 12, 'before_close' => 12, 'before_bake' => 10,
+                'before_billing' => 6, 'this_week' => 4][$window] ?? 0;
         }
     } else {
         $score += ['now' => 20, 'before_routes' => 12, 'before_close' => 12, 'before_bake' => 10,
@@ -255,7 +262,9 @@ function bakery_watcher_priority(array $note, ?array $rule, DateTimeImmutable $n
     if ($kind === 'question' && !empty($note['answer_choice'] ?? $note['answer_text'] ?? null)) {
         $score -= 20;
     }
-    if (!empty($note['knowledge_id']) && (string)($note['status'] ?? '') !== 'open') {
+    if (!empty($note['knowledge_id']) && !empty($note['protected'] ?? ($rule['protected'] ?? false))
+        && (string)($note['status'] ?? '') === 'open') {
+        // A safety check the owner explained stays visible, a little lower.
         $score -= 10;
     }
     return ['score' => max(0, $score), 'reasons' => $reasons];
@@ -278,23 +287,23 @@ function bakery_watcher_knowledge_kinds(): array
         // "This finding is expected": the one routine, for this subject.
         'expected' => ['scopes' => ['subject', 'customer', 'driver', 'product', 'all'], 'rules' => [], 'groups' => [], 'self' => true],
         // A store closed or paused for a while: its order and delivery findings wait.
-        'closed' => ['scopes' => ['customer'], 'rules' => [], 'groups' => ['orders_vs_kept', 'standing_vs_routes', 'unclosed_stops'],
+        'closed' => ['scopes' => ['subject', 'customer'], 'rules' => [], 'groups' => ['orders_vs_kept', 'standing_vs_routes', 'unclosed_stops'],
             'self' => true, 'domains' => ['orders', 'delivery', 'customers']],
         // Billed or paid outside Bakery OS (paper, QuickBooks, another system).
-        'billed_outside' => ['scopes' => ['customer', 'all'], 'rules' => [], 'groups' => ['payment_trail'], 'self' => true,
+        'billed_outside' => ['scopes' => ['subject', 'customer', 'all'], 'rules' => [], 'groups' => ['payment_trail'], 'self' => true,
             'evidence' => ['missing']],
         // Drivers paid by route, not by the clock.
-        'paid_by_route' => ['scopes' => ['driver', 'user', 'all'], 'rules' => ['people_worked_without_punch'], 'groups' => [], 'self' => true],
+        'paid_by_route' => ['scopes' => ['subject', 'driver', 'user', 'all'], 'rules' => ['people_worked_without_punch'], 'groups' => [], 'self' => true],
         // A product is baked ahead for several days on purpose.
-        'made_ahead' => ['scopes' => ['product', 'all'], 'rules' => [], 'groups' => [], 'self' => true, 'domains' => ['production']],
+        'made_ahead' => ['scopes' => ['subject', 'product', 'all'], 'rules' => [], 'groups' => [], 'self' => true, 'domains' => ['production']],
         // A driver moves bread between stores at the door on purpose.
-        'redistributes' => ['scopes' => ['driver', 'customer', 'all'], 'rules' => [], 'groups' => ['orders_vs_kept'], 'self' => true],
+        'redistributes' => ['scopes' => ['subject', 'driver', 'customer', 'all'], 'rules' => [], 'groups' => ['orders_vs_kept'], 'self' => true],
         // A standing order is a planning placeholder, not real demand.
-        'placeholder_order' => ['scopes' => ['customer'], 'rules' => [], 'groups' => ['orders_vs_kept', 'standing_vs_routes'], 'self' => true],
+        'placeholder_order' => ['scopes' => ['subject', 'customer'], 'rules' => [], 'groups' => ['orders_vs_kept', 'standing_vs_routes'], 'self' => true],
         // A store takes variable quantities by design.
-        'variable_quantity' => ['scopes' => ['customer'], 'rules' => [], 'groups' => ['orders_vs_kept'], 'self' => true],
+        'variable_quantity' => ['scopes' => ['subject', 'customer'], 'rules' => [], 'groups' => ['orders_vs_kept'], 'self' => true],
         // A driver or route normally starts later.
-        'late_start' => ['scopes' => ['driver'], 'rules' => [], 'groups' => ['unclosed_stops'], 'self' => true],
+        'late_start' => ['scopes' => ['subject', 'driver'], 'rules' => [], 'groups' => ['unclosed_stops'], 'self' => true],
     ];
 }
 
@@ -398,6 +407,12 @@ function bakery_watcher_knowledge_contradicted(array $k, array $hit): bool
     if (!is_array($basis)) {
         return false;
     }
+    // The numbers the owner saw belong to one finding. Other findings the
+    // explanation covers are not compared with them.
+    if (empty($basis['subject'])
+        || bakery_watcher_subject_key((string)$basis['subject']) !== bakery_watcher_subject_key((string)($hit['subject'] ?? $hit['subject_key'] ?? ''))) {
+        return false;
+    }
     if (isset($basis['severity']) && (int)$hit['severity'] > (int)$basis['severity']) {
         return true;
     }
@@ -499,7 +514,7 @@ function bakery_watcher_knowledge_action(PDO $db, int $id, string $action, int $
             if ($until !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $until)) {
                 return 'invalid';
             }
-            $sql = 'UPDATE watcher_knowledge SET valid_until = ?, rev = rev + 1 WHERE id = ? AND rev = ?';
+            $sql = "UPDATE watcher_knowledge SET valid_until = ?, rev = rev + 1 WHERE id = ? AND rev = ? AND status IN ('proposed', 'confirmed')";
             $args = [$until === '' ? null : $until, $id, $rev];
             break;
         default:
@@ -515,8 +530,12 @@ function bakery_watcher_knowledge_action(PDO $db, int $id, string $action, int $
     if ($ended) {
         // The notes it explained are open again; their next check clears any
         // that are no longer true.
-        $db->prepare("UPDATE watcher_notes SET status = 'open', cleared_reason = NULL, changed_at = NOW(), rev = rev + 1
+        $db->prepare("UPDATE watcher_notes SET status = 'open', cleared_reason = NULL, cleared_at = NULL, knowledge_id = NULL,
+                          changed_at = NOW(), rev = rev + 1
                       WHERE knowledge_id = ? AND status = 'explained'")->execute([$id]);
+        // Safety checks were only annotated: drop the annotation.
+        $db->prepare("UPDATE watcher_notes SET knowledge_id = NULL, rev = rev + 1 WHERE knowledge_id = ? AND status <> 'explained'")
+            ->execute([$id]);
     } else {
         bakery_watcher_apply_knowledge_now($db, $id);
     }
@@ -546,11 +565,22 @@ function bakery_watcher_apply_knowledge_now(PDO $db, int $knowledgeId): int
         if ($rule === null || !bakery_watcher_knowledge_applies($k, $note, $rule, $today)) {
             continue;
         }
+        $hit = ['subject' => $note['subject_key'], 'severity' => (int)$note['severity'], 'amount' => $note['amount'], 'pieces' => $note['pieces']];
+        if (bakery_watcher_knowledge_contradicted($k, $hit)) {
+            continue;
+        }
         $explain = empty($rule['protected']);
-        $u = $db->prepare('UPDATE watcher_notes SET knowledge_id = ?, status = ?, cleared_reason = ?, changed_at = NOW(), rev = rev + 1
+        $u = $db->prepare('UPDATE watcher_notes SET knowledge_id = ?, status = ?, cleared_reason = ?, cleared_at = NULL,
+                               changed_at = NOW(), rev = rev + 1
                            WHERE id = ? AND status = ?');
         $u->execute([$knowledgeId, $explain ? 'explained' : $note['status'], $explain ? 'explained' : null,
             (int)$note['id'], $note['status']]);
+        if ($u->rowCount() > 0 && $explain) {
+            $db->prepare('INSERT INTO watcher_journal (run_id, rule_id, outcome, hits, ms, note_id, detail, params_json, severity, user_id)
+                           VALUES (0, ?, ?, 0, 0, ?, ?, ?, ?, ?)')
+                ->execute([(string)$note['rule_id'], 'explained', (int)$note['id'], 'explanation ' . $knowledgeId,
+                    $note['params_json'], (int)$note['severity'], $k['confirmed_by_user_id'] ?? null]);
+        }
         $n += $u->rowCount();
     }
     return $n;
@@ -644,14 +674,15 @@ function bakery_watcher_health(PDO $db, ?DateTimeImmutable $now = null): array
  */
 function bakery_watcher_since_last_visit(PDO $db, int $userId, bool $mark): array
 {
-    $out = ['since_at' => null, 'first_visit' => true, 'new' => [], 'worse' => [], 'better' => [], 'back' => [],
+    $out = ['since_at' => null, 'since_min' => null, 'first_visit' => true, 'new' => [], 'worse' => [], 'better' => [], 'back' => [],
         'resolved' => [], 'counts' => ['new' => 0, 'worse' => 0, 'better' => 0, 'back' => 0, 'resolved' => 0]];
     if (!bakery_watcher_has_memory($db) || $userId <= 0) {
         return $out;
     }
     $latest = bakery_watcher_latest_event_id($db);
     $stmt = $db->prepare('SELECT seen_event_id, prev_event_id, seen_at, prev_seen_at,
-                                 TIMESTAMPDIFF(MINUTE, seen_at, NOW()) AS seen_min FROM watcher_user_state WHERE user_id = ?');
+                                 TIMESTAMPDIFF(MINUTE, seen_at, NOW()) AS seen_min,
+                                 TIMESTAMPDIFF(MINUTE, prev_seen_at, NOW()) AS prev_min FROM watcher_user_state WHERE user_id = ?');
     $stmt->execute([$userId]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
     // A visit within 20 minutes of the last one keeps comparing against the
@@ -661,16 +692,21 @@ function bakery_watcher_since_last_visit(PDO $db, int $userId, bool $mark): arra
     } elseif ((int)$row['seen_min'] < 20 && (int)$row['prev_event_id'] > 0) {
         $since = (int)$row['prev_event_id'];
         $out['since_at'] = $row['prev_seen_at'];
+        $out['since_min'] = $row['prev_min'] === null ? null : (int)$row['prev_min'];
     } else {
         $since = (int)$row['seen_event_id'];
         $out['since_at'] = $row['seen_at'];
+        $out['since_min'] = $row['seen_min'] === null ? null : (int)$row['seen_min'];
     }
     $out['first_visit'] = $row === null;
     if ($mark) {
         if ($row === null) {
+            // Two tabs on a first visit must not collide.
             $db->prepare('INSERT INTO watcher_user_state (user_id, seen_event_id, seen_at, prev_event_id, prev_seen_at)
-                          VALUES (?, ?, NOW(), 0, NULL)')->execute([$userId, $latest]);
-        } elseif ((int)$row['seen_min'] >= 20) {
+                          VALUES (?, ?, NOW(), 0, NULL)
+                          ON DUPLICATE KEY UPDATE seen_event_id = GREATEST(seen_event_id, VALUES(seen_event_id))')
+                ->execute([$userId, $latest]);
+        } elseif ((int)$row['seen_min'] >= 20 || (int)$row['prev_event_id'] === 0) {
             $db->prepare('UPDATE watcher_user_state SET prev_event_id = seen_event_id, prev_seen_at = seen_at,
                               seen_event_id = ?, seen_at = NOW() WHERE user_id = ?')->execute([$latest, $userId]);
         } else {
@@ -686,11 +722,11 @@ function bakery_watcher_since_last_visit(PDO $db, int $userId, bool $mark): arra
                 n.params_json, n.kind, n.status, n.severity, n.subject_key, n.cleared_reason
          FROM watcher_journal j
          JOIN watcher_notes n ON n.id = j.note_id
-         WHERE j.id > ? AND j.outcome IN ('new', 'changed', 'reopened', 'cleared') AND n.kind <> 'activity'
+         WHERE j.id > ? AND j.id <= ? AND j.outcome IN ('new', 'changed', 'reopened', 'cleared') AND n.kind <> 'activity'
            AND j.rule_id IN ($ruleIn)
          ORDER BY j.id DESC LIMIT 400"
     );
-    $stmt->execute(array_merge([$since], $ruleArgs));
+    $stmt->execute(array_merge([$since, $latest], $ruleArgs));
     $seen = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $ev) {
         $noteId = (int)$ev['note_id'];
@@ -707,7 +743,8 @@ function bakery_watcher_since_last_visit(PDO $db, int $userId, bool $mark): arra
                 $bucket = 'back';
                 break;
             case 'cleared':
-                $bucket = ($ev['cleared_reason'] ?? 'gone') === 'gone' || $ev['cleared_reason'] === null ? 'resolved' : null;
+                // The pass journals 'cleared' only when the condition went away.
+                $bucket = 'resolved';
                 break;
             case 'changed':
                 $bucket = $ev['detail'] === 'up' ? 'worse' : ($ev['detail'] === 'down' ? 'better' : null);
@@ -740,21 +777,7 @@ function bakery_watcher_since_last_visit(PDO $db, int $userId, bool $mark): arra
  */
 function bakery_watcher_investigations(PDO $db, array $notes, int $limit = 12): array
 {
-    $orderIds = [];
-    foreach ($notes as $note) {
-        foreach (bakery_watcher_note_entities($note)['order'] ?? [] as $oid) {
-            $orderIds[(int)$oid] = true;
-        }
-    }
-    $orderCustomer = [];
-    if ($orderIds !== [] && function_exists('table_exists') && table_exists($db, 'daily_orders')) {
-        $ids = array_slice(array_keys($orderIds), 0, 500);
-        $stmt = $db->prepare('SELECT id, customer_id FROM daily_orders WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
-        $stmt->execute($ids);
-        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $orderCustomer[(int)$r['id']] = (string)$r['customer_id'];
-        }
-    }
+    $orderCustomer = bakery_watcher_order_customers($db, $notes);
     $groups = [];
     foreach ($notes as $note) {
         if (($note['kind'] ?? '') === 'activity') {
@@ -882,17 +905,15 @@ function bakery_watcher_briefing(PDO $db, int $userId, int $top = 7, bool $markV
     $upcoming = [];
     $opportunities = [];
     foreach ($open as $note) {
-        $actBy = substr((string)($note['act_by'] ?? ''), 0, 10);
         if (count($decide) < $top && $note['priority'] >= 20) {
             $decide[] = $note;
         } elseif ((int)$note['severity'] === 3 && $note['kind'] !== 'question') {
             $urgentExtra++;
         }
-        if ($actBy === $today || ($actBy !== '' && $actBy < $today && $note['window'] === 'now')) {
-            $deadlines['today'][] = $note;
-        } elseif ($actBy === $tomorrow) {
-            $deadlines['tomorrow'][] = $note;
-        } elseif ($actBy > $tomorrow && $actBy <= $weekEnd) {
+        $bucket = bakery_watcher_due_bucket($note);
+        if ($bucket === 'today' || $bucket === 'tomorrow') {
+            $deadlines[$bucket][] = $note;
+        } elseif ($bucket === 'coming') {
             $upcoming[] = $note;
         }
         if (in_array($note['kind'], ['idea', 'improvement'], true) || ($note['evidence'] ?? '') === 'opportunity') {
@@ -935,4 +956,57 @@ function bakery_watcher_briefing(PDO $db, int $userId, int $top = 7, bool $markV
         'health' => bakery_watcher_health($db),
         'counts' => bakery_watcher_counts($db),
     ];
+}
+
+/**
+ * When a finding is due, the one definition the Briefing and the lists share:
+ * today (an operating day of today, or an overdue "now" finding), tomorrow,
+ * coming (2 to 7 days), or '' (no day, or further out, or in the past).
+ */
+function bakery_watcher_due_bucket(array $note): string
+{
+    $actBy = substr((string)($note['act_by'] ?? ''), 0, 10);
+    if ($actBy === '') {
+        return '';
+    }
+    $today = bakery_watcher_context()['params']['today'];
+    $tomorrow = bakery_watcher_day_offset(1);
+    if ($actBy === $today || ($actBy < $today && ($note['window'] ?? '') === 'now')) {
+        return 'today';
+    }
+    if ($actBy === $tomorrow) {
+        return 'tomorrow';
+    }
+    if ($actBy > $tomorrow && $actBy <= bakery_watcher_day_offset(7)) {
+        return 'coming';
+    }
+    return '';
+}
+
+/**
+ * order id => customer id for the order entities in these notes (one query).
+ *
+ * @param list<array<string, mixed>> $notes
+ * @return array<int, string>
+ */
+function bakery_watcher_order_customers(PDO $db, array $notes): array
+{
+    $ids = [];
+    foreach ($notes as $note) {
+        foreach (bakery_watcher_note_entities($note)['order'] ?? [] as $oid) {
+            $ids[(int)$oid] = true;
+        }
+    }
+    if ($ids === [] || !function_exists('table_exists') || !table_exists($db, 'daily_orders')) {
+        return [];
+    }
+    $out = [];
+    foreach (array_chunk(array_keys($ids), 500) as $chunk) {
+        $stmt = $db->prepare('SELECT id, customer_id FROM daily_orders WHERE id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')');
+        $stmt->execute($chunk);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(int)$r['id']] = (string)$r['customer_id'];
+        }
+    }
+    return $out;
 }

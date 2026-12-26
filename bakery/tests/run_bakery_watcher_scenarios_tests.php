@@ -617,6 +617,63 @@ try {
         '16: and are still the same notes (one "new" each)');
     $assert_eq('cleared', $status('test_cap', 'stop:u1'), '16: the urgent ones that went away are cleared (control)');
 
+    /* --- review findings: a resolved note that returns past the limit is never "resolved" --- */
+    $doneId = (int)$note('test_cap', 'stop:3')['id'];
+    bakery_watcher_note_act($db, $doneId, 'done', 1, [], 'administrator');
+    $hits['test_cap'] = [$h('stop:1', ['i' => 1], ['severity' => 1, 'score' => 1]), $h('stop:2', ['i' => 2], ['severity' => 1, 'score' => 2])];
+    $tick(['test_cap']);
+    $assert('done' === $status('test_cap', 'stop:3') && 'gone' === (string)$note('test_cap', 'stop:3')['cleared_reason'],
+        'review: Done and then gone is recorded as verified gone');
+    // stop:u1 was cleared; now it and stop:3 come back while the routine is full of more urgent findings.
+    $hits['test_cap'] = [
+        $h('stop:x1', ['x' => 1], ['severity' => 3, 'score' => 9]), $h('stop:x2', ['x' => 2], ['severity' => 3, 'score' => 8]),
+        $h('stop:x3', ['x' => 3], ['severity' => 3, 'score' => 7]),
+        $h('stop:u1', ['u' => 1], ['severity' => 1, 'score' => 1]), $h('stop:3', ['i' => 3], ['severity' => 1, 'score' => 3]),
+    ];
+    $tick(['test_cap']);
+    foreach (['stop:u1', 'stop:3'] as $sk) {
+        $row = $note('test_cap', $sk);
+        $assert($row['status'] === 'held' && $row['cleared_reason'] === 'overflow' && $row['cleared_at'] === null,
+            "review: $sk came back while the routine was full: held, no longer reported as resolved");
+    }
+    $good = bakery_watcher_briefing($db, 0, 7, false)['good'];
+    $assert(!in_array('stop:3', array_column($good, 'subject_key'), true) && !in_array('stop:u1', array_column($good, 'subject_key'), true),
+        'review: the Briefing\'s "going well" never lists a problem that is true again');
+
+    /* --- review findings: a snooze that outlives its condition clears when it ends --- */
+    $reset();
+    $use(['test_sn' => []]);
+    $hits['test_sn'] = [$h('customer:5', ['n' => 1])];
+    $tick(['test_sn']);
+    $sid = (int)$note('test_sn', 'customer:5')['id'];
+    bakery_watcher_note_act($db, $sid, 'snooze', 1, ['days' => 7], 'administrator');
+    $hits['test_sn'] = [];
+    $tick(['test_sn']);
+    $assert_eq('snoozed', $status('test_sn', 'customer:5'), 'review: a holding snooze stays while the condition is gone');
+    $db->exec("UPDATE watcher_notes SET snooze_until = '2000-01-01' WHERE id = $sid");
+    $tick(['test_sn']);
+    $assert_eq('cleared', $status('test_sn', 'customer:5'), 'review: when the snooze ends and the condition is still gone, it clears');
+    $assert_eq(0, bakery_watcher_counts($db)['snoozed_count'], 'review: nothing stays in the Snoozed badge');
+
+    /* --- review findings: an explanation that ends while the routine is full --- */
+    $reset();
+    $use(['test_ex' => ['limit' => 1]]);
+    $hits['test_ex'] = [$h('customer:9', ['n' => 1], ['severity' => 1])];
+    $tick(['test_ex']);
+    $kx = bakery_watcher_knowledge_propose($db, ['kind' => 'expected', 'rule_id' => 'test_ex', 'scope_type' => 'customer', 'scope_id' => '9'], 1, true);
+    $assert_eq('explained', $status('test_ex', 'customer:9'), 'review: confirmed explanation applies at once');
+    $assert_eq(1, (int)$scalar("SELECT COUNT(*) FROM watcher_journal WHERE outcome = 'explained' AND note_id = " . (int)$note('test_ex', 'customer:9')['id']),
+        'review: the history shows when it became explained');
+    $hits['test_ex'][] = $h('customer:8', ['n' => 2], ['severity' => 3]);
+    $s = $tick(['test_ex']);
+    $assert_eq(0, $s['new'] - 1, 'review: only the visible new finding counts as new');
+    $kRow = $db->query('SELECT rev FROM watcher_knowledge WHERE id = ' . (int)$kx)->fetch(PDO::FETCH_ASSOC);
+    bakery_watcher_knowledge_action($db, (int)$kx, 'revoke', 1, (int)$kRow['rev']);
+    $tick(['test_ex']);
+    $row = $note('test_ex', 'customer:9');
+    $assert($row['status'] === 'held' && $row['knowledge_id'] === null,
+        'review: revoked while the routine is full: held, and no longer credited to the revoked explanation');
+
     /* --- 17: snooze, disappear, return --- */
     $reset();
     $use(['test_snooze' => []]);
@@ -740,13 +797,29 @@ try {
     $tid = (int)$note('test_trail', 'customer:701')['id'];
     $r = bakery_watcher_note_act($db, $tid, 'answer', 1, ['choice' => 'outside', 'answer' => 'Paid by check monthly', 'apply' => 1], 'administrator');
     $kRow = $db->query('SELECT * FROM watcher_knowledge WHERE id = ' . (int)$r['knowledge_id'])->fetch(PDO::FETCH_ASSOC);
-    $assert($kRow && $kRow['kind'] === 'billed_outside' && $kRow['scope_type'] === 'customer' && $kRow['scope_id'] === '701',
-        '5: "billed outside" is recorded for that store');
+    // By default an answer covers only the finding it answers, in the routine that asked.
+    $assert($kRow && $kRow['kind'] === 'billed_outside' && $kRow['scope_type'] === 'subject' && $kRow['scope_id'] === 'customer:701'
+        && $kRow['rule_id'] === 'test_trail', '5: "billed outside" is recorded for that finding and that routine');
     $assert_eq('explained', $status('test_trail', 'customer:701'), '5: its payment-trail note is explained');
     $assert_eq('open', $status('test_trail', 'customer:702'), '5: other stores stay');
-    $assert_eq('open', $status('test_trail_q', 'customer:701'), '5: a payment-trail question (not missing evidence) stays');
+    $assert_eq('open', $status('test_trail_q', 'customer:701'), '5: another routine about the same store stays');
     $tick(['test_trail', 'test_trail_q']);
     $assert_eq('explained', $status('test_trail', 'customer:701'), '5: still explained after a pass');
+    // Widening is the person's explicit choice: the whole store, still only the routine that asked.
+    $qid = (int)$note('test_trail_q', 'customer:701')['id'];
+    $r = bakery_watcher_note_act($db, $qid, 'answer', 1, ['choice' => 'outside', 'apply' => 1, 'scope' => 'entity'], 'administrator');
+    $kRow = $db->query('SELECT * FROM watcher_knowledge WHERE id = ' . (int)$r['knowledge_id'])->fetch(PDO::FETCH_ASSOC);
+    $assert($kRow && $kRow['scope_type'] === 'customer' && $kRow['scope_id'] === '701' && $kRow['rule_id'] === 'test_trail_q',
+        '5: "for the whole store" widens to the store, for the routine that asked');
+    $assert_eq('explained', $status('test_trail_q', 'customer:701'), '5: the answered question is explained');
+    // "An exception this time" is narrow and ends by itself.
+    $hits['test_trail'][] = $h('customer:703', ['n' => 1], ['amount' => 50]);
+    $tick(['test_trail']);
+    $eid = (int)$note('test_trail', 'customer:703')['id'];
+    $r = bakery_watcher_note_act($db, $eid, 'answer', 1, ['choice' => 'exception', 'apply' => 1, 'scope' => 'entity'], 'administrator');
+    $kRow = $db->query('SELECT * FROM watcher_knowledge WHERE id = ' . (int)$r['knowledge_id'])->fetch(PDO::FETCH_ASSOC);
+    $assert($kRow && $kRow['scope_type'] === 'subject' && !empty($kRow['valid_until']),
+        '5: "an exception this time" covers this finding only and has an end date');
 
     /* --- knowledge: proposals wait for an administrator; revoke reopens --- */
     $reset();
