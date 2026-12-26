@@ -182,3 +182,7 @@ jobs:
           php scripts/setup_local_db.php --reset --force-reset --database=bakerysf_test
           php scripts/run_migrations.php --database=bakerysf_test
           echo "MySQL 8 accepted the schema and migrations."
+      - name: Run the Bakery Watcher rules on MySQL 8
+        # Live is MySQL 8. Every Watcher rule's SQL runs here under MySQL 8's
+        # default sql_mode (ONLY_FULL_GROUP_BY), which the MariaDB gate cannot check.
+        run: php tests/run_bakery_watcher_tests.php

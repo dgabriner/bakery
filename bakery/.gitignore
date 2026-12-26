@@ -152,3 +152,4 @@ add_delivery_times.sql
 # Note: Root repo .gitignore ignores vendor/. Until Composer is introduced,
 # PHPMailer under bakery/vendor/ requires an explicit root negation to commit.
 # See docs/CHECKPOINT_0A_REPOSITORY_CLASSIFICATION.md.
+storage/watcher/
