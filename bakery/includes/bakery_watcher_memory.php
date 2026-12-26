@@ -846,3 +846,93 @@ function bakery_watcher_name_entities(PDO $db, array &$cards): void
     }
     unset($c);
 }
+
+/* ---------------------------------------------------------------------
+ * The daily briefing: what the opening screen shows
+ * ------------------------------------------------------------------- */
+
+/**
+ * Everything the Briefing tab needs, from one read of the open notes.
+ *
+ * - decide: the highest-priority findings and questions (at most $top), plus
+ *   every urgent one beyond that, counted, so nothing urgent is hidden.
+ * - deadlines: findings about today or tomorrow, by the window they matter in.
+ * - upcoming: findings about the next 2 to 7 days.
+ * - since: what changed since this person's last visit (marks the visit).
+ * - today: the live activity feeds.
+ * - opportunities: ideas and improvements, best first.
+ * - good: findings the Watcher saw resolve in the last 7 days, and Done
+ *   findings it confirmed gone.
+ * - investigations: stores and drivers several routines point at.
+ * - health: monitoring coverage.
+ * - counts: the badge numbers (same definitions as the lists).
+ *
+ * @return array<string, mixed>
+ */
+function bakery_watcher_briefing(PDO $db, int $userId, int $top = 7, bool $markVisit = true): array
+{
+    $now = bakery_watcher_context()['now'];
+    $open = bakery_watcher_load_notes($db, 'all_open', [], 600);
+    $today = bakery_watcher_context()['params']['today'];
+    $tomorrow = bakery_watcher_day_offset(1);
+    $weekEnd = bakery_watcher_day_offset(7);
+    $decide = [];
+    $urgentExtra = 0;
+    $deadlines = ['today' => [], 'tomorrow' => []];
+    $upcoming = [];
+    $opportunities = [];
+    foreach ($open as $note) {
+        $actBy = substr((string)($note['act_by'] ?? ''), 0, 10);
+        if (count($decide) < $top && $note['priority'] >= 20) {
+            $decide[] = $note;
+        } elseif ((int)$note['severity'] === 3 && $note['kind'] !== 'question') {
+            $urgentExtra++;
+        }
+        if ($actBy === $today || ($actBy !== '' && $actBy < $today && $note['window'] === 'now')) {
+            $deadlines['today'][] = $note;
+        } elseif ($actBy === $tomorrow) {
+            $deadlines['tomorrow'][] = $note;
+        } elseif ($actBy > $tomorrow && $actBy <= $weekEnd) {
+            $upcoming[] = $note;
+        }
+        if (in_array($note['kind'], ['idea', 'improvement'], true) || ($note['evidence'] ?? '') === 'opportunity') {
+            $opportunities[] = $note;
+        }
+    }
+    $good = [];
+    $goodCount = 0;
+    if (bakery_watcher_has_memory($db)) {
+        [$ruleIn, $ruleArgs] = bakery_watcher_rule_in_clause();
+        $stmt = $db->prepare(
+            "SELECT n.*, TIMESTAMPDIFF(MINUTE, n.cleared_at, NOW()) AS cleared_min
+             FROM watcher_notes n
+             WHERE n.cleared_at >= NOW() - INTERVAL 7 DAY AND n.cleared_reason = 'gone' AND n.kind <> 'activity'
+               AND n.status IN ('cleared', 'done') AND n.rule_id IN ($ruleIn)
+             ORDER BY (n.status = 'done') DESC, n.severity DESC, n.cleared_at DESC LIMIT 200"
+        );
+        $stmt->execute($ruleArgs);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $goodCount++;
+            if (count($good) < 5) {
+                $good[] = $row + bakery_watcher_note_text($row);
+            }
+        }
+    }
+    return [
+        'now' => $now,
+        'decide' => $decide,
+        'urgent_extra' => $urgentExtra,
+        'deadlines' => $deadlines,
+        'upcoming' => array_slice($upcoming, 0, 8),
+        'upcoming_count' => count($upcoming),
+        'since' => bakery_watcher_since_last_visit($db, $userId, $markVisit),
+        'today' => bakery_watcher_load_notes($db, 'now', [], 40),
+        'opportunities' => array_slice($opportunities, 0, 5),
+        'opportunity_count' => count($opportunities),
+        'good' => $good,
+        'good_count' => $goodCount,
+        'investigations' => bakery_watcher_investigations($db, $open, 6),
+        'health' => bakery_watcher_health($db),
+        'counts' => bakery_watcher_counts($db),
+    ];
+}

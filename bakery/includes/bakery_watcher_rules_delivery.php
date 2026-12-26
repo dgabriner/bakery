@@ -106,6 +106,17 @@ function bakery_watcher_rules_delivery(): array
     $workDr = bakery_watcher_sql_driver_working('dr');
     $workOnDr = bakery_watcher_sql_driver_working_on('dr', 'doa.delivery_date');
     $humanU = bakery_watcher_sql_human_user('u');
+    // $wantsO (bakery_watcher_sql_wants_delivery) with its goods test written
+    // as a one-row lookup per order. Same rows. As an EXISTS inside the OR,
+    // MariaDB turns it into one IN list built from every order line in the
+    // table (about 100k rows, twice per pass); the lookup reads a few lines
+    // per order through the daily_order_id index. MySQL 8 runs both forms as
+    // per-order lookups.
+    $wantsLookupO = "(((SELECT 1 FROM daily_order_items wf_i
+                         WHERE wf_i.daily_order_id = o.id AND wf_i.quantity > 0
+                           AND COALESCE(wf_i.is_store_credit, 0) = 0 LIMIT 1) IS NOT NULL
+                       OR " . bakery_watcher_sql_has_special('o') . ")
+                      AND NOT {$absentO})";
 
     // The stops a driver held on each day of a look-back: a non-cancelled
     // assignment on the order date, a real active store that wanted bread
@@ -474,6 +485,7 @@ function bakery_watcher_rules_delivery(): array
             // with the last four weeks for the trend, so a habit shows once and
             // not every day. Stops counted as Planning Console's cap counts them:
             // live stops only. Today is neither: its van left or is packed.
+            // "Wants bread" uses the one-row goods lookup ($wantsLookupO) for speed.
             'sql' => "WITH lim AS (
                     SELECT COALESCE(MAX(max_stops), 15) AS max_stops FROM route_load_settings WHERE id = 1
                 ), dd AS (
@@ -484,7 +496,7 @@ function bakery_watcher_rules_delivery(): array
                     JOIN customers c ON c.id = o.customer_id AND c.is_active = 1 AND {$realC}
                     JOIN drivers d ON d.id = doa.driver_id AND {$workD}
                     WHERE doa.delivery_date BETWEEN :d28ago AND :d7ahead AND doa.delivery_status <> 'cancelled'
-                      AND NOT {$removedO} AND {$wantsO} AND {$notCarryO}
+                      AND NOT {$removedO} AND {$wantsLookupO} AND {$notCarryO}
                     GROUP BY doa.delivery_date, doa.driver_id
                 ), ranked AS (
                     SELECT dd.*,

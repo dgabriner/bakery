@@ -270,6 +270,14 @@ function bakery_watcher_rules_orders(): array
     $absentO = bakery_watcher_sql_customer_absent('o.customer_id', 'o.order_date');
     $positiveO = bakery_watcher_sql_has_positive_qty('o');
     $deliveredO = bakery_watcher_sql_delivered('o');
+    // The same test as $notCarryO (bakery_watcher_sql_not_carry), read as one
+    // id list instead of once per order: route_carry_forwards has no index on
+    // target_daily_order_id, so the correlated NOT EXISTS scans the whole table
+    // for every order (5-10x slower over weeks of orders). o.id is never NULL
+    // and NULL targets are left out of the list, so NOT IN gives the same rows.
+    $notCarryListO = "o.id NOT IN (SELECT wf_cf.target_daily_order_id FROM route_carry_forwards wf_cf
+                        WHERE wf_cf.target_daily_order_id IS NOT NULL AND wf_cf.status = 'active'
+                          AND wf_cf.outcome IN ('carried', 'restored'))";
     // Order value of one line at its stored price: quantity x unit_price on goods
     // lines that are charged. Not line_total, which closeout rewrites to
     // delivered x price, so a sum of line_total mixes ordered and billed value.
@@ -595,25 +603,30 @@ function bakery_watcher_rules_orders(): array
             // working drivers only. Money is order value (quantity x stored price).
             // If no store at all has bread lately while older weeks had some, the
             // build stopped: no source data.
+            // Speed (same results): "has bread now" is a per-store NOT EXISTS
+            // through the (customer_id, order_date) index instead of a list of
+            // every store with bread, which MariaDB rebuilt for each of the four
+            // places cand is read; carry copies are left out with the id-list
+            // form ($notCarryListO); and the last bread day joins the goods lines
+            // (bakery_watcher_sql_has_goods as a join; MAX ignores the repeated
+            // rows) because as an EXISTS the optimizer tested every order in the
+            // table before the store filter.
             'sql' => "
-                WITH RECURSIVE active_now AS (
-                  SELECT DISTINCT o.customer_id
-                  FROM daily_orders o
-                  WHERE o.order_date >= :d14ago AND o.order_date < :d7ahead
-                    AND {$positiveO}
-                ),
-                cand AS (
+                WITH RECURSIVE cand AS (
                   SELECT cu.id AS customer_id, cu.name AS store
                   FROM customers cu
                   WHERE cu.archived_at IS NULL AND cu.is_active = 1 AND {$realCu}
-                    AND cu.id NOT IN (SELECT customer_id FROM active_now)
+                    AND NOT EXISTS (SELECT 1 FROM daily_orders an
+                                    WHERE an.customer_id = cu.id
+                                      AND an.order_date >= :d14ago AND an.order_date < :d7ahead
+                                      AND " . bakery_watcher_sql_has_positive_qty('an') . ")
                 ),
                 pos AS (
                   SELECT o.id, o.customer_id, o.order_date, SUM(i.quantity) AS units, SUM({$bookedI}) AS dollars
                   FROM cand c
                   JOIN daily_orders o ON o.customer_id = c.customer_id AND o.order_date >= :d90ago AND o.order_date < :d14ago
                   JOIN daily_order_items i ON i.daily_order_id = o.id AND COALESCE(i.is_store_credit, 0) = 0
-                  WHERE {$notCarryO}
+                  WHERE {$notCarryListO}
                   GROUP BY o.id, o.customer_id, o.order_date
                   HAVING SUM(i.quantity) > 0
                 ),
@@ -645,7 +658,8 @@ function bakery_watcher_rules_orders(): array
                   SELECT o.customer_id, MAX(o.order_date) AS last_bread
                   FROM cand c
                   JOIN daily_orders o ON o.customer_id = c.customer_id AND o.order_date >= :d90ago AND o.order_date < :d14ago
-                  WHERE " . bakery_watcher_sql_has_goods('o') . "
+                  JOIN daily_order_items wf_i ON wf_i.daily_order_id = o.id AND wf_i.quantity > 0
+                       AND COALESCE(wf_i.is_store_credit, 0) = 0
                   GROUP BY o.customer_id
                 )
                 SELECT a.customer_id, c.store, a.earlier_days, a.delivered_days, a.earlier_units, a.earlier_dollars,
@@ -708,7 +722,8 @@ function bakery_watcher_rules_orders(): array
             // orders_customer_stopped, so they are left out here. The standing route
             // must be on a working driver (an archived driver's standing stops are
             // people_driver_account_mismatch). The date-level routed-zero count is
-            // already on Daily Run and Driver Assignment.
+            // already on Daily Run and Driver Assignment. Carry copies are left out
+            // with the id-list form ($notCarryListO) for speed; same rows.
             'sql' => "
                 WITH ord AS (
                   SELECT o.customer_id, o.order_date, WEEKDAY(o.order_date) + 1 AS dow,
@@ -716,7 +731,7 @@ function bakery_watcher_rules_orders(): array
                          {$positiveO} AS has_bread
                   FROM daily_orders o
                   WHERE o.order_date >= :d42ago AND o.order_date < :today
-                    AND {$notCarryO}
+                    AND {$notCarryListO}
                     AND NOT {$absentO}
                 ),
                 marked AS (
@@ -1300,21 +1315,14 @@ function bakery_watcher_rules_orders(): array
             // That is a booked figure: it does not show bread was baked or lost
             // (the 187-piece mix question, handoff section 12, is still open).
             // One question per store, asked weekly.
+            // Speed (same results): the standing weekdays with no working route
+            // (nr) are found first and ord keeps only their orders, so the
+            // routed, removed, delivered and value lookups run on those orders
+            // instead of every order of the last 4 weeks; carry copies are left
+            // out with the id-list form ($notCarryListO). The date range stays in
+            // WHERE, ahead of the per-order tests, so it filters first.
             'sql' => "
-                WITH ord AS (
-                  SELECT o.id, o.customer_id, WEEKDAY(o.order_date) + 1 AS dow,
-                         " . bakery_watcher_sql_assigned_ever('o', true) . " AS routed,
-                         " . bakery_watcher_sql_removed_for_day('o') . " AS removed,
-                         {$deliveredO} AS delivered,
-                         (SELECT SUM({$bookedI}) FROM daily_order_items i WHERE i.daily_order_id = o.id
-                            AND COALESCE(i.is_store_credit, 0) = 0) AS dollars
-                  FROM daily_orders o
-                  WHERE o.order_date >= :d28ago AND o.order_date < :today
-                    AND {$positiveO}
-                    AND {$notCarryO}
-                    AND NOT {$absentO}
-                ),
-                st AS (
+                WITH st AS (
                   SELECT s.customer_id, CASE WHEN s.day_of_week = 0 THEN 7 ELSE s.day_of_week END AS dow, SUM(s.quantity) AS standing_units
                   FROM standing_orders s
                   JOIN customers cu ON cu.id = s.customer_id AND cu.is_active = 1 AND cu.archived_at IS NULL
@@ -1323,21 +1331,39 @@ function bakery_watcher_rules_orders(): array
                   GROUP BY s.customer_id, CASE WHEN s.day_of_week = 0 THEN 7 ELSE s.day_of_week END
                   HAVING SUM(s.quantity) >= 10
                 ),
+                nr AS (
+                  SELECT st.customer_id, st.dow, st.standing_units
+                  FROM st
+                  WHERE NOT EXISTS (SELECT 1 FROM standing_routes sr
+                                    JOIN drivers sd ON sd.id = sr.driver_id AND " . bakery_watcher_sql_driver_working('sd') . "
+                                    WHERE sr.customer_id = st.customer_id
+                                      AND (sr.day_of_week = st.dow OR (st.dow = 7 AND sr.day_of_week = 0)))
+                ),
+                ord AS (
+                  SELECT o.id, o.customer_id, nr.dow,
+                         " . bakery_watcher_sql_assigned_ever('o', true) . " AS routed,
+                         " . bakery_watcher_sql_removed_for_day('o') . " AS removed,
+                         {$deliveredO} AS delivered,
+                         (SELECT SUM({$bookedI}) FROM daily_order_items i WHERE i.daily_order_id = o.id
+                            AND COALESCE(i.is_store_credit, 0) = 0) AS dollars
+                  FROM daily_orders o
+                  JOIN nr ON nr.customer_id = o.customer_id AND nr.dow = WEEKDAY(o.order_date) + 1
+                  WHERE o.order_date >= :d28ago AND o.order_date < :today
+                    AND {$positiveO}
+                    AND {$notCarryListO}
+                    AND NOT {$absentO}
+                ),
                 hist AS (
                   SELECT customer_id, dow, COUNT(*) AS dated_days, SUM(routed) AS routed_days, SUM(removed) AS removed_days,
                          SUM(delivered) AS delivered_days, SUM(COALESCE(dollars, 0)) AS dollars
                   FROM ord GROUP BY customer_id, dow
                 ),
                 gap AS (
-                  SELECT st.customer_id, st.dow, st.standing_units, COALESCE(h.dated_days, 0) AS dated_days,
+                  SELECT nr.customer_id, nr.dow, nr.standing_units, COALESCE(h.dated_days, 0) AS dated_days,
                          COALESCE(h.removed_days, 0) AS removed_days, COALESCE(h.dollars, 0) AS dollars
-                  FROM st
-                  JOIN hist h ON h.customer_id = st.customer_id AND h.dow = st.dow
-                  WHERE NOT EXISTS (SELECT 1 FROM standing_routes sr
-                                    JOIN drivers sd ON sd.id = sr.driver_id AND " . bakery_watcher_sql_driver_working('sd') . "
-                                    WHERE sr.customer_id = st.customer_id
-                                      AND (sr.day_of_week = st.dow OR (st.dow = 7 AND sr.day_of_week = 0)))
-                    AND h.dated_days >= 2 AND h.routed_days = 0 AND h.delivered_days = 0
+                  FROM nr
+                  JOIN hist h ON h.customer_id = nr.customer_id AND h.dow = nr.dow
+                  WHERE h.dated_days >= 2 AND h.routed_days = 0 AND h.delivered_days = 0
                 )
                 SELECT g.customer_id, cu.name AS store, COUNT(*) AS days, SUM(g.standing_units) AS pieces_week,
                        SUM(g.dated_days) AS orders_made, SUM(g.removed_days) AS removed, SUM(g.dollars) AS dollars
