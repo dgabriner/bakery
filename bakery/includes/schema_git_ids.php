@@ -139,4 +139,5 @@ return [
     '137_user_session_version',
     '138_route_stop_changes',
     '140_bakery_watcher',
+    '141_watcher_memory',
 ];

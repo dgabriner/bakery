@@ -186,3 +186,7 @@ jobs:
         # Live is MySQL 8. Every Watcher rule's SQL runs here under MySQL 8's
         # default sql_mode (ONLY_FULL_GROUP_BY), which the MariaDB gate cannot check.
         run: php tests/run_bakery_watcher_tests.php
+      - name: Run the Bakery Watcher scenarios on MySQL 8
+        # Seeded synthetic rows: archived drivers, zeroed and removed orders,
+        # credits, unpriced lines and the engine's held, snoozed and explained notes.
+        run: php tests/run_bakery_watcher_scenarios_tests.php

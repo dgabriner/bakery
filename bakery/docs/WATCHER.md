@@ -24,8 +24,10 @@ lines of PHP, so it is cheap, predictable and testable. The thinking happens
 in two places:
 
 1. **In the app, all the time.** The routines run on their own schedule. The
-   owner's votes steer them: a routine marked "Not useful" five times, with
-   no "Useful", quiets itself.
+   owner's votes and explanations steer them: a routine an administrator
+   marks "wrong" five times, with no "Useful", quiets itself (never a
+   protected safety check), and confirmed explanations keep expected
+   findings out of the way.
 2. **On the laptop, every week.** A scheduled Claude Code review reads what
    the Watcher found, the owner's votes and answers, and what changed in the
    code. It then proposes new or better routines as a pull request. See
@@ -66,7 +68,11 @@ Each routine's hits are merged into its notes:
 | A cleared note comes back | open again ("back again") |
 | The owner marked it Done | stays done until the problem goes away *and* comes back, then reopens |
 | Not useful | dismissed for good |
-| Later | snoozed for 7 days, even if the condition blinks off and back in between |
+| Later | snoozed for 1, 7 or 30 days, even if the condition blinks off and back in between |
+| Still true but past the routine's limit | held: out of sight, never called resolved, back without "reopened" when a place frees up |
+| An owner explanation covers it | explained: out of the lists, shown under Learned; back when the explanation ends or the finding gets more serious |
+| Done, and then the condition goes away | the Watcher records it as verified gone ("resolved" in the journal) |
+| A routine fails, or its source has no data | nothing changes: its notes stay as they were |
 
 Each routine shows at most its limit of notes (12 unless set). Notes already
 on screen keep their place while their condition lasts. New subjects fill
@@ -80,16 +86,94 @@ auto-quieted routine back on, only votes cast after that count again.
 Every check, finding and change is written to `watcher_journal`, which the
 **Reasoning** tab shows.
 
-## Tables (schema 140)
+## Trust (claim #306, schema 141)
+
+**What kind of claim a finding makes.** Every routine has an `evidence` class,
+shown on each card:
+
+| Evidence | Means | Example |
+|---|---|---|
+| verified | The data proves it. | An order for tomorrow has no working driver. |
+| estimate | An estimated exposure, never a confirmed loss. | Booked value of stops nobody closed. |
+| missing | Information is missing. It does not prove lost money or goods. | No cash recorded on a COD stop. |
+| opportunity | A possible business gain. | A store priced below the common piece price. |
+| question | Only the owner knows. | Are these stores billed outside the app? |
+| context | Situational awareness. | Today's deliveries so far. |
+
+Money is always booked line prices, never today's catalog. Two findings about
+the same money are never added up: an investigation shows the largest single
+amount and says the amounts overlap.
+
+**Priority.** `bakery_watcher_priority()` scores each open finding from what it
+is (urgent risk, risk, question, idea), the time left (an operating day today
+or tomorrow, the routine's `window`: before bake, before routes, before
+close, before billing), how sure it is (evidence), money (by order of
+magnitude, halved for estimates), pieces, how often it came back, and whether
+someone is already on it. Every card says why it is near the top ("tomorrow",
+"verified", "came back 2 times"). A $5,000 historical estimate cannot outrank a
+verified problem due tomorrow; the tests check that.
+
+**Owner knowledge.** People teach the Watcher with a fixed list of
+explanations (`bakery_watcher_knowledge_kinds()`): expected, store closed or
+paused, billed outside Bakery OS, drivers paid by route, made ahead,
+redistributes between stores, placeholder standing order, variable
+quantities, late start. Each has a scope (one finding, a store, a driver, a
+product, or everything), an optional end date, who proposed it and who
+confirmed it.
+
+- A manager's explanation is a proposal; it changes nothing until an
+  administrator confirms it. An administrator answering a question can
+  confirm in the same step ("apply this to future checks").
+- Free text is kept for people to read. Nothing in it is executed.
+- A covered finding becomes "explained". Protected routines (safety checks)
+  are never hidden, only annotated.
+- The finding comes back when the explanation ends or is revoked, or when it
+  gets more serious, or its money or pieces more than double, compared with
+  when it was explained.
+
+**Feedback with reasons.** "Not useful" asks why: wrong, already known, low
+priority, expected, wrong time of day, wrong threshold, duplicate, no longer
+relevant. Only an administrator's "wrong" counts toward quieting a routine
+(5 in 60 days with no "useful"). Known puts the finding in "someone is on it",
+low priority snoozes it for 30 days, wrong time snoozes it for a day,
+expected proposes an explanation. Protected routines are never quieted
+automatically, and quieting one by hand needs an explicit confirmation.
+
+**People's actions are safe together.** Every action carries the note's `rev`.
+If another manager acted first, the second person sees what happened instead
+of overwriting it. Work states (acknowledged, investigating, waiting) show who
+is on a finding. Done is a person's word; "verified gone" is the Watcher's.
+
+**Honest monitoring.** `bakery_watcher_health()` gives each routine a state:
+ok, overdue, failing, unavailable (missing table or no source data), muted or
+never run. Passes record `rules_due` and a status (complete, partial, errors,
+stopped). The screen says when the last pass is old (nobody signed in means
+no passes) instead of implying all is quiet.
+
+**History.** Each journal event keeps its own numbers, and changes keep the
+previous numbers too, so the Reasoning tab and "since your last visit" show
+what was true at the time ("up", "down", "back", "resolved").
+
+**Shared definitions.** `includes/bakery_watcher_facts.php` holds the SQL
+fragments every routine uses for routed (a working driver now) vs assigned
+(historically), real customers, people vs bots, goods lines, empty and
+zeroed dated orders, skips and pauses, and one-day route removals, each with
+its canonical source in the app.
+
+## Tables (schema 140 and 141)
 
 | Table | Holds |
 |---|---|
-| `watcher_notes` | One row per (routine, subject). Numbers in `params_json`, status, the owner's vote and answer. No text: words come from the lang files at view time, in English or Spanish. |
-| `watcher_rule_state` | Per routine: last run, ms, hits, last error, runs/fires/errors, muted (1 by hand, 2 by votes). |
-| `watcher_runs` | One row per pass. |
-| `watcher_journal` | The reasoning log. Routine "checked" lines are pruned after 14 days, everything else after 90. |
+| `watcher_notes` | One row per (routine, subject). Numbers in `params_json`, status, the owner's vote and answer. No text: words come from the lang files at view time, in English or Spanish. Schema 141 adds evidence, amount, pieces, act_by, entities (ids only), cleared_reason, work state, rev, the structured answer and the numbers at answer time, the explanation that covers it, and how often it came back. |
+| `watcher_rule_state` | Per routine: last run, ms, hits, last error, runs/fires/errors, muted (1 by hand, 2 by votes). Schema 141: findings kept after the limit, last successful check, last "no source data". |
+| `watcher_runs` | One row per pass. Schema 141: routines due and the pass status. |
+| `watcher_journal` | The reasoning log. Schema 141: each event keeps its own numbers, the previous numbers for a change, severity, routine version and the person behind an action. Routine "checked" lines are pruned after 14 days, everything else after 90. |
+| `watcher_feedback` | Every vote and action, with its reason, the person and their role. |
+| `watcher_knowledge` | Owner explanations. |
+| `watcher_user_state` | What each person had seen on their last visit. |
 
-The Watcher writes only these four tables. The test suite checks that.
+The Watcher writes only these tables. The test suite checks that. Until
+migration 141 runs, the code works as before (`bakery_watcher_has_memory()`).
 
 ## Adding or changing a routine
 
@@ -117,6 +201,15 @@ just before the `ux.*` block: `watcher.r.<id>.name`, `.title`, `.why` and
 `.do` (activity routines have no `.do`). Placeholders are `:param`, and a
 param named `*_day` holding `Y-m-d` is written out as a date in the reader's
 language.
+
+Schema 141 adds rule keys: `evidence`, `window`, `protected`, `group` (one of
+unclosed_stops, orders_vs_kept, standing_vs_routes, payment_trail,
+late_changes, today_feed), and hit keys `amount` (booked dollars), `pieces`,
+`act_by` (the operating day it concerns) and `entities` (ids only). A routine
+whose source is empty for the period throws
+`RuntimeException('no source data: ...')`, so its notes are kept rather than
+cleared. Use the fragments in `includes/bakery_watcher_facts.php` instead of
+writing "routed", "delivered" or "goods" again.
 
 When you change a routine's logic or words:
 
@@ -157,6 +250,9 @@ runs every Monday morning. It:
    ```
    php scripts/watcher_run.php --export=14
    ```
+   The export is sanitized by default: ids, counts, numeric params, votes
+   with reasons. Store and staff names, owner answers and explanation text
+   stay out. `--export-private` gives the full copy for local use only.
    It then runs every routine dry against the same data:
    ```
    php scripts/watcher_run.php --dry-run --all --json
