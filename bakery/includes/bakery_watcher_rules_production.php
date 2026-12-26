@@ -253,6 +253,113 @@ ORDER BY line_id";
     }
 }
 
+if (!function_exists('bakery_watcher_production_standing_take_sql')) {
+    /**
+     * Per store and weekday: confirmed stops of the last 8 clean weeks
+     * against that weekday's standing pan dulce.
+     * - Window: the last 56 days, pushed back by the length of the recording
+     *   gap while the gap falls inside it, so it always holds 8 weeks of
+     *   recorded days. Gap days and holidays are left out.
+     * - A stop: a dated order of an active real store, confirmed in the app
+     *   (closeout time set), not a carry copy, with a pan dulce line above 0.
+     * - Delivered = the pan dulce lines' delivered_quantity plus the header's
+     *   unallocated_delivered_pieces, which equals delivered_pieces minus the
+     *   other lines in both eras (barras/bolillos sat in the header count
+     *   before 2026-12-21 and on their own lines after), so nothing is
+     *   subtracted twice. Stale credits are not subtracted: this is what the
+     *   driver left, not what sold.
+     * - Standing: the store's current standing pan dulce pieces for that
+     *   weekday (barras and bolillos counted apart, as the kitchen does).
+     *   template = 1 when every row equals the standard mix and the total is
+     *   the standard total.
+     * - A store-weekday qualifies with at least 3 stops, at least 75% of them
+     *   delivered more than 20% below standing. last4 = delivered on the last
+     *   4 stops (the hit takes their median); booked_usd / booked_pieces =
+     *   the pan dulce line totals and pieces booked on all its stops.
+     * Always returns at least one row: n_conf counts confirmed stops with
+     * goods in the window (0 = no source data); the store columns are NULL
+     * when nothing qualifies.
+     */
+    function bakery_watcher_production_standing_take_sql(): string
+    {
+        [$gapFrom, $gapTo] = BAKERY_WATCHER_PRODUCTION_GAP;
+        $gapDays = (new DateTimeImmutable($gapFrom))->diff(new DateTimeImmutable($gapTo))->days + 1;
+        $pd = 'd.product_line_id = 2 AND p.counted_separately = 0';
+        // Each part is read once (MariaDB re-runs a merged CTE per reference).
+        // standing_orders holds goods only (no credit lines); its stores are
+        // matched to cs, which already keeps active real stores. cs is one row per
+        // confirmed stop; goods_q > 0 makes it a stop with goods.
+        return "
+WITH std AS (
+  SELECT product_id, standard_quantity FROM pan_dulce_product_quantity_standards WHERE standard_quantity > 0),
+sto AS (
+  SELECT so.customer_id, CASE WHEN so.day_of_week = 0 THEN 7 ELSE so.day_of_week END dow,
+    SUM(so.quantity) standing,
+    CASE WHEN SUM(CASE WHEN std.standard_quantity = so.quantity THEN 0 ELSE 1 END) = 0
+              AND SUM(so.quantity) = MAX(tot.total) THEN 1 ELSE 0 END template
+  FROM standing_orders so
+  JOIN products p ON p.id = so.product_id
+  JOIN dough_types d ON d.id = p.dough_type_id
+  LEFT JOIN std ON std.product_id = so.product_id
+  CROSS JOIN (SELECT COALESCE(SUM(standard_quantity), 0) total FROM std) tot
+  WHERE so.quantity > 0 AND {$pd}
+  GROUP BY so.customer_id, CASE WHEN so.day_of_week = 0 THEN 7 ELSE so.day_of_week END),
+cs AS (
+  SELECT do.id, do.customer_id, do.order_date, WEEKDAY(do.order_date) + 1 dow,
+    MAX(COALESCE(do.unallocated_delivered_pieces, 0)) un,
+    SUM(" . bakery_watcher_sql_goods_qty('i') . ") goods_q,
+    SUM(CASE WHEN {$pd} THEN " . bakery_watcher_sql_goods_qty('i') . " ELSE 0 END) pd_q,
+    -- Booked value of the ORDERED pieces: on confirmed stops line_total is repriced
+    -- to the delivered quantity, so it cannot be divided by ordered pieces.
+    SUM(CASE WHEN {$pd} AND " . bakery_watcher_sql_goods_line('i') . " AND i.quantity > 0
+             AND COALESCE(i.is_no_charge, 0) = 0 THEN i.quantity * i.unit_price ELSE 0 END) pd_usd,
+    SUM(CASE WHEN {$pd} AND " . bakery_watcher_sql_goods_line('i') . " THEN COALESCE(i.delivered_quantity, 0) ELSE 0 END) pd_left
+  FROM daily_orders do
+  JOIN customers c ON c.id = do.customer_id
+  JOIN daily_order_items i ON i.daily_order_id = do.id
+  JOIN products p ON p.id = i.product_id
+  LEFT JOIN dough_types d ON d.id = p.dough_type_id
+  WHERE do.order_date BETWEEN :d90ago AND :yesterday
+    AND do.order_date >= CASE WHEN :d56ago <= '{$gapTo}' THEN DATE_SUB(:d56ago, INTERVAL {$gapDays} DAY) ELSE :d56ago END
+    AND do.order_date NOT BETWEEN '{$gapFrom}' AND '{$gapTo}'
+    AND NOT " . bakery_watcher_production_holiday_sql('do.order_date') . "
+    AND do.delivery_confirmed_at IS NOT NULL
+    AND " . bakery_watcher_sql_real_customer('c') . " AND c.archived_at IS NULL AND c.is_active = 1
+    AND " . bakery_watcher_sql_not_carry('do') . "
+  GROUP BY do.id, do.customer_id, do.order_date),
+v AS (
+  SELECT cs.customer_id, cs.dow, cs.order_date, cs.pd_q, cs.pd_usd, cs.pd_left + cs.un dlv,
+    sto.standing, sto.template,
+    CASE WHEN sto.standing IS NOT NULL AND cs.pd_q > 0 THEN 1 ELSE 0 END ok,
+    COUNT(*) OVER () n_conf,
+    ROW_NUMBER() OVER (PARTITION BY cs.customer_id, cs.dow,
+                                    CASE WHEN sto.standing IS NOT NULL AND cs.pd_q > 0 THEN 1 ELSE 0 END
+                       ORDER BY cs.order_date DESC, cs.id DESC) rn
+  FROM cs
+  LEFT JOIN sto ON sto.customer_id = cs.customer_id AND sto.dow = cs.dow
+  WHERE cs.goods_q > 0),
+agg AS (
+  SELECT customer_id, dow, MAX(n_conf) n_conf, SUM(ok) confirmed_n,
+    SUM(CASE WHEN ok = 1 AND dlv < 0.8 * standing THEN 1 ELSE 0 END) under_n,
+    MAX(standing) standing, MAX(template) template,
+    GROUP_CONCAT(CASE WHEN ok = 1 AND rn <= 4 THEN dlv END ORDER BY rn SEPARATOR ',') last4,
+    SUM(CASE WHEN ok = 1 THEN pd_usd ELSE 0 END) booked_usd,
+    SUM(CASE WHEN ok = 1 THEN pd_q ELSE 0 END) booked_pieces,
+    MIN(CASE WHEN ok = 1 THEN order_date END) since_day, MAX(CASE WHEN ok = 1 THEN order_date END) until_day
+  FROM v
+  GROUP BY customer_id, dow),
+fin AS (
+  SELECT agg.*, c.name store,
+    CASE WHEN agg.confirmed_n >= 3 AND agg.under_n >= 0.75 * agg.confirmed_n THEN 1 ELSE 0 END qualifies,
+    ROW_NUMBER() OVER (ORDER BY agg.customer_id, agg.dow) rk
+  FROM agg JOIN customers c ON c.id = agg.customer_id)
+SELECT f.*
+FROM (SELECT 1 one) k
+LEFT JOIN (SELECT * FROM fin WHERE qualifies = 1 OR rk = 1) f ON 1 = 1
+ORDER BY f.customer_id, f.dow";
+    }
+}
+
 function bakery_watcher_rules_production(): array
 {
     $carryStoreTables = array_values(array_unique(array_merge(
@@ -309,47 +416,80 @@ function bakery_watcher_rules_production(): array
             'kind' => 'improvement',
             'cadence' => 'weekly',
             'severity' => 1,
-            'version' => 3,
+            'version' => 4,
             'since' => '2026-12-25',
-            'changed' => 'Judges each store on at least its last 4 confirmed stops (up to 8 weeks back), so a driver who stops confirming does not clear the note; shows the oldest day used.',
-            'evidence' => 'opportunity',
+            'changed' => 'Judges each store and weekday on its own, from confirmed stops of the last 8 clean weeks, against that weekday\'s standing pan dulce; "usually takes" is the middle of the last 4 deliveries, and the card shows how many stops it used.',
+            'evidence' => 'estimate',
             'window' => 'this_week',
+            'protected' => false,
             'group' => 'orders_vs_kept',
-            'requires' => $carryStoreTables,
-            // Stores already on the stale-returns card are left out: one card per store.
-            'sql' => bakery_watcher_production_store_sql("flag.stale_flag = 0 AND flag.nc_visits >= 4
-  AND flag.nc_ordered - (flag.nc_left - flag.nc_stale) >= 150
-  AND (flag.nc_left - flag.nc_stale) <= 0.70 * flag.nc_ordered"),
-            'limit' => 10,
+            'requires' => array_values(array_unique(array_merge(
+                ['daily_orders', 'daily_order_items', 'customers', 'products', 'dough_types',
+                    'standing_orders', 'pan_dulce_product_quantity_standards'],
+                bakery_watcher_facts_requires('real_customer', 'not_carry', 'goods_line', 'goods_qty')
+            ))),
+            'sql' => bakery_watcher_production_standing_take_sql(),
+            'limit' => 12,
             'hit' => static function (array $r, array $ctx): ?array {
-                $r = bakery_watcher_production_store_row($r);
-                if ($r === null) {
+                if ((int)($r['n_conf'] ?? 0) <= 0) {
+                    throw new RuntimeException('no source data: no stop of an active store was confirmed in the app in the last 8 clean weeks');
+                }
+                // The first store-weekday always comes back so n_conf is seen;
+                // only qualifying ones become notes.
+                if (($r['customer_id'] ?? null) === null || (int)$r['qualifies'] !== 1) {
                     return null;
                 }
-                $ordered = (int)$r['nc_ordered'];
-                if ($ordered <= 0) {
+                $standing = (int)$r['standing'];
+                $last = array_map('floatval', array_filter(explode(',', (string)$r['last4']), 'strlen'));
+                if ($standing <= 0 || $last === []) {
                     return null;
                 }
-                $kept = max(0, (int)$r['nc_left'] - (int)$r['nc_stale']);
-                $share = $kept / $ordered;
-                return [
-                    'subject' => 'customer:' . (int)$r['customer_id'],
+                sort($last);
+                $mid = intdiv(count($last), 2);
+                $usual = count($last) % 2 === 1 ? $last[$mid] : ($last[$mid - 1] + $last[$mid]) / 2;
+                // Recent visits back near the standing order: nothing to change now.
+                if ($usual >= 0.9 * $standing) {
+                    return null;
+                }
+                // Gap from the rounded "usually takes" the card shows, so its numbers add up.
+                $gap = (int)($standing - (int)round($usual));
+                $dow = max(1, min(7, (int)$r['dow']));
+                $en = [1 => 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays'];
+                $es = [1 => 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábados', 'domingos'];
+                $template = (int)$r['template'] === 1 ? 1 : 0;
+                $hit = [
+                    'subject' => 'customer:' . (int)$r['customer_id'] . ':dow:' . $dow,
                     'params' => [
                         'store' => trim((string)$r['store']),
-                        'kept_pieces' => bakery_watcher_num($kept),
-                        'ordered_pieces' => bakery_watcher_num($ordered),
-                        'kept_share' => bakery_watcher_pct($share),
-                        'visits' => bakery_watcher_num($r['nc_visits']),
-                        'per_visit_gap' => bakery_watcher_num(round(($ordered - $kept) / max(1, (int)$r['nc_visits']))),
+                        'weekday_en' => $en[$dow],
+                        'weekday_es' => $es[$dow],
+                        'usual_pieces' => bakery_watcher_num(round($usual)),
+                        'standing_pieces' => bakery_watcher_num($standing),
+                        'gap_pieces' => bakery_watcher_num($gap),
+                        'under_visits' => bakery_watcher_num($r['under_n']),
+                        'confirmed_n' => bakery_watcher_num($r['confirmed_n']),
+                        'last_n' => bakery_watcher_num(count($last)),
                         'since_day' => (string)$r['since_day'],
+                        'until_day' => (string)$r['until_day'],
+                        'template' => $template,
+                        'mix_note_en' => $template === 1 ? 'This store still has the standard 187-piece mix.' : '',
+                        'mix_note_es' => $template === 1 ? 'Esta tienda todavía tiene la mezcla estándar de 187 piezas.' : '',
                     ],
-                    'severity' => $share <= 0.5 ? 2 : 1,
+                    'severity' => $usual <= 0.5 * $standing ? 2 : 1,
                     'link' => 'standing_orders_manager.php?customer_id=' . (int)$r['customer_id'],
-                    'score' => (float)($ordered - $kept),
-                    // Pieces ordered but not kept. No dollar figure: the store
-                    // is not billed for bread it does not keep.
-                    'pieces' => $ordered - $kept,
+                    'score' => (float)$gap,
+                    'pieces' => $gap,
+                    'entities' => ['customer' => (int)$r['customer_id']],
                 ];
+                // Booked value of one week's gap at this store's own booked pan
+                // dulce line prices on these stops (never a catalog price). An
+                // estimate: the store is not billed for bread it does not take.
+                if ((float)$r['booked_pieces'] > 0) {
+                    $hit['amount'] = round($gap * (float)$r['booked_usd'] / (float)$r['booked_pieces'], 2);
+                    $hit['params']['gap_value'] = bakery_watcher_money($hit['amount']);
+                    $hit['evidence'] = 'estimate';
+                }
+                return $hit;
             },
         ],
 

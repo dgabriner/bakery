@@ -713,3 +713,30 @@ Each needs no server AI. Heavy or judgment work goes to the weekly laptop sessio
 8. **Outcome tracking** for Done notes.
 9. **A forecast vs the Pan Dulce list,** and a weekly brief in the app, after owner decisions.
 10. **Prune.** Retire or merge routines that have not fired on Live for 4 weeks or that duplicate a cluster card. Fewer, sharper notes earn more trust than 99.
+
+---
+
+## 17. Burst 2 (claim #306, schema 141): what changed and what is next
+
+Written 2026-12-26 by the Claude Code session that ran the trust and memory burst. Branch `claude/watcher-intelligence`, PR #307 (draft, stacked on #305), worktree `C:/Users/918825809/CascadeProjects/bakery-claude-watcher2`.
+
+**Merge order:** #305 first (Live already runs it), then #307. Migration 141 must run after #305's 140. Until 141 runs, the code behaves like schema 140 (`bakery_watcher_has_memory()`).
+
+**What changed** (details in `docs/WATCHER.md`, section "Trust"):
+- Engine: held vs cleared, verified resolution of Done, "no source data" keeps notes, run status, journal snapshots, owner knowledge, reason-coded feedback, administrator-only auto-quiet, protected routines, rev conflicts, one SQL definition per list, explainable priority weighted by each routine's window, investigations by store and driver, monitoring health, since-your-last-visit, sanitized export.
+- `includes/bakery_watcher_facts.php`: the shared definitions section 9 asked for. Routed (working driver now) vs assigned (history) vs routed-on-day (look-backs), real customers, people vs bots, goods lines, dated zeros and empty headers, skips and pauses, one-day removals, carry copies. Rules use them.
+- All 99 routines carry evidence, window, protected and group, and were rechecked area by area by an implementer and an independent skeptic against the mirror. Money text no longer calls a missing record a loss.
+- `watcher.php`: Briefing (default), Findings, Questions inbox, Learned, Reasoning, Routines, Done.
+- Tests: `run_bakery_watcher_tests.php` (1,525) and the new `run_bakery_watcher_scenarios_tests.php` (the 30 burst scenarios plus review regressions); both in CI's MySQL job.
+- `scripts/watcher_run.php`: `--health`, sanitized `--export`, `--export-private`. Weekly review prompt rewritten (laptop, outside the repo).
+
+**Measured on the Live mirror** (private copy, 2026-12-26 snapshot, new engine, one full pass): 112 open findings (Live had 102), 4 urgent (6), 46 questions (46). The Briefing reduces this to 7 ranked decisions; one driver investigation gathers 19 findings from 10 routines (the unclosed-stops cluster); all 99 routines on schedule. Full dry run on the laptop: 3.7 s before, about 2.8 s after (all results byte-identical for the speed changes).
+
+**Not done, in priority order:**
+1. Merge #305, then #307; run migration 141; watch the first Live passes in the next mirror (`php scripts/watcher_run.php --health` against `bakerysf_local`).
+2. Prune and merge routines once votes exist (section 16 item 10). The open count did not shrink: investigations group them, but lists still hold every finding.
+3. Collapse same-cluster findings in "Needs your decision" (today two silent-route cards and an open-stops card can appear side by side for different drivers).
+4. Owner answers to the questions in section 12, now askable in the Questions inbox with structured choices.
+5. Outcome tracking for Done findings (did the metric improve 4 comparable weeks later), and a weekly owner summary built in the app.
+6. The page's own SQL has run only on MariaDB; CI's MySQL job covers the engine and rules.
+7. Drop the private databases `test_watcher_ui` (anonymized) and `test_watcher_live` (real data) when no longer needed.

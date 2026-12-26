@@ -332,21 +332,28 @@ ORDER BY s.completed_at, s.id",
             },
         ],
 
-        // One line about the sales pipeline: shown on Mondays, and on any day
-        // something actually happened with leads.
+        // One standing note about the sales pipeline, refreshed every day:
+        // open leads by stage, follow-up dates that have passed, leads with
+        // no next step, staff calls, visits and notes in the last 14 days, and
+        // the last day staff logged anything on a lead. A lead with no stage
+        // is open, as on the Sales Leads page. Staff means a signed-in person:
+        // bot accounts (imports) and store sign-ups are not staff work. It
+        // used to show only on Mondays or after a lead change in the last two
+        // days, so a pipeline nobody worked went quiet six days a week.
         'customers_leads_pulse' => [
             'kind' => 'activity',
             'cadence' => 'daily',
             'severity' => 1,
-            'version' => 1,
+            'version' => 2,
             'since' => '2026-12-25',
+            'changed' => 'One standing note every day, not only Mondays: counts by stage, passed follow-ups, no next step, and the last day staff logged anything on a lead. Sales sign-in date dropped.',
             'evidence' => 'context',
             'window' => 'this_week',
-            'requires' => ['leads', 'lead_activity', 'lead_signups', 'users', 'roles', 'login_audit'],
-            'sql' => "SELECT
-  (SELECT COUNT(*) FROM leads WHERE stage NOT IN ('Won','Lost')) AS open_leads,
-  (SELECT COUNT(*) FROM leads WHERE stage NOT IN ('Won','Lost') AND next_action_date < :today) AS overdue_followups,
-  (SELECT COUNT(*) FROM leads WHERE stage NOT IN ('Won','Lost') AND next_action_date IS NULL) AS no_next_action,
+            'requires' => ['leads', 'lead_activity', 'lead_signups', 'users'],
+            'limit' => 1,
+            'sql' => "SELECT o.all_leads, o.open_leads, o.new_n, o.researched_n, o.working_n,
+       o.overdue_followups, o.no_next_action, o.oldest_open_on,
+  (SELECT COUNT(*) FROM lead_signups) AS signups_ever,
   (SELECT COUNT(*) FROM lead_activity a JOIN users u ON u.id = a.user_id AND u.is_bot = 0
      WHERE a.created_at >= NOW() - INTERVAL 14 DAY
        AND (a.kind IN ('visit','call','text','email','sample','no_answer','not_interested')
@@ -362,30 +369,51 @@ ORDER BY s.completed_at, s.id",
                       OR a.note LIKE 'Linked to customer %' OR a.note LIKE 'Ligado al cliente %'
                       OR a.note LIKE 'Marked lost:%' OR a.note LIKE 'Marcado perdido:%'
                       OR a.note LIKE 'Archived%')))) AS touches_14d,
-  (SELECT COUNT(*) FROM lead_activity a JOIN users u ON u.id = a.user_id AND u.is_bot = 0
-     WHERE a.created_at >= TIMESTAMP(:yesterday)) AS staff_lead_rows_2d,
-  (SELECT COUNT(*) FROM lead_signups s WHERE s.created_at >= NOW() - INTERVAL 2 DAY OR s.completed_at >= NOW() - INTERVAL 2 DAY) AS signups_2d,
-  (SELECT DATE(MAX(l.login_at)) FROM login_audit l JOIN users u ON u.id = l.user_id AND u.is_bot = 0 JOIN roles r ON r.id = u.role_id
-     WHERE l.auth_type = 'staff' AND l.outcome = 'success' AND r.slug = 'sales') AS last_sales_login",
+  (SELECT DATE(MAX(a.created_at)) FROM lead_activity a JOIN users u ON u.id = a.user_id AND u.is_bot = 0) AS last_staff_on
+FROM (
+  SELECT COUNT(*) AS all_leads,
+         SUM(CASE WHEN l.stage IS NULL OR l.stage NOT IN ('Won','Lost') THEN 1 ELSE 0 END) AS open_leads,
+         SUM(CASE WHEN l.stage IS NULL OR l.stage = 'New' THEN 1 ELSE 0 END) AS new_n,
+         SUM(CASE WHEN l.stage = 'Researched' THEN 1 ELSE 0 END) AS researched_n,
+         SUM(CASE WHEN l.stage IN ('Contacted','Sampling','Proposal') THEN 1 ELSE 0 END) AS working_n,
+         SUM(CASE WHEN (l.stage IS NULL OR l.stage NOT IN ('Won','Lost')) AND l.next_action_date < :today THEN 1 ELSE 0 END) AS overdue_followups,
+         SUM(CASE WHEN (l.stage IS NULL OR l.stage NOT IN ('Won','Lost')) AND l.next_action_date IS NULL THEN 1 ELSE 0 END) AS no_next_action,
+         MIN(CASE WHEN l.stage IS NULL OR l.stage NOT IN ('Won','Lost') THEN DATE(l.created_at) END) AS oldest_open_on
+  FROM leads l
+) o",
             'hit' => static function (array $r, array $ctx): ?array {
-                $open = (int)$r['open_leads'];
-                $somethingHappened = (int)$r['staff_lead_rows_2d'] > 0 || (int)$r['signups_2d'] > 0;
-                if ($open === 0 || ((int)$ctx['params']['dow'] !== 1 && !$somethingHappened)) {
+                if ((int)$r['all_leads'] === 0) {
+                    // Sign-ups always belong to a lead: sign-ups with no leads
+                    // at all means the lead list did not load, not that it
+                    // was emptied. A new install has neither.
+                    if ((int)$r['signups_ever'] > 0) {
+                        throw new RuntimeException('no source data: no leads, but lead sign-ups exist');
+                    }
                     return null;
                 }
-                $today = (string)$ctx['params']['today'];
+                $open = (int)$r['open_leads'];
+                if ($open === 0) {
+                    return null;
+                }
+                // "Nothing logged after" this day: the last staff entry, or,
+                // when staff never logged anything, the day the oldest open
+                // lead was added (true either way).
+                $quietSince = $r['last_staff_on'] !== null ? (string)$r['last_staff_on'] : (string)$r['oldest_open_on'];
                 return [
-                    'subject' => 'day:' . $today,
+                    'subject' => 'leads_pipeline',
                     'params' => [
                         'open' => bakery_watcher_num($open),
+                        'new_n' => bakery_watcher_num($r['new_n']),
+                        'researched_n' => bakery_watcher_num($r['researched_n']),
+                        'working_n' => bakery_watcher_num($r['working_n']),
                         'overdue' => bakery_watcher_num($r['overdue_followups']),
                         'no_next' => bakery_watcher_num($r['no_next_action']),
                         'touches' => bakery_watcher_num($r['touches_14d']),
-                        'sales_login_day' => $r['last_sales_login'] !== null ? (string)$r['last_sales_login'] : '—',
+                        'quiet_since_day' => $quietSince,
                     ],
                     'severity' => 1,
                     'link' => 'leads.php',
-                    'score' => (int)$r['overdue_followups'],
+                    'score' => (int)$r['overdue_followups'] + (int)$r['no_next_action'],
                 ];
             },
         ],

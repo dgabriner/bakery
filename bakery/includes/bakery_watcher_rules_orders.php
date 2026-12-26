@@ -141,6 +141,28 @@ function bakery_watcher_orders_guarded(array $rule, string $label, string $sourc
 }
 
 /**
+ * The last $count clean days before $today, newest first: not a Planning
+ * Console holiday and not in the recording gap. Gap and holiday days are
+ * skipped, not counted, so 42 clean days are always six full weeks of data.
+ *
+ * @return list<string> Y-m-d
+ */
+function bakery_watcher_orders_clean_days(string $today, int $count): array
+{
+    require_once __DIR__ . '/planning_console_config.php';
+    $day = new DateTimeImmutable($today, bakery_watcher_timezone());
+    $out = [];
+    for ($guard = 0; count($out) < $count && $guard < 400; $guard++) {
+        $day = $day->modify('-1 day');
+        $ymd = $day->format('Y-m-d');
+        if (!bakery_watcher_orders_in_gap($ymd) && !bakery_planning_is_holiday($ymd)) {
+            $out[] = $ymd;
+        }
+    }
+    return $out;
+}
+
+/**
  * Weekday steps from per-date rows (order_date, stores, units; holidays already
  * removed). Recording-gap days (under 60% of that weekday's median in a week
  * running under 75% of the busiest week) are dropped. For each weekday, newest
@@ -360,6 +382,104 @@ function bakery_watcher_rules_orders(): array
             'entities' => ['customer' => $cid],
         ];
     };
+
+    /*
+     * Standard mix as a standing order. The template is the Pan Dulce
+     * product list with its standard quantity (pan_dulce_product_quantity_standards,
+     * 12 when a product has no row, read as includes/pan_dulce_standards.php
+     * does), products at 0 left out. A store-weekday matches when its Pan
+     * Dulce standing lines above 0 are exactly the template: the same products
+     * and the same quantity on each, not just the same total.
+     *
+     * Then, on the last 42 clean days ({DAYS}: no holidays, no recording gap)
+     * and only on matching weekdays, the stores' dated orders (carry copies and
+     * skipped or paused days left out; the inner join on goods lines above 0 is
+     * the has_goods test): how many still carry the template unchanged, and on
+     * confirmed stops (delivery_confirmed_at, the only stops with pieces left
+     * recorded) how much Pan Dulce the store kept. Kept is the production
+     * rules' definition: the Pan Dulce lines' delivered_quantity plus the
+     * header's unallocated_delivered_pieces, less the stale credits taken back,
+     * over the Pan Dulce ordered; counted_separately products are out of both
+     * sides. Route removals are dated_route_removals rows (its created_at is
+     * the removal time; route_stop_changes only records moves).
+     *
+     * Order lines join products directly (LEFT JOIN on the line): joining the
+     * template CTE there made MariaDB drive from every Pan Dulce line ever.
+     */
+    $mixSql = "
+        WITH pdp AS (
+          SELECT p.id AS product_id, COALESCE(s.standard_quantity, 12) AS q
+          FROM products p
+          JOIN dough_types dt ON dt.id = p.dough_type_id
+          JOIN product_lines pl ON pl.id = dt.product_line_id AND pl.name = 'Pan Dulce'
+          LEFT JOIN pan_dulce_product_quantity_standards s ON s.product_id = p.id),
+        tn AS (SELECT COUNT(*) AS n, SUM(q) AS pieces FROM pdp WHERE q > 0),
+        sd AS (
+          SELECT so.customer_id, CASE WHEN so.day_of_week = 0 THEN 7 ELSE so.day_of_week END AS dow,
+                 COUNT(*) AS pd_lines, SUM(CASE WHEN pdp.q > 0 AND pdp.q = so.quantity THEN 1 ELSE 0 END) AS same_lines
+          FROM standing_orders so
+          JOIN pdp ON pdp.product_id = so.product_id
+          JOIN customers cu ON cu.id = so.customer_id AND cu.is_active = 1 AND cu.archived_at IS NULL AND {$realCu}
+          WHERE so.quantity > 0
+          GROUP BY so.customer_id, CASE WHEN so.day_of_week = 0 THEN 7 ELSE so.day_of_week END),
+        md AS (
+          SELECT sd.customer_id, sd.dow
+          FROM sd CROSS JOIN tn
+          WHERE tn.n > 0 AND sd.pd_lines = tn.n AND sd.same_lines = tn.n),
+        per AS (
+          SELECT o.id, o.delivery_confirmed_at, o.unallocated_delivered_pieces, o.credits_taken_back,
+                 SUM(CASE WHEN pl.id IS NOT NULL THEN 1 ELSE 0 END) AS pd_lines,
+                 SUM(CASE WHEN pl.id IS NOT NULL AND COALESCE(s.standard_quantity, 12) > 0
+                           AND COALESCE(s.standard_quantity, 12) = i.quantity THEN 1 ELSE 0 END) AS same_lines,
+                 SUM(CASE WHEN pl.id IS NOT NULL AND COALESCE(p.counted_separately, 0) = 0 THEN i.quantity ELSE 0 END) AS ordered_pd,
+                 SUM(CASE WHEN pl.id IS NOT NULL AND COALESCE(p.counted_separately, 0) = 0
+                          THEN COALESCE(i.delivered_quantity, 0) ELSE 0 END) AS left_pd
+          FROM daily_orders o
+          JOIN daily_order_items i ON i.daily_order_id = o.id AND i.quantity > 0 AND COALESCE(i.is_store_credit, 0) = 0
+          JOIN products p ON p.id = i.product_id
+          LEFT JOIN dough_types dt ON dt.id = p.dough_type_id
+          LEFT JOIN product_lines pl ON pl.id = dt.product_line_id AND pl.name = 'Pan Dulce'
+          LEFT JOIN pan_dulce_product_quantity_standards s ON s.product_id = p.id
+          WHERE (o.customer_id, WEEKDAY(o.order_date) + 1) IN (SELECT md.customer_id, md.dow FROM md)
+            AND o.order_date IN ({DAYS})
+            AND {$notCarryListO}
+            AND NOT {$absentO}
+          GROUP BY o.id, o.delivery_confirmed_at, o.unallocated_delivered_pieces, o.credits_taken_back),
+        agg AS (
+          SELECT COUNT(*) AS orders_n,
+                 SUM(CASE WHEN per.pd_lines = tn.n AND per.same_lines = tn.n THEN 1 ELSE 0 END) AS unchanged_n,
+                 SUM(CASE WHEN per.delivery_confirmed_at IS NOT NULL AND per.ordered_pd > 0 THEN 1 ELSE 0 END) AS confirmed_n,
+                 SUM(CASE WHEN per.delivery_confirmed_at IS NOT NULL AND per.ordered_pd > 0
+                          THEN per.ordered_pd ELSE 0 END) AS conf_ordered,
+                 SUM(CASE WHEN per.delivery_confirmed_at IS NOT NULL AND per.ordered_pd > 0
+                          THEN per.left_pd + COALESCE(per.unallocated_delivered_pieces, 0)
+                               - COALESCE(per.credits_taken_back, 0) ELSE 0 END) AS conf_kept
+          FROM per CROSS JOIN tn),
+        rm AS (
+          SELECT COUNT(*) AS removed_n,
+                 -- The pass reads TIMESTAMPs at today's UTC offset. Days on the other
+                 -- side of a daylight saving change are shifted back to their own
+                 -- local clock ({SHIFT_DAYS}, {SHIFT_HOURS}).
+                 SUM(CASE WHEN DATE(r.created_at + INTERVAL (CASE WHEN r.delivery_date IN ({SHIFT_DAYS}) THEN {SHIFT_HOURS} ELSE 0 END) HOUR) = r.delivery_date
+                           AND TIME(r.created_at + INTERVAL (CASE WHEN r.delivery_date IN ({SHIFT_DAYS}) THEN {SHIFT_HOURS} ELSE 0 END) HOUR) >= '14:00:00'
+                           AND TIME(r.created_at + INTERVAL (CASE WHEN r.delivery_date IN ({SHIFT_DAYS}) THEN {SHIFT_HOURS} ELSE 0 END) HOUR) < '16:00:00'
+                          THEN 1 ELSE 0 END) AS afternoon_n
+          FROM dated_route_removals r
+          WHERE (r.customer_id, WEEKDAY(r.delivery_date) + 1) IN (SELECT md.customer_id, md.dow FROM md)
+            AND r.delivery_date IN ({DAYS})),
+        mc AS (SELECT COUNT(DISTINCT customer_id) AS stores, COUNT(*) AS store_days FROM md),
+        ex AS (
+          SELECT customer_id
+          FROM md
+          GROUP BY customer_id
+          ORDER BY COUNT(*) DESC, customer_id
+          LIMIT 1)
+        SELECT mc.stores, mc.store_days, tn.n AS template_lines, tn.pieces, ex.customer_id AS example_id,
+               agg.orders_n, agg.unchanged_n, agg.confirmed_n, agg.conf_ordered, agg.conf_kept,
+               rm.removed_n, rm.afternoon_n
+        FROM mc CROSS JOIN tn CROSS JOIN agg CROSS JOIN rm
+        LEFT JOIN ex ON 1 = 1
+        WHERE mc.stores >= 5";
 
     /* Holiday ahead: a holiday's orders look like any other day of that weekday. */
     $holidaySql = "
@@ -1415,6 +1535,86 @@ function bakery_watcher_rules_orders(): array
                 return bakery_watcher_orders_run($db, $ctx, $sql, $staleHit);
             },
             'limit' => 8,
+        ],
+
+        'orders_standard_mix_template' => [
+            'kind' => 'question',
+            'cadence' => 'weekly',
+            'severity' => 2,
+            'version' => 1,
+            'since' => '2026-12-26',
+            'evidence' => 'question',
+            'window' => 'anytime',
+            'protected' => false,
+            'group' => 'orders_vs_kept',
+            'requires' => array_values(array_unique(array_merge(['standing_orders', 'pan_dulce_product_quantity_standards',
+                'products', 'dough_types', 'product_lines', 'customers', 'daily_orders', 'daily_order_items',
+                'dated_route_removals'], bakery_watcher_facts_requires('not_carry', 'customer_absent', 'has_goods')))),
+            // One grouped question instead of a card per store: 5+ active real
+            // stores whose Pan Dulce standing order on a weekday is exactly the
+            // system's standard mix (same products, same quantity on each; see
+            // $mixSql). The numbers say whether it behaves like a real order: the
+            // share of their dated orders on those weekdays over the last 42
+            // clean days that nobody edited, the share of the ordered Pan Dulce
+            // the stores kept on confirmed stops (a sample: only confirmed stops
+            // record pieces left), and the share of these stores' route removals
+            // made between 2 and 4 pm on the delivery day. No money: nothing here
+            // is a loss. If no dated order with bread was written in the last 2
+            // weeks while the 2 before had some, order entry stopped: no source data.
+            'run' => static function (PDO $db, array $ctx) use ($mixSql, $breadOrdersSource): array {
+                bakery_watcher_orders_require_source($db, $ctx, 'dated orders with bread', $breadOrdersSource);
+                $days = bakery_watcher_orders_clean_days($ctx['params']['today'], 42);
+                if ($days === []) {
+                    return [];
+                }
+                $sql = str_replace('{DAYS}', "'" . implode("', '", $days) . "'", $mixSql);
+                // Days whose Pacific UTC offset differs from today's (daylight saving).
+                $tz = bakery_watcher_timezone();
+                $todayOffset = (new DateTimeImmutable($ctx['params']['today'] . ' 12:00', $tz))->getOffset();
+                $shiftDays = [];
+                $shiftHours = 0;
+                foreach ($days as $d) {
+                    $off = (new DateTimeImmutable($d . ' 12:00', $tz))->getOffset();
+                    if ($off !== $todayOffset) {
+                        $shiftDays[] = $d;
+                        $shiftHours = intdiv($off - $todayOffset, 3600);
+                    }
+                }
+                $sql = str_replace(['{SHIFT_DAYS}', '{SHIFT_HOURS}'],
+                    [$shiftDays === [] ? "'1970-01-01'" : "'" . implode("', '", $shiftDays) . "'", (string)$shiftHours], $sql);
+                $since = (string)end($days);
+                return bakery_watcher_orders_run($db, $ctx, $sql, static function (array $r) use ($since): ?array {
+                    $orders = (int)$r['orders_n'];
+                    if ($orders === 0) {
+                        return null;
+                    }
+                    $confirmed = (int)$r['confirmed_n'];
+                    $removed = (int)$r['removed_n'];
+                    $example = (int)($r['example_id'] ?? 0);
+                    return [
+                        'subject' => 'template:pan_dulce_standards',
+                        'params' => [
+                            'stores' => bakery_watcher_num($r['stores']),
+                            'store_days' => bakery_watcher_num($r['store_days']),
+                            'template_lines' => bakery_watcher_num($r['template_lines']),
+                            'pieces' => bakery_watcher_num($r['pieces']),
+                            'since_day' => $since,
+                            'orders_n' => bakery_watcher_num($orders),
+                            'unchanged_share' => bakery_watcher_pct((int)$r['unchanged_n'] / $orders),
+                            'confirmed_n' => bakery_watcher_num($confirmed),
+                            'kept_share' => $confirmed > 0 && (float)$r['conf_ordered'] > 0
+                                ? bakery_watcher_pct(max(0.0, (float)$r['conf_kept']) / (float)$r['conf_ordered']) : '0%',
+                            'removed_n' => bakery_watcher_num($removed),
+                            'removed_afternoon' => bakery_watcher_num($r['afternoon_n'] ?? 0),
+                            'removed_afternoon_share' => $removed > 0
+                                ? bakery_watcher_pct((int)$r['afternoon_n'] / $removed) : '0%',
+                        ],
+                        'link' => $example > 0 ? 'standing_orders_manager.php?customer_id=' . $example : 'standing_orders_manager.php',
+                        'score' => (float)$r['store_days'],
+                    ];
+                });
+            },
+            'limit' => 1,
         ],
 
         'orders_bulk_change' => [
