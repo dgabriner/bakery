@@ -1060,6 +1060,8 @@ function bakery_agent_work_map_core(): array
                 'watcher.php',
                 'css/watcher.css',
                 'includes/bakery_watcher.php',
+                'includes/bakery_watcher_memory.php',
+                'includes/bakery_watcher_facts.php',
                 'includes/bakery_watcher_rules.php',
                 'includes/bakery_watcher_rules_orders.php',
                 'includes/bakery_watcher_rules_production.php',
@@ -1071,11 +1073,14 @@ function bakery_agent_work_map_core(): array
                 'includes/bakery_watcher_rules_cross.php',
                 'scripts/watcher_run.php',
                 'database/schema/140_bakery_watcher.sql',
+                'database/schema/141_watcher_memory.sql',
                 'docs/WATCHER.md',
+                'docs/WATCHER_HANDOFF.md',
                 'login_audit_api.php',
             ],
             'tests' => [
                 'tests/run_bakery_watcher_tests.php',
+                'tests/run_bakery_watcher_scenarios_tests.php',
             ],
             'invariants' => [
                 'The Watcher only reads business tables; it writes only watcher_* tables',

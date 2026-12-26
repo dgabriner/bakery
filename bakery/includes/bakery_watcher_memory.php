@@ -160,6 +160,8 @@ function bakery_watcher_note_entities(array $note): array
  *   has passed), tomorrow +25 (+15 once the bake has started, about noon),
  *   in 2 to 3 days +12, this week +5. Without a day, the routine's window:
  *   now +20, before routes or close +12, before bake +10, billing +6, week +4.
+ *   For billing, weekly and anytime routines a day counts 40%, 30% or 25%:
+ *   a small price fix due today must not outrank tomorrow's unrouted bread.
  * - how sure: verified +10, missing information +4, estimate +2, context -10.
  * - money: up to +15 by order of magnitude for a verified amount, half that
  *   for an estimate, nothing for a question or idea. A big historical
@@ -199,6 +201,10 @@ function bakery_watcher_priority(array $note, ?array $rule, DateTimeImmutable $n
     if ($actBy !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', substr($actBy, 0, 10))) {
         $day = new DateTimeImmutable(substr($actBy, 0, 10), $tz);
         $days = (int)$today->diff($day)->format('%r%a');
+        // A day matters fully for work before the bake, the routes or the close;
+        // for billing or a pattern the date only nudges the order.
+        $dayWeight = ['before_billing' => 0.4, 'this_week' => 0.3, 'anytime' => 0.25][$window] ?? 1.0;
+        $before = $score;
         if ($days === 0) {
             $passed = ($window === 'before_routes' && $hour >= 10) || ($window === 'before_bake');
             $score += $passed ? 20 : 35;
@@ -216,6 +222,9 @@ function bakery_watcher_priority(array $note, ?array $rule, DateTimeImmutable $n
             // Overdue: never below the same finding with no date.
             $score += ['now' => 20, 'before_routes' => 12, 'before_close' => 12, 'before_bake' => 10,
                 'before_billing' => 6, 'this_week' => 4][$window] ?? 0;
+        }
+        if ($days >= 0) {
+            $score = $before + (int)round(($score - $before) * $dayWeight);
         }
     } else {
         $score += ['now' => 20, 'before_routes' => 12, 'before_close' => 12, 'before_bake' => 10,

@@ -1019,3 +1019,9 @@ a.wt-row-title {
     .wt-two { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
     .wt-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* Column headings break between words, never inside one. */
+.wt-table th {
+    overflow-wrap: normal;
+    word-break: normal;
+}
