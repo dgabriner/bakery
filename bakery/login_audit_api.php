@@ -29,6 +29,25 @@ if (!bakery_verify_csrf()) {
     exit;
 }
 
+// Bakery Watcher (#304): every staff page sends this heartbeat, so it is the
+// Watcher's clock on a host with no cron. After the response is released, at
+// most one pass every 5 minutes runs the rules that are due. Read-only apart
+// from the watcher_* tables, and it never assumes a staff user.
+require_once __DIR__ . '/includes/bakery_watcher.php';
+register_shutdown_function(static function () use ($db): void {
+    // Registered during shutdown, so it runs after the request log row.
+    register_shutdown_function(static function () use ($db): void {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            // Save and unlock the session first, so this person's next request never waits on the pass.
+            session_write_close();
+        }
+        if (function_exists('bakery_request_log_release_client')) {
+            bakery_request_log_release_client();
+        }
+        bakery_watcher_maybe_tick($db instanceof PDO ? $db : null, 'hook');
+    });
+});
+
 $payload = $_POST;
 if (!empty($_POST['payload'])) {
     $decoded = json_decode((string)$_POST['payload'], true);

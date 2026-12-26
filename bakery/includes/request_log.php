@@ -151,6 +151,7 @@ function bakery_request_log_quiet_views(): array
     return [
         'route_manager:get_deliveries',
         'driver:log_gps',
+        'watcher:poll',
     ];
 }
 
